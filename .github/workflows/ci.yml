@@ -26,3 +26,47 @@ jobs:
         run: make check
       - name: Fuzz smoke run (10 s per target)
         run: make fuzz-smoke
+
+  macos:
+    # Native Apple Silicon build and the test files that pass on macOS (bead ferrofire-r4z tracks the rest: multicast
+    # publish, ELF-only bundle, Linux-only peers and fixtures from the ff-physics image). The release builds this target too.
+    # Two hw::device thread tests count wall-clock polls and rewrites (6..=10 polls in 430 ms, 5..=7 rewrites in 1100 ms);
+    # both missed on the shared macOS runner, so they run on Linux only until they are made event-driven (ferrofire-r4z). tests/hil_model.rs is left out for the same reason:
+    # its real-time latency bounds (p99 under a tick, watchdog rewrites every 250 ms) miss on the shared runner, and so
+    # does studio_run's step_time_and_overruns_are_reported (an easy model logged an overrun in 0.6 s of wall clock).
+    runs-on: macos-15
+    # A hang fails within the hour instead of the 6 h default.
+    timeout-minutes: 60
+    env:
+      # One test thread: the runner has 3 cores, and parallel tests that run providers and clocks starve each other.
+      # tests/ports.rs is left out: its child processes inherit this and the parent waits for them for ever.
+      RUST_TEST_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Build the studio editor
+        working-directory: studio/web
+        run: npm ci --ignore-scripts && npm run build
+      - name: Build
+        run: cargo build --release --locked
+      - name: Unit tests
+        run: >-
+          cargo test --release --locked --lib --
+          --skip fd::input::tests::serve_receives_from_a_multicast_group
+          --skip fd::net::tests::a_serial_port_is_opened_again_after_its_session_ends
+          --skip hw::device::tests::the_thread_polls_at_its_period_and_a_disarm_does_not_wait_for_the_next_one
+          --skip hw::device::tests::a_watchdog_device_is_rewritten_every_200_ms_whatever_the_period
+      - name: Integration tests that run on macOS
+        run: cargo test --release --locked --test bench --test bennu --test cli --test cmdif_net --test diagram --test dnp3_golden --test dnp3_robust --test dnp3_udp --test elastic_tls --test explain --test fd_flap --test fd_robust --test feeder --test feeder_log --test fielddevice --test gt --test health --test helics --test hil_diagram --test hil_fd --test iccp_net --test iec104_master --test iec104_net --test iec61850_net --test iec61850_robust --test iec61850_rtu --test lu --test modbus_clients --test modbus_emfile --test modbus_golden --test modbus_net --test netns --test pull --test robust --test scpi_client --test scpi_controller --test scpi_golden --test scpi_hislip --test scpi_net --test scpi_transport_golden --test scpi_vxi11 --test simulink --test snapshots --test studio_hw --test studio_run --test studio_workspace --test toolchain --test trace --test water --test waterway -- --skip step_time_and_overruns_are_reported
+      - name: Studio serves the editor
+        run: |
+          mkdir -p "$RUNNER_TEMP/studio"
+          target/release/ferrofire studio --dir "$RUNNER_TEMP/studio" --listen 127.0.0.1:17655 &
+          pid=$!
+          trap 'kill $pid' EXIT
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:17655/ | grep -q 'id="root"'

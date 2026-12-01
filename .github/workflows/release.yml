@@ -9,6 +9,7 @@ name: Release
 # `push: tags` path below. No PAT or App secret is used.
 #
 # Also weekly (and by hand): the same build as one rolling `nightly` prerelease, recreated at main HEAD each time.
+# Also one native Apple Silicon (aarch64-apple-darwin) archive, built on a macOS runner.
 # Only `ferrofire` is shipped. `simulinksolver` is the same binary run under that argv[0] name. The musl build cannot
 # share POSIX semaphores with the glibc bennu provider, so the glibc (gnu) archives, built against glibc 2.17, are the
 # ones for simulink mode on a range.
@@ -116,6 +117,8 @@ jobs:
           # zig's ".2.17" target suffix links against glibc 2.17 headers/symbols, so the binary runs on any glibc >= 2.17.
           - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu, zigtarget: x86_64-unknown-linux-gnu.2.17, short: x86_64-linux-gnu }
           - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, zigtarget: aarch64-unknown-linux-gnu.2.17, short: aarch64-linux-gnu }
+          # Native Apple Silicon build with the system toolchain (no zig): links only macOS system libraries and frameworks.
+          - { runner: macos-15, target: aarch64-apple-darwin, short: aarch64-macos, cargo: build }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -127,6 +130,7 @@ jobs:
       # wheels pinned by hash (x86_64 and aarch64 Linux; pip picks the matching one). Inline, not a file in the repo, because
       # a tag-dispatched rebuild checks out an old tag that does not have this workflow's files.
       - name: Install zig and cargo-zigbuild
+        if: ${{ !endsWith(matrix.target, '-darwin') }}
         run: |
           python3 -m venv "$RUNNER_TEMP/zig"
           "$RUNNER_TEMP/zig/bin/pip" install --quiet --require-hashes -r /dev/stdin <<'EOF'
@@ -154,9 +158,9 @@ jobs:
       # rust-toolchain.toml pins the compiler; adding the target here installs that toolchain first.
       - run: rustup target add ${{ matrix.target }}
       - name: Build
-        run: cargo zigbuild --release --locked --bin ferrofire --target ${{ matrix.zigtarget || matrix.target }}
+        run: cargo ${{ matrix.cargo || 'zigbuild' }} --release --locked --bin ferrofire --target ${{ matrix.zigtarget || matrix.target }}
       - name: Verify static and runnable
-        if: ${{ !endsWith(matrix.target, '-gnu') }}
+        if: ${{ endsWith(matrix.target, '-musl') }}
         run: |
           bin=target/${{ matrix.target }}/release/ferrofire
           file "$bin" | tee /dev/stderr | grep -E 'statically linked|static-pie linked'
@@ -178,6 +182,18 @@ jobs:
           max=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
           echo "max symbol version: $max"
           [ -n "$max" ] && [ "$(printf '%s\n' "${max#GLIBC_}" 2.17 | sort -V | tail -1)" = 2.17 ]
+          "$bin" --version
+      - name: Verify macOS arm64 and runnable
+        if: ${{ endsWith(matrix.target, '-darwin') }}
+        run: |
+          bin=target/${{ matrix.target }}/release/ferrofire
+          file "$bin" | tee /dev/stderr | grep -q 'Mach-O 64-bit executable arm64'
+          # Only macOS system libraries and frameworks may be linked (nothing from Homebrew or the runner image).
+          libs=$(otool -L "$bin" | tail -n +2 | awk '{print $1}')
+          echo "$libs"
+          bad=$(echo "$libs" | grep -v -E '^(/usr/lib/|/System/Library/)' || true)
+          [ -z "$bad" ] || { echo "unexpected libraries: $bad" >&2; exit 1; }
+          codesign --verify "$bin"
           "$bin" --version
       - name: Verify the studio editor is embedded
         if: ${{ hashFiles('studio/web/package-lock.json') != '' }}

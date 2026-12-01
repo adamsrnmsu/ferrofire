@@ -192,7 +192,8 @@ fn the_screen_draws_on_a_terminal_and_q_quits() {
     use std::os::fd::{FromRawFd, OwnedFd};
     let (mut master, slave) = unsafe {
         let (mut m, mut s) = (0, 0);
-        let size = libc::winsize {
+        // raw `*mut`: macOS declares openpty's termios and winsize as *mut, Linux as *const (a *mut coerces to both).
+        let mut size = libc::winsize {
             ws_row: 24,
             ws_col: 80,
             ws_xpixel: 0,
@@ -203,8 +204,8 @@ fn the_screen_draws_on_a_terminal_and_q_quits() {
                 &mut m,
                 &mut s,
                 std::ptr::null_mut(),
-                std::ptr::null(),
-                &size
+                std::ptr::null_mut(),
+                &raw mut size
             ),
             0
         );
