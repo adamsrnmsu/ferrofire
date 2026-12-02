@@ -6,6 +6,7 @@ pub mod config;
 pub mod eventlog;
 pub mod helics;
 pub mod input;
+pub mod ladder;
 pub mod logic;
 #[cfg(any(feature = "proto-iec61850", feature = "proto-iccp"))]
 pub mod mms;
@@ -137,10 +138,10 @@ pub fn run_with(
             external.push((tag, task));
         }
     }
-    let (store, logic, cycle_ms) = (cfg.store.clone(), cfg.logic, cfg.cycle_ms);
+    let (store, logic, ladder, cycle_ms) = (cfg.store.clone(), cfg.logic, cfg.ladder, cfg.cycle_ms);
     let stop2 = stop.clone();
     threads.push(std::thread::spawn(move || {
-        scan::run(logic, outputs, store, cycle_ms, stop2)
+        scan::run(logic, ladder, outputs, store, cycle_ms, stop2)
     }));
     rt.block_on(wait(&stop, signals));
     stop.cancel();
@@ -236,6 +237,32 @@ async fn wait(stop: &CancellationToken, signals: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A relative `<ladder><file>` resolves against the config's directory, not the cwd.
+    #[test]
+    fn load_resolves_ladder_file_against_the_config_dir() {
+        let d = std::env::temp_dir().join(format!("ff-fdload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let prog = r#"{"vars":[{"name":"start","address":"%IX0.0","type":"BOOL"},{"name":"motor","address":"%QX0.0","type":"BOOL"}],"rungs":[[{"contact":"start"},{"coil":"motor"}]]}"#;
+        std::fs::write(d.join("p.json"), prog).unwrap();
+        let xml = "<SCEPTRE><field-device><name>d</name>\
+            <input><endpoint>udp://a</endpoint><binary><id>I1</id><name>p.s</name></binary></input>\
+            <output><endpoint>tcp://x</endpoint><binary><id>O1</id><name>p.m</name></binary></output>\
+            <tags><external-tag><name>start</name><io>I1</io><type>binary</type></external-tag>\
+            <external-tag><name>motor</name><io>O1</io><type>binary</type></external-tag></tags>\
+            <ladder><file>p.json</file></ladder></field-device></SCEPTRE>";
+        std::fs::write(d.join("config.xml"), xml).unwrap();
+        let cfg = load(
+            d.join("config.xml").to_str().unwrap(),
+            &[],
+            &Opts {
+                strict: false,
+                compat_wrap: false,
+            },
+        );
+        assert!(cfg.unwrap().ladder.is_some());
+    }
     use crate::bennu::{frame, group_for};
     use std::net::UdpSocket;
     use std::sync::mpsc;

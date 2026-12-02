@@ -102,6 +102,7 @@ nav:
       - External modules: modules.md
   - Field devices:
       - "Field device: config.xml": field-device-config.md
+      - Ladder programs: field-device-ladder.md
       - Protocols: protocols.md
       - Clients and gateways: field-device-clients.md
       - IEC 61850: field-device-iec61850.md

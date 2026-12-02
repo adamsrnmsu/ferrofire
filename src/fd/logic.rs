@@ -408,6 +408,11 @@ fn split_delay(rhs: &str) -> Res<(&str, i64)> {
 }
 
 impl Logic {
+    /// The tag each line writes, in line order.
+    pub fn targets(&self) -> Vec<&str> {
+        self.0.iter().map(|l| l.lhs.as_str()).collect()
+    }
+
     /// Compile `text` against the device's tags. A syntax error names the line; a line assigning an unknown tag is a warning (an error under `--strict`) and is skipped.
     pub fn parse(
         text: &str,
@@ -571,6 +576,17 @@ mod tests {
 
     fn eval(expr: &str) -> f64 {
         run(&format!("out = {expr}"), false).0
+    }
+
+    #[test]
+    fn targets_lists_every_lhs() {
+        let (_, kinds) = world();
+        let l = Logic::parse("out = 1\nflag = on", &kinds, &Opts::default()).unwrap();
+        assert_eq!(l.targets(), vec!["out", "flag"]);
+        assert!(Logic::parse("", &kinds, &Opts::default())
+            .unwrap()
+            .targets()
+            .is_empty());
     }
 
     #[test]

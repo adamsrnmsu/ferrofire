@@ -1477,3 +1477,103 @@ fn user_tag_clashing_with_a_force_tag_errors_cleanly() {
         .expect("clash must error");
     assert!(e.contains("plc1.force.start"), "{e}");
 }
+
+// ---- standalone model (fd-ladder task 1) -------------------------------------------------------------------------
+
+use ferrofire::model::diagram::ladder::{solo_model, Program};
+
+fn solo(vars_rungs: &str, dt: f64) -> Result<Model, String> {
+    let p: Program = serde_saphyr::from_str(vars_rungs).unwrap();
+    solo_model(&p, dt)
+}
+fn bin(m: &Model, tag: &str) -> Option<Value> {
+    m.get(tag)
+}
+
+#[test]
+fn solo_model_tags_are_variable_names() {
+    let d = parse(&good()).unwrap();
+    let p = d.programs["start_stop"].clone();
+    let mut m = solo_model(&p, 0.1).unwrap();
+    assert!(m
+        .apply_writes(&[("start".into(), Value::Binary(true))])
+        .is_empty());
+    assert_eq!(bin(&m, "motor"), Some(Value::Binary(false)));
+    assert_eq!(
+        bin(&m, "seal"),
+        None,
+        "internal variables are not published"
+    );
+    assert_eq!(
+        m.apply_writes(&[("motor".into(), Value::Binary(true))]),
+        ["motor"],
+        "an output is not writable"
+    );
+    step(&mut m);
+    assert_eq!(bin(&m, "motor"), Some(Value::Binary(true)));
+}
+
+#[test]
+fn solo_model_ton_fires_on_the_sixth_true_scan() {
+    let mut m = solo(
+        &format!(
+            "vars: {XQ}\nrungs: [[{{contact: x}}, {{timer: TON, instance: t1, preset_ms: 3000}}, {{coil: q}}]]"
+        ),
+        0.5,
+    )
+    .unwrap();
+    let q: Vec<bool> = (0..8)
+        .map(|_| {
+            assert!(m
+                .apply_writes(&[("x".into(), Value::Binary(true))])
+                .is_empty());
+            step(&mut m);
+            bin(&m, "q") == Some(Value::Binary(true))
+        })
+        .collect();
+    assert_eq!(q, [false, false, false, false, false, true, true, true]);
+}
+
+#[test]
+fn solo_model_int_input_clamps() {
+    let mut m = solo(
+        "vars: [{name: a, address: '%IW0', type: INT}, {name: b, address: '%QW0', type: INT}]\nrungs: [[{move: a, to: b}]]",
+        0.1,
+    )
+    .unwrap();
+    let got: Vec<f64> = [1e9, -1e9, 2.7]
+        .iter()
+        .map(|&x| {
+            set(&mut m, "a", x);
+            step(&mut m);
+            val(&m, "b")
+        })
+        .collect();
+    assert_eq!(got, [32767.0, -32768.0, 2.0]);
+}
+
+#[test]
+fn solo_model_refuses_a_bad_program() {
+    let e = solo(
+        "vars: [{name: m, address: '%QX0.0', type: BOOL}]\nrungs: [[{contact: ghost}, {coil: m}]]",
+        0.1,
+    )
+    .err()
+    .expect("should fail");
+    assert!(e.contains("ghost"), "{e}");
+}
+
+#[test]
+fn solo_model_empty_program_loads_and_steps() {
+    let mut m = solo("vars: []\nrungs: []", 0.1).unwrap();
+    step(&mut m);
+    assert_eq!(bin(&m, "anything"), None);
+}
+
+#[test]
+fn solo_model_refuses_a_bad_dt() {
+    for dt in [0.0, -0.1, f64::NAN] {
+        let e = solo("vars: []\nrungs: []", dt).err();
+        assert!(e.is_some(), "dt {dt} should be refused");
+    }
+}

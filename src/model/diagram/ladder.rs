@@ -3,7 +3,7 @@
 //! its scan.
 
 use super::signal::{follow, ode, out_def, INSTANT};
-use super::{is_id, num, text, Block, Diagram, Dir, Doc, Drivers, Port, PortKind};
+use super::{is_id, num, text, Block, Diagram, Dir, Doc, Drivers, Param, Port, PortKind, Wire};
 use crate::model::{Default_, InputDef, Kind};
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{self, DeserializeSeed, IntoDeserializer, MapAccess, SeqAccess, Visitor};
@@ -346,6 +346,71 @@ pub fn ext_ports(p: &Program) -> Vec<(String, Port)> {
             Place::Mem => None,
         })
         .collect()
+}
+
+/// A model of one program alone: a `plc` block `plc` (`scan: 1`, program `main`), an `input` block per `%I` variable
+/// and an `output` block per `%Q` variable, each tagged with the variable's name (`BOOL` binary, `INT` analog, inputs
+/// default 0). Write the inputs with `Model::apply_writes`, read the outputs with `Model::get`; internal variables are
+/// not published. Errors are the load checks' text.
+pub fn solo_model(p: &Program, dt: f64) -> Result<crate::model::Model, String> {
+    let mut d = Diagram {
+        version: 2,
+        dt,
+        substeps: None,
+        params: vec![],
+        blocks: vec![blk(
+            "plc",
+            "plc",
+            &[
+                ("program", Param::Text("main".into())),
+                ("scan", Param::Num(1.0)),
+            ],
+        )],
+        wires: vec![],
+        publish: None,
+        programs: BTreeMap::from([("main".into(), p.clone())]),
+    };
+    for (name, port) in ext_ports(p) {
+        let kind = match p.vars.iter().find(|v| v.name == name).map(|v| v.ty) {
+            Some(VarType::Int) => "analog",
+            _ => "binary",
+        };
+        let (id, ty, wire) = if port.dir == Dir::In {
+            (
+                format!("i_{name}"),
+                "input",
+                (format!("i_{name}.out"), format!("plc.{name}")),
+            )
+        } else {
+            (
+                format!("o_{name}"),
+                "output",
+                (format!("plc.{name}"), format!("o_{name}.in")),
+            )
+        };
+        let mut ps = vec![
+            ("tag", Param::Text(name.clone())),
+            ("kind", Param::Text(kind.into())),
+        ];
+        if ty == "input" {
+            ps.push(("default", Param::Num(0.0)));
+        }
+        d.blocks.push(blk(&id, ty, &ps));
+        d.wires.push(Wire {
+            from: wire.0,
+            to: wire.1,
+        });
+    }
+    crate::model::Model::load(&super::to_yaml(&d))
+}
+
+fn blk(id: &str, ty: &str, ps: &[(&str, Param)]) -> Block {
+    Block {
+        id: id.into(),
+        ty: ty.into(),
+        params: ps.iter().map(|(k, v)| ((*k).into(), v.clone())).collect(),
+        at: None,
+    }
 }
 
 /// The program a plc block names, if it exists.

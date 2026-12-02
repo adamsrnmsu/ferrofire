@@ -147,6 +147,8 @@ and step 184, so scan 38 (step 185) is the first with `high` true; the alarm sho
 (step 210). `stop` at scan 61 (step 300) clears `motor` and the valve closes; `high` stays true, so the alarm stays on.
 Try it: `ferrofire check models/tank-start-stop.yaml --steps 600 --write start=true@5 --write start=false@6`.
 
+A field device can run an exported program in its own scan cycle: see [field-device-ladder.md](field-device-ladder.md).
+
 ## PLCopen TC6 import and export
 
 `ferrofire::model::diagram::tc6` (`src/model/diagram/tc6.rs`) reads and writes the LD subset of a PLCopen TC6 project:
