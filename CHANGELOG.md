@@ -1,3 +1,47 @@
+# [2026.12.2](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.1...v2026.12.2) - 2026-12-02
+
+### 🚀 Features
+
+- sensor, actuator and belt blocks with named faults; studio plot filter, double-click to parameters, block menu [_(2d6355c)_](https://github.com/adamsrnmsu/ferrofire/commit/2d6355c9ec62fc1c1fab1395b9eabaaa35d1be9e) ([PR 47](https://github.com/adamsrnmsu/ferrofire/pull/47))
+
+- _(fd)_ field devices run studio ladder programs [_(f672505)_](https://github.com/adamsrnmsu/ferrofire/commit/f672505bdfda957a525ffac6033f56748db93b86) ([PR 45](https://github.com/adamsrnmsu/ferrofire/pull/45))
+
+### 🐛 Bug Fixes
+
+- _(ci)_ hand a restored grammar back to root; SCPI test ports by nextest slot [_(bfe56e3)_](https://github.com/adamsrnmsu/ferrofire/commit/bfe56e307bd89ee6c83adbf23a845679c27edabd) ([PR 46](https://github.com/adamsrnmsu/ferrofire/pull/46))
+
+- _(ci)_ main CI is red since the grammar cache: own the grammar before saving it, no hashFiles in if [_(04c1d38)_](https://github.com/adamsrnmsu/ferrofire/commit/04c1d381d46177918411194977326f7c51965b3a) ([PR 44](https://github.com/adamsrnmsu/ferrofire/pull/44))
+
+- _(ci)_ cache prune removes matching directories whole and can never fail a gate job [_(d43bce5)_](https://github.com/adamsrnmsu/ferrofire/commit/d43bce5a2688c7860918bf1bfc321e08f039f97a) ([PR 34](https://github.com/adamsrnmsu/ferrofire/pull/34))
+
+### 📚 Documentation
+
+- README as a short homepage with studio screenshots; docs aligned with the code and published to GitHub Pages [_(82a28c6)_](https://github.com/adamsrnmsu/ferrofire/commit/82a28c6bce735e64bc720709938ca0ada6f873f2) ([PR 35](https://github.com/adamsrnmsu/ferrofire/pull/35))
+
+- drop the remaining Tennessee Eastman mentions from the templates and lessons plans [_(2e6ad45)_](https://github.com/adamsrnmsu/ferrofire/commit/2e6ad45f97eb9c10018775875a13bd9812c77d07) ([PR 32](https://github.com/adamsrnmsu/ferrofire/pull/32))
+
+### 🧪 Testing
+
+- _(helics)_ fd_helics gives every broker a fresh port, so the second exchange cannot join the first one's core [_(af9a8b1)_](https://github.com/adamsrnmsu/ferrofire/commit/af9a8b1bef7ef2205122e20d7bd73ec06de016dd) ([PR 38](https://github.com/adamsrnmsu/ferrofire/pull/38))
+
+- _(studio)_ run_steps_in_real_time allows 1e-9 of float slack on the 1.2 s bound [_(36b3476)_](https://github.com/adamsrnmsu/ferrofire/commit/36b3476859ebb09b61abe67a5784cbc4382f6c4a) ([PR 36](https://github.com/adamsrnmsu/ferrofire/pull/36))
+
+### ⏩ CI/CD
+
+- run HELICS tests one at a time under nextest; kill a test hung past 5 minutes [_(6b6c3eb)_](https://github.com/adamsrnmsu/ferrofire/commit/6b6c3eb3390a219be4a17b349a0a07f9ab2db0d2) ([PR 48](https://github.com/adamsrnmsu/ferrofire/pull/48))
+
+- nextest runs 8 tests at a time on the 4-core coverage runner [_(6c1c854)_](https://github.com/adamsrnmsu/ferrofire/commit/6c1c854bc076eeb14362bd0ef332b473cc4487ef) ([PR 43](https://github.com/adamsrnmsu/ferrofire/pull/43))
+
+- a single ci-ok gate, releases wait for CI, and the macOS job stops rebuilding after its tests [_(40e3832)_](https://github.com/adamsrnmsu/ferrofire/commit/40e383279b142859f05c5bbb68da8501eee54c96) ([PR 41](https://github.com/adamsrnmsu/ferrofire/pull/41))
+
+- faster coverage gate: rust-lld, line-tables-only debug info, cargo-nextest [_(23c335f)_](https://github.com/adamsrnmsu/ferrofire/commit/23c335fe3a007700211447c91aae07d57cf2f095) ([PR 40](https://github.com/adamsrnmsu/ferrofire/pull/40))
+
+- keep the tree-sitter grammar in the build dir and cache it, so crapper and dryer stop downloading it every run [_(15306cf)_](https://github.com/adamsrnmsu/ferrofire/commit/15306cf34e4494ba798954568d5d2ca262d0a1a3) ([PR 39](https://github.com/adamsrnmsu/ferrofire/pull/39))
+
+- load the ff-rust image from a cache instead of rebuilding it in every Linux job [_(2d57b7f)_](https://github.com/adamsrnmsu/ferrofire/commit/2d57b7fcd8671748cb3ae0f6465dd0a93b9e298d) ([PR 37](https://github.com/adamsrnmsu/ferrofire/pull/37))
+
+- run the Linux gates as parallel jobs, test once, cache dependency builds, fuzz on main only [_(889d19a)_](https://github.com/adamsrnmsu/ferrofire/commit/889d19a20b4f8778e5a8e94e4d44aa20adfad917) ([PR 33](https://github.com/adamsrnmsu/ferrofire/pull/33))
+
 # [2026.12.1](https://github.com/adamsrnmsu/ferrofire/compare/v2026.11.29...v2026.12.1) - 2026-12-01
 
 ### ❌ Breaking
