@@ -3,7 +3,7 @@
 //! at it, which the ff-rust image sets.
 #![cfg(feature = "helics")]
 
-use ferrofire::fd::helics::{make_latest, spawn, Command, HelicsCfg, MapPoint, Pace};
+use ferrofire::fd::helics::{make_latest, spawn, Command, Format, HelicsCfg, MapPoint, Pace};
 use ferrofire::fd::store::{Layout, Store};
 use ferrofire::helics::ffi::Lib;
 use ferrofire::helics::{Cli, Federate};
@@ -55,8 +55,8 @@ fn free_port_pair() -> u16 {
         .expect("no free port pair")
 }
 
-/// One device federate against one peer, `pace` the device's.
-fn exchange(lib: &std::sync::Arc<Lib>, pace: Pace) {
+/// One device federate against one peer, `pace` the device's and `format` its command's; the peer must get `message`.
+fn exchange(lib: &std::sync::Arc<Lib>, pace: Pace, format: Format, message: &str) {
     let port = free_port_pair();
     let broker = lib
         .broker(
@@ -85,6 +85,7 @@ fn exchange(lib: &std::sync::Arc<Lib>, pace: Pace) {
         subs: vec![point("level", "ctl/level", Kind::Analog)],
         commands: vec![Command {
             endpoint: "out".into(),
+            format,
             points: vec![point("cmd", "", Kind::Analog)],
         }],
     };
@@ -109,7 +110,7 @@ fn exchange(lib: &std::sync::Arc<Lib>, pace: Pace) {
     drop(f);
     stop.cancel();
     assert_eq!(device.join().unwrap(), Ok(()));
-    assert_eq!(got, Some(b"cmd:2.500000".to_vec()));
+    assert_eq!(got, Some(message.as_bytes().to_vec()));
     assert_eq!(s.get("t.level"), Some(Value::Analog(7.0)));
     assert!(s.queued("t.cmd").is_none() && s.get("t.cmd") == Some(Value::Analog(2.5)));
     assert!(t0.elapsed() < Duration::from_secs(20));
@@ -160,9 +161,16 @@ fn a_device_federate_reads_a_peers_value_and_sends_its_write_as_a_message() {
         return;
     }
     let lib = Lib::open(None).unwrap();
-    exchange(&lib, Pace::Realtime);
+    exchange(&lib, Pace::Realtime, Format::Text, "cmd:2.500000");
     // the same exchange with the device event triggered (`latest`): it is granted times as the peer's data arrives
-    exchange(&lib, Pace::Latest);
+    exchange(&lib, Pace::Latest, Format::Text, "cmd:2.500000");
+    // and with the command written as JSON
+    exchange(
+        &lib,
+        Pace::Realtime,
+        Format::Json,
+        r#"[{"tag":"cmd","value":2.5}]"#,
+    );
     // the flag and the 0.1 s default input delay are set under `latest` and not under `realtime` (one test: the port search is racy in parallel)
     assert_eq!(input_delay_under(&lib, Pace::Latest), 0.1);
     assert_eq!(input_delay_under(&lib, Pace::Realtime), 0.0);

@@ -157,7 +157,9 @@ holds only the map from HELICS keys and endpoints to points.
 - `<subscribe>`: `<analog>`/`<binary>` points (`<id>`, `<name>`, optional `<key>`, default the point name); the value of the
   subscription `key` fills the point. Duplicate keys are a load error.
 - `<command>` (any number): `<endpoint>` plus the points whose queued writes leave as messages to it. All command points share one
-  store owner, numbered after the `<output>` elements.
+  store owner, numbered after the `<output>` elements. Optional `<format>`: `text` (default), the message is
+  `point:value[,point:value...]` as in a `WRITE=`, or `json`, it is `[{"tag":"point","value":1.5},...]` (a boolean for a binary
+  point, a number for an analog one, `null` for a value that is not finite); anything else is a load error.
 - A point in both `<input>` and `<subscribe>`, or `<output>` and `<command>`, is a load error naming it; subscribe plus command of
   one point is allowed.
 - `<name>`, `<core>`, `<broker>`, `<period>`, `<rt-tolerance>` are load errors ("set it in the HELICS config"); other unknown

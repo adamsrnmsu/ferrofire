@@ -307,30 +307,71 @@ pub struct WriteError {
 /// `point:value,point:value` (the body of a REP `WRITE=` and of a HELICS command message) judged as a unit: every point
 /// must be writable, parse and pass its `WriteSpec`, or nothing is applied.
 pub fn check_write_text(meta: &Meta, text: &str) -> Result<Vec<(String, Value)>, WriteError> {
-    let err = |msg: String| WriteError {
-        msg,
-        refused: false,
-    };
     let mut batch = vec![];
     for point in text.split(',').filter(|p| !p.is_empty()) {
         let Some((tag, val)) = point.split_once(':') else {
-            return Err(err(format!("Malformed point '{}'", show(point))));
+            return Err(unfit(format!("Malformed point '{}'", show(point))));
         };
-        if !meta.writable.contains(tag) {
-            return Err(WriteError {
-                msg: refusal(meta, tag),
-                refused: true,
-            });
-        }
-        let Some(v) = parse_value(val) else {
-            return Err(err(format!("Bad value '{}' for '{tag}'", show(val))));
-        };
-        if let Some(Err(msg)) = meta.specs.get(tag).map(|s| s.check(tag, v)) {
-            return Err(err(msg));
-        }
-        batch.push((tag.to_string(), v));
+        batch.push(check_point(meta, tag, parse_value(val), val)?);
     }
     Ok(batch)
+}
+
+/// `[{"tag":"point","value":1.5},...]` (a HELICS command message as OT-sim's I/O module and a `<command>` with
+/// `<format>json` write it) judged as `check_write_text` judges its text. A value is a boolean or a finite number.
+pub fn check_write_json(meta: &Meta, text: &str) -> Result<Vec<(String, Value)>, WriteError> {
+    let items: Vec<serde_json::Value> = serde_json::from_str(text)
+        .map_err(|_| unfit("Malformed JSON: not a list of {tag, value}".into()))?;
+    items.iter().map(|item| check_item(meta, item)).collect()
+}
+
+/// One `{"tag":..., "value":...}` of a JSON write. Other keys are ignored; no `value` is a bad value.
+fn check_item(meta: &Meta, item: &serde_json::Value) -> Result<(String, Value), WriteError> {
+    let Some(tag) = item.get("tag").and_then(|t| t.as_str()) else {
+        return Err(unfit(format!(
+            "Malformed item '{}'",
+            show(&item.to_string())
+        )));
+    };
+    let value = item.get("value").unwrap_or(&serde_json::Value::Null);
+    check_point(meta, tag, json_value(value), &value.to_string())
+}
+
+/// A JSON value as a point's: `true`/`false` binary, a finite number analog, anything else none.
+fn json_value(v: &serde_json::Value) -> Option<Value> {
+    match v {
+        serde_json::Value::Bool(b) => Some(Value::Binary(*b)),
+        _ => v.as_f64().filter(|x| x.is_finite()).map(Value::Analog),
+    }
+}
+
+/// One point of a write: `tag` must be writable, `v` a value (`shown` is what the sender wrote for it) that passes the
+/// tag's `WriteSpec`.
+fn check_point(
+    meta: &Meta,
+    tag: &str,
+    v: Option<Value>,
+    shown: &str,
+) -> Result<(String, Value), WriteError> {
+    if !meta.writable.contains(tag) {
+        return Err(WriteError {
+            msg: refusal(meta, tag),
+            refused: true,
+        });
+    }
+    let v = v.ok_or_else(|| unfit(format!("Bad value '{}' for '{tag}'", show(shown))))?;
+    match meta.specs.get(tag).map(|s| s.check(tag, v)) {
+        Some(Err(msg)) => Err(unfit(msg)),
+        _ => Ok((tag.to_string(), v)),
+    }
+}
+
+/// A write refused for its form or its value, not for its tag.
+fn unfit(msg: String) -> WriteError {
+    WriteError {
+        msg,
+        refused: false,
+    }
 }
 
 /// The message for a write to a tag that is unknown or read-only, with a suggestion.

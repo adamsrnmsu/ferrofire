@@ -4,6 +4,7 @@
 # "ctl", a bang-bang level controller). controller.py prints the exchange and judges it; this script keeps the transcripts.
 # Scenarios 2, 3 and 4 (plain, rtu1 behind a 0.5 s delay filter, then `<pace>latest</pace>` with the physics several times real time), one fresh container each: helics_broker -f 3, the physics
 # `ferrofire run tank-fed.yaml` (physics.json) and two `ferrofire field-device` RTUs (rtu.xml with rtu1.json and rtu2.json), real time.
+# rtu1 writes its command messages as text and rtu2 as JSON, so the physics takes both forms on one endpoint.
 # fdcheck.py reads and writes the RTUs over Modbus/TCP and judges; then the physics is stopped (SIGSTOP) so the RTUs block waiting for
 # a grant, and SIGTERM must end an RTU within 5 s.
 # env: FF_BIN (default target-linux/debug/ferrofire: `make dut`), IMAGE (ff-physics:22.04: HELICS 3.6.1 Python wheel, helics_broker,
@@ -38,8 +39,8 @@ fd() {
   docker cp "$here/." "$D:/helics"; docker cp "$FF_BIN" "$D:/usr/local/bin/ferrofire"
   docker exec -d "$D" sh -c 'helics_broker -f 3 --local_interface=127.0.0.1 > /tmp/broker.out 2>&1'; sleep 1
   docker exec "$D" sh -c "cd /helics
-    sed -e 's/@RTU@/rtu1/g;s/@PACE@/$pace/;s/@JSON@/$2/;s/@PORT@/5021/;s/@CMD@/valve.open/' rtu.xml > rtu1.xml
-    sed -e 's/@RTU@/rtu2/g;s/@PACE@/$pace/;s/@JSON@/$3/;s/@PORT@/5022/;s/@CMD@/drain.open/' rtu.xml > rtu2.xml"
+    sed -e 's/@RTU@/rtu1/g;s/@PACE@/$pace/;s/@JSON@/$2/;s/@PORT@/5021/;s/@CMD@/valve.open/;s/@FORMAT@/text/' rtu.xml > rtu1.xml
+    sed -e 's/@RTU@/rtu2/g;s/@PACE@/$pace/;s/@JSON@/$3/;s/@PORT@/5022/;s/@CMD@/drain.open/;s/@FORMAT@/json/' rtu.xml > rtu2.xml"
   for p in 'run tank-fed.yaml --server tcp://127.0.0.1:5555' 'field-device --file /helics/rtu1.xml' 'field-device --file /helics/rtu2.xml'; do
     n=$(echo "$p" | sed -e 's/.*rtu\([12]\).xml/rtu\1/;s/^run.*/physics/')
     docker exec -d "$D" sh -c "cd /helics && FERROFIRE_HELICS_LIB=/usr/local/lib/libhelics.so ferrofire $p > /tmp/$n.out 2>&1"

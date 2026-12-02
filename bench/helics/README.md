@@ -51,7 +51,7 @@ Two more runs, one broker each (`helics_broker -f 3`: the physics and two device
 | process | role |
 |---|---|
 | `ferrofire run tank-fed.yaml` | federate `tank` from `physics.json`: publishes level, a clock, and the valve and drain tags; `tank/cmd` endpoint receives the RTUs' commands |
-| `ferrofire field-device` (`rtu.xml` filled by `sed` for rtu1 and rtu2) | federates `rtu1` (Modbus 5021, commands `valve.open`) and `rtu2` (5022, commands `drain.open`); each reads the other's tag back |
+| `ferrofire field-device` (`rtu.xml` filled by `sed` for rtu1 and rtu2) | federates `rtu1` (Modbus 5021, commands `valve.open`, messages as text) and `rtu2` (5022, commands `drain.open`, messages as JSON); each reads the other's tag back |
 | `fdcheck.py plain` / `delay` / `latest` | raw Modbus/TCP client (function 3 read, 6 write) that judges the run |
 
 `plain` uses `rtu1.json`; `delay` uses `rtu1-delay.json` (a 0.5 s `delay` filter on rtu1's endpoint). Both check: a physics value served

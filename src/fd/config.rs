@@ -1204,7 +1204,7 @@ mod tests {
     #[cfg(feature = "helics")]
     #[test]
     fn helics_map_parses_with_defaults() {
-        use crate::fd::helics::Pace;
+        use crate::fd::helics::{Format, Pace};
         let d = scratch("ok");
         let c = helics_in(
             &d,
@@ -1220,7 +1220,32 @@ mod tests {
         assert_eq!(h.subs[0].key, "tank.level");
         assert_eq!(h.subs[1].key, "k/b");
         assert_eq!(h.commands[0].endpoint, "rtu/out");
+        assert_eq!(h.commands[0].format, Format::Text);
         assert_eq!(h.commands[0].points[0].name, "valve");
+        assert_eq!(
+            h.commands[0].points[0].key, "",
+            "a command point has no subscription key"
+        );
+    }
+
+    #[cfg(feature = "helics")]
+    #[test]
+    fn helics_command_format_is_text_or_json() {
+        use crate::fd::helics::Format;
+        let d = scratch("fmt");
+        let cmd = |f: &str| {
+            let body = format!(
+                "<command><endpoint>e</endpoint>{f}<analog><name>p</name></analog></command>"
+            );
+            helics_in(&d, &body)
+        };
+        let format = |f: &str| cmd(f).unwrap().helics.unwrap().commands[0].format;
+        assert_eq!(format("<format>text</format>"), Format::Text);
+        assert_eq!(format("<format> json </format>"), Format::Json);
+        for bad in ["<format>JSON</format>", "<format/>"] {
+            let e = err(cmd(bad));
+            assert!(e.contains("neither text nor json"), "{e}");
+        }
     }
 
     #[cfg(feature = "helics")]

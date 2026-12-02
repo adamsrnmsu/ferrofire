@@ -670,7 +670,8 @@ impl Intake {
     }
 }
 
-/// A command message judged like a REP `WRITE=` body: all of its points apply, or none.
+/// A command message judged like a REP `WRITE=` body: all of its points apply, or none. A message that opens with `[` is the
+/// JSON list form, any other is `point:value,point:value`.
 fn judge(meta: &crate::bennu::Meta, msg: &[u8]) -> Result<Writes, String> {
     if msg.len() > crate::bennu::MAX_REQUEST {
         return Err(format!(
@@ -680,7 +681,12 @@ fn judge(meta: &crate::bennu::Meta, msg: &[u8]) -> Result<Writes, String> {
         ));
     }
     let text = std::str::from_utf8(msg).map_err(|_| "message is not UTF-8".to_string())?;
-    crate::bennu::check_write_text(meta, text.trim_end_matches('\0')).map_err(|e| e.msg)
+    let text = text.trim_end_matches('\0');
+    let checked = match text.trim_start().starts_with('[') {
+        true => crate::bennu::check_write_json(meta, text),
+        false => crate::bennu::check_write_text(meta, text),
+    };
+    checked.map_err(|e| e.msg)
 }
 
 /// What the peers sent since the last grant, as writes the model would accept: subscription values that changed (a refused one
@@ -1339,6 +1345,45 @@ mod tests {
         let (w, i) = pull(&["valve.open:0.5\0", ""]);
         assert_eq!(w, vec![("valve.open".into(), Value::Analog(0.5))]);
         assert!(i.cmds.is_empty());
+    }
+
+    #[test]
+    fn a_json_message_is_applied_as_a_write() {
+        let (w, i) = pull(&[
+            r#"[{"tag":"valve.open","value":0.75},{"tag":"pump.run","value":true,"ts":7}]"#,
+            " [{\"tag\": \"valve.open\", \"value\": 1}]\0", // whitespace, an integer and a trailing NUL are tolerated
+            "[]",                                           // an empty list writes nothing
+        ]);
+        assert_eq!(
+            w,
+            vec![
+                ("valve.open".into(), Value::Analog(0.75)),
+                ("pump.run".into(), Value::Binary(true)),
+                ("valve.open".into(), Value::Analog(1.0))
+            ]
+        );
+        assert!(i.cmds.is_empty());
+    }
+
+    #[test]
+    fn a_refused_json_message_applies_nothing() {
+        for bad in [
+            r#"[{"tag":"nope.tag","value":1}]"#,      // unknown
+            r#"[{"tag":"tank.level","value":1}]"#,    // read-only (a state)
+            r#"[{"tag":"valve.open","value":"1"}]"#,  // a string is not a value
+            r#"[{"tag":"valve.open","value":null}]"#, // what a device sends for a value with no JSON form
+            r#"[{"tag":"valve.open"}]"#,              // no value
+            r#"[{"tag":"valve.open","value":7}]"#,    // out of range
+            r#"[{"tag":"pump.run","value":true},{"tag":"valve.open","value":7}]"#, // all or nothing
+            r#"[{"value":1}]"#,                       // no tag
+            r#"[{"tag":7,"value":1}]"#,               // the tag is not a string
+            r#"["valve.open:1"]"#,                    // not an object
+            r#"[{"tag":"valve.open","value":1}"#,     // not closed
+        ] {
+            let (w, i) = pull(&[bad, bad]);
+            assert!(w.is_empty(), "{bad}: {w:?}");
+            assert_eq!(i.cmds.len(), 1, "{bad}: warned once");
+        }
     }
 
     #[test]
