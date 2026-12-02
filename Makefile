@@ -36,7 +36,7 @@ MUTATE_LOCK := .mutate.lock
 MUTATE_TIMEOUT ?= 1200
 MUTATE_TEST = timeout -k 10 $(MUTATE_TIMEOUT) cargo test
 
-.PHONY: siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden linux crap dry deny mutate fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu
+.PHONY: siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden linux crap dry deny mutate mutate-changed fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu
 help:    # list targets
 	@grep -E '^[a-z0-9-]+:.*#' $(MAKEFILE_LIST) | sed -E 's/^([a-z0-9-]+):[^#]*#/\1\t/'
 src-free:   # fail fast while make mutate is rewriting src/
@@ -89,6 +89,10 @@ deny: image   # cargo-deny: licences, advisories, bans, sources (deny.toml; advi
 	$(IN) cargo deny check
 mutate: golden image src-free   # mutator: mutation testing (slow, not part of check); survivors exit 3
 	@echo $$$$ > $(MUTATE_LOCK); trap 'rm -f $(MUTATE_LOCK)' EXIT; $(IN) mutator --test-command '$(MUTATE_TEST)' src
+BASE ?= main
+TESTS ?=
+mutate-changed: image src-free   # mutator on the src/ lines changed since BASE (default main), coverage off; TESTS="a b" adds those tests/ binaries; survivors exit 3
+	@echo $$$$ > $(MUTATE_LOCK); trap 'rm -f $(MUTATE_LOCK)' EXIT; IN='$(IN)' MUTATE_TIMEOUT=$(MUTATE_TIMEOUT) tools/mutate-changed.sh $(BASE) $(TESTS)
 bench: image   # historical zmq vs nng benchmark matrix (NNG dropped 2026-11-09; needs the old nng build, ~1.2 h) -> docs/bench/results/raw; then: make bench-report
 	python3 bench/run.py
 lock-and-dam-bench: image src-free   # one hour of lock-and-dam at dt 0.1, p99 < 1 ms (manual, not in check)

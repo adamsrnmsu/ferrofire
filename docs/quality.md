@@ -8,6 +8,7 @@ commits pinned in `docker/Dockerfile`, scoped to `src` (the Python conformance p
 ```
 make check    # fmt-check, clippy -D warnings, tests, crap (< 10 per function), dry (< 0.8), deny (cargo-deny)
 make mutate   # slow: every covered mutation site reruns the suite; exit 3 if a mutant survives
+make mutate-changed BASE=main TESTS="fd_ladder"   # only the src/ lines changed since BASE, coverage off; seconds, not minutes
 ```
 
 Thresholds are fixed in the `Makefile` (`CRAP_MAX := 9.99`, `DRY_MIN := 0.8`) and were not relaxed to pass. Nothing is
