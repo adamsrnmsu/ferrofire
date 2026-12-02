@@ -1220,3 +1220,21 @@ fn publish_all_reports_the_points_sent_and_clears_the_buffer() {
     publish_all(std::slice::from_ref(&spread), &snap, 1, &mut sent);
     assert_eq!(sent, (snap.len() / 2..snap.len()).collect::<Vec<_>>());
 }
+
+/// A mode-selector input no output republishes (a device `<id>.fault`) is writable over the REP, with its range
+/// enforced, yet the QUERY reply and the snapshot stay the published tags only.
+#[test]
+fn a_mode_input_is_writable_without_being_published() {
+    let m = Model::load("version: 1\ndt: 0.1\ninputs:\n  s.fault: {type: analog, min: 0, max: 2, modes: [ok, stuck, dead]}\n  plain: {type: analog}\noutputs:\n  y: {type: analog, expr: '1'}\n").unwrap();
+    let meta = Meta::of(&m);
+    let sh = Mutex::new(Shared::default());
+    let h = |s: &str| String::from_utf8(handle(s.as_bytes(), &meta, &sh)).unwrap();
+    assert_eq!(h("QUERY=\0"), "ACK=y,\0");
+    assert_eq!(h("WRITE=s.fault:2\0"), "ACK=\0");
+    assert_eq!(sh.lock().unwrap().queue.len(), 1);
+    assert!(h("WRITE=s.fault:5\0").starts_with("ERR="));
+    assert!(
+        h("WRITE=plain:1\0").starts_with("ERR="),
+        "no modes: still refused"
+    );
+}

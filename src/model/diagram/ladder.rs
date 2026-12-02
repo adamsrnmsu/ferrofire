@@ -980,6 +980,7 @@ fn force_tags(doc: &mut Doc, id: &str, var: &str, wire: &str) -> String {
             min: None,
             max: None,
             units: None,
+            modes: None,
         };
         doc.inputs.0.push((tag.clone(), def));
     }

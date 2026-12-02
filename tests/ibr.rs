@@ -43,7 +43,7 @@ fn passes(yaml: &str) {
 
 #[test]
 fn registry_lists_the_ibr_group() {
-    assert_eq!(registry().len(), 47);
+    assert_eq!(registry().len(), 50);
     let ibr: Vec<_> = registry().iter().filter(|t| t.group == "ibr").collect();
     assert_eq!(
         ibr.iter().map(|t| t.name).collect::<Vec<_>>(),

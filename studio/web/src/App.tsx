@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Issue } from "./api";
 import { ArrangeMenu } from "./ArrangeMenu";
+import { LadderContext, plcWithProgram } from "./BlockMenu";
+import { Ladder } from "./LadderDialog";
 import { Bundle } from "./Bundle";
 import { Canvas } from "./Canvas";
 import { HardwareToggle } from "./HardwareDialog";
@@ -17,6 +19,7 @@ import { say, useStore } from "./store";
 import { Toasts } from "./Toasts";
 
 const NEW = "\u0000new";
+const canvasOf = (o: { model?: string } | undefined) => o !== undefined && o.model === undefined;
 
 export function App() {
   const { state, dispatch, open, create, toggleTheme } = useStore();
@@ -42,6 +45,27 @@ export function App() {
     setSim(false);
   }, [state.open?.name]);
   const toast = (text: string) => dispatch({ type: "toast", text });
+  // double-click, Enter on a node: select just that block and land on its parameters
+  const [editRequest, setEditRequest] = useState(0);
+  const editSeen = useRef(0);
+  const editParameters = (id: string) => {
+    setSelected(id);
+    if (state.run) return toast("Stop the run to edit parameters.");
+    // Tutor and Lessons sit over the inspector
+    setTutor(false);
+    setLessons(false);
+    setEditRequest((n) => n + 1);
+  };
+  // the ladder editor, opened from the header, a plc node or the block menu
+  const [ladder, setLadder] = useState<{ block: string; program: string }>();
+  const [ladderMenu, setLadderMenu] = useState(false);
+  const openLadder = (id: string) => {
+    const program = state.open?.diagram.blocks.find((b) => b.id === id)?.params?.program;
+    if (typeof program === "string") setLadder({ block: id, program });
+    else toast(`${id} has no ladder program.`);
+  };
+  const plcs = canvasOf(state.open) ? plcWithProgram(state.open!.diagram.blocks) : [];
+  useEffect(() => setLadder(undefined), [state.open?.name]);
   const running = state.open?.name;
   // a run-only model has no canvas: it runs, but there is nothing to validate, simulate, arrange or bundle
   const canvas = state.open !== undefined && state.open.model === undefined;
@@ -60,7 +84,7 @@ export function App() {
   };
 
   return (
-    <>
+    <LadderContext.Provider value={openLadder}>
       <header>
         <h1 className="logo">
           <b>ferro</b>fire studio
@@ -116,6 +140,36 @@ export function App() {
           <button className="btn" aria-pressed={sim} disabled={!!state.run} onClick={() => setSim(!sim)}>
             Simulate
           </button>
+        )}
+        {plcs.length > 0 && (
+          <span className="menu">
+            <button
+              className="btn"
+              aria-haspopup={plcs.length > 1 ? "menu" : undefined}
+              aria-expanded={plcs.length > 1 ? ladderMenu : undefined}
+              onClick={() => (plcs.length > 1 ? setLadderMenu(!ladderMenu) : openLadder(plcs[0]!))}
+            >
+              Ladder{plcs.length > 1 ? " ▾" : ""}
+            </button>
+            {ladderMenu && plcs.length > 1 && (
+              <div className="drop" role="menu" onKeyDown={(e) => e.key === "Escape" && setLadderMenu(false)}>
+                {plcs.map((id) => (
+                  <button
+                    key={id}
+                    role="menuitem"
+                    className="btn"
+                    autoFocus={id === plcs[0]}
+                    onClick={() => {
+                      setLadderMenu(false);
+                      openLadder(id);
+                    }}
+                  >
+                    {id}
+                  </button>
+                ))}
+              </div>
+            )}
+          </span>
         )}
         {state.open && !state.run && hasHardware && <HardwareToggle name={state.open.name} on={hardware} onChange={setHardware} />}
         {state.open &&
@@ -174,7 +228,7 @@ export function App() {
                 {state.open.model}
               </pre>
             ) : state.open ? (
-              <Canvas open={state.open} selected={selected} onSelect={setSelected} onDragFrom={setDragFrom} onPick={setPicked} subsystems={subsystems} />
+              <Canvas open={state.open} selected={selected} onSelect={setSelected} onDragFrom={setDragFrom} onPick={setPicked} onEditParameters={editParameters} onLadder={openLadder} subsystems={subsystems} />
             ) : (
               <p className="sub empty">Choose or create a diagram.</p>
             )}
@@ -182,12 +236,13 @@ export function App() {
           {state.open && state.run && <LivePlots key={state.open.name} />}
           {canvas && !state.run && sim && <RunPanel key={state.open!.name} onClose={() => setSim(false)} />}
         </div>
-        {tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} /> : <aside />}
+        {tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : <aside />}
       </main>
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
       {templating && <TemplateDialog onClose={() => setTemplating(false)} />}
+      {ladder && <Ladder key={ladder.block} name={ladder.program} block={ladder.block} onClose={() => setLadder(undefined)} />}
       <Toasts />
-    </>
+    </LadderContext.Provider>
   );
 }
 

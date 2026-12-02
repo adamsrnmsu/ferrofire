@@ -1,7 +1,8 @@
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
+import { LadderContext } from "./BlockMenu";
 import { groupColor, type BlockNode as BlockNodeT } from "./graph";
-import { useBlockLabel } from "./LivePanel";
+import { useBlockLabel, useFaultBadge } from "./LivePanel";
 import { useStore } from "./store";
 
 const SIDE = { In: Position.Left, Out: Position.Right, Terminal: Position.Top } as const;
@@ -15,6 +16,8 @@ export function BlockNode({ id, data, selected }: NodeProps<BlockNodeT>) {
   const shape = data.ports.map((p) => p.name + p.dir).join();
   useEffect(() => update(id), [id, shape, update]);
   const label = useBlockLabel(id);
+  const fault = useFaultBadge(id);
+  const openLadder = useContext(LadderContext);
   if (data.bar !== undefined) {
     // a bus: a bar with its one terminal on both faces, so a wire leaves toward whichever side the other end is on
     const handle = (suffix: string, position: Position) => (
@@ -46,6 +49,16 @@ export function BlockNode({ id, data, selected }: NodeProps<BlockNodeT>) {
     >
       <div className="id">{id}</div>
       <div className="ty">{data.type.replaceAll("_", " ")}</div>
+      {fault && (
+        <div className="fault" title={`${id}.fault`}>
+          ⚠ {fault}
+        </div>
+      )}
+      {data.type === "plc" && (
+        <button className="btn nodrag nodeladder" aria-label={`Edit ladder ${id}`} title="Open the ladder editor" onClick={() => openLadder(id)}>
+          ladder
+        </button>
+      )}
       {(["In", "Out", "Terminal"] as const).flatMap((dir) =>
         by(dir).map((p, i, all) => {
           const at = `${((i + 1) / (all.length + 1)) * 100}%`;

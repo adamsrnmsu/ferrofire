@@ -742,3 +742,21 @@ fn lesson_check_passes_for_shipped_lessons_and_fails_for_a_broken_one() {
     let o = ff(&["lesson", "check", "no-such-lesson"]);
     assert_eq!(o.status.code(), Some(1));
 }
+
+#[test]
+fn check_write_takes_a_mode_name_for_a_mode_input() {
+    let path = std::env::temp_dir().join(format!("ff-cli-modes-{}.yaml", std::process::id()));
+    std::fs::write(&path, "version: 1\ndt: 0.1\ninputs:\n  f: {type: analog, min: 0, max: 2, modes: [ok, hi, lo]}\noutputs:\n  y: {type: analog, expr: 'f'}\n").unwrap();
+    let p = path.to_str().unwrap();
+    let o = ff(&["check", p, "--steps", "2", "--write", "f=lo@0"]);
+    assert!(
+        o.status.success() && text(&o.stdout).contains("y=2.000000"),
+        "{}",
+        text(&o.stderr)
+    );
+    let o = ff(&["check", p, "--steps", "2", "--write", "f=bogus"]);
+    let e = text(&o.stderr);
+    assert_eq!(o.status.code(), Some(2), "{e}");
+    assert!(e.contains("ok, hi, lo") && e.contains("--help"), "{e}");
+    let _ = std::fs::remove_file(path);
+}

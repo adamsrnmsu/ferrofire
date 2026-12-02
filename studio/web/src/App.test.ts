@@ -128,4 +128,41 @@ describe("App", () => {
     await change(host.querySelector("select")!, "a", HTMLSelectElement.prototype);
     expect(host.querySelector(".pill")!.textContent).toBe("valid");
   });
+
+  describe("Ladder header button", () => {
+    const withBlocks = (blocks: unknown[]) => {
+      const base = h.api.getMockImplementation()!;
+      h.api.mockImplementation(async (m: string, p: string, b?: unknown) =>
+        p === "/api/diagrams/a" ? { kind: "diagram", diagram: { ...dg, blocks, programs: { main: { vars: [], rungs: [] }, aux: { vars: [], rungs: [] } } }, rev: 1, ports: {} } : base(m, p, b as { name: string }),
+      );
+    };
+    const ladderBtn = () => [...host.querySelectorAll("header button")].find((b) => b.textContent?.startsWith("Ladder"));
+    const openA = () => change(host.querySelector("select")!, "a", HTMLSelectElement.prototype);
+
+    it("is absent without a plc that has a program", async () => {
+      withBlocks([{ id: "b0", type: "gain" }, { id: "p", type: "plc" }]);
+      await openA();
+      expect(ladderBtn()).toBeUndefined();
+    });
+
+    it("one plc opens its ladder directly", async () => {
+      withBlocks([{ id: "p1", type: "plc", params: { program: "main" } }]);
+      await openA();
+      expect(ladderBtn()!.textContent).toBe("Ladder");
+      await act(async () => ladderBtn()!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+      expect(host.querySelector("[role=dialog][aria-label='Ladder main']")).not.toBeNull();
+    });
+
+    it("several plcs open a menu to choose from", async () => {
+      withBlocks([{ id: "p1", type: "plc", params: { program: "main" } }, { id: "p2", type: "plc", params: { program: "aux" } }]);
+      await openA();
+      expect(host.querySelector("[role=dialog]")).toBeNull();
+      await act(async () => ladderBtn()!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+      const items = [...host.querySelectorAll("header [role=menuitem]")];
+      expect(items.map((i) => i.textContent)).toEqual(["p1", "p2"]);
+      await act(async () => items[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+      expect(host.querySelector("[role=dialog][aria-label='Ladder aux']")).not.toBeNull();
+      expect(host.querySelector("header [role=menu]")).toBeNull();
+    });
+  });
 });

@@ -14,6 +14,7 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BlockMenu, duplicateOps } from "./BlockMenu";
 import { BlockNode } from "./BlockNode";
 import { addOp, canConnect, connectOp, groupColor, moveOp, portName, removeOps, size, toFlow, type BlockNode as BlockNodeT } from "./graph";
 import { DRAG_TYPE } from "./Palette";
@@ -31,13 +32,19 @@ interface Props {
   onDragFrom?(end: { block: string; port: string } | undefined): void;
   /** every selected id, for Arrange selection */
   onPick(ids: string[]): void;
+  /** double-click or Enter on a block: go to its parameters */
+  onEditParameters(id: string): void;
+  /** open the ladder of this plc */
+  onLadder(id: string): void;
   /** draw a labelled box round each subsystem (a view; nothing is stored) */
   subsystems: boolean;
 }
 
 const PAD = 30;
+/** a duplicate sits this far right and down: about a block, so the copy does not hide the original */
+const DUP = 160;
 
-function Flow({ open, selected, onSelect, onDragFrom, onPick, subsystems }: Props) {
+function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, onLadder, subsystems }: Props) {
   const { state, edit, dispatch } = useStore();
   const rf = useReactFlow();
   const [nodes, setNodes] = useState<BlockNodeT[]>(() => toFlow(open.diagram, open.ports, open.issues, selected, state.registry, state.marks).nodes);
@@ -87,6 +94,34 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, subsystems }: Prop
     [onSelect, onPick],
   );
 
+  // the right-click menu: where it opened, and which blocks it acts on
+  const [menu, setMenu] = useState<{ x: number; y: number; ids: string[] }>();
+  const openMenu = (x: number, y: number, id: string) => {
+    const picked = nodes.filter((n) => n.selected).map((n) => n.id);
+    // right-click on a block outside the selection selects just that block
+    const ids = picked.includes(id) ? picked : [id];
+    if (!picked.includes(id)) {
+      setNodes((ns) => ns.map((n) => (n.selected === (n.id === id) ? n : { ...n, selected: n.id === id })));
+      onSelect(id);
+      onPick([id]);
+    }
+    setMenu({ x, y, ids });
+  };
+  const closeMenu = useCallback((restore: boolean) => {
+    setMenu((m) => {
+      if (restore && m) setTimeout(() => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(m.ids[0]!)}"]`)?.focus());
+      return undefined;
+    });
+  }, []);
+  const duplicate = (ids: string[]) => {
+    const at = (id: string): [number, number] => {
+      const p = nodes.find((n) => n.id === id)?.position;
+      return p ? [Math.round(p.x), Math.round(p.y)] : [0, 0];
+    };
+    void edit(duplicateOps(open.diagram.blocks, ids, at, DUP));
+  };
+  const remove = (ids: string[]) => void edit(removeOps(ids.map((id) => ({ id })), edges.filter((e) => e.selected)));
+
   // one box per group present, from where the blocks are now
   const boxes = useMemo(() => {
     if (!subsystems) return [];
@@ -103,7 +138,9 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, subsystems }: Prop
     return [...by].map(([group, r]) => ({ group, x: r[0] - PAD, y: r[1] - PAD, w: r[2] - r[0] + 2 * PAD, h: r[3] - r[1] + 2 * PAD }));
   }, [subsystems, nodes, open.diagram, state.registry]);
 
+  const types = menu?.ids.map((id) => open.diagram.blocks.find((b) => b.id === id)?.type ?? "") ?? [];
   return (
+    <>
     <ReactFlow
       key={open.name}
       nodes={nodes}
@@ -113,6 +150,25 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, subsystems }: Prop
       connectionMode={ConnectionMode.Loose}
       deleteKeyCode={DELETE}
       multiSelectionKeyCode={MULTI}
+      zoomOnDoubleClick={false}
+      onNodeDoubleClick={(_, n) => onEditParameters(n.id)}
+      onKeyDown={(e) => {
+        // Enter on the focused node itself (not on a field inside it)
+        const el = (e.target as HTMLElement).closest<HTMLElement>(".react-flow__node");
+        if (e.key === "Enter" && el && el === e.target) onEditParameters(el.dataset.id!);
+        if (el && el === e.target && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) {
+          e.preventDefault();
+          const r = el.getBoundingClientRect();
+          openMenu(r.left + r.width / 2, r.top + r.height / 2, el.dataset.id!);
+        }
+      }}
+      onNodeContextMenu={(e, n) => {
+        e.preventDefault();
+        openMenu(e.clientX, e.clientY, n.id);
+      }}
+      onPaneClick={() => setMenu(undefined)}
+      onPaneContextMenu={(e) => e.preventDefault()}
+      onMoveStart={() => setMenu(undefined)}
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
       onSelectionChange={onSelectionChange}
@@ -159,6 +215,20 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, subsystems }: Prop
         </ViewportPortal>
       )}
     </ReactFlow>
+    {menu && (
+      <BlockMenu
+        x={menu.x}
+        y={menu.y}
+        ids={menu.ids}
+        types={types}
+        onClose={closeMenu}
+        onEdit={() => onEditParameters(menu.ids[0]!)}
+        onLadder={() => onLadder(menu.ids[0]!)}
+        onDuplicate={() => duplicate(menu.ids)}
+        onDelete={() => remove(menu.ids)}
+      />
+    )}
+    </>
   );
 }
 

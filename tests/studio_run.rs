@@ -649,3 +649,26 @@ fn run_writes_accept_force_tags() {
     assert!(!refused[0].reason.is_empty());
     r.stop("t", "stopped").unwrap();
 }
+
+const SENSOR: &str = "version: 2\ndt: 0.1\nblocks:\n  - {id: c, type: constant, params: {value: 5}}\n  - {id: s, type: sensor, params: {min: 0, max: 100}}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: c.out, to: s.in}\n  - {from: s.out, to: o.in}\n";
+
+#[test]
+fn a_run_write_accepts_a_mode_name_and_lists_the_modes_when_it_refuses() {
+    let (r, mut rx) = runs();
+    r.start("a", &dg(SENSOR), 1, &dot(), pub100(), false, || true)
+        .unwrap();
+    let w = [("s.fault".to_string(), json!("fail_high"))];
+    assert!(r.write("a", &w).unwrap().is_empty());
+    nap(0.5);
+    assert_eq!(drain(&mut rx).last().unwrap().values["o"], 100.0);
+    let w = [("s.fault".to_string(), json!("jam"))];
+    let refused = r.write("a", &w).unwrap();
+    assert!(
+        refused[0]
+            .reason
+            .contains("ok, stuck, fail_high, fail_low, drift"),
+        "{:?}",
+        refused[0]
+    );
+    r.stop("a", "stopped").unwrap();
+}

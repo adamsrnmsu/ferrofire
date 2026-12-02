@@ -1,13 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { api, ApiError, type Block, type Param, type ParamSpec, type TagInfo } from "./api";
 import { paramOp } from "./graph";
 import { Ladder } from "./LadderDialog";
+import { matches } from "./PlotChart";
 import { useStore, type Open } from "./store";
+
+/** the allowed words of a Text param with a fixed vocabulary */
+const VOCAB: Record<string, string> = { noise: "none, jitter or gaussian" };
 
 const shown = (v: Param | undefined) => (v === undefined ? "" : Array.isArray(v) ? v.join(", ") : String(v));
 
 /** `names`: what an expression may refer to, from /api/suggest; shown as the input's suggestions. */
-function ParamRow({ spec, value, commit, o, block }: { spec: ParamSpec; value: Param | undefined; commit(text: string): void; o: Open; block: string }) {
+function ParamRow({ spec, value, commit, o, block, hidden }: { spec: ParamSpec; value: Param | undefined; commit(text: string): void; o: Open; block: string; hidden?: boolean }) {
   const [text, setText] = useState(shown(value));
   const [names, setNames] = useState<string[]>([]);
   useEffect(() => {
@@ -22,7 +26,7 @@ function ParamRow({ spec, value, commit, o, block }: { spec: ParamSpec; value: P
   }, [spec.kind, spec.name, o.name, o.rev, block]);
   const done = () => text.trim() !== shown(value) && commit(text);
   return (
-    <tr>
+    <tr hidden={hidden}>
       <td>
         {spec.name}
         {spec.required && <span className="sub"> *</span>}
@@ -31,6 +35,8 @@ function ParamRow({ spec, value, commit, o, block }: { spec: ParamSpec; value: P
         <input
           className="in"
           aria-label={spec.name}
+          placeholder={VOCAB[spec.name]}
+          title={VOCAB[spec.name]}
           list={names.length ? `names-${block}-${spec.name}` : undefined}
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -49,7 +55,7 @@ function ParamRow({ spec, value, commit, o, block }: { spec: ParamSpec; value: P
   );
 }
 
-function Explain({ o, block }: { o: Open; block: Block }) {
+export function Explain({ o, block, filter = "" }: { o: Open; block: Block; filter?: string }) {
   const [tags, setTags] = useState<TagInfo[]>([]);
   const [shownTag, setShownTag] = useState<string>();
   const [text, setText] = useState<string>();
@@ -72,6 +78,13 @@ function Explain({ o, block }: { o: Open; block: Block }) {
       .catch((e) => (setShownTag(t), setText(e instanceof ApiError ? e.error : String(e))));
   return (
     <>
+      {mine
+        .filter((t) => t.modes?.length && matches(`fault tag ${t.tag} ${t.modes.join(" ")}`, filter))
+        .map((t) => (
+          <p key={t.tag} className="sub">
+            Fault tag <span className="mono">{t.tag}</span>: {t.modes!.map((m, i) => `${i} ${m}`).join(", ")}
+          </p>
+        ))}
       <h4>Explain</h4>
       {mine.map((t) => (
         <button key={t.tag} className="btn" onClick={() => void go(t.tag)}>
@@ -83,11 +96,26 @@ function Explain({ o, block }: { o: Open; block: Block }) {
   );
 }
 
-function BlockInfo({ o, block }: { o: Open; block: Block }) {
+/** A table longer than this gets a filter box: about where the 340 px inspector starts to scroll (unverified). */
+const FILTER_FROM = 9;
+
+function BlockInfo({ o, block, request, seen }: { o: Open; block: Block; request: number; seen: RefObject<number> }) {
   const { state, edit } = useStore();
   const spec = state.registry.find((b) => b.name === block.type);
   const [ladder, setLadder] = useState(false);
   const program = block.params?.program;
+  const [filter, setFilter] = useState("");
+  const [announce, setAnnounce] = useState("");
+  const table = useRef<HTMLTableElement>(null);
+  // a double-click (or Enter) asks for the parameters: focus the first field, once per request, whichever block it lands on
+  useEffect(() => {
+    if (seen.current === request) return;
+    seen.current = request;
+    const first = table.current?.querySelector("input");
+    first?.focus();
+    table.current?.scrollIntoView?.({ block: "nearest" });
+    setAnnounce(`Editing ${block.id}${request % 2 ? "" : "\u00a0"}`); // the alternating no-break space makes a repeat a DOM change, so it is read again
+  }, [request, seen, block.id]);
   const ports = o.ports[block.id] ?? [];
   const wired = (port: string) => {
     const end = `${block.id}.${port}`;
@@ -102,10 +130,17 @@ function BlockInfo({ o, block }: { o: Open; block: Block }) {
       </div>
       {spec && <p className="sub">{spec.doc}</p>}
       <h4>Parameters</h4>
-      <table>
+      {(spec?.params.length ?? 0) >= FILTER_FROM && (
+        <input className="in" aria-label="Filter parameters" placeholder="Filter parameters" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      )}
+      <div role="status" className="sr">
+        {announce}
+      </div>
+      <table ref={table}>
         <tbody>
           {(spec?.params ?? []).map((p) => (
             <ParamRow
+              hidden={!matches(p.name, filter)}
               key={`${block.id}.${p.name}=${shown(block.params?.[p.name])}`}
               spec={p}
               o={o}
@@ -137,7 +172,7 @@ function BlockInfo({ o, block }: { o: Open; block: Block }) {
           {ladder && <Ladder key={program} name={program} block={block.id} onClose={() => setLadder(false)} />}
         </>
       )}
-      <Explain o={o} block={block} />
+      <Explain o={o} block={block} filter={filter} />
     </>
   );
 }
@@ -164,10 +199,11 @@ function ModelInfo({ o }: { o: Open }) {
   );
 }
 
-export function Inspector({ selected }: { selected?: string }) {
+/** `editRequest` counts requests to edit parameters; `editSeen` holds the last one acted on, so a plain click never takes focus. */
+export function Inspector({ selected, editRequest, editSeen }: { selected?: string; editRequest: number; editSeen: RefObject<number> }) {
   const { state } = useStore();
   const o = state.open;
   if (!o) return <aside className="insp" />;
   const block = o.diagram.blocks.find((b) => b.id === selected);
-  return <aside className="insp">{block ? <BlockInfo key={`${o.name}.${block.id}`} o={o} block={block} /> : <ModelInfo o={o} />}</aside>;
+  return <aside className="insp">{block ? <BlockInfo key={`${o.name}.${block.id}`} o={o} block={block} request={editRequest} seen={editSeen} /> : <ModelInfo o={o} />}</aside>;
 }

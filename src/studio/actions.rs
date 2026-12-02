@@ -362,6 +362,9 @@ pub struct TagInfo {
     pub max: Option<f64>,
     /// Why a write is refused, when the tag is not writable.
     pub refused: Option<String>,
+    /// Names for the values 0, 1, 2 ... of a mode-selector input; left out of the JSON when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modes: Option<Vec<String>>,
 }
 
 /// A write limit as the API shows it: infinite means none.
@@ -400,6 +403,7 @@ pub(crate) fn tags_of(m: &Model) -> Vec<TagInfo> {
                 min: spec.and_then(|s| limit(s.min)),
                 max: spec.and_then(|s| limit(s.max)),
                 refused: m.write_refusal(tag),
+                modes: m.input_modes(tag).map(<[String]>::to_vec),
             }
         })
         .collect()

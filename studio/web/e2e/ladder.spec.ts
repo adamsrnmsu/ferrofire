@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { auth, json, node, openEditor, openLadder, pick, plcDiagram, program, programIssues, stopRun } from "./helpers";
+import { auth, json, node, openEditor, openLadder, pick, plcDiagram, program, programIssues, removeDiagram, stopRun } from "./helpers";
 
 // 2x PNGs for a human to judge against a textbook ladder; written under test-results/ (not committed).
 test.use({ deviceScaleFactor: 2 });
@@ -9,7 +9,7 @@ test("the seal-in and timer rungs draw as a ladder", async ({ page }) => {
   await openEditor(page);
   await pick(page, "tank-start-stop");
   await node(page, "plc1").click();
-  await page.getByRole("button", { name: "Edit ladder" }).click();
+  await page.getByRole("button", { name: "Edit ladder", exact: true }).click();
   const svg = page.getByRole("img", { name: "Ladder diagram" });
   await expect(svg).toBeVisible();
   for (const t of ["Rung 001", "Rung 002"]) await expect(svg).toContainText(t);
@@ -156,3 +156,34 @@ test("export a program and import it back; a file outside the subset is refused"
 
 // Playwright wants a Buffer; this project carries no node types, so reach it through globalThis
 const bytes = (s: string) => (globalThis as unknown as { Buffer: { from(s: string): never } }).Buffer.from(s);
+
+test("the ladder opens from the header, the plc node and the block menu", async ({ page, request }) => {
+  await plcDiagram(request, "ladder-entries");
+  try {
+    await openEditor(page);
+    await pick(page, "ladder-entries");
+    const dialog = page.getByRole("application", { name: "Ladder editor" });
+    // header
+    await page.getByRole("button", { name: "Ladder", exact: true }).click();
+    await expect(dialog).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    // node button
+    await page.getByRole("button", { name: "Edit ladder plc1" }).click();
+    await expect(dialog).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    // block menu
+    await node(page, "plc1").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit ladder" }).click();
+    await expect(dialog).toBeVisible();
+  } finally {
+    await removeDiagram(request, "ladder-entries");
+  }
+});
+
+test("the Ladder header button is absent on a diagram without a plc", async ({ page }) => {
+  await openEditor(page);
+  await pick(page, "ieee9");
+  await expect(page.getByRole("button", { name: "Ladder", exact: true })).toHaveCount(0);
+});

@@ -1,0 +1,39 @@
+# Industrial line: a setpoint (speed_sp, m/s) drives a PID through an actuator to a belt; a sensor reads the belt
+# speed back. A feed pulse puts an item on the belt every 3 s; the photo-eye (eye) and the counters (count_in,
+# count_out, on_belt) show them leave. Every device has a writable fault tag: sensor.fault (ok stuck fail_high
+# fail_low drift), valve.fault (ok stuck fail_min fail_max), belt1.fault (ok jam). Try:
+#   ferrofire check docs/examples/industrial-line.yaml --steps 1000 --write belt1.fault=1@40
+version: 2
+dt: 0.1
+blocks:
+  - {id: setpoint, type: input, params: {tag: speed_sp, default: 1, min: 0, max: 2}, at: [0, 0]}
+  - {id: err, type: sum, params: {signs: '+-'}, at: [220, 0]}
+  - {id: ctl, type: pid, params: {kp: 0.5, ki: 1, kd: 0, tf: 0.1, min: 0, max: 1}, at: [440, 0]}
+  - {id: valve, type: actuator, params: {min: 0, max: 1, stroke_s: 4}, at: [660, 0]}
+  - {id: belt1, type: belt, params: {length: 6, max_speed: 2, accel_s: 1}, at: [880, 0]}
+  - {id: sens, type: sensor, params: {min: 0, max: 2, t: 0.2}, at: [660, 200]}
+  - {id: one, type: constant, params: {value: 1}, at: [0, 400]}
+  - {id: clock, type: integrator, params: {k: 1}, at: [220, 400]}
+  - {id: pulse, type: expression, params: {n: 1, expr: '(in1 - 3 * floor(in1 / 3)) < 0.5 ? 1 : 0'}, at: [440, 400]}
+  - {id: o_speed, type: output, params: {tag: speed}, at: [1100, 0]}
+  - {id: o_meas, type: output, params: {tag: speed_meas}, at: [1100, 100]}
+  - {id: o_in, type: output, params: {tag: count_in}, at: [1100, 200]}
+  - {id: o_out, type: output, params: {tag: count_out}, at: [1100, 300]}
+  - {id: o_on, type: output, params: {tag: on_belt}, at: [1100, 400]}
+  - {id: o_eye, type: output, params: {tag: eye, kind: binary}, at: [1100, 500]}
+wires:
+  - {from: setpoint.out, to: err.in1}
+  - {from: sens.out, to: err.in2}
+  - {from: err.out, to: ctl.in}
+  - {from: ctl.out, to: valve.cmd}
+  - {from: valve.position, to: belt1.run}
+  - {from: belt1.speed, to: sens.in}
+  - {from: one.out, to: clock.in}
+  - {from: clock.out, to: pulse.in1}
+  - {from: pulse.out, to: belt1.feed}
+  - {from: belt1.speed, to: o_speed.in}
+  - {from: sens.out, to: o_meas.in}
+  - {from: belt1.count_in, to: o_in.in}
+  - {from: belt1.count_out, to: o_out.in}
+  - {from: belt1.on_belt, to: o_on.in}
+  - {from: belt1.eye, to: o_eye.in}

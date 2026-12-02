@@ -3,7 +3,7 @@
 //!
 //! numbers, identifiers `[A-Za-z_][A-Za-z0-9_.]*` or back-quoted tags (`` `bus-3`.voltage ``), `+ - * / % ^`,
 //! unary `- !`, `< <= > >= == !=` (1/0), `&& ||`, `c ? a : b`, `if(c,a,b)`,
-//! functions `min max abs sqrt exp ln pow clamp sign step floor sin cos`.
+//! functions `min max abs sqrt exp ln pow clamp sign step floor sin cos gauss`.
 
 use crate::hint::did_you_mean;
 use std::collections::HashMap;
@@ -41,7 +41,7 @@ fn b(x: bool) -> f64 {
 }
 
 /// Functions by name: (name, arity, implementation).
-const FUNCS: [(&str, usize, Func); 13] = [
+const FUNCS: [(&str, usize, Func); 14] = [
     ("min", 2, |a| a[0].min(a[1])),
     ("max", 2, |a| a[0].max(a[1])),
     ("abs", 1, |a| a[0].abs()),
@@ -55,7 +55,30 @@ const FUNCS: [(&str, usize, Func); 13] = [
     ("floor", 1, |a| a[0].floor()),
     ("sin", 1, |a| a[0].sin()),
     ("cos", 1, |a| a[0].cos()),
+    ("gauss", 2, |a| gauss(a[0], a[1])),
 ];
+
+/// SplitMix64 finaliser, constants and shifts as in Vigna's public-domain `splitmix64.c` (prng.di.unimi.it/splitmix64.c,
+/// read 2026-12-01; Steele, Lea, Flood, OOPSLA 2014).
+fn mix(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Approximately standard normal, a pure function of `floor(seed)` and `floor(n)`: the Irwin-Hall sum of twelve uniforms
+/// minus 6 (mean 0, variance 1, support [-6, 6]; en.wikipedia.org/wiki/Irwin-Hall_distribution, "approximate the standard
+/// Normal distribution"). Uniforms come from a counter-based SplitMix64 stream, so only integer ops and exact `+`
+/// are used: the same bits on every platform. NaN floors to 0 and infinities saturate (Rust's `as` casts).
+fn gauss(seed: f64, n: f64) -> f64 {
+    let mut state = mix(mix(seed.floor() as i64 as u64) ^ (n.floor() as i64 as u64));
+    let mut sum = 0.0;
+    for _ in 0..12 {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        sum += (mix(state) >> 11) as f64 * (1.0 / 9_007_199_254_740_992.0);
+    }
+    sum - 6.0
+}
 
 /// Binary operators: (symbol, precedence, right-associative, implementation).
 const BINDINGS: [(&str, u8, bool, BinFn); 14] = [
@@ -483,6 +506,117 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn g(seed: f64, n: f64) -> f64 {
+        gauss(seed, n)
+    }
+
+    #[test]
+    fn gauss_is_pure_and_floors() {
+        let fwd: Vec<u64> = (0..50).map(|n| g(3.0, n as f64).to_bits()).collect();
+        let rev: Vec<u64> = (0..50).rev().map(|n| g(3.0, n as f64).to_bits()).collect();
+        assert!(fwd.iter().eq(rev.iter().rev()));
+        assert_eq!(g(1.9, 2.7).to_bits(), g(1.0, 2.0).to_bits());
+        assert_eq!(g(-0.5, -1.5).to_bits(), g(-1.0, -2.0).to_bits());
+    }
+
+    #[test]
+    fn gauss_nan_and_huge_are_finite_in_range() {
+        let xs = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300];
+        for &a in &xs {
+            for &b in &xs {
+                assert!(g(a, b).abs() <= 6.0, "{a} {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn gauss_arity_error() {
+        let e = compile("gauss(1)", &HashMap::new()).unwrap_err();
+        assert!(e.to_string().contains("takes 2 argument"), "{e}");
+        assert_eq!(
+            compile("gauss(0, 4)", &HashMap::new()).unwrap().eval(&[]),
+            g(0.0, 4.0)
+        );
+    }
+
+    #[test]
+    fn funcs_count_is_14() {
+        assert_eq!(FUNCS.len(), 14);
+    }
+
+    // Pinned bits come from this independent Python reference (SplitMix64,
+    // sum of 12 uniforms minus 6); regenerate with it if the constants change.
+    // M=(1<<64)-1
+    // def mix(z):
+    //     z=((z^(z>>30))*0xBF58476D1CE4E5B9)&M
+    //     z=((z^(z>>27))*0x94D049BB133111EB)&M
+    //     return z^(z>>31)
+    // def gauss(seed,n):
+    //     s=mix(mix(seed&M)^(n&M)); t=0.0
+    //     for _ in range(12):
+    //         s=(s+0x9E3779B97F4A7C15)&M
+    //         t+=(mix(s)>>11)*2.0**-53
+    //     return t-6.0
+    // import struct
+    // for s,n in [(0,i) for i in range(8)]+[(1,i) for i in range(8)]+[(12345,99)]:
+    //     print(s,n,"0x%016x"%struct.unpack('<Q',struct.pack('<d',gauss(s,n)))[0])
+    #[test]
+    fn gauss_pinned_bits() {
+        // from an independent Python reference (arbitrary-precision integers masked to 64 bits)
+        let s0 = [
+            0x3fa7ca0f5cf02580u64,
+            0x3fc9949914a2c680,
+            0x3fe5ee25b59b4440,
+            0x3fffcd415c0d47c0,
+            0xc00072b9b5ce3a3d,
+            0x4009ce75fb2ba624,
+            0x3ffbd08525141270,
+            0x3fe498ce3a416bd8,
+        ];
+        let s1 = [
+            0xbffd4845ebf47e58u64,
+            0xbfe15b1883463868,
+            0xbfae93757b90e200,
+            0xbfeb40d628251a88,
+            0x3ff7119b7d609ce0,
+            0xbfe4211bb816cc20,
+            0xbfe2217791fdd870,
+            0xbfd2f0491d69add0,
+        ];
+        for n in 0..8 {
+            assert_eq!(g(0.0, n as f64).to_bits(), s0[n]);
+            assert_eq!(g(1.0, n as f64).to_bits(), s1[n]);
+        }
+        assert_eq!(g(12345.0, 99.0).to_bits(), 0xbfb8af06b4f08fc0);
+    }
+
+    #[test]
+    fn gauss_statistics_seed0() {
+        let n = 200_000usize;
+        let z: Vec<f64> = (0..n).map(|i| g(0.0, i as f64)).collect();
+        let w: Vec<f64> = (0..n).map(|i| g(1.0, i as f64)).collect();
+        let nf = n as f64;
+        let mean = z.iter().sum::<f64>() / nf;
+        let m = |k: i32| z.iter().map(|x| (x - mean).powi(k)).sum::<f64>() / nf;
+        let var = m(2);
+        let skew = m(3) / var.powf(1.5);
+        let kurt = m(4) / (var * var) - 3.0;
+        let frac = |k: f64| z.iter().filter(|x| x.abs() <= k).count() as f64 / nf;
+        let lag1 = z.windows(2).map(|p| p[0] * p[1]).sum::<f64>() / (nf - 1.0) / var;
+        let cross = z.iter().zip(&w).map(|(a, b)| a * b).sum::<f64>() / nf;
+        eprintln!("mean {mean} var {var} skew {skew} kurt {kurt} f1 {} f2 {} f3 {} lag1 {lag1} cross {cross}", frac(1.0), frac(2.0), frac(3.0));
+        assert!(mean.abs() <= 0.01, "mean {mean}");
+        assert!((0.985..=1.015).contains(&var), "var {var}");
+        assert!(skew.abs() <= 0.02, "skew {skew}");
+        assert!((-0.14..=-0.06).contains(&kurt), "kurt {kurt}");
+        for (k, p) in [(1.0, 0.6827), (2.0, 0.9545), (3.0, 0.9973)] {
+            assert!((frac(k) - p).abs() <= 0.005, "{k} sigma {}", frac(k));
+        }
+        assert!(lag1.abs() < 0.01, "lag1 {lag1}");
+        assert!(cross.abs() < 0.01, "cross {cross}");
+        assert!(z.iter().all(|x| x.abs() <= 6.0));
+    }
 
     fn ev(src: &str) -> f64 {
         let syms: HashMap<String, usize> = [

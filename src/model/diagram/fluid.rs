@@ -305,7 +305,7 @@ fn check_stability(d: &Diagram, hyd: &Hyd) -> Result<(), String> {
     Ok(())
 }
 
-fn driver(b: &Block, drv: &Drivers, port: &str) -> Option<String> {
+pub(super) fn driver(b: &Block, drv: &Drivers, port: &str) -> Option<String> {
     drv.get(&format!("{}.{port}", b.id)).map(|d| d.1.clone())
 }
 

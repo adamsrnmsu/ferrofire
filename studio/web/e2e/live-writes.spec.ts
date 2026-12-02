@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { node, openEditor, pick, stopRun } from "./helpers";
+import { json, node, openEditor, pick, removeDiagram, stopRun } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 test.afterEach(({ request }) => stopRun(request, "lock-and-dam"));
@@ -34,4 +34,43 @@ test("stop returns to the run button", async ({ page }) => {
   await page.getByRole("button", { name: "■ Stop" }).click();
   await expect(page.locator(".pill.live")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "▶ Run live" })).toBeVisible();
+});
+
+const SENSOR = "fault-ui";
+const diagram = {
+  version: 2,
+  dt: 0.1,
+  blocks: [
+    { id: "c", type: "constant", params: { value: 5 }, at: [0, 0] },
+    { id: "s1", type: "sensor", params: { min: 0, max: 10 }, at: [220, 0] },
+    { id: "o", type: "output", params: { tag: "meas" }, at: [440, 0] },
+  ],
+  wires: [
+    { from: "c.out", to: "s1.in" },
+    { from: "s1.out", to: "o.in" },
+  ],
+};
+
+test("a sensor's fault tag is a mode select, and the node shows a badge while it is not ok", async ({ page, request }) => {
+  await removeDiagram(request, SENSOR);
+  expect((await request.post("/api/diagrams", { headers: json, data: { name: SENSOR, diagram } })).ok()).toBeTruthy();
+  try {
+    await openEditor(page);
+    await pick(page, SENSOR);
+    await node(page, "s1").click();
+    await expect(page.getByText("Fault tag s1.fault")).toContainText("1 stuck");
+    await page.getByRole("button", { name: "▶ Run live" }).click();
+    await expect(page.locator(".pill.live")).toBeVisible();
+    await expect(node(page, "s1").locator(".fault")).toHaveCount(0);
+    const sel = page.getByRole("combobox", { name: "s1.fault" });
+    await expect(sel.locator("option")).toHaveText(["ok", "stuck", "fail_high", "fail_low", "drift"]);
+    await sel.selectOption("fail_high");
+    await expect(page.getByLabel("Event log")).toContainText("write s1.fault = 2");
+    await expect(node(page, "s1").locator(".fault")).toHaveText(/fail_high/);
+    await sel.selectOption("ok");
+    await expect(node(page, "s1").locator(".fault")).toHaveCount(0);
+  } finally {
+    await stopRun(request, SENSOR);
+    await removeDiagram(request, SENSOR);
+  }
 });

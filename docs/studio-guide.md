@@ -33,6 +33,10 @@ says which. `ieee9` and `lock-and-dam` are diagrams; `waterway` is run-only.
 Press **▶ Run live**. The model starts stepping in real time on the server. The right-hand panel turns into live controls, a switch or a
 number box for every writable tag, and plots fill in below. Closing the browser does not stop the run; **■ Stop** does.
 
+On a model with many tags, open **Tags** under a plot and type in the filter: `bus 7 v` finds `bus7.v_pu`. **Select shown** plots the matches (at most 24 per chart), **Clear** unchecks everything and **Picked only** lists just what you ticked.
+
+Double-click a block to go straight to its parameters: the inspector opens on that block with the first field ready to type in. A block with a long list (a sensor has 11) has a **Filter parameters** box above the table. While a model is running, parameters cannot be edited: stop the run first. Right-click a block for a menu of Edit parameters, Duplicate, Copy id and Delete (and Edit ladder on a `plc`).
+
 ![The lock and dam model running, with live controls](img/studio/lock-and-dam-live.png)
 
 ## Build and run a ladder program
@@ -44,7 +48,7 @@ The tank example is a seal-in start and stop circuit that fills a tank and raise
 [tank-start-stop.yaml](examples/tank-start-stop.yaml) into your `models` folder (the studio notices new files within a second), then:
 
 1. Choose `tank-start-stop` in the diagram menu at the top left.
-2. Click the `plc1` block, then **Edit ladder** in the right-hand panel. The dialog shows two rungs. Rung 1 is `(start OR motor) AND NOT stop`
+2. Click **Ladder** in the header, or the small ladder button on the `plc1` block (right-click the block for Edit ladder works too), or click the block and then **Edit ladder** in the right-hand panel. The dialog shows two rungs. Rung 1 is `(start OR motor) AND NOT stop`
    driving the `motor` coil, so `motor` holds itself on once `start` has been pressed. Rung 2 raises `alarm` when the level has stayed
    above 2 m for 3 seconds. Close the dialog.
 3. Press **▶ Run live**. Under Live controls, switch `start` on. `motor` goes on and the tank fills. Switch `start` off again: `motor` stays
@@ -87,6 +91,16 @@ there; nothing else needs installing. [Bundles](bundles.md) explains what it hol
 
 Bundling needs a Linux base executable. On a Mac, start the studio with `--base-aarch64` and `--base-x86-64` pointing at binaries from a Linux
 [release archive](install.md#which-archive).
+
+## Field devices and faults
+
+The **industrial** palette group has a `sensor`, an `actuator` and a `belt`. Each publishes a writable fault tag
+`<id>.fault` whose value is the index of a named mode (`ok` is 0): a sensor can be `stuck`, `fail_high`, `fail_low` or
+`drift`, an actuator `stuck`, `fail_min` or `fail_max`, a belt `jam`. Write the tag from the live panel, a PLC or a
+probe to see how a controller copes. `docs/examples/industrial-line.yaml` is a setpoint, PID, actuator, belt and sensor
+loop with a photo-eye and item counters; try `--write belt1.fault=jam@40` to jam the belt. The belt carries items one at
+a time, and an item can leave up to one step late. `exit` and `blocked` last one step, so a `plc` that counts items must
+scan every step (`scan` 1), or count with `count_out`, which never misses one.
 
 ## Where next
 

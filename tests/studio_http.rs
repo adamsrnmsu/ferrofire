@@ -1212,6 +1212,49 @@ async fn tags_route_answers_and_422s_a_broken_diagram() {
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
+const SENSOR: &str = "version: 2\ndt: 0.05\nblocks:\n  - {id: i, type: input, params: {tag: i, min: 0, max: 10}}\n  - {id: s, type: sensor, params: {min: 0, max: 10}}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: i.out, to: s.in}\n  - {from: s.out, to: o.in}\n";
+
+#[tokio::test]
+async fn blocks_api_lists_sensor_in_industrial() {
+    let (app, _, _) = app("sensor-blocks");
+    let (_, v) = call(&app, "GET", "/api/blocks", None).await;
+    let s = v.as_array().unwrap().iter().find(|b| b["name"] == "sensor");
+    assert_eq!(s.expect("sensor listed")["group"], "industrial");
+    make(&app, "a", SENSOR).await;
+    let (s, v) = call(&app, "POST", "/api/diagrams/a/validate", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+}
+
+#[tokio::test]
+async fn tags_api_lists_fault_writable_with_modes() {
+    let (app, _, _) = app("sensor-tags");
+    make(&app, "a", SENSOR).await;
+    let (s, v) = call(&app, "GET", "/api/diagrams/a/tags", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let t = v["tags"].as_array().unwrap();
+    let f = t.iter().find(|t| t["tag"] == "s.fault").expect("fault tag");
+    assert_eq!(
+        (f["writable"].clone(), f["min"].clone(), f["max"].clone()),
+        (json!(true), json!(0.0), json!(4.0))
+    );
+    assert_eq!(
+        f["modes"],
+        json!(["ok", "stuck", "fail_high", "fail_low", "drift"])
+    );
+    let o = t.iter().find(|t| t["tag"] == "o").unwrap();
+    assert_eq!(o["writable"], false);
+    // a run accepts a write of a mode index and refuses an out-of-range one
+    let (s, v) = call(&app, "POST", "/api/diagrams/a/run", Some(json!({}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let w = json!({"writes": [{"tag": "s.fault", "value": 2}, {"tag": "s.fault", "value": 5}]});
+    let (s, v) = call(&app, "POST", "/api/diagrams/a/run/writes", Some(w)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let r = v["refused"].as_array().unwrap();
+    assert_eq!(r.len(), 1, "{v}");
+    assert!(r[0]["reason"].as_str().unwrap().contains("above its max 4"));
+    call(&app, "DELETE", "/api/diagrams/a/run", None).await;
+}
+
 #[tokio::test]
 async fn run_routes_round_trip() {
     let (app, _, _) = app("live-routes");

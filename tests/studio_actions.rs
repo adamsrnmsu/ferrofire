@@ -432,6 +432,19 @@ fn tags_of_ieee9() {
 }
 
 #[test]
+fn sensor_fault_tag_lists_writable_with_modes() {
+    let y = "version: 2\ndt: 0.1\nblocks:\n  - {id: i, type: input, params: {tag: i}}\n  - {id: s, type: sensor, params: {min: 0, max: 10}}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: i.out, to: s.in}\n  - {from: s.out, to: o.in}\n";
+    let t = tags(&dg(y), Path::new(".")).unwrap();
+    let f = t.iter().find(|x| x.tag == "s.fault").unwrap();
+    assert_eq!((f.writable, f.min, f.max), (true, Some(0.0), Some(4.0)));
+    assert_eq!(f.modes.as_ref().unwrap().len(), 5);
+    assert_eq!(f.modes.as_ref().unwrap()[4], "drift");
+    // the output tag is read-only and has no modes
+    let o = t.iter().find(|x| x.tag == "o").unwrap();
+    assert_eq!((o.writable, o.modes.clone()), (false, None));
+}
+
+#[test]
 fn tags_list_in_publish_order_and_fail_on_a_broken_diagram() {
     let t = tags(&dg(PASS), Path::new(".")).unwrap();
     let names: Vec<&str> = t.iter().map(|x| x.tag.as_str()).collect();
@@ -750,5 +763,50 @@ fn ladder_error_names_the_block_not_a_port() {
         (v[0].block.as_deref(), v[0].port.as_deref()),
         (Some("plc1"), None),
         "{v:?}"
+    );
+}
+
+#[test]
+fn tags_report_modes() {
+    let y = "version: 1\ndt: 0.1\ninputs:\n  s.fault: {type: analog, modes: [ok, stuck]}\n  p: {type: analog}\nstates:\n  x: {ode: \"s.fault + p\", init: 0}\noutputs:\n  x: {type: analog}\n";
+    let t = tags(
+        Source::Model {
+            name: "m".into(),
+            text: y.into(),
+        },
+        Path::new("."),
+    )
+    .unwrap();
+    let get = |n: &str| t.iter().find(|i| i.tag == n).unwrap();
+    assert_eq!(
+        get("s.fault").modes,
+        Some(vec!["ok".into(), "stuck".into()])
+    );
+    assert_eq!(
+        (get("s.fault").min, get("s.fault").max),
+        (Some(0.0), Some(1.0))
+    );
+    assert_eq!(get("p").modes, None);
+    assert_eq!(get("x").modes, None);
+    assert!(serde_json::to_value(get("x"))
+        .unwrap()
+        .get("modes")
+        .is_none());
+}
+
+#[test]
+fn duplicate_input_tag_names_both() {
+    let y = "version: 1\ndt: 0.1\ninputs:\n  s1.fault: {type: analog, modes: [ok, a]}\nstates:\n  s1.fault: {ode: \"0\", init: 0}\noutputs:\n  s1.fault: {type: analog}\n";
+    let e = tags(
+        Source::Model {
+            name: "m".into(),
+            text: y.into(),
+        },
+        Path::new("."),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{e:?}").contains("`s1.fault` is already defined"),
+        "{e:?}"
     );
 }

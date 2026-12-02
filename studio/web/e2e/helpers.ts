@@ -100,6 +100,6 @@ export async function openLadder(page: Page, name: string) {
   await openEditor(page);
   await pick(page, name);
   await node(page, "plc1").click();
-  await page.getByRole("button", { name: "Edit ladder" }).click();
+  await page.getByRole("button", { name: "Edit ladder", exact: true }).click();
   await expect(page.getByRole("application", { name: "Ladder editor" })).toBeVisible();
 }

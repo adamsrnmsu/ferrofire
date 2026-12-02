@@ -168,11 +168,15 @@ impl Drop for Server {
 }
 
 fn server(publish: &str) -> (Server, String) {
+    server_of(MODEL, publish)
+}
+
+fn server_of(model: &str, publish: &str) -> (Server, String) {
     let ep = format!("tcp://127.0.0.1:{}", free_port());
     let child = Command::new(BIN)
         .args([
             "run",
-            MODEL,
+            model,
             "--server",
             &ep,
             "--publish",
@@ -945,4 +949,19 @@ fn diff_reports_rtu_errors_and_reconnects() {
     let bad = script("bad.yaml", "r:\n  endpoint: 127.0.0.1:1\n  points:\n    - {tag: lowervalve.opn, kind: coil, address: 0}\n");
     let (ok, _, err) = probe(&ep, &["diff", "--map", &bad], "");
     assert!(!ok && err.contains("did you mean"), "{err}");
+}
+
+/// A device `<id>.fault` input no output republishes is written over the probe (range checked), and is not listed.
+#[test]
+fn a_fault_tag_is_writable_over_the_probe() {
+    let path = std::env::temp_dir().join(format!("ff-probe-fault-{}.yaml", std::process::id()));
+    std::fs::write(&path, "version: 1\ndt: 0.1\ninputs:\n  s.fault: {type: analog, min: 0, max: 2, modes: [ok, stuck, dead]}\noutputs:\n  y: {type: analog, expr: '1'}\n").unwrap();
+    let (_srv, ep) = server_of(path.to_str().unwrap(), "udp://*;127.0.0.1:9");
+    let (ok, _, err) = probe(&ep, &["write", "--confirm", "s.fault=2"], "");
+    assert!(ok && err.contains("points=s.fault=2 result=ACK"), "{err}");
+    let (ok, _, err) = probe(&ep, &["write", "--confirm", "s.fault=5"], "");
+    assert!(!ok && err.contains("ERR="), "{err}");
+    let (_, out, _) = probe(&ep, &["query"], "");
+    assert!(!out.contains("s.fault"), "{out}");
+    let _ = std::fs::remove_file(path);
 }

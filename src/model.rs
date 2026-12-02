@@ -18,6 +18,7 @@ use std::path::Path;
 
 pub mod diagram;
 mod explain;
+mod line;
 pub use explain::explain;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,9 +33,31 @@ pub struct WriteSpec {
     pub kind: Kind,
     pub min: f64,
     pub max: f64,
+    /// A mode tag: its value is an index, so NaN is refused.
+    pub modes: bool,
 }
 
 impl WriteSpec {
+    /// An analog value within `min..=max`; NaN is refused for a mode tag.
+    fn in_range(&self, tag: &str, x: f64) -> Result<(), String> {
+        if x.is_nan() && self.modes {
+            return Err(format!("Tag '{tag}' value is not a number"));
+        }
+        if x < self.min {
+            return Err(format!(
+                "Tag '{tag}' value {x} is below its min {}",
+                self.min
+            ));
+        }
+        if x > self.max {
+            return Err(format!(
+                "Tag '{tag}' value {x} is above its max {}",
+                self.max
+            ));
+        }
+        Ok(())
+    }
+
     /// Binary tags take true/false/0/1, analog tags a number within the limits; the error names the limit.
     pub fn check(&self, tag: &str, val: Value) -> Result<(), String> {
         match (self.kind, val) {
@@ -46,15 +69,7 @@ impl WriteSpec {
             (Kind::Analog, Value::Binary(_)) => Err(format!(
                 "Tag '{tag}' is analog: expected a number, not true/false"
             )),
-            (Kind::Analog, Value::Analog(x)) if x < self.min => Err(format!(
-                "Tag '{tag}' value {x} is below its min {}",
-                self.min
-            )),
-            (Kind::Analog, Value::Analog(x)) if x > self.max => Err(format!(
-                "Tag '{tag}' value {x} is above its max {}",
-                self.max
-            )),
-            _ => Ok(()),
+            (Kind::Analog, Value::Analog(x)) => self.in_range(tag, x),
         }
     }
 }
@@ -131,6 +146,9 @@ struct InputDef {
     min: Option<f64>,
     max: Option<f64>,
     units: Option<String>,
+    /// Names for the values 0, 1, 2 ...: the tag is a mode selector whose wire value is the index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    modes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -173,6 +191,17 @@ struct BodyDef {
     #[serde(default)]
     barriers: Vec<Barrier>,
     bounce: Option<[f64; 2]>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LineDef {
+    coord: String,
+    length: f64,
+    put: Src,
+    capacity: Option<i64>,
+    pitch: Option<f64>,
+    window: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -296,6 +325,8 @@ struct Doc {
     #[serde(default)]
     bodies: Ordered<BodyDef>,
     #[serde(default)]
+    lines: Ordered<LineDef>,
+    #[serde(default)]
     outputs: Ordered<OutDef>,
     power: Option<PowerDef>,
     /// Hardware devices the run exchanges values with (docs: README, `hardware:`); opened only by `Model::enable_hardware`.
@@ -328,6 +359,7 @@ struct Input {
     is_bool: bool,
     min: f64,
     max: f64,
+    modes: Option<Vec<String>>,
 }
 struct Ode {
     slot: usize,
@@ -386,6 +418,14 @@ struct Body {
     bounce: Option<[f64; 2]>,
 }
 
+/// A transport line with the slot of its coordinate state, its `put` expression and its published slots.
+struct LineRt {
+    line: line::Line,
+    coord: usize,
+    put: Node,
+    slots: [usize; 7],
+}
+
 pub struct Model {
     pub dt: f64,
     pub publish_rate: Option<f64>,
@@ -404,6 +444,7 @@ pub struct Model {
     /// (slot, condition, value): while the condition holds at the start of a step the state ends it at the value.
     resets: Vec<(usize, Node, Node)>,
     bodies: Vec<Body>,
+    lines: Vec<LineRt>,
     eval_order: Vec<(usize, Node)>, // output slots with their expression, dependency order
     published: Vec<(String, Kind, usize)>,
     /// Index into `published` by tag name.
@@ -536,6 +577,7 @@ struct Decl {
     inputs: HashMap<String, Input>,
     states: Vec<usize>,
     bodies: Vec<(usize, usize)>,
+    lines: Vec<[usize; 7]>,
     outs: Vec<Option<usize>>,
     hw: Vec<Hw>,
     /// The expression of each device's `Out` points, in order.
@@ -552,6 +594,7 @@ fn declare(doc: &Doc, syms: &mut Syms) -> Result<Decl, String> {
         .map(|(n, _)| syms.add(n, "state"))
         .collect::<Result<_, _>>()?;
     let bodies = declare_bodies(doc, syms)?;
+    let lines = declare_lines(doc, syms)?;
     let outs = declare_outputs(doc, syms)?;
     let (hw, hw_exprs) = declare_hardware(doc, syms, &mut init)?;
     Ok(Decl {
@@ -559,6 +602,7 @@ fn declare(doc: &Doc, syms: &mut Syms) -> Result<Decl, String> {
         inputs,
         states,
         bodies,
+        lines,
         outs,
         hw,
         hw_exprs,
@@ -674,17 +718,70 @@ fn declare_inputs(
             None => 0.0,
         };
         init.push((slot, if is_bool { bit(dv != 0.0) } else { dv }));
+        let top = mode_top(n, d, is_bool)?;
         inputs.insert(
             n.clone(),
             Input {
                 slot,
                 is_bool,
-                min: d.min.unwrap_or(f64::NEG_INFINITY),
-                max: d.max.unwrap_or(f64::INFINITY),
+                min: d.min.or(top.map(|_| 0.0)).unwrap_or(f64::NEG_INFINITY),
+                max: d.max.or(top).unwrap_or(f64::INFINITY),
+                modes: d.modes.clone(),
             },
         );
     }
     Ok(inputs)
+}
+
+/// The load rules for an input's `modes:` list (2 to 16 distinct names, an analog tag, `min`/`max` when given equal to 0
+/// and the last index); returns the last index, None when the input has no modes.
+fn mode_top(tag: &str, d: &InputDef, is_bool: bool) -> Result<Option<f64>, String> {
+    let Some(modes) = &d.modes else {
+        return Ok(None);
+    };
+    let at = format!("input `{tag}`: modes");
+    if is_bool {
+        return Err(format!(
+            "{at} need an analog input; a bool input has only 0 and 1"
+        ));
+    }
+    if !(2..=16).contains(&modes.len()) {
+        return Err(format!(
+            "{at} take 2 to 16 names, found {}; list each state the tag can name",
+            modes.len()
+        ));
+    }
+    mode_names(&at, modes)?;
+    let top = (modes.len() - 1) as f64;
+    if d.min.is_some_and(|x| x != 0.0) || d.max.is_some_and(|x| x != top) {
+        return Err(format!(
+            "{at} fix the range to 0..{top}; drop `min`/`max` or set min 0 and max {top}"
+        ));
+    }
+    match d.default {
+        Some(Default_::N(x)) if x.fract() != 0.0 || !(0.0..=top).contains(&x) => Err(format!(
+            "{at} default {x} must be a whole mode index 0..{top}; use one of the {} positions",
+            modes.len()
+        )),
+        _ => Ok(Some(top)),
+    }
+}
+
+/// Each mode name is an id and none repeats.
+fn mode_names(at: &str, modes: &[String]) -> Result<(), String> {
+    for (i, m) in modes.iter().enumerate() {
+        if !diagram::is_id(m) {
+            return Err(format!(
+                "{at} name `{m}` must start with a lowercase letter and use only a-z, 0-9 and _"
+            ));
+        }
+        if modes[..i].contains(m) {
+            return Err(format!(
+                "{at} name `{m}` appears twice; give each a unique name"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn declare_bodies(doc: &Doc, syms: &mut Syms) -> Result<Vec<(usize, usize)>, String> {
@@ -694,6 +791,18 @@ fn declare_bodies(doc: &Doc, syms: &mut Syms) -> Result<Vec<(usize, usize)>, Str
             syms.add(&format!("{n}.x"), "body field")?,
             syms.add(&format!("{n}.dir"), "body field")?,
         ));
+    }
+    Ok(slots)
+}
+
+fn declare_lines(doc: &Doc, syms: &mut Syms) -> Result<Vec<[usize; 7]>, String> {
+    let mut slots = vec![];
+    for (n, _) in &doc.lines.0 {
+        let mut s = [0; 7];
+        for (i, f) in line::FIELDS.iter().enumerate() {
+            s[i] = syms.add(&format!("{n}.{f}"), "line field")?;
+        }
+        slots.push(s);
     }
     Ok(slots)
 }
@@ -911,6 +1020,67 @@ fn compile_bodies(
     Ok(bodies)
 }
 
+/// The slot of a line's coordinate, which must be a state.
+fn line_coord(doc: &Doc, syms: &Syms, d: &LineDef) -> Result<usize, String> {
+    let states = || doc.states.0.iter().map(|(k, _)| k.as_str());
+    if !states().any(|k| k == d.coord) {
+        let hint = did_you_mean(&d.coord, states());
+        return Err(format!("coord `{}` is not a state{hint}", d.coord));
+    }
+    Ok(syms.map[&d.coord])
+}
+
+/// A line's capacity, pitch and window, with their defaults, each checked.
+fn line_size(d: &LineDef) -> Result<(usize, f64, f64), String> {
+    if !(d.length.is_finite() && d.length > 0.0) {
+        return Err("length must be a number > 0".into());
+    }
+    let cap = d.capacity.unwrap_or(64);
+    if !(1..=4096).contains(&cap) {
+        return Err(format!("capacity must be 1 to 4096, found {cap}"));
+    }
+    let pitch = d.pitch.unwrap_or(d.length / cap as f64);
+    let window = d.window.unwrap_or(pitch);
+    for (what, x) in [("pitch", pitch), ("window", window)] {
+        if !(x.is_finite() && x > 0.0) {
+            return Err(format!("{what} must be a number > 0"));
+        }
+    }
+    Ok((cap as usize, pitch, window))
+}
+
+fn compile_lines(
+    doc: &Doc,
+    slots: &[[usize; 7]],
+    syms: &Syms,
+    v: &[f64],
+) -> Result<Vec<LineRt>, String> {
+    let mut lines = vec![];
+    for ((n, d), &s) in doc.lines.0.iter().zip(slots) {
+        let at = format!("line `{n}`");
+        let coord = line_coord(doc, syms, d).map_err(|e| format!("{at}: {e}"))?;
+        let (cap, pitch, window) = line_size(d).map_err(|e| format!("{at}: {e}"))?;
+        lines.push(LineRt {
+            line: line::Line::new(cap, d.length, pitch, window, v[coord]),
+            coord,
+            put: comp(syms, &d.put.text(), &format!("{at} put"))?,
+            slots: s,
+        });
+    }
+    Ok(lines)
+}
+
+/// The bodies and the transport lines: the parts of a model that move things along.
+fn compile_motion(
+    doc: &Doc,
+    decl: &Decl,
+    syms: &Syms,
+    v: &mut [f64],
+) -> Result<(Vec<Body>, Vec<LineRt>), String> {
+    let bodies = compile_bodies(doc, &decl.bodies, syms, v)?;
+    Ok((bodies, compile_lines(doc, &decl.lines, syms, v)?))
+}
+
 /// Expression outputs, compiled and put in dependency order.
 fn compile_outputs(doc: &Doc, decl: &Decl, syms: &Syms) -> Result<Vec<(usize, Node)>, String> {
     let slots = &decl.outs;
@@ -1077,7 +1247,7 @@ impl Model {
         let mut v = initial_values(syms.n, &decl.init);
         let (odes, towards, bounds) = compile_states(doc, &decl.states, syms, &mut v)?;
         let resets = compile_resets(doc, syms)?;
-        let bodies = compile_bodies(doc, &decl.bodies, syms, &mut v)?;
+        let (bodies, lines) = compile_motion(doc, &decl, syms, &mut v)?;
         let eval_order = compile_outputs(doc, &decl, syms)?;
         let power = build_runtime(power, doc, syms, &mut v)?;
         let published = build_published(doc, &decl.outs, syms, power.as_ref())?;
@@ -1107,6 +1277,7 @@ impl Model {
             bounds,
             resets,
             bodies,
+            lines,
             eval_order,
             by_name: published
                 .iter()
@@ -1278,6 +1449,7 @@ impl Model {
                 kind,
                 min: i.min,
                 max: i.max,
+                modes: i.modes.is_some(),
             });
         }
         let (_, kind, _) = &self.published[*self.by_name.get(tag)?];
@@ -1291,6 +1463,7 @@ impl Model {
             kind: *kind,
             min,
             max,
+            modes: false,
         })
     }
 
@@ -1311,6 +1484,11 @@ impl Model {
     /// Times of one refactor, solve and derive of a feeder (see `Grid::cost`).
     pub fn grid_cost(&mut self) -> Result<Option<Cost>, String> {
         self.power.as_mut().map_or(Ok(None), |p| p.pw.cost())
+    }
+
+    /// The names of an input tag's values (index = wire value), when it has them.
+    pub fn input_modes(&self, tag: &str) -> Option<&[String]> {
+        self.inputs.get(tag)?.modes.as_deref()
     }
 
     /// The model's input tags (what a write can set besides writable power tags).
@@ -1411,6 +1589,8 @@ impl Model {
             .map(|r| (r.0, r.2.eval(&self.v)))
             .collect();
 
+        self.lines_enter();
+
         let h = dt / self.substeps as f64;
         for _ in 0..self.substeps {
             self.rk4(h, fresh);
@@ -1430,10 +1610,28 @@ impl Model {
         for (slot, x) in rs {
             self.v[slot] = x;
         }
+        self.lines_exit();
         self.feed_island_angles();
         self.time += dt;
         self.eval();
         self.hardware_out();
+    }
+
+    /// Lines read their put level and coordinate at the instant t, before the states advance.
+    fn lines_enter(&mut self) {
+        for l in &mut self.lines {
+            l.line.step_entry(l.put.eval(&self.v), self.v[l.coord]);
+        }
+    }
+
+    /// Items leave on the advanced coordinate; the line's slots are refreshed.
+    fn lines_exit(&mut self) {
+        for l in &mut self.lines {
+            l.line.step_exit(self.v[l.coord]);
+            for (&s, x) in l.slots.iter().zip(l.line.values()) {
+                self.v[s] = x;
+            }
+        }
     }
 
     /// Each unit's angle state goes to the power case; the bus angles are published again only if one moved.

@@ -49,7 +49,7 @@ DELETE need `Content-Type: application/json`.
 
 | Method and path | Body | Returns |
 |---|---|---|
-| `GET /api/blocks` | | the block registry: type, `group` (`signal`, `control`, `power`, `frequency`, `ibr`, `water`, `hardware`), one-sentence `doc`, ports, params, and for `bus` a drawing hint `shape: "bar"` (absent on every other block) |
+| `GET /api/blocks` | | the block registry: type, `group` (`signal`, `control`, `power`, `frequency`, `ibr`, `water`, `industrial`, `hardware`), one-sentence `doc`, ports, params, and for `bus` a drawing hint `shape: "bar"` (absent on every other block) |
 | `GET /api/diagrams` | | `[{name, rev, blocks, kind}]`; `kind` is `diagram` or `model` (a run-only model, `blocks` 0) |
 | `POST /api/diagrams` | `{name, diagram?}` | `{rev}` |
 | `GET /api/diagrams/{name}` | | `{kind: "diagram", diagram, rev, ports}`, or `{kind: "model", text, rev}` for a run-only model; `ports` maps each block id to its ports (variadic inputs expanded) as `{name, dir, kind, optional}` (`kind` is `Signal`, `Electrical` or `Fluid`) |
@@ -175,7 +175,19 @@ on the event stream). The page and its files need no token; the data does.
 It has one screen, in two states:
 
 - **Editor.** A palette of every block type (grouped, searchable, drag or click to add), the canvas, and an inspector for
-  the selected block (parameters, ports, and Explain for its tags). Every canvas action is one `ops` request carrying
+  the selected block (parameters, ports, and Explain for its tags). Double-click a block (or focus it and press Enter) to select it and
+  land on its parameters: the inspector scrolls the Parameters table into view and focuses the first field, closing Tutor or Lessons if
+  they covered the inspector. A block with 9 or more parameters (a sensor has 11) gets a **Filter parameters** box (words must all
+  appear, any case, plain text; it also searches the read-only fault tag line); an empty filter shows every row. The canvas does not
+  zoom on a double-click. During a live run the inspector is the live panel, so a double-click only selects and says "Stop the run to
+  edit parameters." Right-click a block (or focus it and press the ContextMenu key or Shift+F10) for a menu: Edit parameters (the same as a
+  double-click), Edit ladder (a `plc` only), Duplicate (same type and parameters, a fresh id that raises a trailing number, 160 px
+  down and right, no wires; a duplicated `plc` names the same ladder program as the original, so editing the ladder of either edits both), Copy id and Delete (the same ops as the Delete key). With several blocks selected the menu shows only Duplicate and
+  Delete, and acts on all. It closes on Escape (focus returns to the block), an outside or pane click, or a pan or scroll, and
+  is moved to stay inside the window. During a live run it behaves as the keyboard does: Delete and Duplicate still edit the saved
+  diagram (the run uses the model compiled at its start). When the diagram has a `plc` with a program, the header has a **Ladder**
+  button after Simulate (one plc opens its ladder directly, several open a list), and every `plc` block has a small ladder button of its own
+  (`Edit ladder <id>`); during a run these open the dialog read-only. Every canvas action is one `ops` request carrying
   `base_rev`. An edit made elsewhere (an agent over MCP, a file changed by hand) appears on the canvas with an "Edited
   elsewhere" toast; a stale edit of your own is answered with "changed elsewhere, reloaded". The Arrange menu runs the
   `arrange` op (with two or more blocks picked it arranges only those), fits the view and leaves an "Arranged N blocks.
@@ -183,7 +195,7 @@ It has one screen, in two states:
   diagram changed since it was arranged" if anything was edited meanwhile. A `bus` is drawn as a bar, and Show
   subsystems draws one labelled box per block group from the current positions (a view; nothing is stored). Validate shows the issues
   as a pill and a red outline on the block. Simulate opens a drawer: seconds, timed writes and tags in, plots out, with
-  any refused writes listed. Bundle builds the executable for an architecture and downloads it; Import reads a Python or
+  any refused writes listed. The Tags picker (here and in the live panel) has a filter box: type words (all must appear, any case, plain text) to narrow the list, **Select shown** plots the matches (at most 24 tags plotted in total, counting those already picked), **Clear** unchecks all, **Picked only** lists the checked ones (the list draws the first 200 matches), and Escape clears the filter then closes the picker. Bundle builds the executable for an architecture and downloads it; Import reads a Python or
   MATLAB case. A selected `plc` block has an Edit ladder button: a wide dialog that draws the block's program as a
   textbook ladder in SVG. Both power rails, rungs numbered `Rung 001...`, contacts as `-| |-` (a slash for normally
   closed), coils as `-( )-` with `S` or `R` inside, right-aligned to the right rail, parallel branches stacked and joined
@@ -582,6 +594,60 @@ turbine to the lower pool, a lock with two miter gates, two valves and a vessel,
 freezes the gates and valves. Inputs: `river.inflow`, `fill_valve.cmd`, `empty_valve.cmd`, `upper_gate.cmd`,
 `lower_gate.cmd`, `spillway.cmd`, `turbine.gate`, `vessel.go`, `br23.closed`. `make lock-and-dam-bench` runs one hour of
 it in a release build and checks the p99 step time stays under 1 ms (a manual gate, not part of `make check`).
+
+## Industrial blocks
+
+The `industrial` palette group is the field-device layer between a controller and the process. Its blocks lower onto
+the same engine as the signal blocks (`ode` and `follow` states), plus the seeded `gauss(seed, n)` expression function
+and the `modes:` list on input tags. Each device publishes a writable **fault tag** `<id>.fault` (see Faults below).
+
+| Block | Ports | Params (default) | Behaviour |
+|---|---|---|---|
+| `sensor` | in `in`; out `out`, `ok` | `min`, `max` (required, `min < max`), `gain` (1), `offset` (0), `t` (no lag), `step` (no quantising), `noise` (`none`; `jitter` or `gaussian`), `amplitude` (0, only with noise), `seed` (0), `drift_rate` ((max - min) / 100 per s), `init` (`min`, the lag start) | per step, in this order: `c = gain * in + offset`; a first-order lag of time constant `t` from `init`; plus noise; rounded to the nearest `step`; clamped to `[min, max]`; then the fault mode. `ok` is 1 while the mode is `ok` |
+| `actuator` | in `cmd`, `powered` (optional); out `position`, `error`, `at_limit`, `ok` | `min` (0), `max` (1), `stroke_s` (10, time to travel the full span), `deadband` (0), `init` (`min`) | `position` moves toward `clamp(cmd, min, max)` at `(max - min) / stroke_s` per second, and ignores a command within `deadband` of the position (except one at an end of travel, which is always reached); `powered` low stops it mid-travel (as for `valve`). `error` is the clamped command minus the position, `at_limit` is 1 at either end, `ok` is 1 while the mode is `ok`. Modes `ok stuck fail_min fail_max`: `stuck` stays put, the others drive to an end at the normal rate |
+| `belt` | in `run`, `feed` (optional); out `speed`, `travel`, `eye`, `exit`, `count_in`, `count_out`, `on_belt`, `blocked`, `jammed` | `length` (m), `max_speed` (m/s) required; `accel_s` (2), `max_items` (64, 1 to 4096), `pitch` (`length / max_items`), `eye_window` (`pitch`) | `speed` follows `clamp(run, 0, 1) * max_speed` at `max_speed / accel_s` per second; `travel` is its integral. Each rising edge of `feed` through 0.5 puts one item on (a `feed` held high is one item); it leaves when `travel` has moved `length` since then. `eye` is 1 while an item is within `eye_window` of the end, `exit` 1 on a step in which one left, `blocked` 1 on a step in which a put was refused (belt full or items closer than `pitch`). `jammed` is 1 while the mode is `jam` and `run` is above 0. Modes `ok jam`: `jam` ramps the speed to 0 while `run` stays on; items stay where they are and resume in order |
+
+The belt moves **discrete items**, not a flow, in a `lines:` transport line (`<id>.q`, see the model format): items
+store the distance travelled when they were put on, so a stop holds them and a ramp moves them by the integral of
+speed. An item leaves **never early** and at most about 1.5 steps late (one step of sampling plus the half-step `travel` lag below), and `travel` reads at most `max_speed * dt / 2` low
+because the follow state's speed is sampled at the start of each step. Start-up closed forms: `travel = max_speed /
+(2 accel_s) * t^2` for `t <= accel_s`; a lone item put on at rest leaves at `sqrt(2 length accel_s / max_speed)` if
+that is within the ramp, else `accel_s / 2 + length / max_speed`; a stop of `S` seconds at zero speed delays every
+exit by `S + accel_s` (ramp down and up). `exit` and `blocked` last one step and `eye` about one `eye_window`
+(0.05 s at 2 m/s with the default 64 items), so a `plc` with `scan` above 1 misses them silently: scan every step
+(`scan` 1) in the `plc` that counts items, or count with `count_out`. The runnable example is
+`docs/examples/industrial-line.yaml`.
+
+`noise: jitter` adds `amplitude * 0.5 * (sin(7.3 c + seed) + sin(11.9 c + 1.7 seed))`, `c` a private clock in seconds,
+so it never exceeds `amplitude`. It is **repeatable, not statistical**: the same seed gives the same wobble every run.
+`noise: gaussian` adds `amplitude * gauss(seed, k)` at step `k`, a 12-term Irwin-Hall approximation (the sum of 12
+uniform numbers minus 6) of a standard normal number, **bounded at 6 sigma** and bit-for-bit reproducible across
+platforms; the stream is chosen by `seed`. The sample index `k` counts the file's `dt` ticks (as `zoh` does), so a run
+at a different `--dt` still samples at the file's ticks. `amplitude` with `noise: none` is refused, not ignored.
+
+**Faults.** A sensor's tag `sensor1.fault` is an analog input with modes `ok stuck fail_high fail_low drift`; its value
+on the wire is the **index** of the mode (`ok` 0 to `drift` 4) and the tag's range `0..4` is enforced by the usual write
+check, so a write of 5 is refused. A fractional write acts as the nearest mode (2.4 is `fail_high`) and reads back as
+written. `stuck` holds the last reading (a sensor set to `stuck` before its first step has none yet, so it holds `init`, or `min` without one), `fail_high` gives `max`, `fail_low` gives `min`, `drift` moves the reading away
+at `drift_rate` up to the span and snaps back to 0 when the mode returns to `ok`. `GET /api/diagrams/{name}/tags` lists
+the tag writable, with `min`, `max` and `modes`; the tag exists in every compile mode (`tags`, `check`, `bundle`,
+`simulate` and a run). An `input` block with the same tag is refused with both names.
+
+In Studio the tag has a mode name, not a number. The inspector of a device block lists its fault tag and the modes in
+order ("Fault tag sensor1.fault: 0 ok, 1 stuck, ..."); the live controls show it as a select of mode names that writes
+the index; a timed write in Simulate picks the mode from a select; and while a run goes, a node whose mode is not `ok`
+shows the mode name as a red badge on its top edge.
+
+**Over the probe, Modbus and DNP3.** A model input with `modes:` (a device's `<id>.fault`) is writable over the bennu REP
+(`ferrofire probe write sens.fault=2`, the same write the Modbus and DNP3 front ends send), range checked, without an
+`input` block; tested for the probe and, end to end, for Modbus (`tests/fd_fault.rs`: a field device maps a holding
+register to `sens.fault` and `valve.fault`, a client writes a mode, the provider's sensor and actuator outputs follow).
+A DNP3 analog output reaches the provider through the same device write path, but has no test of its own. The tag is not
+listed in `QUERY` and the provider does not publish it, because the tag list stays the published outputs so every
+existing model's tag query is unchanged; a Modbus read of the register returns the device's own copy of the last write. An input without `modes:` is still refused.
+
+Write by name where a write is parsed from text: the run writes API takes `"jam"` for `belt1.fault` (a refusal lists
+the modes), and `ferrofire check --write belt1.fault=jam@40`. The simulate API takes numbers only.
 
 ## Hardware blocks
 

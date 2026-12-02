@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { cleanup, views } from "./views.mjs";
-import { json, openEditor, removeDiagram, stopRun } from "./helpers";
+import { json, openEditor, plcDiagram, removeDiagram, stopRun } from "./helpers";
 
 const HW = "a11y-hw";
 
@@ -116,4 +116,27 @@ test.describe("keyboard", () => {
     await page.keyboard.press("Enter");
     await expect(page.locator(".pill.live")).toBeVisible();
   });
+});
+
+test("on a plc diagram the Ladder button is reached within the Tab bound too", async ({ page, request }) => {
+  const name = "a11y-plc";
+  await plcDiagram(request, name);
+  try {
+    await openEditor(page);
+    await page.getByLabel("Diagram", { exact: true }).selectOption(name);
+    await expect(page.locator(".react-flow__node").first()).toBeVisible();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const all: typeof controls = [...controls.filter(([n]) => n !== "Hardware mode"), ["Ladder", (p) => p.getByRole("button", { name: "Ladder", exact: true })]];
+    const seen: Record<string, number> = {};
+    for (let i = 1; i <= MAX; i++) {
+      await page.keyboard.press("Tab");
+      for (const [n, loc] of all) {
+        if (!(n in seen) && (await loc(page).evaluate((el) => el === document.activeElement))) seen[n] = i;
+      }
+    }
+    console.log("tab presses (plc)", JSON.stringify(seen));
+    expect(Object.keys(seen).sort()).toEqual(all.map(([n]) => n).sort());
+  } finally {
+    await removeDiagram(request, name);
+  }
 });

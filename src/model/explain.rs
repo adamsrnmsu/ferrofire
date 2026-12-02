@@ -133,6 +133,25 @@ impl Ctx<'_> {
         Ok(out)
     }
 
+    fn lines(&self, doc: &Doc) -> Result<Vec<Fact>, String> {
+        let mut out = vec![];
+        for (n, d) in &doc.lines.0 {
+            let exprs = [d.coord.clone(), d.put.text()];
+            let r = rows([
+                ("coord", Some(d.coord.clone())),
+                ("length", num(Some(d.length))),
+                ("put", Some(d.put.text())),
+                ("capacity", d.capacity.map(|c| c.to_string())),
+                ("pitch", num(d.pitch)),
+                ("window", num(d.window)),
+            ]);
+            for f in super::line::FIELDS {
+                out.push(self.fact(&format!("{n}.{f}"), "line", r.clone(), &exprs)?);
+            }
+        }
+        Ok(out)
+    }
+
     fn outputs(&self, doc: &Doc) -> Result<Vec<Fact>, String> {
         (doc.outputs.0.iter())
             .map(|(n, o)| {
@@ -260,6 +279,7 @@ fn all_facts(cx: &Ctx, doc: &Doc, power: Option<&dyn Grid>) -> Result<Vec<Fact>,
         cx.inputs(doc),
         cx.states(doc),
         cx.bodies(doc),
+        cx.lines(doc),
         cx.outputs(doc),
         power.map_or(Ok(vec![]), |p| cx.power(doc, p)),
     ];

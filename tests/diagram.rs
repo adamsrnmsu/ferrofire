@@ -1094,6 +1094,7 @@ fn every_block_type_has_a_group_and_doc() {
                 "frequency",
                 "ibr",
                 "water",
+                "industrial",
                 "hardware"
             ]
             .contains(&t.group),

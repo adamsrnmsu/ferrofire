@@ -66,12 +66,24 @@ fn check_bounds(b: &Block) -> Result<(), String> {
 }
 
 /// Literal time constants and periods divide the model, so they must be above zero.
-fn positive(b: &Block) -> Result<(), String> {
+pub(super) fn positive(b: &Block) -> Result<(), String> {
     let ps: &[&str] = match b.ty.as_str() {
         "lag" => &["t"],
         "lead_lag" => &["t2"],
         "pid" => &["tf"],
         "zoh" => &["period"],
+        // a block only has its own
+        "sensor" | "actuator" | "belt" => &[
+            "t",
+            "step",
+            "drift_rate",
+            "stroke_s",
+            "length",
+            "max_speed",
+            "accel_s",
+            "pitch",
+            "eye_window",
+        ],
         _ => &[],
     };
     match ps.iter().find(|p| num(b, p).is_some_and(|v| v <= 0.0)) {
@@ -335,6 +347,7 @@ fn input_def(b: &Block) -> InputDef {
         min: num(b, "min"),
         max: num(b, "max"),
         units: None,
+        modes: None,
     }
 }
 

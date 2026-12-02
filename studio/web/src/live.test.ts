@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunEvent, TagInfo } from "./api";
 import type { StudioEvent } from "./events";
-import { blockLabel, controls, push, window as within } from "./live";
+import { blockLabel, controls, faultBadge, modeName, push, window as within } from "./live";
 import { LivePanel } from "./LivePanel";
 import { StoreProvider, useStore, type State } from "./store";
 
@@ -33,6 +33,34 @@ describe("controls", () => {
       { tag: "load", kind: "number", min: 0, max: 100 },
       { tag: "free", kind: "number", min: null, max: null },
     ]);
+  });
+});
+
+describe("fault modes", () => {
+  const t = tag({ tag: "s1.fault", min: 0, max: 4, modes: ["ok", "stuck", "fail_high", "fail_low", "drift"] });
+  it("modeName is the nearest index, undefined out of range or without modes", () => {
+    expect(modeName(t, 0)).toBe("ok");
+    expect(modeName(t, 1)).toBe("stuck");
+    expect(modeName(t, 2.4)).toBe("fail_high");
+    expect(modeName(t, 2.5)).toBe("fail_low");
+    expect(modeName(t, 5)).toBeUndefined();
+    expect(modeName(t, -1)).toBeUndefined();
+    expect(modeName(tag({}), 0)).toBeUndefined();
+    expect(modeName(tag({ modes: null }), 0)).toBeUndefined();
+  });
+  it("a tag with modes gets a mode control, one without keeps the number control", () => {
+    expect(controls([t, tag({ tag: "n", modes: [] })])).toEqual([
+      { tag: "s1.fault", kind: "mode", modes: t.modes },
+      { tag: "n", kind: "number", min: null, max: null },
+    ]);
+  });
+  it("the badge shows only for a non-ok mode of that block's fault tag", () => {
+    expect(faultBadge([t], { "s1.fault": 0 }, "s1")).toBeUndefined();
+    expect(faultBadge([t], { "s1.fault": 1 }, "s1")).toBe("stuck");
+    expect(faultBadge([t], { "s1.fault": 0.4 }, "s1")).toBeUndefined();
+    expect(faultBadge([t], { "s1.fault": 1 }, "s2")).toBeUndefined();
+    expect(faultBadge([t], {}, "s1")).toBeUndefined();
+    expect(faultBadge([], { "s1.fault": 1 }, "s1")).toBeUndefined();
   });
 });
 
@@ -111,6 +139,26 @@ afterEach(async () => {
 });
 
 describe("live view", () => {
+  it("a fault tag is a select of mode names that writes the index", async () => {
+    running = ["a"];
+    const base = h.api.getMockImplementation()!;
+    h.api.mockImplementation(async (m: string, p: string, b?: unknown) => {
+      if (p.endsWith("/tags")) return { tags: [tag({ tag: "s1.fault", min: 0, max: 2, modes: ["ok", "stuck", "fail_high"] })] };
+      if (p.endsWith("/run") && m === "GET") return ev({ rev: 3, t: 5, values: { "s1.fault": 1 } });
+      if (p.endsWith("/run/writes")) return { refused: [] };
+      return base(m, p, b);
+    });
+    await act(() => store.open("a"));
+    const sel = host.querySelector<HTMLSelectElement>('select[aria-label="s1.fault"]')!;
+    expect([...sel.options].map((o) => o.textContent)).toEqual(["ok", "stuck", "fail_high"]);
+    expect(sel.value).toBe("1");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(sel, "2");
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(h.api).toHaveBeenCalledWith("POST", "/api/diagrams/a/run/writes", { writes: [{ tag: "s1.fault", value: 2 }] });
+  });
+
   it("attaches to a running run on load", async () => {
     running = ["a"];
     await act(() => store.open("a"));

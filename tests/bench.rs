@@ -229,6 +229,7 @@ fn moved_is_ten_percent_inside_the_limits() {
         kind: Kind::Analog,
         min,
         max,
+        modes: false,
     };
     let inf = f64::INFINITY;
     assert!((moved(2.0, &spec(-inf, inf)) - 2.2).abs() < 1e-12);
