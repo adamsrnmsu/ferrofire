@@ -5,8 +5,21 @@
 [profile.ci]
 test-threads = 8
 fail-fast = false
+# A test still running after 5 minutes is killed and fails, instead of holding the job to its 45-minute timeout.
+slow-timeout = { period = "60s", terminate-after = 5 }
 
 # Tests that measure wall-clock timing keep the CPU share they had at one test per core: each takes half the slots.
 [[profile.ci.overrides]]
 filter = 'binary(hil_model) | binary(studio_run) | binary(studio_hw) | binary(bundle) | test(/^hw::device::/)'
 threads-required = 4
+
+# HELICS tests run one at a time. A HELICS core binds zmq ports past the broker pair the tests check is free, and nextest
+# starts each test in its own process with a consecutive pid, so two tests' pid-based port scans start side by side and
+# their cores bind each other's ports ("Unable to bind zmq pull socket", or a federate that never connects and hangs).
+# cargo test ran each binary's tests in one process, where a per-process counter kept them apart.
+[test-groups]
+helics = { max-threads = 1 }
+
+[[profile.ci.overrides]]
+filter = 'binary(helics) | binary(fd_helics)'
+test-group = 'helics'
