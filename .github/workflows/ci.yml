@@ -63,6 +63,11 @@ jobs:
         with:
           path: target-linux/tree-sitter-grammars
           key: ${{ runner.os }}-${{ runner.arch }}-grammar-static-${{ hashFiles('docker/**') }}
+      # The cache is saved owned by the runner user (below); the container runs as root and tree-sitter-language-pack
+      # refuses a cache directory another uid owns, so hand a restored grammar back to root.
+      - name: Hand the restored grammar to root
+        if: steps.grammar.outputs.cache-hit == 'true'
+        run: sudo chown -R 0:0 target-linux/tree-sitter-grammars
       - name: Format, clippy, dryer, cargo-deny
         run: make TARGET_VOLUME=0 fmt-check lint dry deny
       # The container wrote the grammar as root; hand it to the runner user so it can be cached. (A hashFiles() test on it in
@@ -128,6 +133,11 @@ jobs:
         with:
           path: target-linux/tree-sitter-grammars
           key: ${{ runner.os }}-${{ runner.arch }}-grammar-coverage-${{ hashFiles('docker/**') }}
+      # The cache is saved owned by the runner user (below); the container runs as root and tree-sitter-language-pack
+      # refuses a cache directory another uid owns, so hand a restored grammar back to root.
+      - name: Hand the restored grammar to root
+        if: steps.grammar.outputs.cache-hit == 'true'
+        run: sudo chown -R 0:0 target-linux/tree-sitter-grammars
       # crap depends on golden and image; its cargo llvm-cov run is the only test run in CI (no doctests exist in src).
       - name: Tests under coverage, then the CRAP gate
         env:

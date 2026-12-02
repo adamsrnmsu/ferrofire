@@ -10,9 +10,14 @@ use ferrofire::fd::store::Store;
 /// it, and chosen by the process id so that test binaries running at the same time (mutation workers) do not meet. Nothing is bound
 /// to check it: a probe socket open while another test forks a child is copied into the child, and keeps the port busy (and even
 /// accepting connections) until that child execs, which made the server's own bind fail with "address in use".
+/// Under nextest every test is its own process and two of them can share `pid % 200`; there the block is the test's global slot,
+/// which no other running test holds (nextest 0.9.90 and later).
 pub fn free_port() -> u16 {
     static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
-    let base = 12_000 + (std::process::id() % 200) as u16 * 100;
+    let slot = std::env::var("NEXTEST_TEST_GLOBAL_SLOT")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok());
+    let base = 12_000 + (slot.unwrap_or_else(std::process::id) % 200) as u16 * 100;
     base + NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % 100
 }
 
