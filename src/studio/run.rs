@@ -236,9 +236,20 @@ fn judge(t: &TagInfo, v: &serde_json::Value) -> Result<Value, String> {
     let val = match v {
         serde_json::Value::Bool(b) => Some(Value::Binary(*b)),
         serde_json::Value::Number(n) => n.as_f64().map(Value::Analog),
+        // a mode name is its index
+        serde_json::Value::String(s) => (t.modes.iter().flatten())
+            .position(|m| m == s)
+            .map(|i| Value::Analog(i as f64)),
         _ => None,
     }
-    .ok_or_else(|| format!("`{}`: the value must be a number or a bool", t.tag))?;
+    .ok_or_else(|| match &t.modes {
+        Some(m) => format!(
+            "`{}`: the value must be a number or a mode name ({})",
+            t.tag,
+            m.join(", ")
+        ),
+        None => format!("`{}`: the value must be a number or a bool", t.tag),
+    })?;
     let spec = WriteSpec {
         kind: if t.kind == "binary" {
             Kind::Binary
@@ -247,6 +258,7 @@ fn judge(t: &TagInfo, v: &serde_json::Value) -> Result<Value, String> {
         },
         min: t.min.unwrap_or(f64::NEG_INFINITY),
         max: t.max.unwrap_or(f64::INFINITY),
+        modes: false,
     };
     spec.check(&t.tag, val).map(|()| val)
 }

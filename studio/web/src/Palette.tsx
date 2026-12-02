@@ -5,7 +5,7 @@ import { useStore } from "./store";
 
 export const DRAG_TYPE = "application/x-ff-block";
 // the order the mockup shows; a group the editor has not met follows, alphabetically
-const ORDER = ["power", "frequency", "ibr", "control", "signal", "water"];
+const ORDER = ["power", "frequency", "ibr", "control", "signal", "water", "industrial"];
 
 /** `from`: the port a wire is being dragged from, else the selected block. Chips that fit it come first. */
 export function Palette({ selected, from }: { selected?: string; from?: { block: string; port: string } }) {

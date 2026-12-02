@@ -160,7 +160,7 @@ export function paramOp(id: string, name: string, text: string, list = false): O
   return { op: "set_params", id, params: { [name]: v } };
 }
 
-const GROUPS: Record<string, string> = { power: "#0d9488", frequency: "#d97706", ibr: "#16a34a", control: "#4f46e5", signal: "#64748b", water: "#0284c7" };
+const GROUPS: Record<string, string> = { power: "#0d9488", frequency: "#d97706", ibr: "#16a34a", control: "#4f46e5", signal: "#64748b", water: "#0284c7", industrial: "#a21caf" };
 const SPARE = ["#db2777", "#0284c7", "#65a30d", "#9333ea", "#ea580c"];
 /** The stripe colour of a group; a group the editor has not met gets a stable colour from its name. */
 export function groupColor(group: string): string {

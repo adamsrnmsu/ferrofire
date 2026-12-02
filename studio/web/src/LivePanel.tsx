@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { say, useStore } from "./store";
-import { blockLabel, controls, push, sig, useTags, writeTags, type Control, type Sample } from "./live";
+import { blockLabel, controls, faultBadge, push, sig, useTags, writeTags, type Control, type Sample } from "./live";
 import { Ladder } from "./LadderDialog";
-import { defaultTags, Plot, TagPicker } from "./PlotChart";
+import { defaultTags, Plot, PlotTagPicker } from "./PlotChart";
 
 /** `● LIVE t=… · step x ms of dt ms · overruns n`, for the header. */
 export function LiveStatus() {
@@ -88,6 +88,24 @@ export function LivePanel() {
               className={`sw${run.values[c.tag] === 1 ? "" : " off"}`}
               onClick={() => void write(c.tag, run.values[c.tag] !== 1)}
             />
+          ) : c.kind === "mode" ? (
+            <select
+              className="pick"
+              aria-label={c.tag}
+              value={Math.floor((run.values[c.tag] ?? 0) + 0.5)}
+              onChange={(e) => void write(c.tag, Number(e.target.value))}
+            >
+              {c.modes.map((m, i) => (
+                <option key={m} value={i}>
+                  {m}
+                </option>
+              ))}
+              {!(run.values[c.tag]! >= 0 && Math.floor(run.values[c.tag]! + 0.5) < c.modes.length) && (
+                <option value={Math.floor((run.values[c.tag] ?? 0) + 0.5)} hidden>
+                  {`? (${sig(run.values[c.tag] ?? NaN)})`}
+                </option>
+              )}
+            </select>
           ) : (
             <Num c={c} value={run.values[c.tag]} write={(v) => void write(c.tag, v)} />
           )}
@@ -133,7 +151,7 @@ export function LivePlots() {
       <div className="plots">
         <div className="bar">
           <b>Live</b>
-          <TagPicker tags={tags.filter((x) => x.tag in run.values)} picked={chosen} onChange={setPicked} />
+          <PlotTagPicker tags={tags.filter((x) => x.tag in run.values)} picked={chosen} onChange={setPicked} />
         </div>
         <div className="plotrow">
           {plots.length === 0 && <p className="sub">Pick a tag to plot.</p>}
@@ -144,6 +162,14 @@ export function LivePlots() {
       </div>
     </div>
   );
+}
+
+/** The mode name of a block's `<id>.fault` tag while it is not `ok`, for the node badge. Only a block with that tag in the run asks for tags. */
+export function useFaultBadge(id: string): string | undefined {
+  const { state } = useStore();
+  const has = !!state.run && `${id}.fault` in state.run.values;
+  const tags = useTags(has ? state.open?.name ?? "" : "", state.open?.rev ?? 0);
+  return has && state.run ? faultBadge(tags, state.run.values, id) : undefined;
 }
 
 /** The values under a block, from the latest run event. */

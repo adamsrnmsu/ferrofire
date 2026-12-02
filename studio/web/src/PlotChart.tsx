@@ -56,13 +56,63 @@ export function Plot({ title, t, lines, range, height = 190 }: { title: string; 
 /** The first two analog tags, which is what a plot shows until the person picks. */
 export const defaultTags = (tags: TagInfo[]): string[] => tags.filter((t) => t.kind === "analog").slice(0, 2).map((t) => t.tag);
 
-/** Toggle chips for the tags to plot. */
-export function TagPicker({ tags, picked, onChange }: { tags: TagInfo[]; picked: string[]; onChange(next: string[]): void }) {
+/** True when every space-separated word of `query` occurs in `tag`, ignoring case. Plain text, never a regex. */
+export function matches(tag: string, query: string): boolean {
+  const t = tag.toLowerCase();
+  return query.toLowerCase().split(/\s+/).every((w) => t.includes(w));
+}
+
+/** Select shown checks at most this many tags, so one chart stays readable. */
+export const MAX_SELECT_SHOWN = 24;
+/** Rows drawn at once; a model of thousands of tags stays quick to type into. */
+export const MAX_ROWS = 200;
+
+/** A filterable checklist of the tags to plot. Picks survive filter changes. */
+export function PlotTagPicker({ tags, picked, onChange }: { tags: TagInfo[]; picked: string[]; onChange(next: string[]): void }) {
+  const [query, setQuery] = useState("");
+  const [only, setOnly] = useState(false);
+  const [note, setNote] = useState("");
+  const box = useRef<HTMLDetailsElement>(null);
+  const shown = tags.filter((t) => matches(t.tag, query) && (!only || picked.includes(t.tag)));
+  const rows = shown.slice(0, MAX_ROWS);
+  const selectShown = () => {
+    const add = shown.map((t) => t.tag).filter((x) => !picked.includes(x));
+    const room = Math.max(0, MAX_SELECT_SHOWN - picked.length);
+    onChange([...picked, ...add.slice(0, room)]);
+    setNote(add.length > room ? `Plotting is capped at ${MAX_SELECT_SHOWN} tags; ${add.length - room} shown tags were not added.` : "");
+  };
+  const clear = () => {
+    onChange([]);
+    setNote("");
+  };
   return (
-    <details className="picker">
+    <details
+      className="picker"
+      ref={box}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        if (query) setQuery("");
+        else if (box.current) {
+          box.current.querySelector("summary")?.focus();
+          box.current.open = false;
+        }
+      }}
+    >
       <summary>Tags ({picked.length})</summary>
+      <input type="search" className="in" aria-label="Filter plot tags" placeholder="Filter tags..." value={query} onChange={(e) => { setQuery(e.target.value); setNote(""); }} />{" "}
+      <span className="sub" aria-live="polite">
+        {shown.length} of {tags.length}
+      </span>
+      <div className="wr">
+        <button type="button" onClick={selectShown}>Select shown</button>
+        <button type="button" onClick={clear}>Clear</button>
+        <label>
+          <input type="checkbox" checked={only} onChange={(e) => { setOnly(e.target.checked); setNote(""); }} /> Picked only
+        </label>
+      </div>
+      {note && <div className="sub">{note}</div>}
       <div className="chips">
-        {tags.map((t) => (
+        {rows.map((t) => (
           <label key={t.tag} className="tag">
             <input
               type="checkbox"
@@ -72,6 +122,7 @@ export function TagPicker({ tags, picked, onChange }: { tags: TagInfo[]; picked:
             {t.tag}
           </label>
         ))}
+        {shown.length > rows.length && <div className="sub">Showing the first {MAX_ROWS}; type to narrow.</div>}
       </div>
     </details>
   );

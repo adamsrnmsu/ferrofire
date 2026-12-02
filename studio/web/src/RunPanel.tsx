@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, ApiError, type Trace } from "./api";
 import { issuesOf, useTags } from "./live";
-import { defaultTags, Plot, TagPicker } from "./PlotChart";
+import { defaultTags, Plot, PlotTagPicker } from "./PlotChart";
 import { say, useStore } from "./store";
 
 interface Write { t: string; tag: string; value: string }
@@ -67,18 +67,32 @@ export function RunPanel({ onClose }: { onClose(): void }) {
           seconds
           <input className="in" type="number" min="0" step="any" value={seconds} onChange={(e) => setSeconds(e.target.value)} aria-label="Seconds" />
         </label>
-        <TagPicker tags={tags} picked={chosen} onChange={setPicked} />
+        <PlotTagPicker tags={tags} picked={chosen} onChange={setPicked} />
         <h4>Timed writes</h4>
         {writes.map((w, i) => (
           <div className="wr" key={i}>
             <input className="in" aria-label="Write time" placeholder="t" value={w.t} onChange={(e) => edit(i, { t: e.target.value })} />
-            <select className="pick" aria-label="Write tag" value={w.tag} onChange={(e) => edit(i, { tag: e.target.value })}>
+            <select className="pick" aria-label="Write tag" value={w.tag} onChange={(e) => edit(i, { tag: e.target.value, value: "" })}>
               <option value="">tag…</option>
               {writable.map((t) => (
                 <option key={t.tag}>{t.tag}</option>
               ))}
             </select>
-            <input className="in" aria-label="Write value" placeholder="value" value={w.value} onChange={(e) => edit(i, { value: e.target.value })} />
+            {(() => {
+              const modes = writable.find((t) => t.tag === w.tag)?.modes;
+              return modes?.length ? (
+                <select className="pick" aria-label="Write value" value={w.value} onChange={(e) => edit(i, { value: e.target.value })}>
+                  <option value="">mode…</option>
+                  {modes.map((m, k) => (
+                    <option key={m} value={String(k)}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input className="in" aria-label="Write value" placeholder="value" value={w.value} onChange={(e) => edit(i, { value: e.target.value })} />
+              );
+            })()}
             <button className="x" aria-label="Remove write" onClick={() => setWrites(writes.filter((_, j) => j !== i))}>
               ×
             </button>

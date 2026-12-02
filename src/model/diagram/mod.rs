@@ -11,6 +11,7 @@ mod freq;
 mod hw;
 mod ibr;
 pub mod import;
+mod industrial;
 pub mod ladder;
 pub mod layout;
 mod power;
@@ -151,7 +152,7 @@ pub struct ParamSpec {
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct BlockType {
     pub name: &'static str,
-    /// Where the palette files it: `signal`, `control`, `power`, `frequency`, `ibr`, `water` or `hardware`.
+    /// Where the palette files it: `signal`, `control`, `power`, `frequency`, `ibr`, `water`, `industrial` or `hardware`.
     pub group: &'static str,
     /// One sentence on what the block does.
     pub doc: &'static str,
@@ -243,7 +244,7 @@ const fn block(
     }
 }
 
-static REGISTRY: [BlockType; 47] = [
+static REGISTRY: [BlockType; 50] = [
     BlockType {
         name: "constant",
         group: "signal",
@@ -763,6 +764,71 @@ static REGISTRY: [BlockType; 47] = [
         ],
     ),
     block(
+        "sensor",
+        "industrial",
+        "Reads a process value with scale, lag, noise, quantising, a range and a writable fault tag.",
+        &[IN, OUT, out("ok")],
+        &[
+            req_num("min"),
+            req_num("max"),
+            opt_num("gain"),
+            opt_num("offset"),
+            opt_num("t"),
+            opt_num("step"),
+            spec("noise", false, ParamKind::Text),
+            opt_num("amplitude"),
+            opt_const("seed"),
+            opt_num("drift_rate"),
+            opt_num("init"),
+        ],
+    ),
+    block(
+        "actuator",
+        "industrial",
+        "Moves a position toward a command with limits, a slew rate, a deadband and a writable fault tag.",
+        &[
+            port("cmd", Dir::In),
+            opt_in("powered"),
+            out("position"),
+            out("error"),
+            out("at_limit"),
+            out("ok"),
+        ],
+        &[
+            opt_num("min"),
+            opt_num("max"),
+            opt_num("stroke_s"),
+            opt_num("deadband"),
+            opt_num("init"),
+        ],
+    ),
+    block(
+        "belt",
+        "industrial",
+        "A motor-driven belt that carries discrete items from a feed to a discharge, with a photo-eye, item counters and a writable jam fault.",
+        &[
+            port("run", Dir::In),
+            opt_in("feed"),
+            out("speed"),
+            out("travel"),
+            out("eye"),
+            out("exit"),
+            out("count_in"),
+            out("count_out"),
+            out("on_belt"),
+            out("blocked"),
+            out("jammed"),
+        ],
+        &[
+            req_num("length"),
+            req_num("max_speed"),
+            opt_num("accel_s"),
+            opt_const("max_items"),
+            opt_num("pitch"),
+            opt_num("eye_window"),
+        ],
+    ),
+    block(
         "modbus_device",
         "hardware",
         "A Modbus TCP device the run exchanges values with: one port per point, plus ok and age_ms. Driven only when hardware is enabled.",
@@ -998,6 +1064,7 @@ fn check_kind(b: &Block) -> Result<(), String> {
         t if freq::is_freq(t) => freq::check(b),
         t if ibr::is_ibr(t) => ibr::check(b),
         t if fluid::is_fluid(t) => fluid::check(b),
+        t if industrial::is_industrial(t) => industrial::check(b),
         t if hw::is_hw(t) => hw::check(b),
         _ => signal::check(b),
     }
@@ -1139,6 +1206,7 @@ fn empty_doc(d: &Diagram) -> Doc {
         inputs: Ordered::default(),
         states: Ordered::default(),
         bodies: Ordered::default(),
+        lines: Ordered::default(),
         outputs: Ordered::default(),
         power: None,
         publish_order: None,
@@ -1186,6 +1254,7 @@ fn is_signal(ty: &str) -> bool {
         || freq::is_freq(ty)
         || ibr::is_ibr(ty)
         || fluid::is_fluid(ty)
+        || industrial::is_industrial(ty)
         || hw::is_hw(ty))
 }
 
@@ -1210,6 +1279,7 @@ fn lower_devices(d: &Diagram, drv: &Drivers, doc: &mut Doc) -> Result<(), String
     freq::lower(d, drv, doc)?;
     ibr::lower(d, drv, doc)?;
     fluid::lower(d, drv, doc)?;
+    industrial::lower(d, drv, doc)?;
     hw::lower(d, drv, doc)
 }
 

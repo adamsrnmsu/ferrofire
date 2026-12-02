@@ -165,8 +165,9 @@ header .btn[aria-pressed="true"] { border-color: #93c5fd; }
 .wr .in { width: 64px; }
 .wr .pick { flex: 1; min-width: 0; }
 .picker { margin: 6px 0; }
-.picker .chips { max-height: 90px; overflow-y: auto; margin-top: 4px; }
+.picker .chips { max-height: 200px; overflow-y: auto; margin-top: 4px; }
 .picker label { display: block; }
+.picker input[type=search] { width: 60%; text-align: left; }
 .refused { margin-top: 6px; color: var(--errtx); font: 11.5px ui-monospace, Menlo, monospace; }
 
 .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
@@ -245,3 +246,11 @@ aside.lessons .hint { background: var(--chip); border-radius: 6px; padding: 6px 
 .rungs .fmark { cursor: pointer; }
 .rungs .fmark text { fill: light-dark(#c2410c, #fb923c); font: bold 13px sans-serif; }
 .rungs .fbox { fill: none; stroke: light-dark(#c2410c, #fb923c); stroke-width: 1.5; pointer-events: all; }
+.node .fault { position: absolute; top: -9px; right: 4px; background: var(--errbg); border: 1px solid var(--errbd); color: var(--errtx); border-radius: 99px; padding: 0 7px; font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+aside.insp > input.in { text-align: left; width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+.blockmenu { position: fixed; z-index: 20; min-width: 180px; background: var(--panel); border-color: var(--border2); box-shadow: 0 4px 14px #0004; }
+.blockmenu .btn { display: flex; justify-content: space-between; gap: 16px; text-align: left; }
+.blockmenu kbd { color: var(--sub); font: 11px ui-monospace, Menlo, monospace; }
+.blockmenu .danger { color: var(--errtx); }
+.nodeladder { position: absolute; right: 6px; bottom: 4px; font-size: 11px; padding: 1px 6px; }

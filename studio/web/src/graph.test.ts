@@ -43,6 +43,11 @@ describe("canConnect", () => {
     expect(f.edges[0]!.className).toBe("fluid");
     expect(groupColor("water")).toBe("#0284c7");
   });
+  it("gives industrial a named stripe colour, not the hashed fallback", () => {
+    const others = ["power", "frequency", "ibr", "control", "signal", "water"].map(groupColor);
+    expect(groupColor("industrial")).toBe("#a21caf");
+    expect(others).not.toContain(groupColor("industrial"));
+  });
   it("gives ibr its own stripe colour", () => {
     const others = ["power", "frequency", "control", "signal", "water"].map(groupColor);
     expect(groupColor("ibr")).toBe("#16a34a");

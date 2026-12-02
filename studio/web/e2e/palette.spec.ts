@@ -17,11 +17,11 @@ const groups = (page: import("@playwright/test").Page) => page.locator(".pal .gr
 const search = (page: import("@playwright/test").Page) => page.getByLabel("Search blocks");
 const chips = (page: import("@playwright/test").Page) => page.locator(".pal .chip");
 
-test("groups appear in the order power, frequency, ibr, control, signal, water", async ({ page }) => {
+test("groups appear in the order power, frequency, ibr, control, signal, water, industrial", async ({ page }) => {
   const g = await groups(page);
-  const known = ["power", "frequency", "ibr", "control", "signal", "water"].filter((x) => g.includes(x));
-  expect(known).toEqual(["power", "frequency", "ibr", "control", "signal", "water"]);
-  expect(g.slice(0, 6)).toEqual(known);
+  const known = ["power", "frequency", "ibr", "control", "signal", "water", "industrial"].filter((x) => g.includes(x));
+  expect(known).toEqual(["power", "frequency", "ibr", "control", "signal", "water", "industrial"]);
+  expect(g.slice(0, 7)).toEqual(known);
 });
 
 test("a search filters chips by name or doc and hides the other groups", async ({ page }) => {

@@ -13,6 +13,21 @@ const api = (page, method, path, body) =>
     [method, path, body, auth],
   );
 
+const FAULT = "fault-ui-view";
+const FAULT_DIAGRAM = {
+  version: 2,
+  dt: 0.1,
+  blocks: [
+    { id: "c", type: "constant", params: { value: 5 }, at: [0, 0] },
+    { id: "s1", type: "sensor", params: { min: 0, max: 10 }, at: [220, 0] },
+    { id: "o", type: "output", params: { tag: "meas" }, at: [440, 0] },
+  ],
+  wires: [
+    { from: "c.out", to: "s1.in" },
+    { from: "s1.out", to: "o.in" },
+  ],
+};
+
 const diagramSelect = (page) => page.getByLabel("Diagram", { exact: true });
 
 async function pick(page, name, fresh = true) {
@@ -90,12 +105,57 @@ export const views = [
     ],
   },
   {
+    id: "ieee9-plot-filter",
+    name: "ieee9 plot tag filter",
+    async open(page) {
+      await pick(page, "ieee9");
+      await page.getByRole("button", { name: "Simulate" }).click();
+      await page.getByText(/^Tags \(/).click();
+      await page.getByLabel("Filter plot tags").fill("bus");
+    },
+    crops: [{ name: "run-panel", locator: drawer }],
+  },
+  {
+    id: "block-menu",
+    name: "block menu",
+    async open(page) {
+      await pick(page, "ieee9");
+      await page.locator('.react-flow__node[data-id="gen_1"]').click({ button: "right" });
+      await expect(page.getByRole("menu", { name: "Block gen_1" })).toBeVisible();
+    },
+    crops: [{ name: "menu", locator: (page) => page.getByRole("menu", { name: "Block gen_1" }) }],
+  },
+  {
+    id: "plc-node",
+    name: "plc node with ladder button",
+    async open(page) {
+      await pick(page, "tank-start-stop");
+      await expect(page.getByRole("button", { name: "Edit ladder plc1" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Ladder", exact: true })).toBeVisible();
+    },
+    crops: [{ name: "canvas", locator: canvas }],
+  },
+  {
     id: "lock-and-dam",
     name: "lock-and-dam",
     async open(page) {
       await pick(page, "lock-and-dam");
     },
     crops: [{ name: "canvas", locator: canvas }],
+  },
+  {
+    id: "fault-live",
+    name: "fault live",
+    async open(page) {
+      await api(page, "DELETE", `/api/diagrams/${FAULT}`);
+      await api(page, "POST", "/api/diagrams", { name: FAULT, diagram: FAULT_DIAGRAM });
+      await pick(page, FAULT);
+      await page.getByRole("button", { name: "▶ Run live" }).click();
+      await expect(page.locator(".pill.live")).toBeVisible();
+      await page.getByRole("combobox", { name: "s1.fault" }).selectOption("fail_high");
+      await expect(page.locator(".react-flow__node .fault")).toHaveText(/fail_high/);
+    },
+    crops: [{ name: "controls", locator: inspector }, { name: "canvas", locator: canvas }],
   },
   {
     id: "lock-and-dam-live",
@@ -159,6 +219,8 @@ export const views = [
 export async function cleanup(page) {
   await api(page, "DELETE", "/api/diagrams/lock-and-dam/run");
   await api(page, "DELETE", "/api/diagrams/ieee9/run");
+  await api(page, "DELETE", `/api/diagrams/${FAULT}/run`);
+  await api(page, "DELETE", `/api/diagrams/${FAULT}`);
   await api(page, "DELETE", `/api/diagrams/${HW}/run`);
   await api(page, "DELETE", `/api/diagrams/${HW}`);
 }

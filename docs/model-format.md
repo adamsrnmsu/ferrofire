@@ -24,13 +24,36 @@ Full examples: `models/waterway.yaml` and `models/pump-station.yaml` in the repo
 - **Bodies**: 1-D movers with gate `barriers` and end `bounce` (the waterway boat).
 - **Water blocks**: tank, valve, gates, weir, turbine and vessel on a fluid port kind, as in `models/lock-and-dam.yaml`. The default
   coefficients are cited in [Water coefficients](water-coefficients.md). Models run on a release before v2026.12.1 publish different spillway and weir flows (see the [changelog](https://github.com/adamsrnmsu/ferrofire/blob/main/CHANGELOG.md)).
-- **Expressions**: `+ - * / % ^`, comparisons (1/0), `&& ||`, `c ? a : b`, `if()`, and the functions `min max abs sqrt exp ln pow clamp sign step floor`.
+- **Expressions**: `+ - * / % ^`, comparisons (1/0), `&& ||`, `c ? a : b`, `if()`, and the functions `min max abs sqrt exp ln pow clamp sign step floor sin cos gauss`. `gauss(seed, n)` is an approximately standard normal number (sum of 12 uniforms minus 6, so never beyond 6 sigma), a pure function of the floored integers `seed` and `n`: the same pair gives the same bits on every platform.
 - **Power**: AC Newton-Raphson and DC power flow, ported from PYPOWER 5.1.19 (see [verification](verification.md)).
 - **Power cases**: a PYPOWER `.py` (literal subset), a MATPOWER `.m`, or `inline:` in the model.
 - **Coupling**: `power.drive` sets loads from process values, for example a pump flow sets a bus load in MW.
 - **Tags**: the waterway tags and the full PYPOWER/pybennu tag vocabulary (`bus-N.voltage`, `branch-1_F-T.active`, ...).
 - **HELICS**: a `helics:` section makes `ferrofire run` a HELICS federate; see [HELICS](helics.md).
 - **Hardware**: a `hardware:` list; see below.
+
+## Named values (`modes:`)
+
+An analog input can name its values: `f: {type: analog, modes: [ok, stuck, fail_high]}`. The wire value is the index of the name (`ok` is 0), so Modbus and DNP3 carry a plain number. The tag's range is fixed at `0` to `len-1` (`min`/`max` may be left out; if given they must match), a write outside it or a NaN is refused, and a fractional write such as 1.4 is accepted as written (expressions that read the tag should round it, `floor(f + 0.5)`). Rules: 2 to 16 names, each `[a-z][a-z0-9_]*`, no duplicates, analog inputs only, and a `default:` must be a whole index in range (a missing one is 0). `tags` lists the names under `modes`. Models without `modes:` are unchanged.
+
+## Transport lines (`lines:`)
+
+A `lines:` section moves discrete items along a line, for a belt, a pipe of parcels or any queue where an item must wait out a travel distance. A line watches a state that never decreases, its `coord` (the distance moved; usually an `ode` that integrates a speed), and puts an item on at each rising edge of its `put` expression through 0.5. An item leaves once `coord` has moved `length` since it went on. A stop therefore keeps every item in place, a speed ramp moves them by the integral of speed, and nothing is resampled.
+
+```yaml
+lines:
+  b1.q:
+    coord: b1.travel   # a state; a fall or a NaN is held at the largest value seen, so an item never un-exits
+    length: 12         # distance to travel, > 0
+    put: "feed"        # an item goes on at each rising edge through 0.5
+    capacity: 64       # most items at once, 1 to 4096, default 64; the ring is allocated once at load
+    pitch: 0.1875      # least distance between consecutive items, default length / capacity
+    window: 0.1875     # photo-eye window at the exit end, default pitch
+```
+
+Each line publishes seven slots that expressions can read: `<line>.in` (items put on), `.out` (items that left), `.on` (items on the line), `.eye` (1 while an item is within `window` of the exit end), `.exit` (1 on a step in which an item left), `.blocked` (1 on a step in which a put was refused: the line was full or the item was closer than `pitch` to the one before) and `.rejected` (refusals so far). They are not tags until an output republishes them; `ferrofire explain MODEL.YAML q.eye` describes any of them (its `coord`, `length`, `put` and what it depends on). A `coord` that falls (a state with a `reset`, or a `toward` state that drops) holds the line at the largest value seen, so the line stays frozen until the coord climbs past its old maximum.
+
+The line steps after the states have advanced, so the items and `coord` agree at the end of a step. An item leaves on the first step end at which `coord` has moved `length`, so it leaves up to one step late (an error of `speed * dt` of distance). A model without `lines:` is unchanged.
 
 ## Units and `explain`
 

@@ -185,10 +185,16 @@ impl Meta {
 
     pub fn of(m: &Model) -> Meta {
         let tags: Vec<String> = m.tags().map(|(t, _)| t.to_string()).collect();
-        let writable = tags.iter().filter(|t| m.writable(t)).cloned().collect();
-        let specs = tags
-            .iter()
+        // A mode-selector input (a device `<id>.fault`) is writable even when no output republishes it. It stays out of
+        // `tags`, so the QUERY reply and the snapshot of every model are unchanged.
+        let modal = m.input_tags().filter(|t| m.input_modes(t).is_some());
+        let can: Vec<String> = (tags.iter().map(String::as_str).chain(modal))
             .filter(|t| m.writable(t))
+            .map(String::from)
+            .collect();
+        let writable = can.iter().cloned().collect();
+        let specs = can
+            .iter()
             .filter_map(|t| Some((t.clone(), m.write_spec(t)?)))
             .collect();
         let refused = (tags.iter())

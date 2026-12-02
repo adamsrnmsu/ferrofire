@@ -226,18 +226,33 @@ fn completions(shell: clap_complete::Shell) {
 }
 
 type Write = (f64, String, f64);
+/// A `--write` as typed: the value is a number, `true`/`false`, or (once the model is loaded) a mode name.
+type RawWrite = (f64, String, String);
 
-/// `tag=value[@t]` (value `true`/`false` allowed) -> (t, tag, value).
-fn parse_write(s: &str) -> Result<Write, String> {
+/// `tag=value[@t]` -> (t, tag, value text).
+fn parse_write(s: &str) -> Result<RawWrite, String> {
     let bad = || format!("`{s}`: expected tag=value[@t]");
     let (tv, t) = s.split_once('@').unwrap_or((s, "0"));
     let (tag, v) = tv.split_once('=').ok_or_else(bad)?;
-    let v = match v {
-        "true" => 1.0,
-        "false" => 0.0,
-        _ => v.parse().map_err(|_| bad())?,
-    };
-    Ok((t.parse().map_err(|_| bad())?, tag.to_string(), v))
+    Ok((
+        t.parse().map_err(|_| bad())?,
+        tag.to_string(),
+        v.to_string(),
+    ))
+}
+
+/// The value of a write: a number, `true`/`false`, or the name of one of the tag's modes (its index).
+fn write_number(m: &Model, tag: &str, v: &str) -> Result<f64, String> {
+    let modes = m.input_modes(tag);
+    match (v, modes.and_then(|ms| ms.iter().position(|n| n == v))) {
+        (_, Some(i)) => Ok(i as f64),
+        ("true", _) => Ok(1.0),
+        ("false", _) => Ok(0.0),
+        _ => v.parse().map_err(|_| match modes {
+            Some(ms) => format!("`{tag}={v}`: not a number or a mode ({})", ms.join(", ")),
+            None => format!("`{tag}={v}`: expected a number or true/false"),
+        }),
+    }
 }
 
 #[derive(clap::Args)]
@@ -253,7 +268,7 @@ struct CheckArgs {
     dt: Option<f64>,
     /// Set a tag at model time t, repeatable
     #[arg(long = "write", value_name = "TAG=VALUE[@T]", value_parser = parse_write)]
-    writes: Vec<Write>,
+    writes: Vec<RawWrite>,
 }
 
 /// Print what defines `tag` in the model file.
@@ -338,13 +353,24 @@ fn check(
         path,
         steps,
         dt,
-        mut writes,
+        writes,
     }: CheckArgs,
 ) {
     let yaml = std::fs::read_to_string(&path).unwrap_or_else(|e| fail(format!("{path}: {e}")));
     let mut m = Model::load_in(&yaml, std::path::Path::new(&path).parent())
         .unwrap_or_else(|e| fail(format!("{path}: {e}")));
     set_dt_and_predict(&mut m, dt, &yaml, &path);
+    let mut writes: Vec<Write> = writes
+        .into_iter()
+        .map(|(t, tag, v)| {
+            write_number(&m, &tag, &v)
+                .map(|x| (t, tag, x))
+                .unwrap_or_else(|e| {
+                    eprintln!("{e}\nFor more information, try '--help'.");
+                    std::process::exit(2)
+                })
+        })
+        .collect();
     for _ in 0..steps {
         apply_due(&mut m, &mut writes);
         m.step(m.dt);

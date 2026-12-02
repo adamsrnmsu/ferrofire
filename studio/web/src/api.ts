@@ -47,7 +47,7 @@ export type Op =
   | { op: "set_program"; name: string; program: Program }
   | { op: "import_tc6"; xml: string; into?: string }
   | ({ op: "arrange" } & ArrangeReq);
-export interface TagInfo { tag: string; kind: "analog" | "binary"; writable: boolean; min: number | null; max: number | null; refused: string | null }
+export interface TagInfo { tag: string; kind: "analog" | "binary"; writable: boolean; min: number | null; max: number | null; refused: string | null; modes?: string[] | null }
 export interface Trace { t: number[]; series: Record<string, number[]>; refused: string[] }
 /** A workspace file: a diagram, or a run-only (version 1) model with no canvas. */
 export type Kind = "diagram" | "model";

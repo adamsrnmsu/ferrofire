@@ -107,3 +107,29 @@ fn unknown_tag_suggests_the_closest_and_fails() {
         "{out}"
     );
 }
+
+#[test]
+fn line_slots_show_coord_length_put_and_dependencies() {
+    let dir = std::env::temp_dir().join(format!("ff-explain-line-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("m.yaml");
+    std::fs::write(
+        &path,
+        "version: 1\ndt: 0.1\ninputs:\n  feed: {type: binary}\nstates:\n  trav: {ode: \"1\", init: 0}\n\
+         lines:\n  q: {coord: trav, length: 12, put: feed, capacity: 8}\noutputs:\n  n: {type: analog, expr: q.on}\n",
+    )
+    .unwrap();
+    let (ok, out) = explain(path.to_str().unwrap(), "q.eye");
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(ok, "{out}");
+    for want in [
+        "q.eye",
+        "line",
+        "coord: trav",
+        "length: 12",
+        "put: feed",
+        "depends on: feed",
+    ] {
+        assert!(out.contains(want), "missing `{want}` in:\n{out}");
+    }
+}
