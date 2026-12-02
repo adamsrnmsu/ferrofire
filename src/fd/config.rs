@@ -2,6 +2,7 @@
 //! typed here once; each `<comms>` child is handed to the module its tag names (`proto::REGISTRY`).
 
 use super::helics::{self, HelicsCfg};
+use super::ladder::{Backing, Ladder};
 use super::logic::Logic;
 use super::proto::{self, Runner, Start};
 use super::store::{Layout, Store};
@@ -184,11 +185,63 @@ pub struct OutputSpec {
     pub endpoint: String,
 }
 
+/// The shape of `<ladder>`: the program file, an optional program name and `(variable, tag)` overrides.
+#[derive(Debug, PartialEq)]
+pub struct LadderSpec {
+    pub file: String,
+    pub program: Option<String>,
+    pub map: Vec<(String, String)>,
+}
+
+fn ladder_spec(fd: Node) -> Result<Option<LadderSpec>, ConfigError> {
+    let mut found = fd.children().filter(|c| c.has_tag_name("ladder"));
+    let Some(l) = found.next() else {
+        return Ok(None);
+    };
+    if found.next().is_some() {
+        return Err(ConfigError("more than one <ladder> in the device".into()));
+    }
+    let mut map: Vec<(String, String)> = vec![];
+    for v in child(l, "map")
+        .iter()
+        .flat_map(|m| m.children())
+        .filter(|c| c.has_tag_name("var"))
+    {
+        let attr = |a: &str| {
+            v.attribute(a)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| ConfigError(format!("<ladder> <var> has no `{a}`")))
+        };
+        let (name, tag) = (attr("name")?, attr("tag")?);
+        if map.iter().any(|(n, _)| n == name) {
+            return Err(ConfigError(format!("<ladder> maps `{}` twice", show(name))));
+        }
+        map.push((name.into(), tag.into()));
+    }
+    Ok(Some(LadderSpec {
+        file: require(l, "file")?,
+        program: text(l, "program"),
+        map,
+    }))
+}
+
+/// The `<ladder><file>` of the first device in `xml`, for `ferrofire watch`; `None` when there is none or the config does not parse.
+pub fn ladder_file(xml: &str) -> Option<String> {
+    let xml = normalise(xml);
+    let doc = roxmltree::Document::parse(&xml).ok()?;
+    let fd = device_of(doc.root_element()).ok()?;
+    text(child(fd, "ladder")?, "file")
+}
+
 pub struct Config {
     pub name: String,
     pub cycle_ms: u64,
     pub store: Store,
     pub logic: Logic,
+    pub ladder_spec: Option<LadderSpec>,
+    /// The loaded program: `Some` after `parse_in` when the config has a `<ladder>`.
+    pub ladder: Option<Ladder>,
     pub inputs: Vec<InputSpec>,
     pub outputs: Vec<OutputSpec>,
     /// `(comms tag, module)`.
@@ -341,6 +394,57 @@ fn warn_unowned(fd: Node, layout: &Layout, helics: bool) {
     }
 }
 
+/// The device's `<logic>`, its cycle time in ms, and its `<ladder>` shape and program (see `load_ladder`).
+type Programs = (Logic, u64, (Option<LadderSpec>, Option<Ladder>));
+
+/// Parse the [`Programs`] of `fd`.
+fn programs(
+    fd: Node,
+    base: Option<&Path>,
+    tags: &Tags,
+    at: (&[Section], &[Section], &Layout),
+    opts: &Opts,
+) -> Result<Programs, ConfigError> {
+    let logic = Logic::parse(&text(fd, "logic").unwrap_or_default(), &tags.kinds, opts)?;
+    let cycle_ms = cycle_time(fd)?;
+    let ladder = load_ladder(fd, base, tags, at, &logic, cycle_ms)?;
+    Ok((logic, cycle_ms, ladder))
+}
+
+/// The `<ladder>` shape and, given a `base` directory, the program it names loaded against `tags`.
+fn load_ladder(
+    fd: Node,
+    base: Option<&Path>,
+    tags: &Tags,
+    (inputs, outputs, layout): (&[Section], &[Section], &Layout),
+    logic: &Logic,
+    cycle_ms: u64,
+) -> Result<(Option<LadderSpec>, Option<Ladder>), ConfigError> {
+    let spec = ladder_spec(fd)?;
+    let backing = backing(inputs, outputs, layout);
+    let load = |(spec, base): (&LadderSpec, &Path)| {
+        Ladder::load(spec, base, tags, &backing, &logic.targets(), cycle_ms)
+    };
+    let ladder = spec.as_ref().zip(base).map(load).transpose()?;
+    Ok((spec, ladder))
+}
+
+/// `<cycle-time>` in ms: 1000 when absent or 0.
+fn cycle_time(fd: Node) -> Result<u64, ConfigError> {
+    Ok(number(fd, "cycle-time")?.filter(|c| *c > 0).unwrap_or(1000))
+}
+
+/// The tags only an `<input>` point backs.
+fn backing(inputs: &[Section], outputs: &[Section], layout: &Layout) -> Backing {
+    let lists =
+        |s: &[Section], p: &str| s.iter().any(|(_, pts)| pts.iter().any(|(_, n, _)| n == p));
+    let input_only = (layout.external.iter())
+        .filter(|(_, p)| lists(inputs, p) && !lists(outputs, p))
+        .map(|(t, _)| t.clone())
+        .collect();
+    Backing { input_only }
+}
+
 /// Start every `<comms>` child that has a module.
 fn start_comms(
     fd: Node,
@@ -367,20 +471,37 @@ impl Config {
         registry: &[(&str, Start)],
         opts: &Opts,
     ) -> Result<Config, ConfigError> {
-        Config::parse_in(xml, Path::new("."), registry, opts)
+        Config::parse_at(xml, Path::new("."), registry, opts, None)
     }
 
-    /// `parse` for a config read from `xml_dir`, which a `<helics><config>` path is relative to.
+    /// `parse` for a config read from `xml_dir`, which a `<helics><config>` path and the `<ladder>` program's files are
+    /// relative to; also loads the `<ladder>` program.
     pub fn parse_in(
         xml: &str,
         xml_dir: &Path,
         registry: &[(&str, Start)],
         opts: &Opts,
     ) -> Result<Config, ConfigError> {
+        Config::parse_at(xml, xml_dir, registry, opts, Some(xml_dir))
+    }
+
+    fn parse_at(
+        xml: &str,
+        xml_dir: &Path,
+        registry: &[(&str, Start)],
+        opts: &Opts,
+        base: Option<&Path>,
+    ) -> Result<Config, ConfigError> {
         let xml = normalise(xml);
         let doc = roxmltree::Document::parse(&xml)
             .map_err(|e| ConfigError(format!("config is not valid XML: {e}")))?;
-        Config::from_device(device_of(doc.root_element())?, xml_dir, registry, opts)
+        Config::from_device(
+            device_of(doc.root_element())?,
+            xml_dir,
+            registry,
+            opts,
+            base,
+        )
     }
 
     fn from_device(
@@ -388,6 +509,7 @@ impl Config {
         xml_dir: &Path,
         registry: &[(&str, Start)],
         opts: &Opts,
+        base: Option<&Path>,
     ) -> Result<Config, ConfigError> {
         let (inputs, outputs) = (sections(fd, "input")?, sections(fd, "output")?);
         let helics = helics_of(fd, xml_dir, &inputs, &outputs)?;
@@ -397,12 +519,15 @@ impl Config {
         warn_unowned(fd, &layout, helics.is_some());
         let modules = start_comms(fd, &mut tags, opts, registry)?;
         layout.internal.extend(tags.internal.iter().cloned());
-        let logic = Logic::parse(&text(fd, "logic").unwrap_or_default(), &tags.kinds, opts)?;
+        let at = (&inputs[..], &outputs[..], &layout);
+        let (logic, cycle_ms, (ladder_spec, ladder)) = programs(fd, base, &tags, at, opts)?;
         Ok(Config {
             name: require(fd, "name")?,
-            cycle_ms: number(fd, "cycle-time")?.filter(|c| *c > 0).unwrap_or(1000),
+            cycle_ms,
             store: Store::new(layout),
             logic,
+            ladder_spec,
+            ladder,
             inputs: inputs
                 .into_iter()
                 .map(|(endpoint, p)| InputSpec {
@@ -925,6 +1050,82 @@ mod tests {
             &comms("").replace("</comms>", "</comms><logic>n = ((</logic>")
         ))
         .contains("logic line 1"));
+    }
+
+    const LADDER: &str = "<ladder><file>seal.json</file><program>seal</program><map><var name=\"start\" tag=\"var_I1\"/><var name=\"motor\" tag=\"var_O1\"/></map></ladder>";
+
+    #[test]
+    fn ladder_element_is_parsed() {
+        let c = parse(&device(LADDER)).unwrap();
+        let l = c.ladder_spec.unwrap();
+        assert_eq!(l.file, "seal.json");
+        assert_eq!(l.program.as_deref(), Some("seal"));
+        assert_eq!(
+            l.map,
+            vec![
+                ("start".to_string(), "var_I1".to_string()),
+                ("motor".to_string(), "var_O1".to_string())
+            ]
+        );
+        let bare = parse(&device("<ladder><file> a.xml </file></ladder>")).unwrap();
+        let l = bare.ladder_spec.unwrap();
+        assert_eq!((l.file.as_str(), l.program, l.map), ("a.xml", None, vec![]));
+    }
+
+    #[test]
+    fn ladder_without_file_is_an_error() {
+        assert!(err(parse(&device("<ladder/>"))).contains("<file>"));
+    }
+
+    #[test]
+    fn duplicate_ladder_is_an_error() {
+        let two = "<ladder><file>a</file></ladder><ladder><file>b</file></ladder>";
+        assert!(err(parse(&device(two))).contains("more than one <ladder>"));
+    }
+
+    #[test]
+    fn map_var_without_name_or_tag_is_an_error() {
+        let no_tag = "<ladder><file>a</file><map><var name=\"x\"/></map></ladder>";
+        assert!(err(parse(&device(no_tag))).contains("`tag`"));
+        let no_name = "<ladder><file>a</file><map><var tag=\"t\"/></map></ladder>";
+        assert!(err(parse(&device(no_name))).contains("`name`"));
+        let empty_tag = "<ladder><file>a</file><map><var name=\"x\" tag=\" \"/></map></ladder>";
+        assert!(err(parse(&device(empty_tag))).contains("`tag`"));
+        let empty_name = "<ladder><file>a</file><map><var name=\"\" tag=\"t\"/></map></ladder>";
+        assert!(err(parse(&device(empty_name))).contains("`name`"));
+    }
+
+    #[test]
+    fn map_var_attributes_are_trimmed() {
+        let padded = "<ladder><file>a</file><map><var name=\" x \" tag=\" t \"/></map></ladder>";
+        let l = parse(&device(padded)).unwrap().ladder_spec.unwrap();
+        assert_eq!(l.map, vec![("x".to_string(), "t".to_string())]);
+    }
+
+    #[test]
+    fn duplicate_map_name_is_an_error() {
+        let two = "<ladder><file>a</file><map><var name=\"x\" tag=\"t\"/><var name=\"x\" tag=\"u\"/></map></ladder>";
+        assert!(err(parse(&device(two))).contains("`x`"));
+    }
+
+    #[test]
+    fn stock_config_has_no_ladder() {
+        assert!(parse(&device("")).unwrap().ladder_spec.is_none());
+        #[cfg(feature = "proto-modbus")]
+        assert!(
+            Config::parse(RTU1, crate::fd::proto::REGISTRY, &Opts::default())
+                .unwrap()
+                .ladder_spec
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn ladder_file_reads_the_first_device() {
+        assert_eq!(ladder_file(&device(LADDER)).as_deref(), Some("seal.json"));
+        assert_eq!(ladder_file(&device("")), None);
+        assert_eq!(ladder_file("<nope"), None);
+        assert_eq!(ladder_file(&device("<ladder/>")), None);
     }
 
     #[test]

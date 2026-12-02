@@ -1,5 +1,6 @@
 //! The scan cycle (SPEC 3.2/3.4): logic, then the queued external writes to the provider, then the device-local ones.
 
+use super::ladder::Ladder;
 use super::logic::Logic;
 use super::store::Store;
 use crate::model::Value;
@@ -92,11 +93,15 @@ impl Output {
 /// One cycle; returns the log lines to print.
 pub fn cycle(
     logic: &mut Logic,
+    ladder: Option<&mut Ladder>,
     outputs: &mut [Output],
     store: &Store,
     cycle_ms: u64,
 ) -> Vec<String> {
     let mut notes = logic.scan(store, cycle_ms);
+    if let Some(l) = ladder {
+        l.scan(store);
+    }
     for (i, out) in outputs.iter_mut().enumerate() {
         notes.extend(out.process(store, i));
     }
@@ -117,13 +122,14 @@ pub fn pause(d: Duration, stop: &CancellationToken) {
 /// Run cycles every `cycle_ms` (plus the work) until `stop`.
 pub fn run(
     mut logic: Logic,
+    mut ladder: Option<Ladder>,
     mut outputs: Vec<Output>,
     store: Store,
     cycle_ms: u64,
     stop: CancellationToken,
 ) {
     while !stop.is_cancelled() {
-        for n in cycle(&mut logic, &mut outputs, &store, cycle_ms) {
+        for n in cycle(&mut logic, ladder.as_mut(), &mut outputs, &store, cycle_ms) {
             tracing::warn!("{n}");
         }
         pause(Duration::from_millis(cycle_ms), &stop);
@@ -298,10 +304,13 @@ mod tests {
         let mut logic = Logic::parse("ta = 4\nn = 6", &kinds, &Opts::default()).unwrap();
         let (o, _, sent) = output([ack()].into());
         let mut outs = [o];
-        assert!(cycle(&mut logic, &mut outs, &s, 100).is_empty());
+        assert!(cycle(&mut logic, None, &mut outs, &s, 100).is_empty());
         assert_eq!(*sent.lock().unwrap(), ["WRITE=p.a:4.000000\0"]);
         assert_eq!((s.get_f64("ta"), s.get_f64("n")), (Some(4.0), Some(6.0)));
-        assert_eq!(cycle(&mut logic, &mut outs, &s, 100), Vec::<String>::new());
+        assert_eq!(
+            cycle(&mut logic, None, &mut outs, &s, 100),
+            Vec::<String>::new()
+        );
         assert_eq!(sent.lock().unwrap().len(), 1);
     }
 
@@ -312,9 +321,78 @@ mod tests {
         let mut logic = Logic::parse("n = 1 % 0", &kinds, &Opts::default()).unwrap();
         let (o, _, _) = output([timeout()].into());
         s.write("ta", Value::Analog(1.0)).unwrap();
-        let notes = cycle(&mut logic, &mut [o], &s, 100);
+        let notes = cycle(&mut logic, None, &mut [o], &s, 100);
         assert_eq!(notes.len(), 2);
         assert!(notes[0].starts_with("logic `n`"));
+    }
+
+    /// A ladder `x -> y` on external binary `tb` (read) and `ty` (written), `x` fed by the store.
+    fn passthrough(dir: &str) -> Ladder {
+        use crate::fd::config::{LadderSpec, Tags};
+        use crate::fd::ladder::Backing;
+        let prog = "vars: [{name: x, address: '%IX0.0', type: BOOL}, {name: y, address: '%QX0.0', type: BOOL}]\nrungs: [[{contact: x}, {coil: y}]]";
+        let d = std::env::temp_dir().join(format!("ff-scan-{}-{dir}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("p.yaml"), prog).unwrap();
+        let tags = Tags {
+            kinds: [("tb", Kind::Binary), ("ty", Kind::Binary)]
+                .map(|(t, k)| (t.to_string(), k))
+                .into(),
+            ..Tags::default()
+        };
+        let spec = LadderSpec {
+            file: "p.yaml".into(),
+            program: None,
+            map: vec![("x".into(), "tb".into()), ("y".into(), "ty".into())],
+        };
+        Ladder::load(&spec, &d, &tags, &Backing::default(), &[], 100).unwrap()
+    }
+
+    fn ladder_store() -> Store {
+        Store::new(Layout {
+            points: vec![
+                ("p.b".into(), Kind::Binary, Some(0)),
+                ("p.y".into(), Kind::Binary, Some(0)),
+            ],
+            external: vec![("tb".into(), "p.b".into()), ("ty".into(), "p.y".into())],
+            internal: vec![],
+        })
+    }
+
+    #[test]
+    fn a_cycle_steps_the_ladder_and_sends_its_output() {
+        let s = ladder_store();
+        let mut logic = Logic::parse("", &HashMap::new(), &Opts::default()).unwrap();
+        let mut l = passthrough("cycle");
+        let (o, _, sent) = output([ack()].into());
+        let mut outs = [o];
+        s.publish("p.b", 1.0, 1);
+        assert!(cycle(&mut logic, Some(&mut l), &mut outs, &s, 100).is_empty());
+        assert_eq!(*sent.lock().unwrap(), ["WRITE=p.y:true\0"]);
+        assert_eq!(s.get_bool("ty"), Some(true));
+        cycle(&mut logic, Some(&mut l), &mut outs, &s, 100);
+        assert_eq!(sent.lock().unwrap().len(), 1, "unchanged: nothing re-sent");
+    }
+
+    #[test]
+    fn provider_down_keeps_ladder_writes_queued_and_the_ladder_scanning() {
+        let s = ladder_store();
+        let mut logic = Logic::parse("", &HashMap::new(), &Opts::default()).unwrap();
+        let mut l = passthrough("down");
+        let (o, replies, sent) = output([timeout(), timeout()].into());
+        let mut outs = [o];
+        s.publish("p.b", 1.0, 1);
+        let n1 = cycle(&mut logic, Some(&mut l), &mut outs, &s, 100);
+        assert_eq!(n1, ["E: OutputModule: provider not responding"]);
+        assert!(s.is_queued("ty"));
+        assert!(cycle(&mut logic, Some(&mut l), &mut outs, &s, 100).is_empty());
+        assert_eq!(sent.lock().unwrap().len(), 2, "retried every cycle");
+        // the ladder keeps scanning: the input falls and the queued value follows it
+        s.publish("p.b", 0.0, 2);
+        replies.lock().unwrap().push_back(ack());
+        cycle(&mut logic, Some(&mut l), &mut outs, &s, 100);
+        assert_eq!(sent.lock().unwrap()[2], "WRITE=p.y:false\0");
+        assert!(!s.is_queued("ty"));
     }
 
     #[test]
@@ -336,7 +414,7 @@ mod tests {
         let logic = Logic::parse("n = 3", &kinds, &Opts::default()).unwrap();
         let stop = CancellationToken::new();
         let (s2, stop2) = (s.clone(), stop.clone());
-        let h = std::thread::spawn(move || run(logic, vec![], s2, 20, stop2));
+        let h = std::thread::spawn(move || run(logic, None, vec![], s2, 20, stop2));
         let t = Instant::now();
         while s.get_f64("n") != Some(3.0) && t.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(10));

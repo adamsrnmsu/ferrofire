@@ -125,6 +125,7 @@ bennu-watcherd restart --f /etc/sceptre/config.xml --b /home/sceptre/bennu-field
 | `input{endpoint, binary{id,name}*, analog{id,name}*}` (0..n) | one DISH subscription per element; each `<id>` names a **point** `name` | `endpoint` e.g. `udp://239.0.0.1:40000` | `MOD:io/IOModule.cpp:15-45`, `A:fd_server.mako` |
 | `output{endpoint, binary*, analog*}` (0..n) | one REQ client per element to the provider REP; same id/name scheme | `endpoint` e.g. `tcp://10.0.0.5:5555` | same |
 | `logic` | text block of `lhs = expr[,delay:N]` lines | optional | `MOD:logic/LogicModule.cpp` |
+| `ladder{file,program?,map?}` | ferrofire extension: a ladder program (studio JSON/YAML or PLCopen TC6) run in the scan cycle; see [field-device-ladder.md](field-device-ladder.md) | optional; a stock config has none | not in bennu |
 | `comms/<server>` | at most **one** server per protocol (the handlers `return` after the first element) | see §4 | `MOD:comms/modbus/module/DataHandler.cpp:29` |
 
 Order of processing (matters for `hasTag` checks): logic text, inputs, outputs, tags, comms (`FD:FieldDevice.cpp:26-110`).
