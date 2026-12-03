@@ -1,5 +1,5 @@
 <!-- A field-device RTU on the HELICS bench (sed fills @RTU@ rtu1|rtu2, @JSON@ the HELICS config, @PACE@ realtime|latest, @PORT@ the Modbus port, @CMD@ the
-     tag this RTU commands: valve.open | drain.open). Holding registers: 0 tank level (0..10 m), 1 the command (0..1, writable),
+     tag this RTU commands: valve.open | drain.open, @FORMAT@ how it writes the command message: text | json). Holding registers: 0 tank level (0..10 m), 1 the command (0..1, writable),
      2 valve.open read back, 3 drain.open read back, 4 the physics clock in seconds (0..600). -->
 <SCEPTRE><field-device>
   <name>@RTU@</name>
@@ -28,6 +28,6 @@
       <analog><id>I2</id><name>valve.fb</name><key>tank/valve</key></analog>
       <analog><id>I3</id><name>drain.fb</name><key>tank/drain</key></analog>
     </subscribe>
-    <command><endpoint>out</endpoint><analog><id>O0</id><name>@CMD@</name></analog></command>
+    <command><endpoint>out</endpoint><format>@FORMAT@</format><analog><id>O0</id><name>@CMD@</name></analog></command>
   </helics>
 </field-device></SCEPTRE>

@@ -111,7 +111,11 @@ defines (field-device-spec.md, 3.1.1):
 - **The map.** A `<subscribe>` point is filled from the subscription `key` (analog = HELICS `double`, binary = `boolean`; only updated
   values are written, out-of-range ones are dropped and counted). A `<command>` lists the points whose queued writes leave through the
   endpoint, as the text `point:value,point:value` (the REP's format, no `WRITE=`); `point` is the physics tag's name, so name the
-  command point after the tag it writes. A key or endpoint the JSON lacks is a startup error naming it. The check runs after the federate has joined the broker (the federate is created from the JSON first), so start the broker first: with none running you wait about 20 s for "Unable to connect to broker" and never see the map error.
+  command point after the tag it writes. `<format>json</format>` in a `<command>` writes its messages as a JSON list in place of
+  the text, `[{"tag":"valve.open","value":0.5},{"tag":"pump.run","value":true}]`: the list OT-sim's I/O module sends to an
+  updates endpoint, for a federate that reads that and not the text (`<format>text</format>`, the default, is the text above;
+  any other word is a load error). A JSON number is the shortest that reads back as the same value, not six decimals, and a
+  value JSON cannot hold (not finite) goes as `null`, which a receiver refuses. A key or endpoint the JSON lacks is a startup error naming it. The check runs after the federate has joined the broker (the federate is created from the JSON first), so start the broker first: with none running you wait about 20 s for "Unable to connect to broker" and never see the map error.
 - **Pace.** `realtime` sets the HELICS realtime flag whatever the JSON says, so the device cannot run ahead of the wall clock and,
   being time-regulating, the physics cannot be granted past an RTU's next request. `rt_lag`, `rt_lead` come from the JSON; the shipped
   examples set both to 0.2 and ferrofire logs the effective values at start. The period is the JSON's `period`, else
@@ -154,7 +158,10 @@ helics:
 
 - **Message format and checking.** A message is `tag:value,tag:value`, judged like a REP `WRITE=`: every tag must be writable and
   the value must parse and pass its `min`/`max`, or the whole message is refused (nothing applied, one rate-limited `Warn:`, no
-  reply). A tag only subscribed as a model input is writable, but a tag a message writes must also be published under `outputs:`:
+  reply). A message that opens with `[` is read as the JSON list a device's `<format>json</format>` command and OT-sim's I/O
+  module write, `[{"tag":"valve.open","value":0.5}]`, and judged the same way: `value` is `true`, `false` or a finite number
+  (a string, `null` or no `value` refuses the message), and keys other than `tag` and `value` are ignored. An endpoint takes
+  both forms with no setting. A tag only subscribed as a model input is writable, but a tag a message writes must also be published under `outputs:`:
   the REP knows a tag only if it is published, and an unpublished input is refused as "unknown or read-only".
 - **Order.** Messages apply after the values of the same tick, in arrival order, each read once. `commands` endpoints drain in the
   listed order.

@@ -29,10 +29,21 @@ pub struct MapPoint {
     pub key: String,
 }
 
-/// One `<command>`: the points whose queued writes leave as messages to `endpoint`.
+/// How a `<command>` writes its message.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Format {
+    /// `point:value,point:value`, the body of a REP `WRITE=`.
+    #[default]
+    Text,
+    /// `[{"tag":"point","value":1.5},...]`, the list OT-sim's I/O module sends to an updates endpoint.
+    Json,
+}
+
+/// One `<command>`: the points whose queued writes leave as messages to `endpoint`, written as `format`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Command {
     pub endpoint: String,
+    pub format: Format,
     pub points: Vec<MapPoint>,
 }
 
@@ -124,10 +135,7 @@ fn elements(n: Node) -> Result<(Vec<MapPoint>, Vec<Command>), ConfigError> {
     for c in n.children().filter(Node::is_element) {
         match c.tag_name().name() {
             "subscribe" => subs.extend(points(c, true).into_iter().collect::<Result<Vec<_>, _>>()?),
-            "command" => commands.push(Command {
-                endpoint: filled(c, "endpoint")?,
-                points: points(c, false).into_iter().collect::<Result<_, _>>()?,
-            }),
+            "command" => commands.push(command(c)?),
             t if KNOWN.contains(&t) => {}
             t => return Err(refused(t)),
         }
@@ -135,15 +143,30 @@ fn elements(n: Node) -> Result<(Vec<MapPoint>, Vec<Command>), ConfigError> {
     Ok((subs, commands))
 }
 
-fn pace_of(n: Node) -> Result<Pace, ConfigError> {
-    let p = text(n, "pace").unwrap_or_else(|| "realtime".into());
-    [("realtime", Pace::Realtime), ("latest", Pace::Latest)]
+/// One `<command>`: its endpoint, its `<format>` (`text` when there is none) and its points.
+fn command(c: Node) -> Result<Command, ConfigError> {
+    Ok(Command {
+        endpoint: filled(c, "endpoint")?,
+        format: word_of(c, "format", FORMATS)?,
+        points: points(c, false).into_iter().collect::<Result<_, _>>()?,
+    })
+}
+
+const FORMATS: [(&str, Format); 2] = [("text", Format::Text), ("json", Format::Json)];
+const PACES: [(&str, Pace); 2] = [("realtime", Pace::Realtime), ("latest", Pace::Latest)];
+
+/// What the word in `<tag>` of `n` stands for: one of two `words`, the first when there is no `<tag>`.
+fn word_of<T: Copy>(n: Node, tag: &str, words: [(&str, T); 2]) -> Result<T, ConfigError> {
+    let w = text(n, tag).unwrap_or_else(|| words[0].0.into());
+    words
         .into_iter()
-        .find_map(|(name, pace)| (name == p).then_some(pace))
+        .find_map(|(name, v)| (name == w).then_some(v))
         .ok_or_else(|| {
             ConfigError(format!(
-                "<pace> `{}` is neither realtime nor latest",
-                show(&p)
+                "<{tag}> `{}` is neither {} nor {}",
+                show(&w),
+                words[0].0,
+                words[1].0
             ))
         })
 }
@@ -203,7 +226,7 @@ pub fn parse(
     outputs: &[Section],
 ) -> Result<HelicsCfg, ConfigError> {
     let (subs, commands) = elements(n)?;
-    let pace = pace_of(n)?;
+    let pace = word_of(n, "pace", PACES)?;
     let config = config_path(n, xml_dir)?;
     clash(&subs, inputs, "subscribe", "input")?;
     for c in &commands {
@@ -284,7 +307,7 @@ fn latest_delay(config: &str, input: f64, output: f64) -> Result<Option<f64>, St
 }
 
 /// The device's federate loop. Per grant: subscriptions that changed land in the store, then each command's queued writes
-/// (the points `owner` owns that it lists) leave as one `point:value,...` message and are acked. Ends `Ok` on `stop` or a
+/// (the points `owner` owns that it lists) leave as one message in the command's `Format` and are acked. Ends `Ok` on `stop` or a
 /// grant at the end of time, `Err` on a federate error or a `period` that is not positive and finite; the federate is
 /// finalized either way.
 pub fn run_loop(
@@ -331,6 +354,29 @@ fn read_subs(cfg: &HelicsCfg, store: &Store, fed: &mut dyn Federate) -> Result<(
     Ok(())
 }
 
+/// One write of a JSON message. A value that is not finite has no JSON form and goes as `null`, which a receiver refuses.
+fn json_item(point: &str, v: &Value) -> serde_json::Value {
+    let value = match v {
+        Value::Binary(b) => serde_json::Value::from(*b),
+        Value::Analog(x) => serde_json::Value::from(*x),
+    };
+    serde_json::json!({"tag": point, "value": value})
+}
+
+/// The message for some queued `(point, value)` writes, in a command's format.
+fn body(format: Format, writes: &[(&str, &Value)]) -> Vec<u8> {
+    match format {
+        Format::Text => {
+            let items: Vec<String> = writes.iter().map(|(p, v)| scan::item(p, v)).collect();
+            items.join(",").into_bytes()
+        }
+        Format::Json => {
+            let items: Vec<_> = writes.iter().map(|(p, v)| json_item(p, v)).collect();
+            serde_json::Value::from(items).to_string().into_bytes()
+        }
+    }
+}
+
 /// Send each command's queued writes as one message and ack them.
 fn send_commands(
     cfg: &HelicsCfg,
@@ -347,8 +393,8 @@ fn send_commands(
         if mine.is_empty() {
             continue;
         }
-        let items: Vec<String> = mine.iter().map(|(_, p, v)| scan::item(p, v)).collect();
-        fed.send(i, items.join(",").as_bytes())?;
+        let writes: Vec<_> = mine.iter().map(|(_, p, v)| (p.as_str(), v)).collect();
+        fed.send(i, &body(c.format, &writes))?;
         for (tag, _, v) in mine {
             store.ack(tag, *v);
         }
@@ -560,10 +606,12 @@ mod loop_tests {
             commands: vec![
                 Command {
                     endpoint: "e0".into(),
+                    format: Format::Text,
                     points: vec![mp("out.a", Kind::Analog), mp("out.b", Kind::Binary)],
                 },
                 Command {
                     endpoint: "e1".into(),
+                    format: Format::Text,
                     points: vec![mp("out2.a", Kind::Analog)],
                 },
             ],
@@ -658,6 +706,38 @@ mod loop_tests {
         // the ACK holds the value against a stale stream value
         assert!(s.publish("out.a", 7.0, 1));
         assert_eq!(s.get("t.out.a"), Some(Value::Analog(2.5)));
+    }
+
+    #[test]
+    fn a_json_command_sends_a_list_of_tag_and_value() {
+        let s = store();
+        s.write("t.out.a", Value::Analog(2.5)).unwrap();
+        s.write("t.out.b", Value::Binary(true)).unwrap();
+        s.write("t.out2.a", Value::Analog(1.0)).unwrap();
+        let mut c = cfg();
+        c.commands[0].format = Format::Json;
+        let mut f = Fake::default();
+        run_loop(&c, 0, 0.1, &s, &mut f, &stop_after(2)).unwrap();
+        let json = br#"[{"tag":"out.b","value":true},{"tag":"out.a","value":2.5}]"#;
+        // the format belongs to the command: command 1 still writes text
+        assert_eq!(
+            f.sent,
+            vec![(0, json.to_vec()), (1, b"out2.a:1.000000".to_vec())]
+        );
+        assert!(s.pending_owned(0).is_empty());
+        assert_eq!(s.get("t.out.a"), Some(Value::Analog(2.5)));
+    }
+
+    #[test]
+    fn json_escapes_the_point_and_writes_a_value_with_no_json_form_as_null() {
+        let (nan, big) = (Value::Analog(f64::NAN), Value::Analog(f64::INFINITY));
+        let writes = [("a\"b", &nan), ("c", &big), ("d", &Value::Binary(false))];
+        assert_eq!(
+            String::from_utf8(body(Format::Json, &writes)).unwrap(),
+            r#"[{"tag":"a\"b","value":null},{"tag":"c","value":null},{"tag":"d","value":false}]"#
+        );
+        assert_eq!(body(Format::Text, &writes[2..]), b"d:false");
+        assert_eq!(body(Format::Json, &[]), b"[]");
     }
 
     #[test]
@@ -947,6 +1027,7 @@ mod spawn_tests {
             subs: vec![mp("lvl", Kind::Analog, "tank/level")],
             commands: vec![Command {
                 endpoint: "e0".into(),
+                format: Format::Text,
                 points: vec![mp("out.a", Kind::Analog, "")],
             }],
         }
