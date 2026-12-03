@@ -1,3 +1,17 @@
+# [2026.12.3](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.2...v2026.12.3) - 2026-12-03
+
+### 🚀 Features
+
+- _(helics)_ a field device's command can write JSON, and run reads it (#49) [_(1bb62ea)_](https://github.com/adamsrnmsu/ferrofire/commit/1bb62eacbb21599f3285d773561cb12ab07e915a) ([PR 49](https://github.com/adamsrnmsu/ferrofire/pull/49))
+
+### 🐛 Bug Fixes
+
+- _(deps)_ bump yanked pin-project-lite 0.2.17 to 0.2.19 (#50) [_(83e4e1d)_](https://github.com/adamsrnmsu/ferrofire/commit/83e4e1d3443a4efa37384dfbfbc078f182e7005e) ([PR 50](https://github.com/adamsrnmsu/ferrofire/pull/50))
+
+### ⚙️ Miscellaneous Tasks
+
+- make mutate-changed mutates only changed src lines, coverage off [_(a0b6813)_](https://github.com/adamsrnmsu/ferrofire/commit/a0b68134aefa4cd7ad18a0873d6e59caa1b57b39)
+
 # [2026.12.2](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.1...v2026.12.2) - 2026-12-02
 
 ### 🚀 Features
