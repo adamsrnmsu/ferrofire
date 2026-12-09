@@ -1,0 +1,11 @@
+channels never showed the stream: [503, 504, 505, 506]
+meta - device_pids 1.000
+meta - channels 5.000
+meta - tags 100.000
+idle - cpu_pct 0.067
+idle - rss_mb 8.418
+idle - rss_hwm_mb 8.418
+idle - udp_in 0.000
+idle - udp_sent 0.000
+idle - rcvbuf_errors 0.000
+meta - channels_live 1.000

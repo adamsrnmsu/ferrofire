@@ -129,6 +129,7 @@ nav:
           - Transport comparison: bench/transport-comparison.md
           - Control latency: bench/control-latency.md
           - Field device: bench/field-device.md
+          - Field-device channels: bench/field-device-channels.md
           - Maximum publish rate: bench/max-rate.md
           - C++ provider: bench/cpp-provider.md
   - Development:
