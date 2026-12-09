@@ -1,0 +1,15 @@
+[package]
+name = "fdchan"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Field-device channel bench (fdchan): N Modbus servers in one process vs N processes: standalone, not part of ferrofire's build or gates.
+[workspace]
+
+[dependencies]
+ferrofire = { path = "../.." }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
