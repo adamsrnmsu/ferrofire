@@ -639,6 +639,7 @@ mod tests {
             r
         }
         fn log(&self) -> String {
+            self.c.log.flush();
             std::fs::read_to_string(&self.log).unwrap()
         }
     }
@@ -831,6 +832,7 @@ mod tests {
         c.poll(&mut link, &mut [], &store, &stop).unwrap();
         store.apply_internal();
         assert_eq!(store.get_bool("p"), Some(true));
+        c.log.flush();
         let text = std::fs::read_to_string(&log).unwrap();
         assert!(
             text.contains("`MEAS:BIN:P?` answered `2`, not 1, 0, ON or OFF; `p` keeps its value"),
@@ -901,6 +903,7 @@ mod tests {
         let s = Duration::from_secs;
         assert_eq!(pauses, [s(2), s(4), s(1), s(2)]);
         // one line per outage: the one before the connection and the one after it
+        c.log.flush();
         let text = std::fs::read_to_string(&log).unwrap();
         assert_eq!(text.matches("; retrying").count(), 2, "{text}");
         assert_eq!(text.matches(",connected").count(), 1, "{text}");

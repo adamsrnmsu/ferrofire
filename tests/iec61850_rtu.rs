@@ -59,11 +59,14 @@ async fn a_goose_trip_on_the_wire_writes_false_to_the_entry_0_tag() {
         device.store.queued("trip") == Some(Value::Binary(false))
     })
     .await;
+    let want = "Value at register address 0 was received";
+    // the event log is written every 20 ms on its own thread
+    until("the logged write", Duration::from_secs(5), || {
+        std::fs::read_to_string(&log).is_ok_and(|t| t.contains(want))
+    })
+    .await;
     let logged = std::fs::read_to_string(&log).unwrap();
-    assert!(
-        logged.contains("Value at register address 0 was received"),
-        "{logged}"
-    );
+    assert!(logged.contains(want), "{logged}");
     let _ = std::fs::remove_file(cid);
     let _ = std::fs::remove_file(log);
 }
