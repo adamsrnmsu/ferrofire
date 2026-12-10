@@ -798,6 +798,7 @@ mod tests {
         );
         assert_eq!(st.queued("trip"), Some(Datum::Binary(false)));
         assert!(open("nosuch0", &[], &log).is_none());
+        log.flush();
         let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
         assert!(text.contains("`nosuch`: UnknownTag"), "{text}");
         assert!(text.contains("seen"), "{text}");

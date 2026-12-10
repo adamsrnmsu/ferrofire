@@ -347,19 +347,27 @@ fn read<V>(
 /// `n` coil or discrete values from `addr`, LSB first.
 fn bits(store: &Store, table: &BTreeMap<u16, String>, addr: u16, n: u16) -> Vec<u8> {
     let mut out = vec![0u8; usize::from(n).div_ceil(8)];
-    for i in 0..n {
-        let on = table.get(&(addr + i)).and_then(|t| store.get_bool(t));
-        out[usize::from(i / 8)] |= u8::from(on == Some(true)) << (i % 8);
+    let found: Vec<(u16, &str)> = (0..n)
+        .filter_map(|i| Some((i, table.get(&(addr + i))?.as_str())))
+        .collect();
+    let vals = store.get_many(found.iter().map(|f| f.1));
+    for ((i, _), on) in found.iter().zip(vals) {
+        out[usize::from(i / 8)] |= u8::from(on == Some(Value::Binary(true))) << (i % 8);
     }
     out
 }
 
-/// `n` registers from `addr`, scaled, big-endian.
+/// `n` registers from `addr`, scaled, big-endian. An address with no register is skipped, as before.
 fn words(store: &Store, table: &BTreeMap<u16, Reg>, addr: u16, n: u16, wrap: bool) -> Vec<u8> {
-    (addr..addr + n)
-        .filter_map(|a| table.get(&a))
-        .flat_map(|r| {
-            let v = store.get_f64(&r.tag).unwrap_or(0.0);
+    let regs: Vec<&Reg> = (addr..addr + n).filter_map(|a| table.get(&a)).collect();
+    let vals = store.get_many(regs.iter().map(|r| r.tag.as_str()));
+    regs.iter()
+        .zip(vals)
+        .flat_map(|(r, v)| {
+            let v = match v {
+                Some(Value::Analog(x)) => x,
+                _ => 0.0,
+            };
             match wrap {
                 true => r.range.scale_wrap(v),
                 false => r.range.scale(v),
@@ -500,6 +508,7 @@ mod tests {
         }
 
         fn lines(&self) -> Vec<String> {
+            self.log.flush();
             String::from_utf8(self.out.0.lock().unwrap().clone())
                 .unwrap()
                 .lines()

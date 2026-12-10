@@ -257,12 +257,21 @@ async fn the_event_log_records_reads_writes_and_refusals() {
     s.write_all(&good(2, &[5, 0, 9, 0xFF, 0])).await.unwrap();
     s.write_all(&frame(3, 1, 6, &READ_IR)).await.unwrap();
     let _ = drain(&mut s, Duration::from_millis(500)).await;
-    let text = log_text(&d);
-    for want in [
+    let wants = [
         ",info,modbus-server,read input registers,start address for read input registers request is 30000 and read 1 input registers.",
         ",error,modbus-server,write coils,Invalid write coils request address: 9",
         ",error,modbus-server,modbus connection,closing the connection: protocol id is not 0",
-    ] {
+    ];
+    // the event log is written every 20 ms on its own thread: wait for it, up to 5 s on a slow host
+    let mut text = log_text(&d);
+    for _ in 0..250 {
+        if wants.iter().all(|w| text.contains(w)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        text = log_text(&d);
+    }
+    for want in wants {
         assert!(text.contains(want), "{want}\n{text}");
     }
     d.stop.cancel();

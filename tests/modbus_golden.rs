@@ -231,6 +231,7 @@ fn replay(config: &str, set: &str, compat_wrap: bool) {
     println!("{set}: {rows} replies, {diverged} differ in SPEC Q4 (out-of-range) words, {saw} provider checks");
     assert!(rows > 20, "{set}: the trace has {rows} replies");
     let stock = log_lines(&read(&format!("stock-{set}.logs")));
+    r.log.flush();
     let ours = log_lines(&String::from_utf8(r.logged.0.lock().unwrap().clone()).unwrap());
     assert!(
         ours == stock,

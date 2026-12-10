@@ -118,10 +118,9 @@ pub fn run_with(
     signals: bool,
 ) -> Result<(), String> {
     // the runtime first: a failure to build it must not leave a federate thread running
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())?;
+    let mut rtb = runtime(cfg.modules.len());
+    rtb.enable_all();
+    let rt = rtb.build().map_err(|e| e.to_string())?;
     let fed = federate(&cfg, flags, &stop)?;
     let mut threads = receivers(&cfg, &stop);
     let outputs = cfg
@@ -156,6 +155,22 @@ pub fn run_with(
         return Err(msg);
     }
     fed_end
+}
+
+/// The runtime for a device that serves `modules` protocol servers. One server runs on the thread that waits for the stop, so a request
+/// never crosses threads (a 2-worker pool measured worse at 10 tags x 2 channels: 152k reads/s and 118 us p99 against 208k and 83 us). Several servers
+/// get a pool of two workers: one worker per core made every request wake or steal across threads (2 workers beat 18 by 2.4x at
+/// 1000 tags x 10 channels). `TOKIO_WORKER_THREADS`, when set, picks a pool of that size for any count. No task of a one-server device may block.
+fn runtime(modules: usize) -> tokio::runtime::Builder {
+    let pinned = std::env::var_os("TOKIO_WORKER_THREADS").is_some();
+    if modules <= 1 && !pinned {
+        return tokio::runtime::Builder::new_current_thread();
+    }
+    let mut rtb = tokio::runtime::Builder::new_multi_thread();
+    if !pinned {
+        rtb.worker_threads(2);
+    }
+    rtb
 }
 
 /// The input receivers that start; one that cannot is logged and left out.
@@ -455,5 +470,21 @@ mod tests {
             .unwrap();
         assert!(e.0.contains("/d:"), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn one_server_runs_on_the_waiting_thread() {
+        let rt = |n| runtime(n).enable_all().build().unwrap();
+        let here = std::thread::current().id();
+        let on = |n| {
+            rt(n).block_on(async {
+                tokio::spawn(async { std::thread::current().id() })
+                    .await
+                    .unwrap()
+            })
+        };
+        assert_eq!(on(1), here);
+        assert_eq!(on(0), here);
+        assert_ne!(on(2), here);
     }
 }

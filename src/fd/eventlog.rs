@@ -2,16 +2,37 @@
 //! relative to the cwd and truncated at start. Messages come from the network, so control characters never reach the file.
 
 use crate::hint::lock;
-use std::fmt::Display;
+use std::fmt::{Display, Write as _};
 use std::io::Write;
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Lines are queued under a short lock and written by a thread of its own, so no request runtime worker ever waits in write(2).
 pub struct EventLog {
     module: String,
     enabled: bool,
-    out: Mutex<(u64, Box<dyn Write + Send>)>,
+    shared: Arc<Shared>,
+    writer: Option<std::thread::JoinHandle<()>>,
 }
+
+struct Shared {
+    pending: Mutex<Pending>,
+    sink: Mutex<Box<dyn Write + Send>>,
+    ready: Condvar,
+}
+
+#[derive(Default)]
+struct Pending {
+    seq: u64,
+    lines: Vec<u8>,
+    closed: bool,
+    /// The stamp for unix second `sec`, so `localtime_r` runs once a second and not once a line.
+    sec: i64,
+    at: String,
+}
+
+/// Queued bytes past which a request writes the batch itself, so a stalled sink slows requests and does not grow memory without limit.
+const MAX_QUEUED: usize = 4 << 20;
 
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -44,12 +65,6 @@ fn now_secs() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-fn clean(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
-        .collect()
-}
-
 impl EventLog {
     /// Open (truncate) `path`, or `<module>.log` when the config gave none. A file that cannot be opened logs nowhere.
     pub fn open(path: Option<&str>, module: &str) -> EventLog {
@@ -74,11 +89,41 @@ impl EventLog {
     }
 
     pub fn to(module: &str, sink: Box<dyn Write + Send>) -> EventLog {
+        let shared = Arc::new(Shared {
+            pending: Mutex::default(),
+            sink: Mutex::new(sink),
+            ready: Condvar::new(),
+        });
+        let sh = shared.clone();
+        let writer = std::thread::spawn(move || loop {
+            {
+                let mut p = lock(&sh.pending);
+                if !p.closed {
+                    // no wake-up per line: a request never signals the writer, which looks every 20 ms
+                    p = sh
+                        .ready
+                        .wait_timeout(p, std::time::Duration::from_millis(20))
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
+                }
+            }
+            sh.flush();
+            if lock(&sh.pending).closed {
+                sh.flush(); // a line logged between the flush and the check
+                return;
+            }
+        });
         EventLog {
             module: module.into(),
             enabled: true,
-            out: Mutex::new((0, sink)),
+            shared,
+            writer: Some(writer),
         }
+    }
+
+    /// Write the queued lines now. The writer thread does it every 20 ms; a caller that must see the lines at once (a test) calls this.
+    pub fn flush(&self) {
+        self.shared.flush();
     }
 
     /// `event` and `message` are only formatted when the log has somewhere to write; pass `format_args!`, not `format!`.
@@ -87,17 +132,58 @@ impl EventLog {
             return;
         }
         let now = now_secs();
-        let at = stamp(now + crate::sys::utc_offset(now));
-        let mut g = lock(&self.out);
-        let line = format!(
-            "{},{at},{level},{},{},{}\n",
-            g.0,
-            self.module,
-            clean(&event.to_string()),
-            clean(&message.to_string())
+        let mut p = lock(&self.shared.pending);
+        if p.at.is_empty() || p.sec != now {
+            (p.sec, p.at) = (now, stamp(now + crate::sys::utc_offset(now)));
+        }
+        let (seq, at) = (p.seq, std::mem::take(&mut p.at));
+        let _ = write!(
+            Clean(&mut p.lines),
+            "{seq},{at},{level},{},{event},{message}",
+            self.module
         );
-        let _ = g.1.write_all(line.as_bytes()).and_then(|_| g.1.flush());
-        g.0 += 1;
+        p.lines.push(b'\n');
+        p.at = at;
+        p.seq += 1;
+        let full = p.lines.len() > MAX_QUEUED;
+        drop(p);
+        if full {
+            self.shared.flush();
+        }
+    }
+}
+
+impl Shared {
+    fn flush(&self) {
+        let mut w = lock(&self.sink);
+        let batch = std::mem::take(&mut lock(&self.pending).lines);
+        if !batch.is_empty() {
+            let _ = w.write_all(&batch).and_then(|()| w.flush());
+        }
+    }
+}
+
+/// Writes text into the line buffer with every control character turned into `?`.
+struct Clean<'a>(&'a mut Vec<u8>);
+
+impl std::fmt::Write for Clean<'_> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let mut b = [0u8; 4];
+        for c in s.chars() {
+            let c = if c.is_control() { '?' } else { c };
+            self.0.extend_from_slice(c.encode_utf8(&mut b).as_bytes());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for EventLog {
+    fn drop(&mut self) {
+        lock(&self.shared.pending).closed = true;
+        self.shared.ready.notify_one();
+        if let Some(w) = self.writer.take() {
+            let _ = w.join();
+        }
     }
 }
 
@@ -194,6 +280,7 @@ mod tests {
         let log = EventLog::to("modbus-server", Box::new(buf.clone()));
         log.log("info", "read coils", "addr 0, qty 2");
         log.log("error", "bad\nevent", "a,b\0c");
+        log.flush();
         let text = String::from_utf8(lock(&buf.0).clone()).unwrap();
         let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split(',').collect()).collect();
         assert_eq!(lines.len(), 2);
@@ -208,6 +295,115 @@ mod tests {
             &lines[1][2..],
             ["error", "modbus-server", "bad?event", "a", "b?c"]
         );
+    }
+
+    #[test]
+    fn threads_lose_no_line_and_keep_numbers_in_order() {
+        let buf = Buf::default();
+        let log = Arc::new(EventLog::to("m", Box::new(buf.clone())));
+        let hs: Vec<_> = (0..8)
+            .map(|_| {
+                let l = log.clone();
+                std::thread::spawn(move || (0..500).for_each(|i| l.log("info", "e", i)))
+            })
+            .collect();
+        hs.into_iter().for_each(|h| h.join().unwrap());
+        log.flush();
+        let text = String::from_utf8(lock(&buf.0).clone()).unwrap();
+        let seqs: Vec<u64> = text
+            .lines()
+            .map(|l| l.split(',').next().unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(seqs, (0..4000).collect::<Vec<_>>());
+    }
+
+    /// A sink whose first write waits for a signal, to hold the drainer inside `write(2)`.
+    struct Gate(
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+        Buf,
+    );
+    impl Write for Gate {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.1.send(()).unwrap();
+            self.0.recv().unwrap();
+            self.2.write(b)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_request_does_not_wait_for_the_write() {
+        let (go, wait) = std::sync::mpsc::channel();
+        let (entered, in_write) = std::sync::mpsc::channel();
+        let buf = Buf::default();
+        let log = EventLog::to("m", Box::new(Gate(wait, entered, buf.clone())));
+        log.log("info", "first", "");
+        in_write.recv().unwrap(); // the writer thread sits in write(2)
+        log.log("info", "second", ""); // must return at once, not wait for it
+        assert!(lock(&buf.0).is_empty(), "nothing is written yet");
+        go.send(()).unwrap();
+        in_write.recv().unwrap(); // the writer takes the second line as the next batch
+        go.send(()).unwrap();
+        drop(log);
+        let text = String::from_utf8(lock(&buf.0).clone()).unwrap();
+        let events: Vec<&str> = text.lines().map(|l| l.split(',').nth(4).unwrap()).collect();
+        assert_eq!(events, ["first", "second"]);
+    }
+
+    #[test]
+    fn dropping_the_log_writes_every_queued_line() {
+        let buf = Buf::default();
+        let log = EventLog::to("m", Box::new(buf.clone()));
+        (0..100).for_each(|i| log.log("info", "e", i));
+        drop(log); // well inside the writer's 20 ms period
+        assert_eq!(
+            String::from_utf8(lock(&buf.0).clone())
+                .unwrap()
+                .lines()
+                .count(),
+            100
+        );
+    }
+
+    /// A sink that takes a while for every write, like a disk that stalls.
+    struct Slow(Buf);
+    impl Write for Slow {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            self.0.write(b)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_stalled_sink_cannot_grow_the_queue_without_limit() {
+        let buf = Buf::default();
+        let log = EventLog::to("m", Box::new(Slow(buf.clone())));
+        let line = "x".repeat(1000);
+        (0..MAX_QUEUED / 500).for_each(|_| log.log("info", "e", &line));
+        let queued = lock(&log.shared.pending).lines.len();
+        assert!(queued <= MAX_QUEUED + 2000, "{queued} bytes queued");
+        drop(log);
+        let n = lock(&buf.0).iter().filter(|&&b| b == b'\n').count();
+        assert_eq!(n, MAX_QUEUED / 500, "no line lost");
+    }
+
+    #[test]
+    fn the_cached_stamp_follows_the_clock() {
+        let buf = Buf::default();
+        let log = EventLog::to("m", Box::new(buf.clone()));
+        log.log("info", "a", "");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        log.log("info", "b", "");
+        log.flush();
+        let text = String::from_utf8(lock(&buf.0).clone()).unwrap();
+        let at: Vec<&str> = text.lines().map(|l| l.split(',').nth(1).unwrap()).collect();
+        assert_ne!(at[0], at[1], "{text}");
     }
 
     struct Boom;
@@ -232,6 +428,7 @@ mod tests {
         let log = EventLog::open(Some(p.to_str().unwrap()), "m");
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "");
         log.log("info", "e", "m");
+        drop(log);
         assert!(std::fs::read_to_string(&p).unwrap().starts_with("0,"));
         let off = EventLog::open(Some("/nonexistent-dir/x.log"), "m");
         off.log("info", "e", "dropped");

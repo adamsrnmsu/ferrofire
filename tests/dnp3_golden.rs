@@ -256,6 +256,7 @@ fn replay_with(config: &str, trace: &str, stock_logs: &str, name: &str, prov: Pr
     }
     assert!(recvs > 10, "{name}: the trace has {recvs} replies");
     let stock = log_lines(&read(stock_logs));
+    r.log.flush();
     let ours = log_lines(&String::from_utf8(r.logged.0.lock().unwrap().clone()).unwrap());
     assert!(
         ours == stock,

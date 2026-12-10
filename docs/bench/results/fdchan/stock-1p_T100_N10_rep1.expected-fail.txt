@@ -2,9 +2,9 @@ phase,variant,metric,value
 meta,-,device_pids,1.0000
 meta,-,channels,10.0000
 meta,-,tags,100.0000
-idle,-,cpu_pct,0.0667
-idle,-,rss_mb,9.8125
-idle,-,rss_hwm_mb,9.8125
+idle,-,cpu_pct,0.1333
+idle,-,rss_mb,9.7969
+idle,-,rss_hwm_mb,9.7969
 idle,-,udp_in,0.0000
 idle,-,udp_sent,0.0000
 idle,-,rcvbuf_errors,0.0000

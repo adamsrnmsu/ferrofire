@@ -660,6 +660,7 @@ mod tests {
         }
         assert_eq!(s.queue.len(), QUEUE);
         let lines = |what: &str| {
+            ctx.log.flush();
             let text = std::fs::read_to_string(&path).unwrap();
             text.lines().filter(|l| l.contains(what)).count()
         };

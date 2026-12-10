@@ -150,6 +150,12 @@ impl Store {
         })
     }
 
+    /// `get` for many tags under one lock (a Modbus read of 100 registers must not take the lock 100 times).
+    pub fn get_many<'a>(&self, tags: impl IntoIterator<Item = &'a str>) -> Vec<Option<Value>> {
+        let s = lock(&self.0);
+        tags.into_iter().map(|t| s.get(t)).collect()
+    }
+
     /// Unix seconds of the provider's last update of the point behind `tag`; `None` for an internal or unknown tag.
     pub fn timestamp(&self, tag: &str) -> Option<u64> {
         let s = lock(&self.0);
@@ -360,6 +366,17 @@ mod tests {
                 ("s".into(), Value::Binary(true)),
             ],
         })
+    }
+
+    #[test]
+    fn many_reads_match_single_reads() {
+        let s = store();
+        let tags = ["ta", "tb", "n", "s", "nope"];
+        assert_eq!(s.get_many(tags), tags.map(|t| s.get(t)).to_vec());
+        assert_eq!(
+            s.get_many(["n", "s"]),
+            [Some(Value::Analog(7.0)), Some(Value::Binary(true))]
+        );
     }
 
     #[test]

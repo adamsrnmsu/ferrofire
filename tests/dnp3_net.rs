@@ -168,7 +168,15 @@ async fn a_master_polls_and_operates_over_tcp() {
     assert_eq!(*r.last().unwrap(), 0);
     assert!(d.store.is_queued("ao"));
     d.stop.cancel();
-    let log = std::fs::read_to_string(&d.log).unwrap();
+    // the event log is written by a thread of its own every 20 ms: wait up to 5 s on a slow host
+    let mut log = String::new();
+    for _ in 0..250 {
+        log = std::fs::read_to_string(&d.log).unwrap();
+        if log.contains("Analog point command") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
     assert!(
         log.contains("Binary point command at address 5 with value 1."),
         "{log}"

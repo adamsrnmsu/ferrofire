@@ -815,6 +815,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("iec61850-goose-{}.log", std::process::id()));
         let log = EventLog::open(Some(&path.display().to_string()), "t");
         assert!(goose_link(&g("nope0"), &log).is_none());
+        log.flush();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
             text.contains("cannot open nope0 (needs CAP_NET_RAW)"),
