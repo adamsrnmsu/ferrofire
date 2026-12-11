@@ -1,0 +1,80 @@
+# Range demo: soap provider, four ferrofire field devices and Studio, on the real soap addresses.
+# Run from the repo root after `make build`: docker compose -f deploy/range-demo/docker-compose.yml up -d
+# IPs and host names come from tests/fixtures/range/soap/topology.yaml (ip-check.sh guards this).
+x-ff: &ff
+  image: ubuntu:22.04
+  platform: linux/arm64
+  working_dir: /tmp
+  volumes:
+    - ${FF_BIN:-../../target-linux/debug/ferrofire}:/usr/local/bin/ferrofire:ro
+    - ../../tests/fixtures/range/soap:/range:ro
+    - ../../models:/models:ro
+
+services:
+  power-provider:
+    <<: *ff
+    container_name: power-provider
+    hostname: power-provider
+    command: ["ferrofire", "run", "/models/soap.yaml", "--server", "tcp://0.0.0.0:5555", "--publish", "udp://*;239.0.0.1:40000"]
+    networks:
+      mgmt: {ipv4_address: 172.16.1.2}
+
+  rtu-1:
+    <<: *ff
+    container_name: rtu-1
+    hostname: rtu-1
+    command: ["ferrofire", "field-device", "--file", "/range/injects/override/rtu-1_config.xml", "--control", "tcp://0.0.0.0:1340"]
+    depends_on: [power-provider]
+    networks:
+      mgmt: {ipv4_address: 172.16.1.4}
+      exp: {ipv4_address: 10.117.4.101}
+
+  rtu-2:
+    <<: *ff
+    container_name: rtu-2
+    hostname: rtu-2
+    command: ["ferrofire", "field-device", "--file", "/range/injects/override/rtu-2_config.xml", "--control", "tcp://0.0.0.0:1340"]
+    depends_on: [power-provider]
+    networks:
+      mgmt: {ipv4_address: 172.16.1.5}
+      exp: {ipv4_address: 10.117.4.102}
+
+  rtu-3:
+    <<: *ff
+    container_name: rtu-3
+    hostname: rtu-3
+    command: ["ferrofire", "field-device", "--file", "/range/injects/override/rtu-3_config.xml", "--control", "tcp://0.0.0.0:1340"]
+    depends_on: [power-provider]
+    networks:
+      mgmt: {ipv4_address: 172.16.1.6}
+      exp: {ipv4_address: 10.117.4.103}
+
+  rtu-4:
+    <<: *ff
+    container_name: rtu-4
+    hostname: rtu-4
+    command: ["ferrofire", "field-device", "--file", "/range/injects/override/rtu-4_config.xml", "--control", "tcp://0.0.0.0:1340"]
+    depends_on: [power-provider]
+    networks:
+      mgmt: {ipv4_address: 172.16.1.7}
+      exp: {ipv4_address: 10.117.4.104}
+
+  studio:
+    <<: *ff
+    container_name: studio
+    hostname: studio
+    # Studio writes range-audit.jsonl into --dir, so --dir is a scratch folder, not the read-only range.
+    command: ["sh", "-c", "mkdir -p /tmp/studio && exec ferrofire studio --dir /tmp/studio --range /range --listen 0.0.0.0:7654 --token dev"]
+    ports:
+      - "127.0.0.1:7654:7654"
+    networks:
+      mgmt: {ipv4_address: 172.16.1.20}
+      exp: {ipv4_address: 10.117.4.20}
+
+networks:
+  mgmt:
+    ipam:
+      config: [{subnet: 172.16.0.0/16}]
+  exp:
+    ipam:
+      config: [{subnet: 10.117.4.0/24}]

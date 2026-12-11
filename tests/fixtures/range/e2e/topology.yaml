@@ -1,0 +1,45 @@
+apiVersion: phenix.sandia.gov/v1
+kind: Topology
+metadata:
+  name: e2e
+spec:
+  nodes:
+    - general:
+        hostname: e2e-provider
+      hardware:
+        os_type: linux
+      network:
+        interfaces:
+          - address: 127.0.0.2
+            mask: 16
+            name: mgmt
+            proto: static
+            type: ethernet
+            vlan: MGMT
+      type: VirtualMachine
+    - general:
+        hostname: e2e-fd
+      hardware:
+        os_type: linux
+      network:
+        interfaces:
+          - address: 127.0.0.3
+            mask: 16
+            name: mgmt
+            proto: static
+            type: ethernet
+            vlan: MGMT
+      type: VirtualMachine
+    - general:
+        hostname: e2e-dead
+      hardware:
+        os_type: linux
+      network:
+        interfaces:
+          - address: 127.0.0.4
+            mask: 16
+            name: mgmt
+            proto: static
+            type: ethernet
+            vlan: MGMT
+      type: VirtualMachine

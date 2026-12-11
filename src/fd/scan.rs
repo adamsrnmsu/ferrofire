@@ -48,19 +48,22 @@ impl Output {
         }
         let mut notes = vec![];
         match self.req.call(&request(&pending)) {
-            Ok(r) if r.starts_with(b"ACK=") => self.settle(store, &pending, &[]),
+            Ok(r) if r.starts_with(b"ACK=") => self.settle(store, &pending, &[], ""),
             Ok(_) => self.retry(store, &pending, &mut notes),
-            Err(_) => self.outage(&mut notes),
+            Err(_) => {
+                store.no_reply(pending.iter().map(|p| p.0.as_str()));
+                self.outage(&mut notes)
+            }
         }
         notes
     }
 
-    /// Ack every point of `pending` except those in `rejected`.
-    fn settle(&mut self, store: &Store, pending: &[Pending], rejected: &[&str]) {
+    /// Ack every point of `pending` except those in `rejected` (`why` is the provider's reply for the ledger).
+    fn settle(&mut self, store: &Store, pending: &[Pending], rejected: &[&str], why: &str) {
         self.down = false;
         for (tag, _, v) in pending {
             match rejected.contains(&tag.as_str()) {
-                true => store.reject(tag, *v),
+                true => store.reject_why(tag, *v, why),
                 false => store.ack(tag, *v),
             }
         }
@@ -69,15 +72,22 @@ impl Output {
     fn retry(&mut self, store: &Store, pending: &[Pending], notes: &mut Vec<String>) {
         for p in pending {
             match self.req.call(&request(std::slice::from_ref(p))) {
-                Ok(r) if r.starts_with(b"ACK=") => self.settle(store, std::slice::from_ref(p), &[]),
-                Ok(_) => {
+                Ok(r) if r.starts_with(b"ACK=") => {
+                    self.settle(store, std::slice::from_ref(p), &[], "")
+                }
+                Ok(r) => {
                     notes.push(format!(
                         "OutputModule: provider rejected {}",
                         crate::hint::show(&p.1)
                     ));
-                    self.settle(store, std::slice::from_ref(p), &[&p.0]);
+                    let why = String::from_utf8_lossy(&r);
+                    let why = why.trim_end_matches('\0').trim_start_matches("ERR=");
+                    self.settle(store, std::slice::from_ref(p), &[&p.0], why);
                 }
-                Err(_) => return self.outage(notes),
+                Err(_) => {
+                    store.no_reply([p.0.as_str()]);
+                    return self.outage(notes);
+                }
             }
         }
     }
@@ -105,6 +115,7 @@ pub fn cycle(
     for (i, out) in outputs.iter_mut().enumerate() {
         notes.extend(out.process(store, i));
     }
+    store.cycle_done(outputs.iter().all(|o| !o.down));
     store.apply_internal();
     notes
 }
@@ -140,6 +151,7 @@ pub fn run(
 mod tests {
     use super::*;
     use crate::fd::config::Opts;
+    use crate::fd::ledger::State;
     use crate::fd::store::Layout;
     use crate::model::Kind;
     use std::collections::{HashMap, VecDeque};
@@ -280,6 +292,68 @@ mod tests {
             o.process(&s, 0),
             ["E: OutputModule: provider not responding"]
         ); // a new outage
+    }
+
+    /// Spec 9.1: the real ACK, ERR (with its words) and no-reply paths set the ledger state.
+    #[test]
+    fn ledger_follows_ack_err_and_no_reply() {
+        let state = |s: &Store| {
+            s.log_since(0)
+                .into_iter()
+                .map(|e| (e.tag, e.state, e.reason))
+                .collect::<Vec<_>>()
+        };
+        let put = |s: &Store| {
+            s.write_via("ta", Value::Analog(1.5), "me", "tui").unwrap();
+            s.write_via("tb", Value::Binary(true), "me", "tui").unwrap();
+        };
+        let (mut o, _, _) = output([ack()].into());
+        let s = store();
+        put(&s);
+        o.process(&s, 0);
+        assert!(state(&s).iter().all(|e| e.1 == State::Acked));
+        // ERR for the batch, then per point: ta rejected with its text, tb acked
+        let (mut o, _, _) = output([err(), ack(), err()].into());
+        let s = store();
+        put(&s);
+        o.process(&s, 0);
+        assert_eq!(
+            state(&s),
+            [
+                ("ta".into(), State::Rejected, "no".into()),
+                ("tb".into(), State::Acked, "".into())
+            ]
+        );
+        // no reply to the batch
+        let (mut o, _, _) = output([timeout()].into());
+        let s = store();
+        put(&s);
+        o.process(&s, 0);
+        assert!(state(&s).iter().all(|e| e.1 == State::NoReply));
+        // no reply in the middle of the retries marks the point that got none (tb goes first)
+        let (mut o, _, _) = output([err(), ack(), timeout()].into());
+        let s = store();
+        put(&s);
+        o.process(&s, 0);
+        assert_eq!(
+            state(&s).iter().map(|e| e.1).collect::<Vec<_>>(),
+            [State::NoReply, State::Acked]
+        );
+    }
+
+    /// `STATUS` reads this: a cycle counts, and provider_ok follows whether the last request got a reply.
+    #[test]
+    fn a_cycle_records_cycles_and_provider_health() {
+        let s = store();
+        let (mut o, replies, _) = output([timeout(), ack()].into());
+        let mut logic = Logic::parse("", &HashMap::new(), &Opts::default()).unwrap();
+        let mut run = |o: &mut Output| cycle(&mut logic, None, std::slice::from_mut(o), &s, 100);
+        s.write("ta", Value::Analog(1.0)).unwrap();
+        run(&mut o);
+        assert_eq!((s.health().cycles, s.health().provider_ok), (1, false));
+        run(&mut o);
+        assert_eq!((s.health().cycles, s.health().provider_ok), (2, true));
+        assert!(replies.lock().unwrap().is_empty());
     }
 
     #[test]

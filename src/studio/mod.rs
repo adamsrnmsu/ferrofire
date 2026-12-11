@@ -5,6 +5,11 @@ pub mod assets;
 pub mod http;
 pub mod lessons;
 pub mod mcp;
+pub mod range;
+pub mod range_arm;
+pub mod range_http;
+pub mod range_live;
+pub mod range_test;
 pub mod run;
 pub mod suggest;
 #[cfg(feature = "elastic")]
@@ -12,7 +17,7 @@ pub mod tutor;
 pub mod workspace;
 
 use actions::Bases;
-use clap::Args;
+use clap::{Args, Subcommand};
 use http::{AppState, Config};
 use run::Runs;
 use std::net::SocketAddr;
@@ -38,9 +43,39 @@ pub struct StudioArgs {
     /// ferrofire executable to bundle into for aarch64 (default: this one, when it is aarch64)
     #[arg(long = "base-aarch64")]
     pub base_aarch64: Option<PathBuf>,
+    /// A SCEPTRE range directory (scenario, topology and field device configs) to show in the Range view
+    #[arg(long, value_name = "DIR")]
+    pub range: Option<PathBuf>,
+    /// Let a range POSTed to /api/range name loopback addresses (127.0.0.0/8, ::1); off by default so a POST cannot make Studio dial itself
+    #[arg(long)]
+    pub range_allow_loopback: bool,
     /// Serve MCP on stdin/stdout instead of HTTP
     #[arg(long)]
     pub mcp_stdio: bool,
+    #[command(subcommand)]
+    pub sub: Option<StudioCmd>,
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum StudioCmd {
+    /// Work with a SCEPTRE range
+    Range {
+        #[command(subcommand)]
+        cmd: RangeCmd,
+    },
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum RangeCmd {
+    /// Print the range issues and the sync drift; exit 1 when one is an error
+    Check {
+        /// The range directory
+        #[arg(long)]
+        dir: PathBuf,
+        /// Also compare the field device tags with the provider at this REP endpoint
+        #[arg(long)]
+        server: Option<String>,
+    },
 }
 
 /// The workspace and settings for `args`; refuses a public listen address without a token.
@@ -78,9 +113,18 @@ pub fn state(args: &StudioArgs) -> Result<AppState, String> {
         };
         run::watch_deleted(events, stopper, exists)
     });
+    let range = match &args.range {
+        Some(d) => range_http::RangeState::open(d)?,
+        None => Default::default(),
+    };
+    let range = range
+        .with_audit(args.dir.join("range-audit.jsonl"))
+        .with_loopback(args.range_allow_loopback);
+    let range = Arc::new(range);
     Ok(AppState {
         ws,
         runs,
+        range,
         #[cfg(feature = "elastic")]
         tutor: Arc::new(tutor::Tutor::new(
             args.listen.ip().is_loopback(),
@@ -97,6 +141,17 @@ pub fn state(args: &StudioArgs) -> Result<AppState, String> {
 }
 
 pub fn run(args: StudioArgs) -> Result<(), String> {
+    if let Some(StudioCmd::Range {
+        cmd: RangeCmd::Check { dir, server },
+    }) = &args.sub
+    {
+        let bad = range_http::check_dir(dir, server.as_deref(), &mut std::io::stdout())?;
+        return if bad {
+            Err("the range has errors".into())
+        } else {
+            Ok(())
+        };
+    }
     let st = state(&args)?;
     let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     rt.block_on(async {
@@ -123,6 +178,7 @@ pub fn run(args: StudioArgs) -> Result<(), String> {
             r = served => r.map_err(|e| e.to_string()),
             () = stop_signal() => Ok(()),
         };
+        st.range.stop();
         stop_runs(&st.runs);
         r
     })

@@ -98,6 +98,7 @@ fn setup(t: &str, p: Box<dyn Provider>, listen_loopback: bool) -> (Router, AppSt
             hosts: vec![],
             bases: Bases::default().with_host(),
         }),
+        range: Default::default(),
         tutor: Arc::new(Tutor::with(p, listen_loopback, None, None)),
     };
     (router(st.clone()), st, d)

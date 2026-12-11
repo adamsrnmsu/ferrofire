@@ -102,6 +102,34 @@ loop with a photo-eye and item counters; try `--write belt1.fault=jam@40` to jam
 a time, and an item can leave up to one step late. `exit` and `blocked` last one step, so a `plc` that counts items must
 scan every step (`scan` 1), or count with `count_out`, which never misses one.
 
+## Range
+
+The Range view shows a SCEPTRE range and checks it. Try it with the Docker demo, which needs no real range:
+
+```sh
+make build
+docker compose -f deploy/range-demo/docker-compose.yml up -d
+```
+
+1. Open `http://127.0.0.1:7654/?token=dev` and press `Range` in the header. The providers and field devices appear as nodes. Other hosts of the topology are not drawn: a line under the graph counts them. Each node shows `not connected`.
+2. Press `Connect`. Studio now polls the provider. A node that answers shows `ok`. A host that Studio cannot reach shows `unreachable from Studio`.
+3. Click a node. The Sync tab lists what differs between the field device config and the provider. Drift counts also show on the node.
+4. Open the Test tab and press `Run test`. Studio connects, queries, reads every tag and asks the device for its status. It writes nothing.
+5. Write a tag from a terminal on a field device:
+
+   ```sh
+   docker exec -it rtu-2 ferrofire top --fd tcp://127.0.0.1:1340 --write
+   ```
+
+   Select a tag, press `w`, type a value and press `y`. Studio shows the write in the feed in about one second. It then lists the tags that moved.
+
+To try the same-value test, open the Arm tab and press `Arm range writes`. Pick the hosts, press `Check`, type the range name and press `Arm`.
+A red bar counts down the arming time. The test reads one tag and writes the same value back. Studio never sets a new value.
+Arming ends at once with `Disarm`, or after 15 minutes at most. Stop the demo with `docker compose -f deploy/range-demo/docker-compose.yml down`.
+
+An `acked` write means that the provider took it into its queue. The feed shows `applied` only when another tag moved after it.
+For the rules and the routes, see [Range](studio.md#range) in the reference.
+
 ## Where next
 
 - [Studio reference](studio.md): the JSON API, live events, MCP server for AI agents, block parameters.

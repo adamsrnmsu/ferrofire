@@ -1,6 +1,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api";
 import { App } from "./App";
 import { StoreProvider } from "./store";
 
@@ -31,6 +32,7 @@ beforeEach(async () => {
   extra = [];
   h.api.mockReset();
   h.api.mockImplementation(async (_m: string, p: string) => {
+    if (p.startsWith("/api/range")) throw new ApiError(404, "no range");
     if (p === "/api/blocks") return [...registry, ...extra];
     if (p === "/api/diagrams") return [{ name: "a", rev: 1, blocks: 2 }];
     if (p.endsWith("/validate")) return { issues: [{ block: issueBlock, port: "in", message: "unwired" }] };

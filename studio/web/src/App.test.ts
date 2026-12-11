@@ -1,7 +1,9 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api";
 import { App } from "./App";
+import soap from "./fixtures/soapRange.json";
 import { StoreProvider } from "./store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -10,10 +12,13 @@ const h = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), api: h.api }));
 // the canvas needs a real layout engine; it is covered by the build and the e2e tests
 vi.mock("./Canvas", () => ({ Canvas: ({ open }: { open: { name: string; diagram: { blocks: unknown[] } } }) => `${open.name}: ${open.diagram.blocks.length} blocks` }));
+// React Flow needs a real layout engine; RangeView.test.ts covers the view
+vi.mock("./RangeView", () => ({ RangeView: ({ state, onSelect }: { state: { range?: { nodes: { host: string }[] } | null }; onSelect(h: string): void }) => createElement("div", { "aria-label": "Range network" }, state.range ? state.range.nodes.map((n) => createElement("button", { key: n.host, onClick: () => onSelect(n.host) }, n.host)) : "no range") }));
 vi.mock("./events", () => ({ connect: (_e: unknown, r: () => void) => (queueMicrotask(r), () => {}) }));
 
 const dg = { version: 2, dt: 0.01, blocks: [{ id: "b0", type: "gain" }], wires: [] };
 let list: { name: string; rev: number; blocks: number; kind: string }[];
+let rangeReply: unknown;
 let host: HTMLElement;
 let root: ReturnType<typeof createRoot>;
 
@@ -27,7 +32,13 @@ beforeEach(async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   list = [{ name: "a", rev: 1, blocks: 1, kind: "diagram" }, { name: "m", rev: 2, blocks: 0, kind: "model" }];
   h.api.mockReset();
+  rangeReply = undefined;
   h.api.mockImplementation(async (m: string, p: string, b?: { name: string }) => {
+    if (p.startsWith("/api/range/events")) return { events: [], values: {}, last: 0 };
+    if (p === "/api/range") {
+      if (rangeReply === undefined) throw new ApiError(404, "no range");
+      return rangeReply;
+    }
     if (p === "/api/blocks") return [{ name: "gain", group: "hardware", doc: "", ports: [], params: [] }];
     if (p.endsWith("/hardware/check")) return { devices: [{ block: "b0", endpoint: "127.0.0.1:1", ok: true, outputs: [], watchdog: false, inputs: [] }] };
     if (p === "/api/diagrams" && m === "POST") {
@@ -48,7 +59,46 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+const press = (label: string) =>
+  act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === label)!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+const labels = () => [...host.querySelectorAll("button")].map((b) => b.textContent);
+
 describe("App", () => {
+  it("the Range toggle flips aria-pressed and swaps the diagram for the range, and back", async () => {
+    await change(host.querySelector("select")!, "a", HTMLSelectElement.prototype);
+    const toggle = () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Range")!;
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
+    expect(host.textContent).toContain("a: 1 blocks");
+    await press("Range");
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector("[aria-label='Range network']")).not.toBeNull();
+    expect(host.textContent).not.toContain("a: 1 blocks");
+    await press("Range");
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
+    expect(host.textContent).toContain("a: 1 blocks");
+  });
+
+  it("Range mode hides the Run, Tutor, Lessons and Hardware controls", async () => {
+    await change(host.querySelector("select")!, "a", HTMLSelectElement.prototype);
+    for (const l of ["▶ Run live", "Tutor", "Lessons", "Validate"]) expect(labels()).toContain(l);
+    await press("Range");
+    for (const l of ["▶ Run live", "Tutor", "Lessons", "Validate", "Simulate", "Import…"]) expect(labels()).not.toContain(l);
+    expect(host.querySelector("aside.pal")).toBeNull();
+  });
+
+  it("choosing a host in the range shows its details in the panel", async () => {
+    rangeReply = soap;
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(createElement(StoreProvider, null, createElement(App))));
+    await press("Range");
+    expect(host.querySelector("[aria-label='Range panel']")!.textContent).toContain("Select a host");
+    await press("rtu-1");
+    const panel = host.querySelector("[aria-label='Range panel']")!.textContent!;
+    expect(panel).toContain("tcp://10.117.4.101:20000");
+    expect(panel).toContain("bus-242.voltage");
+  });
+
   it("choosing a diagram opens it", async () => {
     await change(host.querySelector("select")!, "a", HTMLSelectElement.prototype);
     expect(host.textContent).toContain("a: 1 blocks");

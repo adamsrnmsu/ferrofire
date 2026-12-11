@@ -215,11 +215,11 @@ web:   # build the studio editor (Node on the host, not in the container) -> stu
 	cd studio/web && npm ci && npm run build
 web-check:   # editor gates: tsc --noEmit (strict), vitest, licence check
 	cd studio/web && npm ci && npm run check
-e2e-up: web   # start the release studio for browser tests: container ff-e2e on 127.0.0.1:17654, token e2e, scratch models ieee9 + lock-and-dam
+e2e-up: web   # start the release studio for browser tests: container ff-e2e on 127.0.0.1:17654, token e2e, scratch models ieee9 + lock-and-dam, and a small range (tests/fixtures/range/e2e: provider, one live and one dead field device)
 	$(IN) cargo build --release
 	-docker stop ff-e2e >/dev/null 2>&1
 	docker run -d --rm --name ff-e2e --platform $(PLATFORM) -p 127.0.0.1:17654:7654 -v $(CURDIR):/src $(VOLMNT) -w /src $(IMAGE) \
-	  sh -c 'mkdir -p /tmp/e2e && cp models/ieee9.yaml models/lock-and-dam.yaml models/tank-start-stop.yaml /tmp/e2e/ && exec target-linux/release/ferrofire studio --dir /tmp/e2e --listen 0.0.0.0:7654 --token e2e' >/dev/null
+	  sh -c 'mkdir -p /tmp/e2e && cp models/ieee9.yaml models/lock-and-dam.yaml models/tank-start-stop.yaml /tmp/e2e/ && F=target-linux/release/ferrofire R=tests/fixtures/range/e2e && ($$F run $$R/model.yaml --server tcp://127.0.0.2:5555 >/tmp/e2e-provider.log 2>&1 &) && ($$F field-device --file $$R/injects/override/e2e-fd_config.xml --control tcp://127.0.0.3:1340 >/tmp/e2e-fd.log 2>&1 &) && exec $$F studio --dir /tmp/e2e --range $$R --range-allow-loopback --listen 0.0.0.0:7654 --token e2e' >/dev/null
 	n=0; until curl -sf http://127.0.0.1:17654/ >/dev/null; do n=$$((n+1)); [ $$n -lt 60 ] || { docker logs ff-e2e; docker stop ff-e2e; exit 1; }; sleep 1; done
 e2e-down:   # stop the e2e studio container (fine if none runs)
 	-docker stop ff-e2e >/dev/null 2>&1

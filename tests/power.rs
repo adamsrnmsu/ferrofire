@@ -157,12 +157,18 @@ fn case9_tag_names_match_pybennu_vocabulary() {
             "turns_ratio",
             "phase_angle",
             "active",
+            "current_from",
+            "current",
+            "source_mw",
+            "source_mvar",
+            "target_mw",
+            "target_mvar",
         ] {
             want.insert(format!("branch-1_{a}-{b}.{f}"));
         }
     }
     assert_eq!(got, want);
-    assert_eq!(p.n_tags(), 1 + 90 + 12 + 24 + 81);
+    assert_eq!(p.n_tags(), 1 + 90 + 12 + 24 + 135);
     let v = p.tag_index("bus-5.voltage").unwrap();
     assert!(
         (p.get(v) - 0.9).abs() < 0.2 && p.get(v) != 1.0,
@@ -380,6 +386,34 @@ fn bus_and_load_writes_change_the_solve() {
     assert!(!p.alert);
     assert_eq!(p.get(p.tag_index("bus-5.voltage").unwrap()), 0.0);
     assert!(p.get(p.tag_index("bus-4.voltage").unwrap()) > 0.9);
+}
+
+/// Parity with pybennu (ferrofire-24fe): `generator-N_bus-M.mw` is read back from the solve, so a generator that is turned
+/// off reads 0 MW, and when it is turned on again it still dispatches the 0 MW it was last read as. Only a write of
+/// `.mw` brings the output back. PYPOWER does the same (see `python_power.py`: `data[1]` is written before the solve).
+#[test]
+fn a_generator_turned_on_again_keeps_the_zero_mw_that_was_read_back() {
+    let mut p = Power::new(case_of("case9"), Islands::Deenergize, false, &[], &[]).unwrap();
+    let (mw, on) = (
+        p.tag_index("generator-1_bus-2.mw").unwrap(),
+        p.tag_index("generator-1_bus-2.active").unwrap(),
+    );
+    p.solve();
+    let was = p.get(mw);
+    assert!(was > 100.0, "{was}");
+    p.set(on, 0.0);
+    p.solve();
+    assert_eq!(p.get(mw), 0.0);
+    p.set(on, 1.0);
+    p.solve();
+    assert_eq!(p.get(on), 1.0);
+    assert_eq!(p.get(mw), 0.0, "on again, but still dispatched at 0 MW");
+    p.set(mw, was);
+    p.solve();
+    assert!(
+        (p.get(mw) - was).abs() < 1e-6,
+        "a write of the setpoint restores it"
+    );
 }
 
 #[test]

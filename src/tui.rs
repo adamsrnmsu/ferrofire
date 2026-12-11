@@ -4,15 +4,15 @@
 
 use crate::log::{Level, LEVELS};
 use crate::probe::glob_match;
-use crate::top::{Msg, Row, Table};
+use crate::top::{Kind, Kinds, LedgerRow, Msg, Row, Table};
 use ratatui::backend::Backend;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, Cell, Paragraph, Row as TRow, Table as TTable};
 use ratatui::{Frame, Terminal};
-use std::collections::VecDeque;
-use std::sync::mpsc::Receiver;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 const LOG_KEEP: usize = 200;
@@ -57,6 +57,174 @@ pub fn visible(mut rows: Vec<Row>, filter: &str, sort: Sort) -> Vec<Row> {
     rows
 }
 
+// ---- write mode (`top --fd --write`): a prompt state machine that needs no terminal -------------------------
+
+/// Where `w` and `u` send their requests (the `--fd` source thread), and the label for `BY=`.
+pub struct Writer {
+    pub tx: Sender<String>,
+    pub by: String,
+}
+
+/// A moved value is looked for this many seconds after a write is acked.
+const EFFECT_WINDOW: f64 = 10.0;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Prompt {
+    #[default]
+    Idle,
+    /// Typing the new value of `tag`, now `from`.
+    Editing {
+        tag: String,
+        from: f64,
+        text: String,
+    },
+    /// Waiting for y or n on `tag` `from` -> `to`.
+    Confirming { tag: String, from: f64, to: f64 },
+}
+
+/// What the prompt may look at: the kind of each tag, the selected row, the last write (`tag, old, written`), the `BY=` label.
+pub struct Ctx<'a> {
+    pub kinds: &'a Kinds,
+    pub selected: Option<(&'a str, f64)>,
+    pub undo: Option<&'a (String, f64, f64)>,
+    pub by: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// Send `request` (`VIA=tui;BY=<user>;WRITE=tag:value`); `from` and `to` feed undo.
+    Send {
+        request: String,
+        tag: String,
+        from: f64,
+        to: f64,
+    },
+    /// Tell the person why nothing happened.
+    Say(String),
+}
+
+/// The value `text` means for a tag of this kind, or why not. An empty text toggles a switch.
+fn check(kind: Kind, tag: &str, from: f64, text: &str) -> Result<f64, String> {
+    let text = text.trim();
+    match (kind, text) {
+        (Kind::Binary, "") => Ok(f64::from(u8::from(from == 0.0))),
+        (Kind::Binary, "1" | "true" | "on") => Ok(1.0),
+        (Kind::Binary, "0" | "false" | "off") => Ok(0.0),
+        (Kind::Binary, _) => Err(format!("{tag} is a switch: type 0 or 1, or just Enter")),
+        (Kind::Analog, "true" | "false") => Err(format!("{tag} is a number, not a switch")),
+        (Kind::Analog, _) => match text.parse::<f64>() {
+            Ok(v) if v.is_finite() => Ok(v),
+            _ => Err(format!("{tag} needs a finite number")),
+        },
+    }
+}
+
+fn request(by: &str, tag: &str, kind: Kind, to: f64) -> String {
+    match kind {
+        Kind::Binary => format!("VIA=tui;BY={by};WRITE={tag}:{}", to != 0.0),
+        Kind::Analog => format!("VIA=tui;BY={by};WRITE={tag}:{to}"),
+    }
+}
+
+/// One key of the write prompt: the next state and what to do. `w` edits the selected tag, Enter checks the value, `y` sends,
+/// `n` or Esc cancels, `u` undoes the last write (with the same confirm).
+pub fn key(state: Prompt, k: KeyCode, cx: &Ctx) -> (Prompt, Option<Action>) {
+    match (state, k) {
+        (Prompt::Idle, KeyCode::Char('w')) => start_edit(cx),
+        (Prompt::Idle, KeyCode::Char('u')) => start_undo(cx),
+        (Prompt::Editing { .. } | Prompt::Confirming { .. }, KeyCode::Esc) => cancel(),
+        (Prompt::Editing { tag, from, text }, k) => edit(tag, from, text, k, cx),
+        (Prompt::Confirming { tag, from, to }, KeyCode::Char('y')) => send(tag, from, to, cx),
+        (Prompt::Confirming { .. }, KeyCode::Char('n')) => cancel(),
+        (state, _) => (state, None),
+    }
+}
+
+type Step = (Prompt, Option<Action>);
+
+fn say(m: String) -> Option<Action> {
+    Some(Action::Say(m))
+}
+
+fn cancel() -> Step {
+    (Prompt::Idle, say("cancelled".into()))
+}
+
+fn start_edit(cx: &Ctx) -> Step {
+    match cx.selected {
+        None => (Prompt::Idle, say("no tag selected".into())),
+        Some((tag, from)) if cx.kinds.contains_key(tag) => (
+            Prompt::Editing {
+                tag: tag.into(),
+                from,
+                text: String::new(),
+            },
+            None,
+        ),
+        Some((tag, _)) => (Prompt::Idle, say(format!("no value for {tag} yet"))),
+    }
+}
+
+fn start_undo(cx: &Ctx) -> Step {
+    match cx.undo {
+        None => (Prompt::Idle, say("nothing to undo".into())),
+        Some((tag, old, written)) => (
+            Prompt::Confirming {
+                tag: tag.clone(),
+                from: *written,
+                to: *old,
+            },
+            None,
+        ),
+    }
+}
+
+/// One key while typing a value: a character, Backspace or Enter (anything else changes nothing).
+fn edit(tag: String, from: f64, mut text: String, k: KeyCode, cx: &Ctx) -> Step {
+    match k {
+        KeyCode::Char(c) => text.push(c),
+        KeyCode::Backspace => drop(text.pop()),
+        KeyCode::Enter => {
+            return match check(cx.kinds[&tag], &tag, from, &text) {
+                Ok(to) => (Prompt::Confirming { tag, from, to }, None),
+                Err(m) => (Prompt::Editing { tag, from, text }, say(m)),
+            }
+        }
+        _ => {}
+    }
+    (Prompt::Editing { tag, from, text }, None)
+}
+
+fn send(tag: String, from: f64, to: f64, cx: &Ctx) -> Step {
+    let request = request(cx.by, &tag, cx.kinds[&tag], to);
+    (
+        Prompt::Idle,
+        Some(Action::Send {
+            request,
+            tag,
+            from,
+            to,
+        }),
+    )
+}
+
+/// After an acked write, the other tags that move in the next `EFFECT_WINDOW` seconds are reported once each.
+struct Watch {
+    tag: String,
+    until: f64,
+    base: BTreeMap<String, f64>,
+    seen: BTreeSet<String>,
+}
+
+fn marker(state: &str) -> &'static str {
+    match state {
+        "queued" => "..",
+        "acked" => "ok",
+        "rejected" => "!!",
+        _ => "??",
+    }
+}
+
 pub struct App {
     table: Table,
     label: String,
@@ -68,6 +236,23 @@ pub struct App {
     min: Level,
     log: VecDeque<String>,
     closed: Option<String>,
+    /// Write mode: where requests go. None for every source that is read-only.
+    write: Option<Writer>,
+    kinds: Kinds,
+    prompt: Prompt,
+    sel: usize,
+    say: Option<String>,
+    undo: Option<(String, f64, f64)>,
+    /// The undo entry before the last write, back in place if that write fails.
+    undo_before: Option<(String, f64, f64)>,
+    /// Writes sent so far, and the send number of the one that made `undo`.
+    sent: u64,
+    undo_id: u64,
+    ledger: BTreeMap<u64, LedgerRow>,
+    history: bool,
+    effects: VecDeque<String>,
+    watches: Vec<Watch>,
+    clock: f64,
 }
 
 impl App {
@@ -82,20 +267,98 @@ impl App {
             min: Level::Info,
             log: VecDeque::new(),
             closed: None,
+            write: None,
+            kinds: Kinds::new(),
+            prompt: Prompt::Idle,
+            sel: 0,
+            say: None,
+            undo: None,
+            undo_before: None,
+            sent: 0,
+            undo_id: 0,
+            ledger: BTreeMap::new(),
+            history: false,
+            effects: VecDeque::new(),
+            watches: vec![],
+            clock: 0.0,
         }
+    }
+
+    /// Turn on write mode.
+    pub fn with_write(mut self, w: Writer) -> App {
+        self.write = Some(w);
+        self
     }
 
     pub fn msg(&mut self, m: Msg) {
         match m {
-            Msg::Tag { name, value, at } => self.table.apply(&name, value, at),
+            Msg::Tag { name, value, at } => {
+                self.table.apply(&name, value, at);
+                self.clock = self.clock.max(at);
+                self.moved(&name, value);
+            }
             Msg::Frame => {}
+            Msg::Kind(name, kind) => drop(self.kinds.insert(name, kind)),
+            Msg::Ledger(rows) => rows.into_iter().for_each(|r| self.entry(r)),
             Msg::Log(l) => {
                 if self.log.len() == LOG_KEEP {
                     self.log.pop_front();
                 }
                 self.log.push_back(l);
             }
+            Msg::WriteFailed(id, tag, why) => self.write_failed(id, &tag, &why),
             Msg::Closed(why) => self.closed = Some(why),
+        }
+    }
+
+    /// A write did not reach the device: say so until the next key, and `u` must not undo it.
+    /// Only the failure of the write that made the undo entry takes it back: a late failure of an older write keeps it.
+    fn write_failed(&mut self, id: u64, tag: &str, why: &str) {
+        self.say = Some(format!("write failed: {tag}: {why}"));
+        if id == self.undo_id {
+            self.undo = self.undo_before.take();
+        }
+    }
+
+    /// A ledger entry arrived or changed state. The first time it is acked, the other tags are watched for a move.
+    fn entry(&mut self, r: LedgerRow) {
+        let first_ack = r.state == "acked"
+            && self
+                .ledger
+                .get(&r.seq)
+                .is_none_or(|old| old.state != "acked");
+        if first_ack {
+            let base = self
+                .table
+                .rows(self.clock)
+                .into_iter()
+                .map(|r| (r.name, r.value))
+                .collect();
+            self.watches.push(Watch {
+                tag: r.tag.clone(),
+                until: self.clock + EFFECT_WINDOW,
+                base,
+                seen: BTreeSet::new(),
+            });
+        }
+        self.ledger.insert(r.seq, r);
+    }
+
+    /// `name` now has `value`: report it if a watched write did not expect that.
+    fn moved(&mut self, name: &str, value: f64) {
+        let clock = self.clock;
+        self.watches.retain(|w| w.until >= clock);
+        for w in &mut self.watches {
+            let Some(before) = w.base.get(name).filter(|b| (**b - value).abs() > 1e-9) else {
+                continue;
+            };
+            if w.tag != name && w.seen.insert(name.to_string()) {
+                if self.effects.len() == LOG_KEEP {
+                    self.effects.pop_front();
+                }
+                self.effects
+                    .push_back(format!("{name} {before} -> {value}"));
+            }
         }
     }
 
@@ -104,11 +367,93 @@ impl App {
         if k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c') {
             return true;
         }
-        match self.editing {
-            true => self.edit(k.code),
-            false => return self.command(k.code, now),
+        self.say = None;
+        match (self.editing, self.write.is_some()) {
+            (true, _) => self.edit(k.code),
+            (false, true) => return self.write_command(k.code, now),
+            (false, false) => {
+                if k.code == KeyCode::Char('w') {
+                    self.say = Some("read-only source".into());
+                }
+                return self.command(k.code, now);
+            }
         }
         false
+    }
+
+    /// A key in write mode: the prompt gets every key while it is open, `w` and `u` open it, the rest are the usual commands.
+    fn write_command(&mut self, code: KeyCode, now: f64) -> bool {
+        let rows = self.rows(now);
+        let at = self.sel.min(rows.len().saturating_sub(1));
+        match code {
+            KeyCode::Up | KeyCode::Char('k') if self.prompt == Prompt::Idle => {
+                self.sel = at.saturating_sub(1)
+            }
+            KeyCode::Down | KeyCode::Char('j') if self.prompt == Prompt::Idle => {
+                self.sel = (at + 1).min(rows.len().saturating_sub(1))
+            }
+            KeyCode::Char('e') if self.prompt == Prompt::Idle => self.history = !self.history,
+            KeyCode::Char('w' | 'u') if self.prompt == Prompt::Idle => self.prompt(code, &rows, at),
+            _ if self.prompt != Prompt::Idle => self.prompt(code, &rows, at),
+            _ => return self.command(code, now),
+        }
+        false
+    }
+
+    fn prompt(&mut self, code: KeyCode, rows: &[Row], at: usize) {
+        if let Some(m) = self.moved_since(code) {
+            (self.prompt, self.say) = (Prompt::Idle, Some(m));
+            return;
+        }
+        let Some(by) = self.write.as_ref().map(|w| w.by.as_str()) else {
+            return;
+        };
+        let cx = Ctx {
+            kinds: &self.kinds,
+            selected: rows.get(at).map(|r| (r.name.as_str(), r.value)),
+            undo: self.undo.as_ref(),
+            by,
+        };
+        let (next, action) = key(std::mem::take(&mut self.prompt), code, &cx);
+        self.prompt = next;
+        match action {
+            Some(Action::Say(m)) => self.say = Some(m),
+            Some(Action::Send {
+                request,
+                tag,
+                from,
+                to,
+            }) => self.sent(request, tag, from, to),
+            None => {}
+        }
+    }
+
+    /// `y` on a switch that is not what it was when the prompt opened: a toggle would go the wrong way.
+    fn moved_since(&self, code: KeyCode) -> Option<String> {
+        let (KeyCode::Char('y'), Prompt::Confirming { tag, from, .. }) = (code, &self.prompt)
+        else {
+            return None;
+        };
+        let live = self.table.value(tag)?;
+        let switch = self.kinds.get(tag) == Some(&Kind::Binary);
+        (switch && live != *from).then(|| {
+            format!("{tag} reads {live}, not {from}: wait for the device, then start again")
+        })
+    }
+
+    /// Send a write. Undo restores the value the tag has now, not the one seen when the prompt opened.
+    fn sent(&mut self, request: String, tag: String, from: f64, to: f64) {
+        let from = self.table.value(&tag).unwrap_or(from);
+        let tx = self.write.as_ref().map(|w| w.tx.send(request));
+        self.say = Some(match tx {
+            Some(Ok(())) => format!("sent {tag} {to}"),
+            _ => "the source is gone".into(),
+        });
+        if tx.is_some_and(|r| r.is_ok()) {
+            self.sent += 1;
+            self.undo_id = self.sent;
+        }
+        self.undo_before = self.undo.replace((tag, from, to));
     }
 
     /// Typing into the filter.
@@ -139,6 +484,28 @@ impl App {
         false
     }
 
+    /// The ledger marker of each tag: the state of its newest write.
+    fn marks(&self) -> BTreeMap<&str, &'static str> {
+        let newest = self
+            .ledger
+            .values()
+            .map(|r| (r.tag.as_str(), marker(&r.state)));
+        newest.collect()
+    }
+
+    /// The history pane: the newest writes with their state and reason, then the tags that moved after them.
+    fn history_lines(&self) -> String {
+        let writes = self.ledger.values().map(|r| {
+            let why = match r.reason.is_empty() {
+                true => String::new(),
+                false => format!(" ({})", r.reason),
+            };
+            format!("#{} {} {}={} {}{why}", r.seq, r.by, r.tag, r.value, r.state)
+        });
+        let all: Vec<String> = writes.chain(self.effects.iter().cloned()).collect();
+        all[all.len().saturating_sub(usize::from(LOG_ROWS) - 2)..].join("\n")
+    }
+
     fn rows(&self, now: f64) -> Vec<Row> {
         let rows = self.frozen.clone().unwrap_or_else(|| self.table.rows(now));
         visible(rows, &self.filter, self.sort)
@@ -163,20 +530,28 @@ fn spark(hist: &[f64]) -> String {
     hist.iter().map(|v| bars[step(v)]).collect()
 }
 
-fn row_cells(r: &Row) -> TRow<'static> {
+fn row_cells(r: &Row, mark: Option<&str>, selected: bool) -> TRow<'static> {
     let state = if r.stale { "STALE" } else { "good" };
     let colour = if r.stale { Color::Red } else { Color::Green };
     let value = match r.hot {
         true => Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
         false => Style::new(),
     };
-    TRow::new([
+    let cells = [
         Cell::from(r.name.clone()),
         Cell::from(format!("{}", r.value)).style(value),
         Cell::from(format!("{:.1}s", r.age)),
         Cell::from(state).style(Style::new().fg(colour)),
         Cell::from(spark(&r.hist)),
-    ])
+    ];
+    let row = match mark {
+        Some(m) => TRow::new(cells.into_iter().chain([Cell::from(m.to_string())])),
+        None => TRow::new(cells),
+    };
+    match selected {
+        true => row.style(Style::new().add_modifier(Modifier::REVERSED)),
+        false => row,
+    }
 }
 
 pub fn render(f: &mut Frame, app: &App, now: f64) {
@@ -188,35 +563,65 @@ pub fn render(f: &mut Frame, app: &App, now: f64) {
     ])
     .areas(f.area());
     let rows = app.rows(now);
+    f.render_widget(Paragraph::new(head_text(app, &rows)), head);
+    f.render_widget(tag_table(app, &rows), body);
+    let (title, text) = log_pane(app);
+    f.render_widget(
+        Paragraph::new(text).block(Block::bordered().title(title)),
+        log,
+    );
+    f.render_widget(Paragraph::new(help_text(app)), help);
+}
+
+fn head_text(app: &App, rows: &[Row]) -> String {
     let stale = rows.iter().filter(|r| r.stale).count();
     let state = match (&app.closed, &app.frozen) {
         (Some(why), _) => format!("[{why}] "),
         (_, Some(_)) => "[paused] ".into(),
         _ => String::new(),
     };
-    f.render_widget(
-        Paragraph::new(format!(
-            "{state}{}: {} tags, {stale} stale, sort {:?}, filter `{}`",
-            app.label,
-            rows.len(),
-            app.sort,
-            app.filter
-        )),
-        head,
-    );
-    let widths = [
+    format!(
+        "{state}{}: {} tags, {stale} stale, sort {:?}, filter `{}`",
+        app.label,
+        rows.len(),
+        app.sort,
+        app.filter
+    )
+}
+
+fn tag_table<'a>(app: &App, rows: &'a [Row]) -> TTable<'a> {
+    let mut widths = vec![
         Constraint::Min(20),
         Constraint::Length(14),
         Constraint::Length(8),
         Constraint::Length(6),
         Constraint::Length(TREND_W),
     ];
-    let header = TRow::new(["tag", "value", "age", "state", "trend"])
-        .style(Style::new().add_modifier(Modifier::BOLD));
-    f.render_widget(
-        TTable::new(rows.iter().map(row_cells), widths).header(header),
-        body,
-    );
+    let mut names = vec!["tag", "value", "age", "state", "trend"];
+    let write = app.write.is_some();
+    if write {
+        widths.push(Constraint::Length(2));
+        names.push("w");
+    }
+    let marks = app.marks();
+    let at = app.sel.min(rows.len().saturating_sub(1));
+    let cells: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let mark = write.then(|| marks.get(r.name.as_str()).copied().unwrap_or(""));
+            row_cells(r, mark, write && i == at)
+        })
+        .collect();
+    let header = TRow::new(names).style(Style::new().add_modifier(Modifier::BOLD));
+    TTable::new(cells, widths).header(header)
+}
+
+/// The log (or history) pane: its title and text.
+fn log_pane(app: &App) -> (String, String) {
+    if app.history {
+        return ("history".to_string(), app.history_lines());
+    }
     let shown: Vec<&str> = app
         .log
         .iter()
@@ -224,16 +629,39 @@ pub fn render(f: &mut Frame, app: &App, now: f64) {
         .map(String::as_str)
         .collect();
     let keep = shown.len().saturating_sub(usize::from(LOG_ROWS) - 1);
-    let title = format!("log (>= {})", app.min.name());
-    f.render_widget(
-        Paragraph::new(shown[keep..].join("\n")).block(Block::bordered().title(title)),
-        log,
-    );
-    let help_text = match app.editing {
-        true => "filter: type, Enter or Esc to finish".to_string(),
-        false => "q quit  / filter  s sort  p pause  l log level".to_string(),
-    };
-    f.render_widget(Paragraph::new(help_text), help);
+    (
+        format!("log (>= {})", app.min.name()),
+        shown[keep..].join("\n"),
+    )
+}
+
+fn kind_word(kind: Option<&Kind>) -> &'static str {
+    match kind {
+        Some(Kind::Binary) => "switch",
+        Some(Kind::Analog) => "number",
+        None => "?",
+    }
+}
+
+fn idle_help(app: &App) -> String {
+    app.say.clone().unwrap_or_else(|| match app.write {
+        Some(_) => "q quit  / filter  s sort  p pause  l log  w write  u undo  e history".into(),
+        None => "q quit  / filter  s sort  p pause  l log level".into(),
+    })
+}
+
+fn help_text(app: &App) -> String {
+    match &app.prompt {
+        Prompt::Editing { tag, from, text } => {
+            let kind = kind_word(app.kinds.get(tag));
+            format!("write {tag} ({kind}, now {from}): {text}_   Enter check, Esc cancel")
+        }
+        Prompt::Confirming { tag, from, to } => {
+            format!("write {tag} {from} -> {to} ? [y/N]  the device checks limits")
+        }
+        _ if app.editing => "filter: type, Enter or Esc to finish".to_string(),
+        _ => idle_help(app),
+    }
 }
 
 const TREND_W: u16 = 16;
@@ -263,8 +691,12 @@ pub fn tui(
     filter: String,
     rx: Receiver<Msg>,
     (t0, speed): (Instant, f64),
+    write: Option<Writer>,
 ) -> std::io::Result<()> {
     let mut app = App::new(table, label, filter);
+    if let Some(w) = write {
+        app = app.with_write(w);
+    }
     let mut term = ratatui::init();
     let key = |wait| {
         let ready = event::poll(wait).unwrap_or(false);

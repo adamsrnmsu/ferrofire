@@ -1,0 +1,22 @@
+apiVersion: phenix.sandia.gov/v2
+kind: Scenario
+metadata:
+  name: e2e
+  annotations:
+    topology: e2e
+spec:
+  apps:
+    - name: sceptre
+      hosts:
+        - hostname: e2e-provider
+          metadata:
+            simulator: PyPower
+            type: provider
+        - hostname: e2e-fd
+          metadata:
+            provider: e2e-provider
+            type: fd-server
+        - hostname: e2e-dead
+          metadata:
+            provider: e2e-provider
+            type: fd-server

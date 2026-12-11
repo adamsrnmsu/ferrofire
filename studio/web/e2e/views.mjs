@@ -188,6 +188,8 @@ export const views = [
     async open(page) {
       // a diagram with a LabJack block; the dialog's first two steps touch no device
       await api(page, "DELETE", `/api/diagrams/${HW}`);
+  await api(page, "DELETE", "/api/range/arm");
+  await api(page, "POST", "/api/range/disconnect", {});
       await api(page, "POST", "/api/diagrams", {
         name: HW,
         diagram: {
@@ -213,7 +215,40 @@ export const views = [
     },
     crops: [{ name: "dialog", locator: (page) => page.getByRole("dialog", { name: "Hardware mode" }) }],
   },
+  {
+    id: "range",
+    name: "range network",
+    async open(page) {
+      await openRange(page);
+      await page.locator('.react-flow__node[data-id="e2e-dead"]').click(); // the seeded drift is on the dead host
+      await page.getByRole("tab", { name: "Sync" }).click();
+      await expect(page.getByRole("region", { name: "Tags the provider does not serve" })).toContainText("ghost.level");
+    },
+    crops: [{ name: "canvas", locator: (page) => page.getByLabel("Range network") }],
+  },
+  {
+    id: "range-arm",
+    name: "range arm dialog",
+    async open(page) {
+      await openRange(page);
+      await page.getByRole("tab", { name: "Arm" }).click();
+      await page.getByRole("button", { name: "Arm range writes" }).click();
+      await expect(page.getByRole("dialog", { name: "Arm range writes" })).toBeVisible();
+    },
+    crops: [{ name: "dialog", locator: (page) => page.getByRole("dialog", { name: "Arm range writes" }) }],
+  },
 ];
+
+/** Reload, switch to Range mode, Connect, select e2e-fd and wait for it to answer. */
+export async function openRange(page) {
+  await page.reload();
+  await expect(diagramSelect(page)).toBeVisible();
+  await page.getByRole("button", { name: "Range", exact: true }).click();
+  await page.getByRole("button", { name: "Connect" }).click();
+  const fd = page.locator('.react-flow__node[data-id="e2e-fd"]');
+  await expect(fd).toContainText("ok");
+  await fd.click();
+}
 
 /** Leave the studio as found: stop any live run, close the dialog, delete the diagram the hardware view made. */
 export async function cleanup(page) {
@@ -223,4 +258,6 @@ export async function cleanup(page) {
   await api(page, "DELETE", `/api/diagrams/${FAULT}`);
   await api(page, "DELETE", `/api/diagrams/${HW}/run`);
   await api(page, "DELETE", `/api/diagrams/${HW}`);
+  await api(page, "DELETE", "/api/range/arm");
+  await api(page, "POST", "/api/range/disconnect", {});
 }

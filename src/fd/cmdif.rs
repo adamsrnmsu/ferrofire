@@ -12,6 +12,10 @@ use zeromq::{SocketRecv, SocketSend};
 pub trait Points: Send + Sync {
     /// Every mapped tag, in name order (stock keeps a `std::set`).
     fn names(&self) -> Vec<String>;
+    /// Whether `tag` is mapped. The default looks in `names`; a client with many tags answers without listing them.
+    fn has(&self, tag: &str) -> bool {
+        self.names().iter().any(|n| n == tag)
+    }
     /// The value of a mapped tag, or the text after `ERR=Failed reading tag 't': `.
     fn read(&self, tag: &str) -> impl Future<Output = Result<Value, String>> + Send;
     /// A write as the request worded it: `Binary` for `true`/`false`, `Analog` for a number, whatever the point is.
@@ -115,7 +119,7 @@ fn query(names: &[String]) -> String {
 }
 
 async fn read(tag: &str, p: &impl Points) -> String {
-    if !p.names().iter().any(|n| n == tag) {
+    if !p.has(tag) {
         return unmapped(tag);
     }
     match p.read(tag).await {
@@ -140,7 +144,7 @@ async fn write(rest: &str, p: &impl Points) -> String {
     let (tag, Some(val)) = (parts.next().unwrap_or(""), parts.next()) else {
         return MALFORMED.into();
     };
-    if !p.names().iter().any(|n| n == tag) {
+    if !p.has(tag) {
         return unmapped(tag);
     }
     // stock: `terminate called after throwing an instance of 'std::invalid_argument'`
@@ -175,6 +179,20 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Serve `p` on a ZMTP REP socket at `endpoint` until `stop`. A bind failure logs and returns (stock exits the whole device).
 pub async fn serve(endpoint: &str, p: impl Points + 'static, stop: CancellationToken) {
+    let p = std::sync::Arc::new(p);
+    serve_with(endpoint, stop, move |line| {
+        let p = p.clone();
+        async move { reply(&line, &*p).await }
+    })
+    .await
+}
+
+/// `serve` with the reply to one request line (up to its NUL) given by `handle`: the control port adds its own verbs this way.
+pub async fn serve_with<F, Fut>(endpoint: &str, stop: CancellationToken, handle: F)
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Vec<u8>>,
+{
     let mut rep = match crate::transport::bind_rep(endpoint).await {
         Ok(rep) => rep,
         Err(e) => {
@@ -198,7 +216,7 @@ pub async fn serve(endpoint: &str, p: impl Points + 'static, stop: CancellationT
         let req = msg.get(0).map(|f| f.to_vec()).unwrap_or_default();
         let line =
             String::from_utf8_lossy(req.split(|b| *b == 0).next().unwrap_or(&[])).into_owned();
-        let out = reply(&line, &p).await;
+        let out = handle(line).await;
         let _ = tokio::time::timeout(SEND_TIMEOUT, rep.send(out.into())).await;
     }
 }
@@ -242,6 +260,36 @@ mod tests {
     }
 
     const UNKNOWN: &str = "ERR=Unknown command type (must be QUERY|READ|WRITE)\0";
+
+    /// A device with many tags must not list them all to look one up.
+    struct NoList;
+
+    impl Points for NoList {
+        fn names(&self) -> Vec<String> {
+            panic!("a read or write looks the tag up with `has`")
+        }
+        fn has(&self, tag: &str) -> bool {
+            tag == "a"
+        }
+        async fn read(&self, _: &str) -> Result<Value, String> {
+            Ok(Value::Binary(true))
+        }
+        async fn write(&self, _: &str, _: Value) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_or_write_checks_the_tag_with_has_not_names() {
+        let say =
+            |l: &'static str| async move { String::from_utf8(reply(l, &NoList).await).unwrap() };
+        assert_eq!(say("READ=a").await, "ACK=a:true\0");
+        assert_eq!(say("WRITE=a:1").await, "ACK=Wrote tag a -- 1\0");
+        assert!(say("READ=z").await.starts_with("ERR=Client does not have"));
+        assert!(say("WRITE=z:1")
+            .await
+            .starts_with("ERR=Client does not have"));
+    }
 
     #[tokio::test]
     async fn a_query_lists_the_tags_and_the_op_is_upper_or_lower_case_only() {

@@ -155,6 +155,46 @@ uppervalve.open=1 lock.height=7.475000000000035
 uppervalve.open=0 lock.height=8.100000000000044
 ```
 
+## The control port
+
+Add `--control` to serve a control port next to the protocol servers. The port is off by default. A bare `--control` binds
+`tcp://127.0.0.1:1340`. Give an endpoint to bind another address: `--control tcp://0.0.0.0:1340`.
+
+The control port has no password. Anyone who can reach it can write to your tags. Bind a loopback address, or bind another
+address only on a private network.
+
+The port speaks the same request and reply format as the `<command-interface>` of a stock client. It takes one tag in each
+`WRITE=`. `ferrofire probe write` adds a comma after each tag, and this port refuses it (bead ferrofire-x00p). Use
+`ferrofire top --fd --write` to write.
+It lists every tag of the device. A `WRITE=` goes into the write queue like a write from Modbus. It reaches the provider in the
+next scan cycle. Four more verbs exist:
+
+- `STATUS` replies `ACK=` and a JSON object: `name`, `cycle` (scan cycles done), `provider_ok`, `queued` (writes that wait for
+  the provider), `tags` and `uptime_ms`. `provider_ok` is false when the last request to the provider got no reply. A device that
+  has nothing to send does not test the provider.
+- `LOG=<seq>` replies `ACK=` and a JSON array of the writes with a number above `seq`. Use `LOG=0` for all of them. The device keeps
+  the last 256 writes and forgets them when it restarts. A write to a device-local tag that already holds the value adds no entry.
+- `BY=<name>;` in front of any command sets the label of a write. A write with no label has the label `control`. The label is only a
+  name. It does not prove who sent the command.
+- `VIA=<client>;` in front of any command sets the `via` of a write. The value `tui` is the only label the port takes. Any other
+  text, and no label, gives `control`. Both prefixes can come together, each once, in any order: `VIA=tui;BY=ann;WRITE=sp:80`. The control port has no
+  authentication, so `via` is advisory: any peer can send `VIA=tui`.
+- `ferrofire top --write` and the field device must be the same version. An older device does not know `VIA=` and `BY=`, and it answers `Unknown command type` to the write.
+
+Each entry of the log has `seq`, `t_ms` (Unix time in milliseconds), `by`, `via`, `tag`, `value`, `state` and `reason`. The `via`
+is `tui` or `control` for the control port, `modbus` or `dnp3` for a write from a control system. The `state` is one of these:
+
+| State | Meaning |
+|---|---|
+| `queued` | The device holds the write. It did not send it yet. |
+| `acked` | The provider answered `ACK=`. The provider queued the write. The value may not have moved yet. |
+| `rejected` | The provider answered `ERR=`, or a newer write for the same tag replaced this one before the device sent it. `reason` says which. A write that the device already sent keeps its own answer. |
+| `no_reply` | The provider did not answer. The device sends the write again in the next cycle. |
+
+```sh
+ferrofire field-device --file lock-rtu.xml --control
+```
+
 ## On a real range
 
 The example uses unicast addresses on `127.0.0.1` so that it runs anywhere. A range uses the provider's defaults instead:

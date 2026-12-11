@@ -248,6 +248,8 @@ pub struct Config {
     pub modules: Vec<(String, Runner)>,
     /// The `<helics>` map, if the device joins a HELICS federation.
     pub helics: Option<super::helics::HelicsCfg>,
+    /// The endpoint of the control port (`--control`); `None`: no control port.
+    pub control: Option<String>,
 }
 
 /// The generator closes `<modbus-client>` with `</modbus-tcp-client>`; stock's parser lets it pass and roxmltree does not.
@@ -541,6 +543,7 @@ impl Config {
                 .collect(),
             modules,
             helics,
+            control: None,
         })
     }
 }

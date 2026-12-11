@@ -198,7 +198,7 @@ impl Device {
     ) -> Vec<u8> {
         match self.coils.get(&addr).filter(|_| addr != u16::MAX) {
             Some(tag) => {
-                let _ = store.write(tag, Value::Binary(value >= 0xFF00));
+                let _ = store.write_via(tag, Value::Binary(value >= 0xFF00), "modbus", "modbus");
                 written(log, "coils");
                 pdu.to_vec()
             }
@@ -210,7 +210,12 @@ impl Device {
     fn write_reg(&self, store: &Store, log: &EventLog, pdu: &[u8], addr: u16, raw: u16) -> Vec<u8> {
         match self.holding.get(&addr).filter(|_| addr != u16::MAX) {
             Some(reg) => {
-                let _ = store.write(&reg.tag, Value::Analog(reg.range.unscale(raw)));
+                let _ = store.write_via(
+                    &reg.tag,
+                    Value::Analog(reg.range.unscale(raw)),
+                    "modbus",
+                    "modbus",
+                );
                 written(log, "holding registers");
                 pdu.to_vec()
             }
@@ -235,9 +240,11 @@ impl Device {
             let Some(tag) = self.coils.get(&(addr + i)) else {
                 return refused(log, "coils", addr + i, 15, 2);
             };
-            let _ = store.write(
+            let _ = store.write_via(
                 tag,
                 Value::Binary(data[usize::from(i / 8)] >> (i % 8) & 1 == 1),
+                "modbus",
+                "modbus",
             );
             written(log, "coils");
         }
@@ -261,7 +268,12 @@ impl Device {
                 return refused(log, "holding registers", addr + i, 16, 2);
             };
             let raw = be16(data, usize::from(i) * 2);
-            let _ = store.write(&reg.tag, Value::Analog(reg.range.unscale(raw)));
+            let _ = store.write_via(
+                &reg.tag,
+                Value::Analog(reg.range.unscale(raw)),
+                "modbus",
+                "modbus",
+            );
             written(log, "holding registers");
         }
         echo_span(16, addr, qty)
@@ -596,6 +608,33 @@ mod tests {
             "not served: exception 1"
         );
         assert_eq!(rig.ask(&[]), Vec::<u8>::new());
+    }
+
+    /// Spec 9.1: an operator write over Modbus (FC5, 6, 15, 16) gets one ledger entry per tag, with `via: modbus`
+    /// (none for a device-local tag that already holds the value: c1 stays false).
+    #[test]
+    fn modbus_write_gets_an_entry_with_via() {
+        let rig = rig(12);
+        rig.ask(&[5, 0, 3, 0xFF, 0]);
+        rig.ask(&[6, 0, 1, 0x03, 0xE8]);
+        rig.ask(&[15, 0, 0, 0, 2, 1, 0b01]);
+        rig.ask(&[16, 0, 0, 0, 1, 2, 0, 0x10]);
+        let got: Vec<_> = rig
+            .store
+            .log_since(0)
+            .into_iter()
+            .map(|e| (e.tag, e.via, e.value))
+            .collect();
+        let want = |t: &str, v| (t.to_string(), "modbus", v);
+        assert_eq!(
+            got,
+            [
+                want("c3", Value::Binary(true)),
+                want("h1", Value::Analog(rig.dev.holding[&1].range.unscale(1000))),
+                want("c0", Value::Binary(true)),
+                want("h0", Value::Analog(rig.dev.holding[&0].range.unscale(0x10))),
+            ]
+        );
     }
 
     #[test]

@@ -1,0 +1,329 @@
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+import { auth, json, openEditor } from "./helpers";
+
+// The range is tests/fixtures/range/e2e, loaded by `make e2e-up` (studio --range): a provider, e2e-fd (live, control port
+// 127.0.0.3:1340) and e2e-dead (nothing listens; its config lists ghost.level, which the provider does not serve).
+// Everything runs on loopback in the ff-e2e container. A perl ZMTP client (fd-ask.pl) stands in for the terminal UI.
+test.describe.configure({ mode: "serial" });
+
+const FIX = "../../tests/fixtures/range";
+const docker = (...a: string[]) => execFileSync("docker", ["exec", "ff-e2e", ...a], { encoding: "utf8" });
+const ask = (line: string) => docker("perl", "/src/studio/web/e2e/fd-ask.pl", "127.0.0.3:1340", line).trim();
+const node = (page: Page, host: string) => page.locator(`.react-flow__node[data-id="${host}"]`);
+
+test.afterEach(async ({ request }) => {
+  await request.delete("/api/range/arm", { headers: json });
+  await request.post("/api/range/disconnect", { headers: json, data: {} });
+  expect((await request.post("/api/range/reload", { headers: json, data: {} })).ok()).toBeTruthy();
+});
+
+/** Stop the motor through the provider, so the write that follows has an effect whatever an earlier run left. */
+function motorOff() {
+  const probe = (...a: string[]) => docker("/src/target-linux/release/ferrofire", "probe", "--server", "tcp://127.0.0.2:5555", ...a);
+  probe("write", "--confirm", "start=false,stop=true");
+  for (let i = 0; i < 50 && !/motor=false/.test(probe("read", "motor")); i++) execFileSync("sleep", ["0.2"], { encoding: "utf8" });
+  probe("write", "--confirm", "stop=false");
+}
+
+async function openRange(page: Page) {
+  await openEditor(page);
+  await page.getByRole("button", { name: "Range", exact: true }).click();
+  await expect(page.getByLabel("Range network")).toBeVisible();
+}
+
+test("the hidden-hosts note is a plain line: no box, and a node is clickable at 390 px", async ({ page }) => {
+  // ferrofire-02gf: the note sat in a Panel whose class "bottom" met the sheet rule `.bottom` (290 px, white)
+  await page.route("**/api/range", async (route) => {
+    const r = await route.fetch();
+    await route.fulfill({ response: r, json: { ...(await r.json()), hidden: 4 } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openRange(page);
+  const note = page.getByText("4 other hosts in the topology are not shown");
+  await expect(note).toBeVisible();
+  const box = await note.locator("xpath=..").evaluate((el) => ({ h: el.getBoundingClientRect().height, bg: getComputedStyle(el).backgroundColor }));
+  expect(box.h).toBeLessThan(60);
+  expect(box.bg).toBe("rgba(0, 0, 0, 0)");
+  await node(page, "e2e-fd").click(); // no force: nothing covers it
+});
+
+test("the tag select in the Arm tab is light in the light theme", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await openRange(page);
+  await node(page, "e2e-fd").click();
+  await page.getByRole("tab", { name: "Arm" }).click();
+  const bg = await page.getByLabel("Tag to test").evaluate((el) => getComputedStyle(el).backgroundColor);
+  const [r, g, b] = bg.match(/\d+/g)!.map(Number);
+  expect((r! + g! + b!) / 3).toBeGreaterThan(200);
+});
+
+test("the stream reopens after it was closed, and the stale banner clears", async ({ page }) => {
+  await page.addInitScript(() => {
+    const Real = window.EventSource;
+    const all: EventSource[] = [];
+    (window as unknown as { streams: EventSource[] }).streams = all;
+    window.EventSource = class extends Real {
+      constructor(u: string | URL, o?: EventSourceInit) {
+        super(u, o);
+        all.push(this);
+      }
+    };
+  });
+  await openRange(page);
+  const count = () => page.evaluate(() => (window as unknown as { streams: EventSource[] }).streams.length);
+  expect(await count()).toBe(1);
+  // what a browser does when it gives up on a stream: CLOSED, then an error event with no data
+  await page.evaluate(() => {
+    const es = (window as unknown as { streams: EventSource[] }).streams[0]!;
+    es.close();
+    es.dispatchEvent(new Event("error"));
+  });
+  await expect(page.getByRole("alert")).toContainText("Stream lost");
+  await expect(page.getByRole("alert")).toHaveCount(0, { timeout: 10_000 });
+  expect(await count()).toBe(2);
+});
+
+test("ingest of the ffarm64 range shows its hosts", async ({ page, request }) => {
+  const read = (f: string) => fs.readFileSync(`${FIX}/ffarm64/${f}`, "utf8");
+  const r = await request.post("/api/range", { headers: json, data: { scenario: read("ffarm64-scenario.yaml"), topology: read("ffarm64-topology.yaml") } });
+  expect(r.ok()).toBeTruthy();
+  const hosts: { host: string }[] = (await r.json()).nodes;
+  expect(hosts.length).toBeGreaterThan(2);
+  await openRange(page);
+  for (const h of hosts) await expect(node(page, h.host)).toBeVisible();
+});
+
+test("connect shows green and red health, and the seeded drift", async ({ page }) => {
+  await openRange(page);
+  await expect(page.getByRole("button", { name: "Connect" })).toBeVisible();
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(node(page, "e2e-fd")).toContainText("ok");
+  await expect(node(page, "e2e-provider")).toContainText("ok");
+  await expect(node(page, "e2e-dead")).toContainText("unreachable from Studio");
+  await node(page, "e2e-dead").click();
+  await page.getByRole("tab", { name: "Sync" }).click();
+  const errors = page.getByRole("region", { name: "Tags the provider does not serve" });
+  await expect(errors).toContainText("ghost.level");
+  await expect(errors).toContainText("What to check");
+  await expect(page.getByLabel("Sync summary")).toContainText("e2e-dead: 1 problem in 1 kind");
+});
+
+test("the side panel resizes with the keyboard, expands, collapses and keeps its width", async ({ page }) => {
+  await openRange(page);
+  await node(page, "e2e-fd").click();
+  const panel = page.getByRole("complementary", { name: "Range panel" });
+  const handle = page.getByRole("separator", { name: "Resize panel" });
+  const width = async () => (await panel.boundingBox())!.width;
+  await handle.focus();
+  await page.keyboard.press("Home");
+  expect(await width()).toBe(320);
+  await page.keyboard.press("ArrowLeft");
+  expect(await width()).toBe(344);
+  await page.reload();
+  await page.getByRole("button", { name: "Range", exact: true }).click();
+  await expect(handle).toHaveAttribute("aria-valuenow", "344");
+  await page.getByRole("button", { name: "Expand panel" }).click();
+  expect(await width()).toBeGreaterThan(900);
+  await page.getByRole("button", { name: "Restore panel size" }).click();
+  await page.getByRole("button", { name: "Collapse panel" }).click();
+  expect(await width()).toBeLessThan(80);
+  await expect(page.getByLabel("Range network")).toBeVisible();
+  await page.getByRole("button", { name: "Show panel" }).click();
+  expect(await width()).toBe(344);
+});
+
+test("on a phone the panel is a bottom sheet", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openRange(page);
+  const panel = page.getByRole("complementary", { name: "Range panel" });
+  const box = (await panel.boundingBox())!;
+  expect(box.width).toBe(390);
+  expect(box.y + box.height).toBe(844);
+  expect(box.y).toBeGreaterThan(300);
+  // no sideways scroll in the sheet (the header may hold long diagram names left by other specs)
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test("a passing test shows a summary and one card for each step", async ({ page }) => {
+  await openRange(page);
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(node(page, "e2e-fd")).toContainText("ok");
+  await node(page, "e2e-fd").click();
+  await page.getByRole("tab", { name: "Test" }).click();
+  await page.getByRole("button", { name: "Run test" }).click();
+  await expect(page.getByLabel("Test summary")).toContainText("4 of 4 checks passed.");
+  for (const t of ["Studio reaches the device", "The provider answers QUERY", "Every configured tag is served", "The device reports its status"]) {
+    await expect(page.getByRole("region", { name: t })).toContainText("Pass");
+  }
+  await expect(page.getByRole("list", { name: "Endpoints" }).getByRole("listitem").first()).toContainText("ok");
+});
+
+test("a failing test keeps the later steps: not run steps say why, the missing tag has the help text", async ({ page }) => {
+  await openRange(page);
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(node(page, "e2e-fd")).toContainText("ok");
+  await node(page, "e2e-dead").click();
+  await page.getByRole("tab", { name: "Test" }).click();
+  await page.getByRole("button", { name: "Run test" }).click();
+  await expect(page.getByLabel("Test summary")).toContainText("checks passed. The main problem:");
+  const reach = page.getByRole("region", { name: "Studio reaches the device" });
+  await expect(reach).toContainText("Fail");
+  await expect(reach.getByRole("list", { name: "Endpoints" })).toContainText("refused");
+  const read = page.getByRole("region", { name: "Every configured tag is served" });
+  await expect(read).toContainText("ghost.level");
+  await expect(read).toContainText("What to check");
+  const control = page.getByRole("region", { name: "The device reports its status" });
+  await expect(control).toContainText("Not run: its endpoint did not accept a connection");
+});
+
+test("failing tags are grouped by element, never broken inside a name, and Copy report copies them", async ({ page, request, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const read = (f: string) => fs.readFileSync(`${FIX}/e2e/${f}`, "utf8");
+  const many = [..."abcdefgh"].map((c, i) => `<analog><id>x${i}</id><name>bus-alert.f_${c}_mw</name></analog>`).join("");
+  const dead = read("injects/override/e2e-dead_config.xml").replace("</input>", `${many}</input>`);
+  const r = await request.post("/api/range", { headers: json, data: { scenario: read("scenario.yaml"), topology: read("topology.yaml"), configs: { "e2e-dead": dead, "e2e-fd": read("injects/override/e2e-fd_config.xml") } } });
+  expect(r.ok()).toBeTruthy();
+  await openRange(page);
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(node(page, "e2e-fd")).toContainText("ok");
+  await node(page, "e2e-dead").click();
+  await page.getByRole("tab", { name: "Test" }).click();
+  await page.getByRole("button", { name: "Run test" }).click();
+  const card = page.getByRole("region", { name: "Every configured tag is served" });
+  await expect(card).toContainText("bus-alert · 8 fields");
+  const tag = card.locator("code.tagn", { hasText: "bus-alert.f_a_mw" });
+  const box = (await tag.boundingBox())!;
+  const lineHeight = await tag.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight) || 20);
+  expect(box.height).toBeLessThan(lineHeight * 1.6);
+  await page.getByRole("button", { name: "Copy report" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  expect(text).toContain("Test of e2e-dead");
+  expect(text).toContain("bus-alert.f_a_mw: the provider does not serve this tag");
+  expect(text).toContain("Not run: its endpoint did not accept a connection");
+});
+
+test("arm, same-value test, then a device write shows in the feed with a moved tag", async ({ page, request }) => {
+  motorOff();
+  await openRange(page);
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(node(page, "e2e-fd")).toContainText("ok");
+  await node(page, "e2e-fd").click();
+  await page.getByRole("tab", { name: "Arm" }).click();
+  await expect(page.getByRole("button", { name: "Same-value test" })).toBeDisabled();
+  await page.getByRole("button", { name: "Arm range writes" }).click();
+  const dlg = page.getByRole("dialog", { name: "Arm range writes" });
+  await expect(dlg.getByRole("button", { name: "Arm", exact: true })).toBeDisabled();
+  await dlg.getByRole("button", { name: "Check" }).click();
+  await expect(dlg.getByText("check passed")).toBeVisible();
+  await dlg.getByLabel("Type the range name").fill("e2e");
+  await dlg.getByRole("button", { name: "Arm", exact: true }).click();
+  await expect(page.getByRole("status", { name: "Range writes armed" })).toBeVisible();
+  await page.getByLabel("Tag to test").selectOption("start");
+  await page.getByRole("button", { name: "Same-value test" }).click();
+  await expect(page.getByText(/not proven applied. Value read back/)).toBeVisible();
+  const audit = await (await request.get("/api/range/audit", { headers: auth })).json();
+  expect(JSON.stringify(audit)).toContain("e2e-fd");
+  // a write from "the terminal UI": BY= names the person, the ledger says acked
+  expect(ask("BY=ryan;WRITE=var_start:true")).toContain("ACK=");
+  const feed = page.getByRole("region", { name: "Write feed" });
+  await expect(feed).toContainText("var_start", { timeout: 20_000 });
+  await expect(feed).toContainText("applied", { timeout: 20_000 });
+  await expect(feed).toContainText("Moved after the write");
+  await expect(node(page, "e2e-fd")).toContainText("writing");
+});
+
+test("a fresh page shows an applied write as applied, and on a phone the graph keeps room beside the feed", async ({ page }) => {
+  // ferrofire-y5iv: the replay kept the first state (queued). ferrofire-o3ad: at 390 px the graph was about 100 px high.
+  motorOff();
+  await openRange(page);
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(node(page, "e2e-fd")).toContainText("ok");
+  expect(ask("BY=ryan;WRITE=var_start:true")).toContain("ACK=");
+  const feed = page.getByRole("region", { name: "Write feed" });
+  await expect(feed).toContainText("applied", { timeout: 20_000 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await openRange(page);
+  await expect(feed).toContainText("var_start");
+  await expect(feed).toContainText("applied");
+  await expect(feed).not.toContainText("queued");
+  const graph = (await page.getByLabel("Range network").boundingBox())!;
+  expect(graph.height).toBeGreaterThanOrEqual(240); // about 100 before the fix
+  const sheet = (await page.getByRole("complementary", { name: "Range panel" }).boundingBox())!;
+  expect(sheet.y + sheet.height).toBe(844);
+});
+
+test("a reload shows the bar when the server is armed, and no bar when it ran out", async ({ page, request }) => {
+  const arm = await request.post("/api/range/arm", { headers: json, data: { minutes: 5, ack: "e2e", hosts: ["e2e-fd"] } });
+  expect(arm.ok()).toBeTruthy();
+  await openRange(page);
+  const bar = page.getByRole("status", { name: "Range writes armed" });
+  await expect(bar).toContainText("e2e-fd");
+  // the countdown is the time left on the server clock: about 5 minutes, not a browser guess
+  await expect(bar).toContainText(/[45]:\d\d/);
+  await request.delete("/api/range/arm", { headers: json });
+  await openRange(page);
+  await expect(bar).toHaveCount(0);
+});
+
+test("the keyboard selects a host and moves between the tabs", async ({ page }) => {
+  await openRange(page);
+  await page.getByRole("button", { name: "e2e-fd", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tab", { name: "Node", selected: true })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Range panel" })).toContainText("e2e-fd");
+  await page.getByRole("tab", { name: "Node", selected: true }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "Sync", selected: true })).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("tab", { name: "Arm", selected: true })).toBeFocused();
+  await page.keyboard.press("ArrowRight"); // wraps
+  await expect(page.getByRole("tab", { name: "Node", selected: true })).toBeFocused();
+});
+
+test("the arm dialog holds the focus, Escape closes it and the focus returns", async ({ page }) => {
+  await openRange(page);
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(node(page, "e2e-fd")).toContainText("ok");
+  await page.getByRole("button", { name: "e2e-fd", exact: true }).click();
+  await page.getByRole("tab", { name: "Arm" }).click();
+  const opener = page.getByRole("button", { name: "Arm range writes" });
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  const dlg = page.getByRole("dialog", { name: "Arm range writes" });
+  await expect(dlg).toBeVisible();
+  await expect(dlg.getByRole("checkbox").first()).toBeFocused();
+  // Tab never leaves the dialog
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press("Tab");
+    expect(await dlg.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+  await expect(dlg).toHaveCount(0);
+  await expect(opener).toBeFocused();
+});
+
+test("a dropped event stream shows a banner, and it goes when the stream is back", async ({ page }) => {
+  // keep the page's EventSource, so the test can raise what the browser raises when the connection drops and when it is back
+  await page.addInitScript(() => {
+    const W = window as unknown as { __es: EventSource[]; EventSource: typeof EventSource };
+    const Real = W.EventSource;
+    W.__es = [];
+    W.EventSource = class extends Real {
+      constructor(u: string | URL, o?: EventSourceInit) {
+        super(u, o);
+        W.__es.push(this);
+      }
+    };
+  });
+  await openRange(page);
+  const banner = page.getByRole("alert").filter({ hasText: "Stream lost" });
+  await expect(banner).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { __es: EventSource[] }).__es[0]!.dispatchEvent(new Event("error")));
+  await expect(banner).toContainText("may be old");
+  await page.evaluate(() => (window as unknown as { __es: EventSource[] }).__es[0]!.dispatchEvent(new Event("open")));
+  await expect(banner).toHaveCount(0);
+});

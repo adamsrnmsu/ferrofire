@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+import { rangeLayout } from "./rangeLayout";
+
+const n = (host: string, role: string) => ({ host, role });
+const nodes = [n("prov", "provider"), n("rtu-1", "fd-server"), n("rtu-2", "fd-server"), n("fep", "fep"), n("scada", "scada-server"), n("hmi", "hmi"), n("r1", "plain")];
+
+describe("rangeLayout", () => {
+  it("gives the same positions for the same input", () => {
+    expect(rangeLayout(nodes)).toEqual(rangeLayout([...nodes]));
+  });
+  it("uses one column for each role group", () => {
+    const p = rangeLayout(nodes);
+    const col = (h: string) => p[h]!.x;
+    expect(new Set([col("rtu-1"), col("rtu-2"), col("fep")]).size).toBe(1);
+    expect(new Set([col("scada"), col("hmi")]).size).toBe(1);
+    expect(new Set([col("prov"), col("rtu-1"), col("scada"), col("r1")]).size).toBe(4);
+    expect(col("prov")).toBeLessThan(col("rtu-1"));
+    expect(col("rtu-1")).toBeLessThan(col("scada"));
+    expect(col("scada")).toBeLessThan(col("r1"));
+  });
+  it("leaves no gap for a group with no host", () => {
+    const p = rangeLayout([n("a", "provider"), n("b", "plain")]);
+    expect(p.b!.x - p.a!.x).toBe(rangeLayout([n("a", "provider"), n("b", "hmi")]).b!.x - p.a!.x);
+  });
+  it("never puts two hosts at one place", () => {
+    const seen = new Set(Object.values(rangeLayout(nodes)).map((q) => `${q.x},${q.y}`));
+    expect(seen.size).toBe(nodes.length);
+  });
+  it("sends an unknown role to the last column", () => {
+    const p = rangeLayout([n("a", "provider"), n("x", "weird")]);
+    expect(p.x!.x).toBeGreaterThan(p.a!.x);
+  });
+});

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SCEPTRE>
+    <field-device>
+        <name>e2e-fd</name>
+        <cycle-time>500</cycle-time>
+        <tags>
+            <external-tag><name>var_motor</name><io>e2e-fd_I0</io><type>binary</type></external-tag>
+            <external-tag><name>var_level</name><io>e2e-fd_I1</io><type>analog</type></external-tag>
+            <external-tag><name>var_start</name><io>e2e-fd_O0</io><type>binary</type></external-tag>
+        </tags>
+        <comms></comms>
+        <input>
+            <endpoint>udp://127.0.0.3;239.0.0.1:40000</endpoint>
+            <binary><id>e2e-fd_I0</id><name>motor</name></binary>
+            <analog><id>e2e-fd_I1</id><name>tank.level</name></analog>
+        </input>
+        <output>
+            <endpoint>tcp://127.0.0.2:5555</endpoint>
+            <binary><id>e2e-fd_O0</id><name>start</name></binary>
+        </output>
+    </field-device>
+</SCEPTRE>

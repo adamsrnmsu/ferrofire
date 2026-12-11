@@ -87,7 +87,7 @@ fn query_read_write_match_pybennu_forms() {
         .split(',')
         .filter(|t| !t.is_empty())
         .collect();
-    assert_eq!(tags.len(), 208);
+    assert_eq!(tags.len(), 262);
     assert_eq!(tags[0], "bus-alert.active");
     assert_eq!(
         ask(&p, "READ=bus-alert.active"),
@@ -233,7 +233,7 @@ fn daemon_verbs_pidfile_logs_and_feed() {
         .contains("Info: pybennu-power-solver"));
     assert!(run(&bin, &["start", "-c", c, "-e", &env, "-d"]).contains("already"));
 
-    assert_eq!(req(rep_ep, "QUERY=").matches(',').count(), 208);
+    assert_eq!(req(rep_ep, "QUERY=").matches(',').count(), 262);
     assert!(req(rep_ep, "READ=bus-1.slack") == "ACK=bus-1.slack:true");
     let mut buf = [0u8; 2000];
     let n = rx.recv(&mut buf).unwrap();

@@ -1,0 +1,1583 @@
+//! The range live link with fake requesters: no sockets, no clock.
+#[path = "common/range_fake.rs"]
+mod fake;
+use fake::*;
+use ferrofire::studio::range::{Endpoints, Health, Range};
+use ferrofire::studio::range_live::{
+    frame, read_values, Connector, RangeEvent, RangeHub, Stamped, ValuesOut, TIMEOUT_MS,
+};
+use std::collections::BTreeMap;
+use std::sync::atomic::Ordering::SeqCst;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+fn statuses(rx: &mut tokio::sync::broadcast::Receiver<Stamped>) -> Vec<(String, Health, String)> {
+    let mut v = vec![];
+    while let Ok(s) = rx.try_recv() {
+        if let RangeEvent::Status {
+            host,
+            state,
+            detail,
+        } = s.ev
+        {
+            v.push((host, state, detail));
+        }
+    }
+    v
+}
+
+#[test]
+fn no_socket_before_connect() {
+    let (h, f) = hub();
+    let _c = h.client();
+    let r = range(vec![ctl("a", &["x"])]);
+    assert!(!h.tick(&r, 0), "not connected");
+    assert_eq!(f.opens(), 0);
+    h.connect(|| None);
+    // connected, but nobody watches the stream
+    drop(_c);
+    assert!(!h.tick(&r, 0));
+    assert_eq!(f.opens(), 0);
+    h.disconnect();
+}
+
+#[test]
+fn node_states_follow_replies() {
+    let (h, f) = hub();
+    let up = Arc::new(Mutex::new(true));
+    let u = up.clone();
+    f.on("tcp://a:1340", move |_| {
+        if *u.lock().unwrap() {
+            Ok(OK.into())
+        } else {
+            Err("timeout".into())
+        }
+    });
+    f.on("tcp://b:1340", |_| Err("timeout".into()));
+    f.on(
+        "tcp://c:1340",
+        |_| Ok(r#"ACK={"provider_ok":false}"#.into()),
+    );
+    let r = range(vec![ctl("a", &[]), ctl("b", &[]), ctl("c", &[])]);
+    let _c = h.client();
+    h.connect(|| None);
+    let mut rx = h.subscribe();
+    h.tick(&r, 0);
+    let mut s = statuses(&mut rx);
+    s.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        s,
+        [
+            ("a".into(), Health::Ok, "ok".into()),
+            ("b".into(), Health::Unreachable, "timeout".into()),
+            (
+                "c".into(),
+                Health::Ok,
+                "the device cannot reach its provider".into()
+            ),
+        ]
+    );
+    // the same answers say nothing new
+    h.tick(&r, 500);
+    assert!(statuses(&mut rx).is_empty());
+    // a goes quiet: slow after 2 s, down after 5 s, ok again when it answers
+    *up.lock().unwrap() = false;
+    let mut at = |t| {
+        h.tick(&r, t);
+        statuses(&mut rx)
+            .into_iter()
+            .find(|s| s.0 == "a")
+            .map(|s| s.1)
+    };
+    assert_eq!(
+        at(1_000),
+        Some(Health::Ok),
+        "1.0 s old, but the detail is now the error"
+    );
+    assert_eq!(at(2_400), None, "1.9 s old: not slow yet");
+    assert_eq!(at(2_500), Some(Health::Slow));
+    assert_eq!(
+        at(5_500),
+        None,
+        "5.0 s old is still slow, and nothing changed"
+    );
+    assert_eq!(at(5_600), Some(Health::Down));
+    *up.lock().unwrap() = true;
+    assert_eq!(at(7_000), Some(Health::Ok));
+}
+
+#[test]
+fn a_dead_host_says_so_once_when_only_the_error_text_changes() {
+    let (h, f) = hub();
+    let n = Arc::new(Mutex::new(0));
+    let k = n.clone();
+    f.on("tcp://b:1340", move |_| {
+        *k.lock().unwrap() += 1;
+        Err(if *k.lock().unwrap() % 2 == 0 {
+            "timed out"
+        } else {
+            "No route to host"
+        }
+        .into())
+    });
+    let r = range(vec![ctl("b", &[])]);
+    let _c = h.client();
+    h.connect(|| None);
+    let mut rx = h.subscribe();
+    let got: Vec<_> = (0..4)
+        .flat_map(|i| {
+            h.tick(&r, i * 500);
+            statuses(&mut rx)
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [("b".into(), Health::Unreachable, "No route to host".into())]
+    );
+}
+
+#[test]
+fn health_map_covers_every_host() {
+    let (h, f) = hub();
+    f.on("tcp://a:1340", |_| Ok(OK.into()));
+    let r = range(vec![ctl("a", &[])]);
+    let _c = h.client();
+    h.connect(|| None);
+    h.tick(&r, h.now_ms());
+    let m = h.healths(&r);
+    assert_eq!(m["a"], Health::Ok);
+    assert_eq!(
+        m["prov"],
+        Health::Unreachable,
+        "no tags to read, never polled"
+    );
+    // a host with no field-device endpoint is never polled: that is not a failure
+    let mut plain = ctl("plain", &[]);
+    (plain.role, plain.endpoints) = ("plain".into(), Endpoints::default());
+    let mut r = r;
+    r.nodes.push(plain);
+    assert_eq!(h.healths(&r)["plain"], Health::NotPolled);
+    assert_eq!(h.healths(&r)["a"], Health::Ok);
+}
+
+#[test]
+fn values_event_only_changed_tags_and_rate_capped() {
+    let m = |p: &[(&str, f64)]| {
+        p.iter()
+            .map(|(k, v)| (k.to_string(), *v))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let mut o = ValuesOut::default();
+    assert_eq!(
+        o.feed(&m(&[("a", 1.0), ("b", 2.0)]), 0),
+        Some(m(&[("a", 1.0), ("b", 2.0)]))
+    );
+    assert_eq!(
+        o.feed(&m(&[("a", 1.0), ("b", 2.0)]), 1_000),
+        None,
+        "nothing changed"
+    );
+    assert_eq!(
+        o.feed(&m(&[("a", 5.0), ("b", 2.0)]), 1_100),
+        Some(m(&[("a", 5.0)]))
+    );
+    // inside 250 ms of the last event the change waits, and goes out with the next one
+    assert_eq!(o.feed(&m(&[("a", 5.0), ("c", 9.0)]), 1_349), None);
+    assert_eq!(
+        o.feed(&m(&[("a", 5.0), ("c", 9.0), ("d", 7.0)]), 1_350),
+        Some(m(&[("c", 9.0), ("d", 7.0)]))
+    );
+    // a change that went back before it was sent is not sent
+    assert_eq!(o.feed(&m(&[("a", 6.0)]), 1_400), None);
+    assert_eq!(o.feed(&m(&[("a", 5.0)]), 1_700), None);
+}
+
+#[test]
+fn provider_values_flow_as_events() {
+    let (h, f) = hub();
+    let v = Arc::new(Mutex::new("ACK=x:1.5,y:true,".to_string()));
+    let w = v.clone();
+    f.on(REP, move |req| {
+        assert_eq!(req, "READ=x,y");
+        Ok(w.lock().unwrap().clone())
+    });
+    let r = range(vec![ctl("a", &["x", "y"])]);
+    f.on("tcp://a:1340", |_| Ok(OK.into()));
+    let _c = h.client();
+    h.connect(|| None);
+    let mut rx = h.subscribe();
+    h.tick(&r, 0);
+    let mut vals = vec![];
+    let mut prov = None;
+    while let Ok(s) = rx.try_recv() {
+        match s.ev {
+            RangeEvent::Values { values } => vals.push(values),
+            RangeEvent::Status { host, state, .. } if host == "prov" => prov = Some(state),
+            _ => {}
+        }
+    }
+    assert_eq!(
+        vals,
+        [BTreeMap::from([("x".into(), 1.5), ("y".into(), 1.0)])]
+    );
+    assert_eq!(prov, Some(Health::Ok));
+    *v.lock().unwrap() = "ACK=x:2.5,y:true,".into();
+    h.tick(&r, 500);
+    assert_eq!(rx.try_iter_values(), [BTreeMap::from([("x".into(), 2.5)])]);
+    assert_eq!(h.values()["x"], 2.5);
+}
+
+#[test]
+fn a_tag_the_provider_lacks_does_not_stop_the_poll() {
+    let (h, f) = hub();
+    let asked = Arc::new(Mutex::new(vec![]));
+    let log = asked.clone();
+    f.on(REP, move |req| {
+        log.lock().unwrap().push(req.to_string());
+        let tags = req.strip_prefix("READ=").unwrap_or_default();
+        match tags.split(',').any(|t| t == "z") {
+            true => Ok("ERR=Tag 'z' not found".into()),
+            false => Ok(tags
+                .split(',')
+                .fold("ACK=".into(), |a, t| format!("{a}{t}:1.5,"))),
+        }
+    });
+    let r = range(vec![ctl("a", &["x", "z", "y"])]);
+    f.on("tcp://a:1340", |_| Ok(OK.into()));
+    let _c = h.client();
+    h.connect(|| None);
+    let mut rx = h.subscribe();
+    h.tick(&r, 0);
+    assert_eq!(h.values().keys().collect::<Vec<_>>(), ["x", "y"]);
+    asked.lock().unwrap().clear();
+    h.tick(&r, 500);
+    assert_eq!(
+        *asked.lock().unwrap(),
+        ["READ=x,y"],
+        "the missing tag is not asked for again"
+    );
+    let prov: Vec<_> = statuses(&mut rx)
+        .into_iter()
+        .filter(|s| s.0 == "prov")
+        .collect();
+    assert_eq!(prov.last().map(|s| s.1), Some(Health::Ok));
+}
+
+trait Drain {
+    fn try_iter_values(&mut self) -> Vec<BTreeMap<String, f64>>;
+}
+impl Drain for tokio::sync::broadcast::Receiver<Stamped> {
+    fn try_iter_values(&mut self) -> Vec<BTreeMap<String, f64>> {
+        let mut v = vec![];
+        while let Ok(s) = self.try_recv() {
+            if let RangeEvent::Values { values } = s.ev {
+                v.push(values);
+            }
+        }
+        v
+    }
+}
+
+#[test]
+fn read_values_splits_numeric_and_bad() {
+    let mut q = Req(
+        Arc::new(|_| Ok("ACK=a:1,b:nope,c:false,".into())),
+        Arc::new(Fake::default()),
+    );
+    let tags: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+    let (vals, bad) = read_values(&mut q, &tags).unwrap();
+    assert_eq!(vals, BTreeMap::from([("a".into(), 1.0), ("c".into(), 0.0)]));
+    assert_eq!(bad, ["b"]);
+}
+
+#[tokio::test]
+async fn lag_gives_resync() {
+    use tokio_stream::wrappers::BroadcastStream;
+    use tokio_stream::StreamExt;
+    let (tx, rx) = tokio::sync::broadcast::channel(2);
+    for n in 1..=5 {
+        tx.send(Stamped {
+            n,
+            ev: RangeEvent::Values {
+                values: BTreeMap::new(),
+            },
+        })
+        .unwrap();
+    }
+    let mut s = BroadcastStream::new(rx);
+    let first = frame(s.next().await.unwrap());
+    assert_eq!(first.ev, RangeEvent::Resync);
+    let next = frame(s.next().await.unwrap());
+    assert_eq!(next.n, 4, "then the events that are still queued");
+}
+
+#[test]
+fn dead_hosts_do_not_block() {
+    let (h, f) = hub();
+    let names: Vec<String> = (0..100).map(|i| format!("h{i}")).collect();
+    for (i, n) in names.iter().enumerate() {
+        if i % 10 == 0 {
+            f.on(&format!("tcp://{n}:1340"), |_| {
+                std::thread::sleep(Duration::from_millis(TIMEOUT_MS as u64));
+                Err("timeout".into())
+            });
+        } else {
+            f.on(&format!("tcp://{n}:1340"), |req| {
+                if req == "STATUS" {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(OK.into())
+            });
+        }
+    }
+    // the provider is dead too: it waits a full timeout while the devices are polled
+    f.on(REP, |_| {
+        std::thread::sleep(Duration::from_millis(TIMEOUT_MS as u64));
+        Err("timeout".into())
+    });
+    let r = range(names.iter().map(|n| ctl(n, &[])).collect());
+    let _c = h.client();
+    h.connect(|| None);
+    let mut rx = h.subscribe();
+    let t = Instant::now();
+    std::thread::scope(|s| {
+        s.spawn(|| h.tick(&r, 0));
+        // results arrive step by step: the live hosts show up while a dead one still waits
+        std::thread::sleep(Duration::from_millis(200));
+        let early = statuses(&mut rx);
+        assert!(
+            early.iter().filter(|e| e.1 == Health::Ok).count() >= 80,
+            "{}",
+            early.len()
+        );
+        assert!(
+            early.iter().all(|e| e.1 == Health::Ok),
+            "dead ones are still waiting"
+        );
+    });
+    // 10 dead devices and the provider wait a timeout each, side by side: one after another they would take 11 s
+    let bound = Duration::from_millis(TIMEOUT_MS as u64 + 500);
+    assert!(t.elapsed() < bound, "{:?}", t.elapsed());
+    let rest = statuses(&mut rx);
+    assert_eq!(
+        rest.iter().filter(|e| e.1 == Health::Unreachable).count(),
+        10
+    );
+    let peak = f.peak.load(SeqCst);
+    assert!((9..=16).contains(&peak), "{peak} calls at once");
+}
+
+#[test]
+fn the_provider_is_polled_while_the_devices_are() {
+    // a dead device waits 400 ms, a dead provider 800 ms (its read is tried twice): one cycle takes 800 ms, not 1200 ms
+    let (h, f) = hub();
+    let slow = |_: &str| -> Result<String, String> {
+        std::thread::sleep(Duration::from_millis(400));
+        Err("timeout".into())
+    };
+    f.on("tcp://a:1340", slow);
+    f.on(REP, slow);
+    let r = range(vec![ctl("a", &["x"])]);
+    let _c = h.client();
+    h.connect(|| None);
+    let t = Instant::now();
+    h.tick(&r, 0);
+    assert!(
+        t.elapsed() < Duration::from_millis(1100),
+        "{:?}",
+        t.elapsed()
+    );
+}
+
+#[test]
+fn health_counts_from_the_reply_not_from_the_start_of_the_poll() {
+    // the device answers after 2.1 s: from the start of the poll that reply is already slow
+    let (h, f) = hub();
+    f.on("tcp://a:1340", |req| {
+        if req == "STATUS" {
+            std::thread::sleep(Duration::from_millis(2100));
+        }
+        Ok(OK.into())
+    });
+    let r = range(vec![ctl("a", &[])]);
+    let _c = h.client();
+    h.connect(|| None);
+    h.tick(&r, 0);
+    assert_eq!(h.healths(&r)["a"], Health::Ok);
+}
+
+#[test]
+fn one_limit_covers_every_request_of_the_hub() {
+    let (h, f) = hub();
+    f.on("tcp://a:1340", |_| {
+        std::thread::sleep(Duration::from_millis(30));
+        Ok(OK.into())
+    });
+    let r = range(vec![ctl("a", &[])]);
+    std::thread::scope(|s| {
+        for _ in 0..40 {
+            s.spawn(|| h.status(&r, "tcp://a:1340").unwrap());
+        }
+    });
+    let peak = f.peak.load(SeqCst);
+    assert!((2..=16).contains(&peak), "{peak} calls at once");
+}
+
+#[test]
+fn polling_stops_with_last_sse_client() {
+    let (h, f) = hub();
+    f.on("tcp://a:1340", |_| Ok(OK.into()));
+    let r = range(vec![ctl("a", &[])]);
+    h.connect(|| None);
+    let (c1, c2) = (h.client(), h.client());
+    assert!(h.tick(&r, 0));
+    drop(c1);
+    assert!(h.tick(&r, 500), "one client is left");
+    drop(c2);
+    let n = f.opens();
+    assert!(!h.tick(&r, 1_000));
+    assert_eq!(f.opens(), n, "no socket opens with no client");
+}
+
+#[test]
+fn a_page_that_closes_does_not_end_the_session_of_the_next_page() {
+    // ferrofire-gpgu: only a disconnect request ends a session, never the close of a stream. A new page that opens
+    // soon after the old one closed finds the session still on, and it polls as soon as its stream is counted.
+    let (h, f) = hub();
+    f.on("tcp://a:1340", |_| Ok(OK.into()));
+    let r = range(vec![ctl("a", &[])]);
+    h.connect(|| None);
+    let old = h.client();
+    assert!(h.tick(&r, 0));
+    drop(old);
+    assert!(
+        h.connected(),
+        "closing the old stream leaves the session on"
+    );
+    let _new = h.client();
+    assert!(h.connected());
+    assert!(h.tick(&r, 500), "the new page polls");
+}
+
+#[test]
+fn address_outside_range_is_refused() {
+    let (h, f) = hub();
+    f.on("tcp://8.8.8.8:5555", |_| Ok(OK.into()));
+    f.on(REP, |_| Ok(OK.into()));
+    f.on("tcp://127.0.0.1:2222", |_| Ok(OK.into()));
+    let mut r = range(vec![ctl("a", &[])]);
+    r.reach.reach.insert("a".into(), "127.0.0.1:2222".into());
+    // a reach address is not an address of the range: it only says where an endpoint of the range is dialed
+    for ep in [
+        "tcp://8.8.8.8:5555",
+        "tcp://a:9999",
+        "tcp://10.0.0.1:1340",
+        "tcp://127.0.0.1:2222",
+    ] {
+        assert!(h.open(&r, ep).is_err(), "{ep}");
+        assert!(!h.allowed(&r, ep), "{ep}");
+    }
+    assert_eq!(f.opens(), 0);
+    for ep in [REP, "tcp://a:1340"] {
+        assert!(h.open(&r, ep).is_ok(), "{ep}");
+    }
+}
+
+#[test]
+fn reach_rewrites_the_endpoint_that_is_dialed() {
+    let (h, f) = hub();
+    let mut r = range(vec![ctl("a", &["x"])]);
+    r.reach.reach.insert("a".into(), "127.0.0.1:2222".into());
+    r.reach.reach.insert("prov".into(), "127.0.0.1:3333".into());
+    f.on("tcp://127.0.0.1:2222", |_| Ok(OK.into()));
+    f.on("tcp://127.0.0.1:3333", |_| Ok("ACK=x,".into()));
+    assert_eq!(h.status(&r, "tcp://a:1340").unwrap()["cycle"], 3);
+    assert_eq!(h.query_tags(&r, REP).unwrap(), ["x"]);
+    assert_eq!(
+        *f.opened.lock().unwrap(),
+        ["tcp://127.0.0.1:2222", "tcp://127.0.0.1:3333"]
+    );
+    h.reach(&r, "tcp://a:1340").unwrap();
+    assert_eq!(*f.reached.lock().unwrap(), ["tcp://127.0.0.1:2222"]);
+}
+
+#[test]
+fn reach_covers_rep_and_control_not_protocol_ports() {
+    // One reach address names one endpoint of a host. A protocol port is dialed as the range lists it.
+    let (h, f) = hub();
+    let mut r = range(vec![ctl("a", &["x"])]);
+    r.nodes[1].endpoints.protocols = vec![("modbus".into(), "tcp://a:502".into())];
+    r.reach.reach.insert("a".into(), "127.0.0.1:2222".into());
+    h.reach(&r, "tcp://a:502").unwrap();
+    assert_eq!(*f.reached.lock().unwrap(), ["tcp://a:502"]);
+}
+
+/// Two providers: `a` is served by REP, `b` by REP2.
+fn two_providers() -> Range {
+    let mut r = range(vec![ctl("a", &["x"]), ctl("b", &["y"])]);
+    r.nodes[2].endpoints.rep = Some(REP2.into());
+    r.nodes.push(node(
+        "prov2",
+        "provider",
+        Endpoints {
+            rep: Some(REP2.into()),
+            ..Default::default()
+        },
+        &[],
+    ));
+    r
+}
+const REP2: &str = "tcp://10.0.0.9:5555";
+
+#[test]
+fn a_second_provider_does_not_make_its_tags_gone() {
+    let (h, f) = hub();
+    let asked = Arc::new(Mutex::new(vec![]));
+    let log = asked.clone();
+    f.on(REP, move |req| {
+        log.lock().unwrap().push(req.to_string());
+        Ok("ACK=x:1,".into())
+    });
+    f.on("tcp://a:1340", |_| Ok(OK.into()));
+    f.on("tcp://b:1340", |_| Ok(OK.into()));
+    let r = two_providers();
+    let _c = h.client();
+    h.connect(|| None);
+    h.tick(&r, 0);
+    h.tick(&r, 500);
+    assert_eq!(*asked.lock().unwrap(), ["READ=x", "READ=x"]);
+}
+
+#[test]
+fn sync_checks_the_devices_of_the_first_provider_only() {
+    use ferrofire::studio::range::Query;
+    let r = two_providers();
+    let items = r.sync(&Query {
+        tags: ["x".to_string()].into(),
+    });
+    assert!(
+        items.iter().all(|i| i.kind != "missing_on_provider"),
+        "{items:?}"
+    );
+}
+
+#[test]
+fn reconnect_runs_one_poll_thread() {
+    let (h, f) = hub();
+    f.on("tcp://a:1340", |_| Ok(OK.into()));
+    let r = Arc::new(range(vec![ctl("a", &[])]));
+    let _c = h.client();
+    let mut rx = h.subscribe();
+    let get = {
+        let r = r.clone();
+        move || Some(r.clone())
+    };
+    h.connect(get.clone());
+    h.connect(get); // already connected: no second thread
+    let t = Instant::now();
+    loop {
+        if !statuses(&mut rx).is_empty() {
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(5), "no status event");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.disconnect();
+}
+
+#[tokio::test]
+async fn connect_then_sse_carries_range_events() {
+    use tokio_stream::StreamExt;
+    use tower::ServiceExt;
+    let f = Arc::new(Fake::default());
+    f.on("tcp://172.16.1.4:1340", |_| Ok(OK.into()));
+    let (app, st, _d) = app(&f, "sse");
+    // loaded, not connected: every host unreachable and no socket
+    let (s, v) = go(&app, "GET", "/api/range").await;
+    assert_eq!(
+        (s, &v["connected"], &v["health"]["rtu-1"]),
+        (200, &false.into(), &"unreachable".into())
+    );
+    let resp = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri("/api/events")
+                .header("host", "localhost")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut body = resp.into_body().into_data_stream();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(f.opens(), 0, "a page listens, but nobody pressed Connect");
+    assert_eq!(
+        go(&app, "POST", "/api/range/connect").await,
+        (200, serde_json::json!({"connected": true}))
+    );
+    let text = loop {
+        let chunk = tokio::time::timeout(Duration::from_secs(5), body.next())
+            .await
+            .expect("no range event")
+            .unwrap()
+            .unwrap();
+        let t = String::from_utf8_lossy(&chunk).to_string();
+        if t.contains("event: range") {
+            break t;
+        }
+    };
+    assert!(
+        text.contains(r#""kind":"status""#) && text.contains(r#""host":"rtu-1""#),
+        "{text}"
+    );
+    let (_, v) = go(&app, "GET", "/api/range").await;
+    assert_eq!(
+        (&v["connected"], &v["health"]["rtu-1"]),
+        (&true.into(), &"ok".into())
+    );
+    let (s, v) = go(&app, "GET", "/api/range/events?since=0").await;
+    assert_eq!(s, 200);
+    assert_eq!(v["events"][0]["host"], "rtu-1");
+    assert!(v["last"].as_u64().unwrap() >= 1);
+    assert_eq!(
+        go(&app, "GET", "/api/range/events?since=999").await.1["events"],
+        serde_json::json!([])
+    );
+    // the page goes away: polling stops
+    drop(body);
+    std::thread::sleep(Duration::from_millis(50));
+    let n = f.opens();
+    std::thread::sleep(Duration::from_millis(1_200));
+    assert_eq!(f.opens(), n, "no listener, no polling");
+    assert_eq!(
+        go(&app, "POST", "/api/range/disconnect").await.1["connected"],
+        false
+    );
+    drop(st);
+}
+
+#[tokio::test]
+async fn connect_without_a_range_is_404() {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct W {
+        #[command(flatten)]
+        a: ferrofire::studio::StudioArgs,
+    }
+    let d = std::env::temp_dir().join(format!("ff-live0-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let a = W::parse_from(["x", "--dir", d.to_str().unwrap()]).a;
+    let app = ferrofire::studio::http::router(ferrofire::studio::state(&a).unwrap());
+    for (m, u) in [("POST", "/api/range/connect"), ("GET", "/api/range/events")] {
+        assert_eq!(go(&app, m, u).await.0, 404, "{u}");
+    }
+}
+
+// ---- the read-only test ladder and the sync route --------------------------------------------------------------
+
+use ferrofire::studio::range_test::ladder;
+
+/// A device `a`: reads x and y, writes z, serves dnp3 and a control port.
+fn dev() -> Range {
+    let mut a = ctl("a", &["x", "y"]);
+    a.endpoints.protocols = vec![("dnp3".into(), "tcp://a:20000".into())];
+    a.config.as_mut().unwrap().outputs = vec!["z".into()];
+    range(vec![a])
+}
+
+/// A provider that serves `tags`, each at 1, and a device control port with the given STATUS.
+fn serve(f: &Fake, tags: &'static [&str], status: &'static str) {
+    f.on(REP, move |req| match req.strip_prefix("READ=") {
+        Some(t) => Ok(format!(
+            "ACK={}",
+            t.split(',').map(|t| format!("{t}:1,")).collect::<String>()
+        )),
+        None => Ok(format!(
+            "ACK={}",
+            tags.iter().map(|t| format!("{t},")).collect::<String>()
+        )),
+    });
+    f.on("tcp://a:1340", move |_| Ok(status.into()));
+}
+
+fn steps(h: &RangeHub, r: &Range) -> Vec<(&'static str, bool)> {
+    ladder(h, r, "a")
+        .unwrap()
+        .iter()
+        .map(|s| (s.step, s.ok))
+        .collect()
+}
+
+#[test]
+fn ladder_runs_every_step_that_has_its_inputs() {
+    let (h, f) = hub();
+    serve(&f, &["x", "y", "z"], OK);
+    // a protocol port is closed: the provider and the control port are fine, so their steps still run
+    f.closed.lock().unwrap().push("tcp://a:20000".into());
+    let r = dev();
+    let s = ladder(&h, &r, "a").unwrap();
+    assert_eq!(s.len(), 4, "{s:?}");
+    assert!(!s[0].ok && s[0].detail.contains("tcp://a:20000: connection refused"));
+    assert_eq!((s[0].status, s[0].kind), ("fail", Some("refused")));
+    let hops: Vec<_> = s[0]
+        .endpoints
+        .iter()
+        .map(|h| (h.endpoint.as_str(), h.status))
+        .collect();
+    assert_eq!(
+        hops,
+        [
+            (REP, "ok"),
+            ("tcp://a:1340", "ok"),
+            ("tcp://a:20000", "refused")
+        ]
+    );
+    assert!(s[1..].iter().all(|s| s.ok && s.status == "pass"));
+    f.closed.lock().unwrap().clear();
+    assert_eq!(
+        steps(&h, &r),
+        [
+            ("reach", true),
+            ("query", true),
+            ("read_all", true),
+            ("control", true)
+        ]
+    );
+    // the provider fails QUERY: read_all has no tag list, the control port still answers
+    f.on(REP, |_| Err("timeout".into()));
+    let s = ladder(&h, &r, "a").unwrap();
+    let got: Vec<_> = s.iter().map(|s| (s.step, s.status)).collect();
+    assert_eq!(
+        got,
+        [
+            ("reach", "pass"),
+            ("query", "fail"),
+            ("read_all", "not_run"),
+            ("control", "pass")
+        ]
+    );
+    assert_eq!(
+        (s[1].detail.as_str(), s[1].kind),
+        ("timeout", Some("timeout"))
+    );
+    assert!(s[2].summary.contains("QUERY"));
+}
+
+#[test]
+fn a_provider_that_does_not_connect_leaves_its_steps_not_run() {
+    let (h, f) = hub();
+    serve(&f, &["x", "y", "z"], OK);
+    f.closed.lock().unwrap().push(REP.into());
+    let s = ladder(&h, &dev(), "a").unwrap();
+    let got: Vec<_> = s.iter().map(|s| s.status).collect();
+    assert_eq!(got, ["fail", "not_run", "not_run", "pass"]);
+    assert!(s[1].summary.contains("did not accept a connection"));
+    assert_eq!(s[1].endpoint.as_deref(), Some(REP));
+    assert_eq!(f.opens(), 1, "only the control port was asked");
+}
+
+#[test]
+fn ladder_reports_details_and_no_endpoint() {
+    let (h, f) = hub();
+    serve(&f, &["x", "y", "z"], OK);
+    let s = ladder(&h, &dev(), "a").unwrap();
+    let d: Vec<&str> = s.iter().map(|s| s.detail.as_str()).collect();
+    assert_eq!(d, ["3 endpoints", "3 tags", "3 of 3 tags read", "cycle 3"]);
+    let t: Vec<_> = s.iter().map(|s| s.title).collect();
+    assert_eq!(t[0], "Studio reaches the device");
+    assert_eq!(t[3], "The device reports its status");
+    // the provider host: reach and query only
+    let p: Vec<_> = ladder(&h, &dev(), "prov")
+        .unwrap()
+        .iter()
+        .map(|s| s.step)
+        .collect();
+    assert_eq!(p, ["reach", "query"]);
+    // a host with no endpoint has nothing to test
+    let mut r = dev();
+    r.nodes
+        .push(node("plain", "plain", Endpoints::default(), &[]));
+    let s = ladder(&h, &r, "plain").unwrap();
+    assert_eq!(s.len(), 1);
+    assert!(!s[0].ok && s[0].detail.contains("no endpoint"));
+    assert_eq!(s[0].kind, Some("no_endpoint"));
+    assert!(ladder(&h, &r, "nope").is_none());
+}
+
+#[test]
+fn read_all_lists_missing_and_non_numeric() {
+    let (h, f) = hub();
+    f.on(REP, |req| match req {
+        "QUERY=" => Ok("ACK=x,y,".into()),
+        _ => Ok("ACK=x:1,y:abc,".into()),
+    });
+    f.on("tcp://a:1340", |_| Ok(OK.into()));
+    let s = ladder(&h, &dev(), "a").unwrap();
+    assert_eq!(s.len(), 4, "control still runs after a failed read_all");
+    assert_eq!(s[2].step, "read_all");
+    assert!(!s[2].ok);
+    assert_eq!(s[2].detail, "missing on the provider: z; not numeric: y");
+    assert_eq!(
+        (s[2].summary.as_str(), s[2].kind),
+        ("1 of 3 tags read", Some("missing_on_provider"))
+    );
+    let items: Vec<_> = s[2].items.iter().map(|i| i.tag.as_str()).collect();
+    assert_eq!(items, ["z", "y"]);
+    assert!(s[2].items[0].error.contains("does not serve"));
+    assert!(s[2].items[1].error.contains("not a number"));
+    assert!(s[3].ok);
+}
+
+#[test]
+fn control_step_needs_provider_ok() {
+    let (h, f) = hub();
+    serve(
+        &f,
+        &["x", "y", "z"],
+        r#"ACK={"provider_ok":false,"cycle":9}"#,
+    );
+    let s = ladder(&h, &dev(), "a").unwrap();
+    assert_eq!((s[3].step, s[3].ok), ("control", false));
+    assert_eq!(s[3].detail, "the device cannot reach its provider");
+    // the control port does not answer
+    f.on("tcp://a:1340", |_| Err("timeout".into()));
+    assert_eq!(ladder(&h, &dev(), "a").unwrap()[3].detail, "timeout");
+}
+
+#[test]
+fn reach_fails_on_closed_port() {
+    #[path = "common/ports.rs"]
+    mod ports;
+    use ferrofire::studio::range_live::Net as Real;
+    let port = ports::free_port();
+    let ep = format!("tcp://127.0.0.1:{port}");
+    assert!(Real.reach(&ep).is_err());
+    let l = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    assert!(Real.reach(&ep).is_ok());
+    drop(l);
+    for bad in [
+        "udp://127.0.0.1:5000",
+        "tcp://nonsense",
+        "127.0.0.1:80",
+        "tcp://localhost:80",
+        "tcp://evil.example:502",
+    ] {
+        assert!(Real.reach(bad).is_err(), "{bad}");
+        assert!(Real.open(bad).is_err(), "{bad}: no lookup, no socket");
+    }
+}
+
+fn soap_tags() -> Vec<String> {
+    let r = ferrofire::studio::range::load(std::path::Path::new(SOAP));
+    r.config_tags().into_iter().map(|t| t.name).collect()
+}
+
+fn provider_of_soap(f: &Fake, extra: &[&str], without: &str) {
+    let mut tags: Vec<String> = soap_tags().into_iter().filter(|t| t != without).collect();
+    tags.extend(extra.iter().map(|t| t.to_string()));
+    f.on("tcp://172.16.1.2:5555", move |req| {
+        match req.strip_prefix("READ=") {
+            Some(t) => Ok(format!(
+                "ACK={}",
+                t.split(',').map(|t| format!("{t}:1,")).collect::<String>()
+            )),
+            None => Ok(format!(
+                "ACK={}",
+                tags.iter().map(|t| format!("{t},")).collect::<String>()
+            )),
+        }
+    });
+}
+
+#[tokio::test]
+async fn sync_route_groups_by_severity() {
+    let f = Arc::new(Fake::default());
+    provider_of_soap(&f, &["zz.extra"], "bus-alert.active");
+    let (app, _st, _d) = app(&f, "sync");
+    // not connected: the endpoint drift only, and no socket
+    let (s, v) = go(&app, "GET", "/api/range/sync").await;
+    assert_eq!(s, 200);
+    assert_eq!((&v["live"], &v["error"]), (&false.into(), &false.into()));
+    assert_eq!(
+        v["groups"],
+        serde_json::json!({"error": [], "warn": [], "info": []})
+    );
+    assert_eq!(f.sockets(), 0);
+    go(&app, "POST", "/api/range/connect").await;
+    let (_, v) = go(&app, "GET", "/api/range/sync").await;
+    assert_eq!((&v["live"], &v["error"]), (&true.into(), &true.into()));
+    let kinds = |g: &str| -> std::collections::BTreeSet<String> {
+        v["groups"][g]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["kind"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(kinds("error"), ["missing_on_provider".to_string()].into());
+    assert!(v["groups"]["error"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["tag"] == "bus-alert.active" && i["severity"] == "error"));
+    assert_eq!(kinds("warn"), Default::default());
+    assert_eq!(v["groups"]["info"].as_array().unwrap().len(), 1);
+    assert_eq!(v["groups"]["info"][0]["tag"], "zz.extra");
+    // a provider that does not answer: the report says why and still lists the endpoint drift
+    f.on("tcp://172.16.1.2:5555", |_| Err("timeout".into()));
+    let (s, v) = go(&app, "GET", "/api/range/sync").await;
+    assert_eq!(
+        (s, &v["live"], &v["provider_error"]),
+        (200, &false.into(), &"timeout".into())
+    );
+    go(&app, "POST", "/api/range/disconnect").await;
+}
+
+#[tokio::test]
+async fn unknown_host_is_404_and_no_socket() {
+    let f = Arc::new(Fake::default());
+    provider_of_soap(&f, &[], "");
+    f.on("tcp://172.16.1.4:1340", |_| Ok(OK.into()));
+    let (app, _st, _d) = app(&f, "unknown");
+    // the host is unknown, then known but Studio is not connected: nothing opens either way
+    assert_eq!(go(&app, "POST", "/api/range/nope/test").await.0, 404);
+    assert_eq!(go(&app, "POST", "/api/range/rtu-1/test").await.0, 409);
+    go(&app, "POST", "/api/range/connect").await;
+    assert_eq!(go(&app, "POST", "/api/range/nope/test").await.0, 404);
+    assert_eq!(f.sockets(), 0);
+    // connected: the ladder of rtu-1 runs
+    let (s, v) = go(&app, "POST", "/api/range/rtu-1/test").await;
+    assert_eq!(
+        (s, &v["host"], &v["ok"]),
+        (200, &"rtu-1".into(), &true.into())
+    );
+    let names: Vec<_> = v["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["step"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["reach", "query", "read_all", "control"]);
+    // a failed step makes ok false
+    f.closed
+        .lock()
+        .unwrap()
+        .push("tcp://172.16.1.4:1340".into());
+    let (_, v) = go(&app, "POST", "/api/range/rtu-1/test").await;
+    // the control port is down: reach fails and control does not run; the provider steps still ran
+    let st = v["steps"].as_array().unwrap();
+    let got: Vec<_> = st.iter().map(|s| s["status"].as_str().unwrap()).collect();
+    assert_eq!(
+        (&v["ok"], got),
+        (&false.into(), vec!["fail", "pass", "pass", "not_run"])
+    );
+    go(&app, "POST", "/api/range/disconnect").await;
+}
+
+// ---- write and moved events ------------------------------------------------------------------------------------
+
+use ferrofire::studio::range_live::moved;
+use serde_json::{json, Value};
+
+fn entry(seq: u64, tag: &str, value: Value, state: &str) -> Value {
+    json!({"seq": seq, "t_ms": 1000 + seq, "by": "ryan", "via": "tui", "tag": tag, "value": value,
+           "state": state, "reason": if state == "rejected" { "out of range" } else { "" }})
+}
+
+/// A device `a` whose ledger the test edits, and a provider whose values it sets.
+struct World {
+    h: Arc<RangeHub>,
+    r: Range,
+    ledger: Arc<Mutex<Vec<Value>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+    uptime: Arc<Mutex<u64>>,
+    /// The time of the last tick: a ledger entry without a real `t_ms` is written then.
+    at: u64,
+    vals: Arc<Mutex<BTreeMap<String, f64>>>,
+    rx: tokio::sync::broadcast::Receiver<Stamped>,
+    _c: ferrofire::studio::range_live::Client,
+}
+
+fn world(tags: &[&str]) -> World {
+    let (h, f) = hub();
+    let ledger: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let uptime = Arc::new(Mutex::new(1_000));
+    let vals: Arc<Mutex<BTreeMap<String, f64>>> = Arc::new(Mutex::new(
+        tags.iter().map(|t| (t.to_string(), 0.0)).collect(),
+    ));
+    let (l, a, u) = (ledger.clone(), asked.clone(), uptime.clone());
+    f.on("tcp://a:1340", move |req| {
+        a.lock().unwrap().push(req.into());
+        match req.strip_prefix("LOG=") {
+            None => Ok(format!(
+                r#"ACK={{"provider_ok":true,"cycle":1,"uptime_ms":{}}}"#,
+                u.lock().unwrap()
+            )),
+            Some(n) => {
+                let n: u64 = n.parse().unwrap();
+                let all = l.lock().unwrap();
+                let rows: Vec<&Value> = all
+                    .iter()
+                    .filter(|e| e["seq"].as_u64().unwrap() > n)
+                    .collect();
+                Ok(format!("ACK={}", json!(rows)))
+            }
+        }
+    });
+    let v = vals.clone();
+    f.on(REP, move |req| {
+        let v = v.lock().unwrap();
+        let rows: String = req
+            .strip_prefix("READ=")
+            .unwrap()
+            .split(',')
+            .map(|t| format!("{t}:{},", v[t]))
+            .collect();
+        Ok(format!("ACK={rows}"))
+    });
+    let r = range(vec![ctl("a", tags)]);
+    let c = h.client();
+    h.connect(|| None);
+    let rx = h.subscribe();
+    World {
+        h,
+        r,
+        ledger,
+        asked,
+        uptime,
+        at: 0,
+        vals,
+        rx,
+        _c: c,
+    }
+}
+
+impl World {
+    fn tick(&mut self, t: u64) -> Vec<RangeEvent> {
+        self.at = t;
+        self.h.tick(&self.r, t);
+        let mut v = vec![];
+        while let Ok(s) = self.rx.try_recv() {
+            v.push(s.ev);
+        }
+        v
+    }
+    fn set(&self, tag: &str, x: f64) {
+        self.vals.lock().unwrap().insert(tag.into(), x);
+    }
+    fn log(&self, mut e: Value) {
+        if e["t_ms"].as_u64().unwrap() < 1_000_000 {
+            e["t_ms"] = json!(self.h.wall0_ms() + self.at);
+        }
+        let mut l = self.ledger.lock().unwrap();
+        l.retain(|o| o["seq"] != e["seq"]);
+        l.push(e);
+    }
+}
+
+fn writes(ev: &[RangeEvent]) -> Vec<&RangeEvent> {
+    ev.iter()
+        .filter(|e| matches!(e, RangeEvent::Write { .. }))
+        .collect()
+}
+
+fn moves(ev: &[RangeEvent]) -> Vec<(u64, String, f64, f64, u64)> {
+    ev.iter()
+        .filter_map(|e| match e {
+            RangeEvent::Moved {
+                write_seq,
+                tag,
+                before,
+                after,
+                dt_ms,
+                ..
+            } => Some((*write_seq, tag.clone(), *before, *after, *dt_ms)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn write_event_for_each_ledger_entry_once() {
+    let mut w = world(&["x"]);
+    w.log(entry(1, "x", json!(80.0), "acked"));
+    let ev = w.tick(0);
+    let RangeEvent::Write {
+        seq,
+        t_ms,
+        host,
+        by,
+        via,
+        tag,
+        value,
+        state,
+        reason,
+    } = writes(&ev)[0].clone()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            seq,
+            t_ms,
+            host.as_str(),
+            by.as_str(),
+            via.as_str(),
+            tag.as_str(),
+            value,
+            state.as_str(),
+            reason.as_str()
+        ),
+        (
+            1,
+            w.h.wall0_ms(),
+            "a",
+            "ryan",
+            "tui",
+            "x",
+            json!(80.0),
+            "acked",
+            ""
+        )
+    );
+    assert_eq!(writes(&ev).len(), 1);
+    // polled again and again: nothing new
+    for t in [500, 1_000, 1_500] {
+        assert!(writes(&w.tick(t)).is_empty());
+    }
+    w.log(entry(2, "x", json!(true), "acked"));
+    let ev = w.tick(2_000);
+    assert_eq!(writes(&ev).len(), 1);
+    assert!(
+        matches!(writes(&ev)[0], RangeEvent::Write { seq: 2, value, .. } if *value == json!(true))
+    );
+}
+
+#[test]
+fn a_device_cannot_send_long_text_into_a_write_event() {
+    let mut w = world(&["x"]);
+    let long = "é".repeat(1000);
+    let mut e = entry(1, "x", json!(1.0), "rejected");
+    for k in ["by", "via", "tag", "reason"] {
+        e[k] = json!(long);
+    }
+    w.log(e);
+    let ev = w.tick(0);
+    let RangeEvent::Write {
+        by,
+        via,
+        tag,
+        reason,
+        ..
+    } = writes(&ev)[0].clone()
+    else {
+        panic!()
+    };
+    let n = |s: &str| s.chars().count();
+    assert_eq!((n(&by), n(&via), n(&tag), n(&reason)), (64, 16, 128, 256));
+}
+
+#[test]
+fn state_change_updates_the_same_seq() {
+    let mut w = world(&["x"]);
+    w.log(entry(1, "x", json!(5.0), "queued"));
+    let st = |ev: &[RangeEvent]| -> Vec<(u64, String, String)> {
+        writes(ev)
+            .into_iter()
+            .map(|e| match e {
+                RangeEvent::Write {
+                    seq, state, reason, ..
+                } => (*seq, state.clone(), reason.clone()),
+                _ => unreachable!(),
+            })
+            .collect()
+    };
+    assert_eq!(st(&w.tick(0)), [(1, "queued".into(), "".into())]);
+    assert!(st(&w.tick(500)).is_empty(), "still queued");
+    // a queued entry is asked for again, from just below it
+    assert_eq!(w.asked.lock().unwrap().last().unwrap(), "LOG=0");
+    w.log(entry(1, "x", json!(5.0), "rejected"));
+    assert_eq!(
+        st(&w.tick(1_000)),
+        [(1, "rejected".into(), "out of range".into())]
+    );
+    assert!(st(&w.tick(1_500)).is_empty());
+    assert_eq!(
+        w.asked.lock().unwrap().last().unwrap(),
+        "LOG=1",
+        "a final entry is not asked for again"
+    );
+    // a rejected write starts no moved window
+    w.set("x", 50.0);
+    assert!(moves(&w.tick(2_000)).is_empty());
+}
+
+#[test]
+fn restart_resets_the_log() {
+    let mut w = world(&["x"]);
+    w.log(entry(1, "x", json!(1.0), "acked"));
+    w.log(entry(2, "x", json!(2.0), "acked"));
+    assert_eq!(writes(&w.tick(0)).len(), 2);
+    // the device restarts: its uptime is lower and its ledger starts again at 1
+    *w.uptime.lock().unwrap() = 10;
+    w.ledger.lock().unwrap().clear();
+    w.log(entry(1, "x", json!(9.0), "acked"));
+    let ev = w.tick(500);
+    assert_eq!(w.asked.lock().unwrap().last().unwrap(), "LOG=0");
+    assert!(
+        matches!(writes(&ev)[0], RangeEvent::Write { seq: 1, value, .. } if *value == json!(9.0))
+    );
+}
+
+#[test]
+fn moved_threshold_edges() {
+    let m = |b: f64, a: f64, range: f64, noise: f64| {
+        let before = BTreeMap::from([("t".to_string(), b)]);
+        let after = BTreeMap::from([("t".to_string(), a)]);
+        moved(&before, &after, |_| (range, noise)).len()
+    };
+    // 2 % of a range of 50 is 1.0: exactly at is not moved, just above is, just below is not
+    assert_eq!(m(0.0, 1.0, 50.0, 0.0), 0);
+    assert_eq!(m(0.0, 1.0 + 1e-9, 50.0, 0.0), 1);
+    assert_eq!(m(0.0, 1.0 - 1e-9, 50.0, 0.0), 0);
+    assert_eq!(m(1.0, 0.0, 50.0, 0.0), 0, "down as well");
+    assert_eq!(m(1.0 + 1e-9, 0.0, 50.0, 0.0), 1);
+    // noise of 1.0 makes the threshold 3.0, more than the 2 %
+    assert_eq!(m(0.0, 3.0, 50.0, 1.0), 0);
+    assert_eq!(m(0.0, 3.0 + 1e-9, 50.0, 1.0), 1);
+    assert_eq!(m(0.0, 2.9, 50.0, 1.0), 0);
+    // no change is never a move, even with no range and no noise
+    assert_eq!(m(4.0, 4.0, 0.0, 0.0), 0);
+    // a tag that was not in `before` is skipped
+    let after = BTreeMap::from([("new".to_string(), 9.0)]);
+    assert!(moved(&BTreeMap::new(), &after, |_| (10.0, 0.0)).is_empty());
+}
+
+#[test]
+fn top_five_by_relative_change() {
+    // seven tags move by 10 .. 70, each on a range of 100: the five biggest, biggest first
+    let before: BTreeMap<String, f64> = (1..=7).map(|i| (format!("t{i}"), 0.0)).collect();
+    let after: BTreeMap<String, f64> = (1..=7)
+        .map(|i| (format!("t{i}"), i as f64 * 10.0))
+        .collect();
+    let got = moved(&before, &after, |_| (100.0, 0.0));
+    let tags: Vec<&str> = got.iter().map(|m| m.tag.as_str()).collect();
+    assert_eq!(tags, ["t7", "t6", "t5", "t4", "t3"]);
+    assert_eq!((got[0].before, got[0].after), (0.0, 70.0));
+    assert!((got[0].rel - 0.7).abs() < 1e-12);
+    // relative to the range of each tag: a small move of a narrow tag beats a larger move of a wide one
+    let before = BTreeMap::from([("wide".to_string(), 0.0), ("narrow".to_string(), 0.0)]);
+    let after = BTreeMap::from([("wide".to_string(), 50.0), ("narrow".to_string(), 2.0)]);
+    let got = moved(&before, &after, |t| {
+        if t == "wide" {
+            (1000.0, 0.0)
+        } else {
+            (2.0, 0.0)
+        }
+    });
+    assert_eq!(
+        got.iter().map(|m| m.tag.as_str()).collect::<Vec<_>>(),
+        ["narrow", "wide"]
+    );
+    // equal changes sort by name
+    let after = BTreeMap::from([("b".to_string(), 5.0), ("a".to_string(), 5.0)]);
+    let before = BTreeMap::from([("b".to_string(), 0.0), ("a".to_string(), 0.0)]);
+    let got = moved(&before, &after, |_| (10.0, 0.0));
+    assert_eq!(
+        got.iter().map(|m| m.tag.as_str()).collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+}
+
+#[test]
+fn a_write_then_a_value_step_gives_one_write_and_moved() {
+    let mut w = world(&["x", "y", "quiet"]);
+    assert!(moves(&w.tick(0)).is_empty());
+    w.log(entry(1, "x", json!(80.0), "acked"));
+    w.set("x", 80.0);
+    let ev = w.tick(500);
+    assert_eq!(writes(&ev).len(), 1);
+    assert_eq!(moves(&ev), [(1, "x".to_string(), 0.0, 80.0, 500)]);
+    // a second tag follows a second later; x is not told again
+    w.set("y", 12.0);
+    assert_eq!(
+        moves(&w.tick(1_500)),
+        [(1, "y".to_string(), 0.0, 12.0, 1_500)]
+    );
+    assert!(moves(&w.tick(2_000)).is_empty());
+    // x changes again: told again, with the new value
+    w.set("x", 90.0);
+    assert_eq!(
+        moves(&w.tick(2_500)),
+        [(1, "x".to_string(), 0.0, 90.0, 2_500)]
+    );
+}
+
+#[test]
+fn a_provider_poll_between_write_and_ack_still_shows_the_move() {
+    let mut w = world(&["x"]);
+    w.tick(0);
+    w.tick(500);
+    // the write arrives at 600 (on the clock of the hub); the provider takes it, and a poll reads the new value
+    // before the device shows the ack
+    let t = w.h.wall0_ms() + 600;
+    let mut e = entry(1, "x", json!(80.0), "queued");
+    e["t_ms"] = json!(t);
+    w.log(e.clone());
+    w.set("x", 80.0);
+    assert!(
+        moves(&w.tick(1_000)).is_empty(),
+        "queued: nothing watched yet"
+    );
+    e["state"] = json!("acked");
+    w.log(e);
+    // dt counts from the write, not from the ack seen
+    assert_eq!(
+        moves(&w.tick(1_500)),
+        [(1, "x".to_string(), 0.0, 80.0, 900)]
+    );
+}
+
+/// A write that the device stamped `t` after the time 0 of the hub, acked at the next tick.
+fn dt_of_write_stamped(t: i64) -> Vec<(u64, String, f64, f64, u64)> {
+    let mut w = world(&["x"]);
+    w.tick(0);
+    w.tick(20_000);
+    let mut e = entry(1, "x", json!(80.0), "acked");
+    e["t_ms"] = json!((w.h.wall0_ms() as i64 + t) as u64);
+    w.log(e);
+    w.set("x", 80.0);
+    moves(&w.tick(20_500))
+}
+
+#[test]
+fn a_device_clock_off_from_ours_is_held_inside_the_window() {
+    // ahead: the write cannot be after the ack seen, so the stamp is not trusted: the span is the whole window
+    assert_eq!(dt_of_write_stamped(90_000)[0].4, 10_000);
+    // behind by a minute: no older than the window
+    assert_eq!(dt_of_write_stamped(-40_000)[0].4, 10_000);
+    // a write at 15 s: the read at 20 s is after it, so the read of 0 s is the one before
+    assert_eq!(
+        dt_of_write_stamped(15_000)[0],
+        (1, "x".into(), 0.0, 80.0, 5_500)
+    );
+}
+
+#[test]
+fn a_clock_ahead_does_not_hide_a_move_that_a_poll_read_before_the_ack() {
+    let mut w = world(&["x"]);
+    w.tick(0);
+    w.tick(500);
+    // the device clock runs 5 s ahead: its stamp is after the ack that is seen
+    let mut e = entry(1, "x", json!(80.0), "queued");
+    e["t_ms"] = json!(w.h.wall0_ms() + 600 + 5_000);
+    w.log(e.clone());
+    w.set("x", 80.0);
+    w.tick(1_000); // a poll reads the new value before the ack shows
+    e["state"] = json!("acked");
+    w.log(e);
+    let got = moves(&w.tick(1_500));
+    assert_eq!(got.len(), 1, "the move is shown");
+    assert_eq!((got[0].2, got[0].3), (0.0, 80.0));
+}
+
+#[test]
+fn a_read_a_window_old_is_kept() {
+    let mut w = world(&["x"]);
+    w.set("x", 5.0);
+    w.tick(500);
+    w.set("x", 80.0);
+    w.tick(10_500);
+    // the write is held to 1 000 (a window before the ack seen): the read at 500 is exactly one window old, and still there
+    let mut e = entry(1, "x", json!(80.0), "acked");
+    e["t_ms"] = json!(w.h.wall0_ms() + 700);
+    w.log(e);
+    assert_eq!(
+        moves(&w.tick(11_000)),
+        [(1, "x".to_string(), 5.0, 80.0, 10_000)]
+    );
+}
+
+#[test]
+fn the_read_at_the_write_time_is_the_one_before_it() {
+    let mut w = world(&["x"]);
+    w.tick(500);
+    w.set("x", 5.0);
+    w.tick(1_000);
+    w.set("x", 80.0);
+    w.tick(2_000);
+    // stamped at 1 000, the time of the read that saw x at 5
+    let mut e = entry(1, "x", json!(80.0), "acked");
+    e["t_ms"] = json!(w.h.wall0_ms() + 1_000);
+    w.log(e);
+    assert_eq!(
+        moves(&w.tick(2_500)),
+        [(1, "x".to_string(), 5.0, 80.0, 1_500)]
+    );
+}
+
+#[test]
+fn window_ends_after_10s_fake_clock() {
+    let mut w = world(&["x", "y"]);
+    w.tick(0);
+    w.log(entry(1, "x", json!(1.0), "acked"));
+    w.tick(1_000);
+    // exactly 10 s after the ack: still watched
+    w.set("x", 40.0);
+    assert_eq!(moves(&w.tick(11_000)).len(), 1);
+    // 1 ms later: not watched
+    w.set("y", 40.0);
+    assert!(moves(&w.tick(11_001)).is_empty());
+}
+
+#[test]
+fn two_writes_overlap_both_listed() {
+    let mut w = world(&["x", "z"]);
+    w.tick(0);
+    w.log(entry(1, "x", json!(1.0), "acked"));
+    w.tick(500);
+    w.log(entry(2, "x", json!(2.0), "acked"));
+    w.tick(1_000);
+    w.set("z", 30.0);
+    let mut m = moves(&w.tick(1_500));
+    m.sort_by_key(|m| m.0);
+    assert_eq!(
+        m,
+        [
+            (1, "z".to_string(), 0.0, 30.0, 1_500),
+            (2, "z".to_string(), 0.0, 30.0, 1_000)
+        ]
+    );
+}
+
+#[test]
+fn noise_hides_a_wobbling_tag() {
+    let mut w = world(&["x", "wobble", "calm"]);
+    // wobble swings between 0 and 10 each poll: its noise is large, so a step of 10 is no news
+    for (i, t) in (0..10).map(|i| (i, i * 500)) {
+        w.set("wobble", if i % 2 == 0 { 0.0 } else { 10.0 });
+        w.tick(t);
+    }
+    w.log(entry(1, "x", json!(1.0), "acked"));
+    w.tick(5_000);
+    w.set("wobble", 0.0);
+    w.set("calm", 10.0);
+    let m = moves(&w.tick(5_500));
+    assert_eq!(m.iter().map(|m| m.1.as_str()).collect::<Vec<_>>(), ["calm"]);
+}
+
+#[test]
+fn events_since_returns_at_most_500() {
+    let mut w = world(&["x"]);
+    for seq in 1..=600 {
+        w.log(entry(seq, "x", json!(1.0), "acked"));
+    }
+    w.tick(0);
+    let (all, last) = w.h.events_since(0);
+    assert_eq!(all.len(), 500, "the ring keeps the last 500");
+    let tail = all.last().unwrap().n;
+    assert!(
+        last >= tail,
+        "the last number also counts the values events"
+    );
+    assert_eq!(
+        all[0].n,
+        tail - 499,
+        "the oldest are dropped, the rest follow each other"
+    );
+    assert_eq!(w.h.events_since(tail - 3).0.len(), 3);
+    assert!(w.h.events_since(last).0.is_empty());
+}
+
+#[test]
+fn write_event_json_shape() {
+    let e = Stamped {
+        n: 7,
+        ev: RangeEvent::Write {
+            seq: 3,
+            t_ms: 9,
+            host: "a".into(),
+            by: "ryan".into(),
+            via: "tui".into(),
+            tag: "x".into(),
+            value: json!(true),
+            state: "acked".into(),
+            reason: String::new(),
+        },
+    };
+    assert_eq!(
+        serde_json::to_value(&e).unwrap(),
+        json!({"n":7,"kind":"write","seq":3,"t_ms":9,"host":"a","by":"ryan","via":"tui","tag":"x","value":true,"state":"acked"})
+    );
+    let m = Stamped {
+        n: 8,
+        ev: RangeEvent::Moved {
+            write_seq: 3,
+            host: "a".into(),
+            tag: "y".into(),
+            before: 1.0,
+            after: 2.0,
+            dt_ms: 40,
+        },
+    };
+    assert_eq!(
+        serde_json::to_value(&m).unwrap(),
+        json!({"n":8,"kind":"moved","write_seq":3,"host":"a","tag":"y","before":1.0,"after":2.0,"dt_ms":40})
+    );
+}
+
+#[test]
+fn no_reply_then_acked_still_shows_and_watches() {
+    let mut w = world(&["x"]);
+    w.tick(0);
+    w.log(entry(1, "x", json!(5.0), "no_reply"));
+    let ev = w.tick(500);
+    assert!(matches!(writes(&ev)[0], RangeEvent::Write { state, .. } if state == "no_reply"));
+    // the write was queued after all: the ledger moves it to acked
+    w.log(entry(1, "x", json!(5.0), "acked"));
+    let ev = w.tick(1_000);
+    assert!(matches!(writes(&ev)[0], RangeEvent::Write { state, .. } if state == "acked"));
+    w.set("x", 50.0);
+    assert_eq!(moves(&w.tick(1_500)).len(), 1, "the acked write is watched");
+}
+
+#[test]
+fn history_on_the_first_poll_starts_no_watch() {
+    let mut w = world(&["x"]);
+    for s in 1..=3 {
+        w.log(entry(s, "x", json!(1.0), "acked"));
+    }
+    assert_eq!(writes(&w.tick(0)).len(), 3, "old writes still show");
+    w.set("x", 50.0);
+    assert!(moves(&w.tick(500)).is_empty(), "but nothing is watched");
+    // a write after that is watched
+    w.log(entry(4, "x", json!(2.0), "acked"));
+    w.tick(1_000);
+    w.set("x", 90.0);
+    assert_eq!(moves(&w.tick(1_500)).len(), 1);
+}
+
+#[test]
+fn a_float_wobble_is_not_a_move() {
+    let mut w = world(&["x"]);
+    w.set("x", 0.9929999999999999);
+    w.tick(0);
+    w.log(entry(1, "x", json!(1.0), "acked"));
+    w.tick(500);
+    w.set("x", 0.993);
+    assert!(moves(&w.tick(1_000)).is_empty());
+}
+
+#[test]
+fn a_local_ack_starts_no_watch() {
+    let mut w = world(&["x"]);
+    w.tick(0);
+    let mut e = entry(1, "x", json!(5.0), "acked");
+    e["reason"] = json!("local");
+    w.log(e);
+    assert_eq!(writes(&w.tick(500)).len(), 1);
+    w.set("x", 50.0);
+    assert!(moves(&w.tick(1_000)).is_empty());
+}
