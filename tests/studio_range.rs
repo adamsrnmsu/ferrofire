@@ -1,0 +1,888 @@
+#[path = "common/ports.rs"]
+mod ports;
+use ferrofire::pull::tags_from_file;
+use ferrofire::studio::range::{
+    diff, health, load, load_posted, load_text, Health, Query, RNode, Range, Reach, Tag,
+};
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::time::Duration;
+
+const SOAP: &str = "tests/fixtures/range/soap";
+
+fn none() -> BTreeMap<String, String> {
+    BTreeMap::new()
+}
+
+fn node<'a>(r: &'a Range, h: &str) -> &'a RNode {
+    r.nodes.iter().find(|n| n.host == h).unwrap()
+}
+
+fn tmp(t: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("ff-range-{}-{t}", std::process::id()));
+    std::fs::remove_dir_all(&d).ok();
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn soap_ingest_nodes_roles_ips() {
+    let r = load(Path::new(SOAP));
+    assert_eq!(r.name, "soap");
+    assert_eq!(r.nodes.len(), 9);
+    let roles = |role: &str| r.nodes.iter().filter(|n| n.role == role).count();
+    assert_eq!(
+        (roles("provider"), roles("fd-server"), roles("plain")),
+        (1, 4, 4)
+    );
+    let p = node(&r, "power-provider");
+    assert_eq!(p.endpoints.rep.as_deref(), Some("tcp://172.16.1.2:5555"));
+    let rtu = node(&r, "rtu-1");
+    assert_eq!(rtu.provider.as_deref(), Some("power-provider"));
+    assert_eq!(rtu.endpoints.rep.as_deref(), Some("tcp://172.16.1.2:5555"));
+    assert_eq!(
+        rtu.endpoints.publish.as_deref(),
+        Some("udp://172.16.1.4;239.0.0.1:40000")
+    );
+    assert_eq!(
+        rtu.endpoints.control.as_deref(),
+        Some("tcp://172.16.1.4:1340")
+    );
+    assert_eq!(
+        rtu.endpoints.protocols,
+        [("dnp3".to_string(), "tcp://10.117.4.101:20000".to_string())]
+    );
+    assert_eq!(rtu.ifaces.len(), 2);
+    assert_eq!(rtu.os, "linux");
+    let edges: Vec<_> = r
+        .edges
+        .iter()
+        .map(|e| (e.from.as_str(), e.to.as_str(), e.kind))
+        .collect();
+    assert_eq!(edges.len(), 4);
+    assert!(edges.contains(&("rtu-3", "power-provider", "provider")));
+    assert!(
+        r.issues.iter().all(|i| i.severity != "error"),
+        "{:?}",
+        r.issues
+    );
+}
+
+/// The soap scenario names bus-alert as a SCEPTRE `type: alert` device; ingest reads hosts, not element types, and says nothing.
+#[test]
+fn a_scenario_with_an_alert_device_ingests_clean() {
+    let sc = std::fs::read_to_string(format!("{SOAP}/scenario.yaml")).unwrap();
+    assert!(sc.contains("name: bus-alert\n                type: alert"));
+    assert!(load(Path::new(SOAP)).issues.is_empty());
+}
+
+#[test]
+fn rtu1_tags_equal_pull_tags_from_file() {
+    let r = load(Path::new(SOAP));
+    let c = node(&r, "rtu-1").config.as_ref().unwrap();
+    assert_eq!(c.path, "injects/override/rtu-1_config.xml");
+    let want: BTreeSet<String> = tags_from_file(&format!("{SOAP}/{}", c.path))
+        .unwrap()
+        .into_iter()
+        .collect();
+    assert_eq!(c.tags.iter().cloned().collect::<BTreeSet<_>>(), want);
+    assert_eq!(c.tags.len(), want.len());
+    assert_eq!(c.outputs.len(), 2);
+    assert_eq!(c.output_endpoint.as_deref(), Some("tcp://172.16.1.2:5555"));
+    assert_eq!(
+        c.comms,
+        [(
+            "dnp3-server".to_string(),
+            "tcp://10.117.4.101:20000".to_string()
+        )]
+    );
+    assert!(node(&r, "ignition").config.is_none());
+}
+
+const SC: &str = "apiVersion: phenix.sandia.gov/v2\nkind: Scenario\nmetadata: {name: s, annotations: {topology: tp-real}}\nspec:\n  apps:\n  - name: sceptre\n    hosts:\n    - hostname: prov\n      metadata: {type: provider, simulator: Quantum}\n    - hostname: rtu\n      metadata: {type: fd-server, provider: prov, modbus: [{name: pump, type: pump}]}\n    - hostname: hmi1\n      metadata: {type: hmi, connected_scadas: [nobody, rtu]}\n    - hostname: hist\n      metadata: {type: historian, primary: hmi1}\n    - hostname: ghost\n      metadata: {type: fd-client}\n";
+const TP: &str = "apiVersion: phenix.sandia.gov/v1\nkind: Topology\nmetadata: {name: tp-real}\nspec:\n  nodes:\n  - general: {hostname: prov}\n    network: {interfaces: [{name: mgmt, vlan: MGMT, address: 10.0.0.2}]}\n  - general: {hostname: rtu}\n    hardware: {os_type: linux}\n    network: {interfaces: [{name: s0, type: serial, vlan: S, address: 9.9.9.9}, {name: IF0, vlan: ICS, address: 10.1.1.5}, {name: m, vlan: Mgmt, address: 10.0.0.5}]}\n  - general: {hostname: hmi1}\n    network: {interfaces: [{name: x, vlan: ICS, address: 10.1.1.5}]}\n  - general: {hostname: hist}\n  - general: {hostname: router}\n  - general: {hostname: \"evil/../x\"}\n";
+
+#[test]
+fn topology_found_by_annotation_when_names_differ() {
+    let d = tmp("ann");
+    std::fs::write(d.join("a-scenario.yaml"), SC).unwrap();
+    std::fs::write(
+        d.join("b-decoy.yaml"),
+        TP.replace("tp-real", "decoy").replace("hist", "histx"),
+    )
+    .unwrap();
+    std::fs::write(d.join("c-topology.yaml"), TP).unwrap();
+    std::fs::write(
+        d.join("range.yaml"),
+        "control: {rtu: 'tcp://127.0.0.1:2000'}\nreach: {rtu: '127.0.0.1:2001'}\n",
+    )
+    .unwrap();
+    let r = load(&d);
+    assert_eq!(r.name, "tp-real");
+    assert_eq!(
+        node(&r, "rtu").endpoints.control.as_deref(),
+        Some("tcp://127.0.0.1:2000")
+    );
+    assert_eq!(r.reach.reach["rtu"], "127.0.0.1:2001");
+    std::fs::remove_dir_all(&d).ok();
+}
+
+fn posted_errors(reach: &str, tp: &str, allow: bool) -> Vec<String> {
+    let reach = serde_saphyr::from_str(reach).unwrap();
+    let r = load_posted(SC, tp, &none(), &reach, allow);
+    let mut e: Vec<_> = (r.issues.iter())
+        .filter(|i| i.severity == "error")
+        .map(|i| i.msg.clone())
+        .collect();
+    e.extend(r.reach.reach.keys().map(|k| format!("kept {k}")));
+    e
+}
+
+#[test]
+fn a_posted_range_may_not_name_loopback_link_local_unspecified_or_multicast() {
+    for (ip, class) in [
+        ("127.0.0.1", "loopback"),
+        ("[::1]", "loopback"),
+        ("[::ffff:127.0.0.1]", "loopback"),
+        ("169.254.169.254", "link-local"),
+        ("[fe80::1]", "link-local"),
+        ("0.0.0.0", "unspecified"),
+        ("224.0.0.1", "multicast"),
+    ] {
+        let e = posted_errors(&format!("reach: {{rtu: '{ip}:80'}}"), TP, false);
+        assert!(e.len() == 1 && e[0].contains(class), "{ip}: {e:?}");
+        let tp = TP.replace(
+            "address: 10.1.1.5}, {name: m",
+            &format!("address: {}}}, {{name: m", ip.trim_matches(['[', ']'])),
+        );
+        let e = posted_errors("{}", &tp, false);
+        assert!(e.iter().any(|m| m.contains(class)), "{ip}: {e:?}");
+    }
+    assert_eq!(
+        posted_errors("reach: {rtu: '10.1.1.5:80'}", TP, false),
+        ["kept rtu"]
+    );
+}
+
+#[test]
+fn loopback_in_a_posted_range_needs_the_opt_in_and_the_other_classes_stay_refused() {
+    assert_eq!(
+        posted_errors("reach: {rtu: '127.0.0.1:80'}", TP, true),
+        ["kept rtu"]
+    );
+    assert_eq!(
+        posted_errors("reach: {rtu: '[::1]:80'}", TP, true),
+        ["kept rtu"]
+    );
+    assert_eq!(
+        posted_errors("reach: {rtu: '0.0.0.0:80'}", TP, true).len(),
+        1
+    );
+}
+
+#[test]
+fn a_cidr_interface_address_is_an_error_real_topologies_write_the_mask_apart() {
+    let tp = TP.replace(
+        "address: 10.1.1.5}, {name: m",
+        "address: 10.1.1.5/24}, {name: m",
+    );
+    let e = posted_errors("{}", &tp, false);
+    assert!(
+        e.iter()
+            .any(|m| m.contains("10.1.1.5/24") && m.contains("not an IP address")),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn load_reports_missing_pieces_as_issues() {
+    let gone = load(Path::new("tests/fixtures/range/nope"));
+    assert!(gone.nodes.is_empty() && gone.issues[0].severity == "error");
+    let d = tmp("miss");
+    assert!(load(&d).issues[0].msg.contains("no Scenario"));
+    std::fs::write(d.join("s.yaml"), SC).unwrap();
+    assert!(load(&d).issues[0].msg.contains("no Topology"));
+    std::fs::write(
+        d.join("t.yaml"),
+        "kind: Topology\nmetadata: {name: other}\nspec: {nodes: []}\n",
+    )
+    .unwrap();
+    assert_eq!(load(&d).name, "other");
+    std::fs::remove_dir_all(&d).ok();
+}
+
+#[test]
+fn host_without_sceptre_entry_is_plain() {
+    let r = load_text(SC, TP, &none(), &Reach::default());
+    assert_eq!(node(&r, "router").role, "plain");
+    assert!(node(&r, "router").endpoints.rep.is_none());
+}
+
+#[test]
+fn unknown_simulator_is_accepted_as_string() {
+    let r = load_text(SC, TP, &none(), &Reach::default());
+    assert_eq!(node(&r, "prov").role, "provider");
+    assert!(r
+        .issues
+        .iter()
+        .any(|i| i.msg.contains("unknown simulator `Quantum`") && i.severity == "info"));
+    assert_eq!(
+        node(&r, "prov").endpoints.rep.as_deref(),
+        Some("tcp://10.0.0.2:5555")
+    );
+}
+
+#[test]
+fn an_interface_address_that_is_not_an_ip_is_refused_at_ingest() {
+    for bad in ["evil.example", "10.0.0.2:80/x", "10.0.0.2/24"] {
+        let tp = TP.replace("address: 10.0.0.2}", &format!("address: \"{bad}\"}}"));
+        let r = load_text(SC, &tp, &none(), &Reach::default());
+        assert!(
+            r.issues.iter().any(|i| i.severity == "error"
+                && i.host.as_deref() == Some("prov")
+                && i.msg.contains(bad)),
+            "{bad}: {:?}",
+            r.issues
+        );
+        assert_eq!(node(&r, "prov").endpoints.rep, None, "{bad}");
+        assert!(node(&r, "prov").ifaces.iter().all(|i| i.address.is_empty()));
+    }
+    let ok = load_text(SC, TP, &none(), &Reach::default());
+    assert!(!ok.issues.iter().any(|i| i.msg.contains("not an IP")));
+}
+
+#[test]
+fn a_reach_value_that_is_not_an_ip_and_port_is_refused_at_ingest() {
+    let mut reach = Reach::default();
+    reach
+        .control
+        .insert("rtu".into(), "tcp://evil.example:1340".into());
+    reach
+        .control
+        .insert("prov".into(), "tcp://10.9.9.9:1340".into());
+    reach
+        .reach
+        .insert("prov".into(), "evil.example:5555".into());
+    reach.reach.insert("rtu".into(), "127.0.0.1:2222".into());
+    let r = load_text(SC, TP, &none(), &reach);
+    let errs: Vec<_> = r
+        .issues
+        .iter()
+        .filter(|i| i.severity == "error")
+        .map(|i| i.msg.as_str())
+        .collect();
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(errs.iter().any(|m| m.contains("evil.example:5555")));
+    assert!(errs.iter().any(|m| m.contains("tcp://evil.example:1340")));
+    assert!(r.has_error(&[]));
+    assert_eq!(r.reach.control.len(), 1);
+    assert_eq!(r.reach.reach.len(), 1);
+    assert_eq!(r.reach.reach["rtu"], "127.0.0.1:2222");
+}
+
+#[test]
+fn edges_dangling_duplicates_and_roles() {
+    let r = load_text(SC, TP, &none(), &Reach::default());
+    let e: Vec<_> = r
+        .edges
+        .iter()
+        .map(|e| (e.from.as_str(), e.to.as_str(), e.kind))
+        .collect();
+    assert!(e.contains(&("rtu", "prov", "provider")));
+    assert!(e.contains(&("hmi1", "rtu", "connected")));
+    assert!(e.contains(&("hist", "hmi1", "connected")));
+    assert!(!e.iter().any(|x| x.1 == "nobody"));
+    let msgs: Vec<_> = r.issues.iter().map(|i| i.msg.as_str()).collect();
+    assert!(msgs
+        .iter()
+        .any(|m| m.contains("connected_scadas `nobody` is not a host")));
+    assert!(msgs.iter().any(|m| m.contains("10.1.1.5 is also on")));
+    assert!(r
+        .issues
+        .iter()
+        .any(|i| i.host.as_deref() == Some("ghost") && i.msg.contains("not in the topology")));
+    // the serial interface is not where protocols are served; the mgmt vlan match ignores case
+    let rtu = node(&r, "rtu");
+    assert_eq!(
+        rtu.endpoints.protocols,
+        [("modbus".to_string(), "tcp://10.1.1.5:502".to_string())]
+    );
+    assert_eq!(
+        rtu.endpoints.control.as_deref(),
+        Some("tcp://10.0.0.5:1340")
+    );
+    assert_eq!(
+        rtu.endpoints.publish.as_deref(),
+        Some("udp://10.0.0.5;239.0.0.1:40000")
+    );
+}
+
+#[test]
+fn bad_documents_are_issues_not_errors() {
+    let bad = load_text("kind: [", TP, &none(), &Reach::default());
+    assert!(bad.nodes.is_empty() && bad.issues[0].msg.starts_with("scenario:"));
+    let kinds = load_text(TP, SC, &none(), &Reach::default());
+    assert!(kinds
+        .issues
+        .iter()
+        .any(|i| i.msg.contains("scenario file has kind `Topology`")));
+    assert!(kinds
+        .issues
+        .iter()
+        .any(|i| i.msg.contains("topology file has kind `Scenario`")));
+    let both = load_text("[", "[", &none(), &Reach::default());
+    assert_eq!(both.issues.len(), 2);
+    let wrong = load_text(
+        &SC.replace("tp-real", "tp-other"),
+        TP,
+        &none(),
+        &Reach::default(),
+    );
+    assert!(wrong
+        .issues
+        .iter()
+        .any(|i| i.msg.contains("wants topology `tp-other`")));
+}
+
+#[test]
+fn bad_config_xml_is_an_issue_not_an_error() {
+    let mut c = none();
+    c.insert("rtu".into(), "<SCEPTRE><field-device>".into());
+    c.insert("prov".into(), "<SCEPTRE/>".into());
+    let r = load_text(SC, TP, &c, &Reach::default());
+    assert_eq!(r.nodes.len(), 5);
+    assert!(node(&r, "rtu").config.is_none());
+    let errs: Vec<_> = r.issues.iter().filter(|i| i.severity == "error").collect();
+    assert_eq!(errs.len(), 2);
+    assert!(errs.iter().any(|i| i.msg.contains("no <field-device>")));
+}
+
+#[test]
+fn host_name_charset_and_2mib_cap() {
+    let r = load_text(SC, TP, &none(), &Reach::default());
+    assert!(r.nodes.iter().all(|n| !n.host.contains('/')));
+    assert!(r.issues.iter().any(|i| i.msg.contains("evil/../x")));
+    let big = "x".repeat(2 * 1024 * 1024 + 1);
+    assert!(load_text(&big, TP, &none(), &Reach::default()).issues[0]
+        .msg
+        .contains("2 MiB"));
+    let mut c = none();
+    c.insert("rtu".into(), big.clone());
+    let r = load_text(SC, TP, &c, &Reach::default());
+    assert!(r
+        .issues
+        .iter()
+        .any(|i| i.host.as_deref() == Some("rtu") && i.msg.contains("2 MiB")));
+    // exactly 2 MiB is read, and fails for another reason
+    let edge = "x".repeat(2 * 1024 * 1024);
+    assert!(!load_text(&edge, TP, &none(), &Reach::default()).issues[0]
+        .msg
+        .contains("2 MiB"));
+    c.insert("rtu".into(), edge);
+    let r = load_text(SC, TP, &c, &Reach::default());
+    assert!(r
+        .issues
+        .iter()
+        .any(|i| i.host.as_deref() == Some("rtu") && !i.msg.contains("2 MiB")));
+    // load() skips an over-size file and builds no path from a bad host name
+    let d = tmp("cap");
+    std::fs::write(d.join("s.yaml"), SC).unwrap();
+    std::fs::write(d.join("t.yaml"), TP).unwrap();
+    std::fs::write(d.join("big.yaml"), &big).unwrap();
+    std::fs::create_dir_all(d.join("rtu")).unwrap();
+    std::fs::write(d.join("rtu/config.xml"), &big).unwrap();
+    let r = load(&d);
+    assert_eq!(r.nodes.len(), 5);
+    assert!(node(&r, "rtu").config.is_none());
+    std::fs::remove_dir_all(&d).ok();
+}
+
+fn q(tags: &[&str]) -> Query {
+    Query {
+        tags: tags.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+fn t(host: &str, name: &str, output: bool) -> Tag {
+    Tag {
+        host: host.into(),
+        name: name.into(),
+        output,
+    }
+}
+
+#[test]
+fn diff_one_case_per_drift_kind() {
+    // QUERY lists names only, so the diff cannot know which tags are writable: no read_only_output, no unowned_output_tag
+    let tags = [
+        t("a", "ok.in", false),
+        t("a", "gone", false),
+        t("a", "ok.out", true),
+        t("b", "free", false),
+    ];
+    let items = diff(&tags, &q(&["ok.in", "ok.out", "free", "extra"]));
+    let got: Vec<_> = items
+        .iter()
+        .map(|i| (i.kind, i.severity, i.host.as_str(), i.tag.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("missing_on_provider", "error", "a", "gone"),
+            ("provider_unmapped", "info", "", "extra"),
+        ]
+    );
+    assert_eq!(items[0].expected, "served by the provider");
+    assert_eq!(items[0].actual, "absent");
+}
+
+#[test]
+fn endpoint_drift_is_warned_per_device() {
+    let r = load(Path::new(SOAP));
+    assert!(r.endpoint_diff().is_empty());
+    let xml = std::fs::read_to_string(format!("{SOAP}/injects/override/rtu-1_config.xml"))
+        .unwrap()
+        .replace("tcp://172.16.1.2:5555", "tcp://1.1.1.1:5555")
+        .replace("udp://172.16.1.4;", "udp://9.9.9.9;");
+    let mut c = none();
+    c.insert("rtu-1".into(), xml);
+    let sc = std::fs::read_to_string(format!("{SOAP}/scenario.yaml")).unwrap();
+    let tp = std::fs::read_to_string(format!("{SOAP}/topology.yaml")).unwrap();
+    let r = load_text(&sc, &tp, &c, &Reach::default());
+    let items = r.endpoint_diff();
+    let got: Vec<_> = items
+        .iter()
+        .map(|i| (i.kind, i.severity, i.expected.as_str(), i.actual.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "output_endpoint",
+                "warn",
+                "tcp://172.16.1.2:5555",
+                "tcp://1.1.1.1:5555"
+            ),
+            (
+                "input_endpoint",
+                "warn",
+                "udp://172.16.1.4;239.0.0.1:40000",
+                "udp://9.9.9.9;239.0.0.1:40000"
+            ),
+        ]
+    );
+    assert!(!r.has_error(&items));
+}
+
+#[test]
+fn soap_files_diff_against_provider_tags() {
+    let r = load(Path::new(SOAP));
+    let all: BTreeSet<String> = r.config_tags().into_iter().map(|t| t.name).collect();
+    let mut served = all.clone();
+    served.remove("bus-alert.active");
+    let items = r.sync(&Query { tags: served });
+    let missing: Vec<_> = items
+        .iter()
+        .filter(|i| i.kind == "missing_on_provider")
+        .collect();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].tag, "bus-alert.active");
+    assert!(r.has_error(&items));
+    let items = r.sync(&Query { tags: all });
+    // the provider serves far more tags than the four RTUs map: those are info, never an error
+    assert!(items.iter().all(|i| i.kind == "provider_unmapped"));
+    assert!(!r.has_error(&items));
+}
+
+#[test]
+fn health_table() {
+    let s = Duration::from_secs;
+    assert_eq!(health(None), Health::Unreachable);
+    assert_eq!(health(Some(Duration::from_millis(1999))), Health::Ok);
+    assert_eq!(health(Some(s(2))), Health::Slow);
+    assert_eq!(health(Some(s(5))), Health::Slow);
+    assert_eq!(health(Some(Duration::from_millis(5001))), Health::Down);
+    assert_eq!(
+        serde_json::to_string(&Health::Unreachable).unwrap(),
+        "\"unreachable\""
+    );
+    assert_eq!(
+        serde_json::to_string(&Health::NotPolled).unwrap(),
+        "\"not_polled\""
+    );
+}
+
+#[test]
+fn waterway_and_ffarm64_ingest() {
+    let w = load(Path::new("tests/fixtures/range/waterway"));
+    assert_eq!(w.name, "waterway-arm64");
+    assert_eq!(w.nodes.iter().filter(|n| n.role == "fd-server").count(), 2);
+    assert!(w
+        .nodes
+        .iter()
+        .any(|n| n.role == "provider" && n.endpoints.rep.is_some()));
+    assert!(
+        w.issues.iter().all(|i| i.severity != "error"),
+        "{:?}",
+        w.issues
+    );
+    let f = load(Path::new("tests/fixtures/range/ffarm64"));
+    assert_eq!(f.nodes.len(), 4);
+    assert_eq!(
+        node(&f, "rtu-2").endpoints.protocols[0].1,
+        "tcp://10.1.1.102:20000"
+    );
+    assert!(f.issues.is_empty(), "{:?}", f.issues);
+    assert_eq!(node(&f, "probe").role, "plain");
+}
+
+// ---- routes, the check command -----------------------------------------------------------------------------------
+
+mod web {
+    use axum::body::{to_bytes, Body};
+    use axum::http::{Request, StatusCode};
+    use axum::Router;
+    use clap::Parser;
+    use ferrofire::studio::http::router;
+    use ferrofire::studio::{state, StudioArgs};
+    use serde_json::{json, Value};
+    use tower::ServiceExt;
+
+    #[derive(Parser)]
+    struct W {
+        #[command(flatten)]
+        a: StudioArgs,
+    }
+
+    pub fn app(range: Option<&str>, token: Option<&str>) -> (Router, std::path::PathBuf) {
+        app_with(range, token, true)
+    }
+
+    /// `loopback`: start with `--range-allow-loopback`.
+    pub fn app_with(
+        range: Option<&str>,
+        token: Option<&str>,
+        loopback: bool,
+    ) -> (Router, std::path::PathBuf) {
+        let d = super::tmp(&format!(
+            "web{}",
+            range.is_some() as u8 + 2 * token.is_some() as u8 + 4 * loopback as u8
+        ));
+        let mut v = vec!["studio", "--dir", d.to_str().unwrap()];
+        v.extend(loopback.then_some("--range-allow-loopback"));
+        v.extend(range.into_iter().flat_map(|r| ["--range", r]));
+        v.extend(token.into_iter().flat_map(|t| ["--token", t]));
+        let st = state(&W::parse_from(v).a).unwrap();
+        (router(st), d)
+    }
+
+    pub async fn call(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+        hdrs: &[(&str, &str)],
+    ) -> (StatusCode, Value) {
+        let mut r = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", "127.0.0.1:7654");
+        if method != "GET" && !hdrs.iter().any(|(k, _)| *k == "content-type") {
+            r = r.header("content-type", "application/json");
+        }
+        for (k, v) in hdrs {
+            r = r.header(*k, *v);
+        }
+        let b = body.map(|b| b.to_string()).unwrap_or_default();
+        let resp = app
+            .clone()
+            .oneshot(r.body(Body::from(b)).unwrap())
+            .await
+            .unwrap();
+        let (p, b) = resp.into_parts();
+        let b = to_bytes(b, usize::MAX).await.unwrap();
+        (p.status, serde_json::from_slice(&b).unwrap_or(json!(null)))
+    }
+}
+
+fn text(p: &str) -> String {
+    std::fs::read_to_string(format!("{SOAP}/{p}")).unwrap()
+}
+
+#[tokio::test]
+async fn get_range_404_without_range() {
+    let (app, _) = web::app(None, None);
+    let (s, v) = web::call(&app, "GET", "/api/range", None, &[]).await;
+    assert_eq!(s, 404);
+    assert!(v["error"].as_str().unwrap().contains("--range"));
+    let (s, v) = web::call(&app, "POST", "/api/range/reload", Some(json!({})), &[]).await;
+    assert_eq!(s, 404);
+    assert!(v["error"].as_str().unwrap().contains("--range"));
+}
+
+#[tokio::test]
+async fn get_range_serves_the_graph() {
+    let (app, _) = web::app(Some(SOAP), None);
+    let (s, v) = web::call(&app, "GET", "/api/range", None, &[]).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["name"], "soap");
+    // only the provider and the four field devices: the four plain hosts are counted, not listed
+    assert_eq!(v["nodes"].as_array().unwrap().len(), 5);
+    assert_eq!(v["hidden"], 4);
+    assert_eq!(v["edges"].as_array().unwrap().len(), 4);
+    assert_eq!(v["health"]["rtu-1"], "unreachable");
+    assert_eq!(v["health"].as_object().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn post_range_refuses_loopback_unless_studio_allows_it() {
+    let (app, _) = web::app_with(None, None, false);
+    let body = json!({
+        "scenario": text("scenario.yaml"),
+        "topology": text("topology.yaml"),
+        "reach": {"reach": {"rtu-1": "127.0.0.1:2001"}},
+    });
+    let (s, v) = web::call(&app, "POST", "/api/range", Some(body), &[]).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["reach"]["reach"], json!({}), "{v}");
+    assert!(v["issues"].to_string().contains("loopback"), "{v}");
+}
+
+#[tokio::test]
+async fn post_range_ingests_text() {
+    let (app, _) = web::app(None, None);
+    let body = json!({
+        "scenario": text("scenario.yaml"),
+        "topology": text("topology.yaml"),
+        "configs": {"rtu-1": text("injects/override/rtu-1_config.xml")},
+        "reach": {"reach": {"rtu-1": "127.0.0.1:2001"}},
+    });
+    let (s, v) = web::call(&app, "POST", "/api/range", Some(body), &[]).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["nodes"].as_array().unwrap().len(), 5);
+    assert_eq!(v["reach"]["reach"]["rtu-1"], "127.0.0.1:2001");
+    let (s, v) = web::call(&app, "GET", "/api/range", None, &[]).await;
+    assert_eq!(s, 200);
+    let rtu = v["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["host"] == "rtu-1")
+        .unwrap();
+    assert_eq!(rtu["config"]["outputs"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn post_range_422_on_bad_yaml() {
+    let (app, _) = web::app(None, None);
+    let (s, v) = web::call(
+        &app,
+        "POST",
+        "/api/range",
+        Some(json!({"scenario": "[", "topology": "x: ["})),
+        &[],
+    )
+    .await;
+    assert_eq!(s, 422);
+    assert_eq!(v["issues"].as_array().unwrap().len(), 2);
+    assert_eq!(web::call(&app, "GET", "/api/range", None, &[]).await.0, 404);
+    let (s, _) = web::call(
+        &app,
+        "POST",
+        "/api/range",
+        Some(json!({"scenario": 1})),
+        &[],
+    )
+    .await;
+    assert_eq!(s, 400);
+}
+
+#[tokio::test]
+async fn reload_reads_files_again() {
+    let d = tmp("reload");
+    std::fs::write(d.join("s.yaml"), SC).unwrap();
+    std::fs::write(d.join("t.yaml"), TP).unwrap();
+    let (app, _) = web::app(Some(d.to_str().unwrap()), None);
+    let (_, v) = web::call(&app, "GET", "/api/range", None, &[]).await;
+    assert_eq!(v["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(v["hidden"], 3);
+    std::fs::write(
+        d.join("t.yaml"),
+        TP.replace("  - general: {hostname: router}\n", ""),
+    )
+    .unwrap();
+    let (s, v) = web::call(&app, "POST", "/api/range/reload", Some(json!({})), &[]).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(v["hidden"], 2);
+    // a directory that no longer holds a range keeps the last good one
+    std::fs::remove_file(d.join("t.yaml")).unwrap();
+    let (s, v) = web::call(&app, "POST", "/api/range/reload", Some(json!({})), &[]).await;
+    assert_eq!(s, 422, "{v}");
+    let (_, v) = web::call(&app, "GET", "/api/range", None, &[]).await;
+    assert_eq!(v["nodes"].as_array().unwrap().len(), 2);
+    std::fs::remove_dir_all(&d).ok();
+}
+
+#[tokio::test]
+async fn routes_need_the_guard() {
+    let (app, _) = web::app(Some(SOAP), Some("sekret"));
+    let bearer = [("authorization", "Bearer sekret")];
+    for (m, u) in [("GET", "/api/range"), ("POST", "/api/range/reload")] {
+        assert_eq!(web::call(&app, m, u, None, &[]).await.0, 401, "{m} {u}");
+        let evil = [
+            ("authorization", "Bearer sekret"),
+            ("origin", "http://evil.example"),
+        ];
+        assert_eq!(web::call(&app, m, u, None, &evil).await.0, 403, "{m} {u}");
+        let host = web::call(&app, m, u, None, &bearer).await.0;
+        assert_eq!(host, 200, "{m} {u}");
+    }
+    let (s, _) = web::call(&app, "POST", "/api/range", Some(json!({})), &[]).await;
+    assert_eq!(s, 401);
+    let plain = [
+        ("authorization", "Bearer sekret"),
+        ("content-type", "text/plain"),
+    ];
+    assert_eq!(
+        web::call(&app, "POST", "/api/range", Some(json!({})), &plain)
+            .await
+            .0,
+        415
+    );
+}
+
+fn ferrofire(args: &[&str]) -> (i32, String) {
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_ferrofire"))
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        o.status.code().unwrap(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+    )
+}
+
+#[test]
+fn cli_check_exit_code_follows_error_diff() {
+    let (code, out) = ferrofire(&["studio", "range", "check", "--dir", SOAP]);
+    assert_eq!((code, out.as_str()), (0, ""));
+    // a bad config.xml is an error-level issue
+    let d = tmp("cli");
+    for f in ["scenario.yaml", "topology.yaml"] {
+        std::fs::copy(format!("{SOAP}/{f}"), d.join(f)).unwrap();
+    }
+    std::fs::create_dir_all(d.join("injects/override")).unwrap();
+    std::fs::write(d.join("injects/override/rtu-1_config.xml"), "<SCEPTRE>").unwrap();
+    let (code, out) = ferrofire(&["studio", "range", "check", "--dir", d.to_str().unwrap()]);
+    assert_eq!(code, 1);
+    assert!(out.starts_with("error rtu-1: config.xml:"), "{out}");
+    // a warning alone does not fail the check
+    let xml = text("injects/override/rtu-1_config.xml")
+        .replace("tcp://172.16.1.2:5555", "tcp://1.1.1.1:5555");
+    std::fs::write(d.join("injects/override/rtu-1_config.xml"), xml).unwrap();
+    let (code, out) = ferrofire(&["studio", "range", "check", "--dir", d.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        out,
+        "warn rtu-1 output_endpoint: expected tcp://172.16.1.2:5555, got tcp://1.1.1.1:5555\n"
+    );
+    let (code, _) = ferrofire(&[
+        "studio",
+        "range",
+        "check",
+        "--dir",
+        "tests/fixtures/range/nope",
+    ]);
+    assert_eq!(code, 1);
+    std::fs::remove_dir_all(&d).ok();
+}
+
+#[test]
+fn start_with_a_bad_range_dir_fails_fast() {
+    let (code, _) = ferrofire(&["studio", "--range", "tests/fixtures/range/nope"]);
+    assert_eq!(code, 1);
+}
+
+/// Run `models/soap.yaml` as a provider and `studio range check --dir <dir>` against it until the check settles.
+fn check_soap_provider(dir: &str, want: impl Fn(i32, &str) -> bool) -> (i32, String) {
+    let port = ports::free_port();
+    let server = format!("tcp://127.0.0.1:{port}");
+    let mut p = std::process::Command::new(env!("CARGO_BIN_EXE_ferrofire"))
+        .args(["run", "models/soap.yaml", "--server", &server])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let (mut code, mut out) = (-1, String::new());
+    for _ in 0..40 {
+        (code, out) = ferrofire(&[
+            "studio", "range", "check", "--dir", dir, "--server", &server,
+        ]);
+        if want(code, &out) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    p.kill().ok();
+    p.wait().ok();
+    (code, out)
+}
+
+/// The soap fixture has no drift: the provider of models/soap.yaml serves every tag all four RTU configs name.
+#[test]
+fn cli_check_of_the_soap_range_against_its_provider_is_clean() {
+    let (code, out) = check_soap_provider(SOAP, |c, _| c == 0);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("missing_on_provider"), "{out}");
+}
+
+/// The fixture with one tag renamed in rtu-3's config: the check exits 1 and names that host.
+#[test]
+fn cli_check_against_a_live_provider_finds_a_tag_the_model_does_not_serve() {
+    let d = tmp("drift");
+    let cp = std::process::Command::new("cp")
+        .args(["-R", &format!("{SOAP}/."), d.to_str().unwrap()])
+        .status()
+        .unwrap();
+    assert!(cp.success());
+    let f = d.join("injects/override/rtu-3_config.xml");
+    let xml = std::fs::read_to_string(&f).unwrap();
+    assert!(xml.contains("branch-1_243-244.source_mw"));
+    std::fs::write(
+        &f,
+        xml.replace("branch-1_243-244.source_mw", "branch-1_243-244.sauce_mw"),
+    )
+    .unwrap();
+    let (code, out) = check_soap_provider(d.to_str().unwrap(), |c, o| {
+        c == 1 && o.contains("missing_on_provider")
+    });
+    assert_eq!(code, 1, "{out}");
+    let missing: Vec<_> = out
+        .lines()
+        .filter(|l| l.contains("missing_on_provider"))
+        .collect();
+    assert_eq!(missing.len(), 1, "{out}");
+    assert!(missing[0].contains("rtu-3") && missing[0].contains("sauce_mw"));
+}
+
+/// The real generated configs of the soap range against the tag list a real provider answers `QUERY=` with, in process:
+/// the join and the sync check on real files. There is no drift.
+#[test]
+fn soap_files_diff_against_bennu() {
+    use ferrofire::bennu::{handle, Meta, Shared};
+    use ferrofire::model::Model;
+    use std::sync::Mutex;
+    let m = Model::load(include_str!("../models/soap.yaml")).unwrap();
+    let (meta, sh) = (Meta::of(&m), Mutex::new(Shared::default()));
+    let tags = ferrofire::probe::tag_list(&handle(b"QUERY=", &meta, &sh)).unwrap();
+    let q = Query {
+        tags: tags.into_iter().collect(),
+    };
+    let r = load(Path::new(SOAP));
+    let items = r.sync(&q);
+    // the provider serves far more tags than the four RTUs map: those are info, never an error
+    assert!(items.iter().all(|i| i.kind == "provider_unmapped"));
+    assert!(!r.has_error(&items));
+}

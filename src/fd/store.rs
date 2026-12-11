@@ -3,6 +3,7 @@
 //! never holds a number and vice versa. A write only queues; the value lands in the store when the provider ACKs
 //! (external) or at the end of the scan cycle (internal), exactly as the stock device does (SPEC 3.2).
 
+use super::ledger::{Entry, Ledger, State};
 use crate::hint::lock;
 use crate::model::{Kind, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -41,13 +42,35 @@ struct Inner {
     owner: HashMap<String, usize>,
     queue: BTreeMap<String, Value>,
     dropped: u64,
+    ledger: Ledger,
+    /// Scan cycles finished, and whether the last one saw every provider answer (or had nothing to send).
+    cycles: u64,
+    provider_ok: bool,
+    /// Tag -> ledger entry of the write now in `queue` (only writes that came with a `by` and `via`).
+    noted: HashMap<String, u64>,
+    /// Tag -> the ledger entry and value that went to the provider in the last request.
+    sent: HashMap<String, (u64, Value)>,
+    /// Tag -> an entry that was in flight when a newer write replaced it: the provider's answer still belongs to it.
+    replaced: HashMap<String, Vec<(u64, Value)>>,
 }
+
+const REPLACED: &str = "replaced by a newer write";
 
 /// Why a protocol write was refused.
 #[derive(Debug, PartialEq, Eq)]
 pub enum WriteError {
     UnknownTag,
     WrongKind,
+}
+
+/// What the control port's `STATUS` shows of the store.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Health {
+    pub cycles: u64,
+    pub provider_ok: bool,
+    /// Writes waiting for the provider.
+    pub queued: usize,
+    pub tags: usize,
 }
 
 /// What a load builds the store from: points, tag aliases and device-local tags.
@@ -164,13 +187,80 @@ impl Store {
 
     /// Queue a protocol write or logic result. Nothing changes in the store until the ACK / end of cycle.
     pub fn write(&self, tag: &str, v: Value) -> Result<(), WriteError> {
+        self.put(tag, v, None)
+    }
+
+    /// `write` for an operator write: it also gets a ledger entry (who, through which protocol) that follows the write to the provider.
+    pub fn write_via(
+        &self,
+        tag: &str,
+        v: Value,
+        by: &str,
+        via: &'static str,
+    ) -> Result<(), WriteError> {
+        self.put(tag, v, Some((by, via)))
+    }
+
+    fn put(
+        &self,
+        tag: &str,
+        v: Value,
+        who: Option<(&str, &'static str)>,
+    ) -> Result<(), WriteError> {
         let mut s = lock(&self.0);
         let cur = s.get(tag).ok_or(WriteError::UnknownTag)?;
         if kind_of(cur) != kind_of(v) {
             return Err(WriteError::WrongKind);
         }
-        s.queue.insert(tag.to_string(), v);
+        if who.is_some() && s.is_noop(tag, cur, v) {
+            return Ok(()); // a device-local tag that already holds `v`: no entry, so a loop of such writes cannot flush the ring
+        }
+        s.enqueue(tag, v);
+        if let Some((by, via)) = who {
+            let seq = s.ledger.add(by, via, tag, v);
+            s.noted.insert(tag.to_string(), seq);
+        }
         Ok(())
+    }
+
+    /// End of a scan cycle; `provider_ok` is false while an output's last request got no reply.
+    pub fn cycle_done(&self, provider_ok: bool) {
+        let mut s = lock(&self.0);
+        s.cycles += 1;
+        s.provider_ok = provider_ok;
+    }
+
+    pub fn health(&self) -> Health {
+        let s = lock(&self.0);
+        Health {
+            cycles: s.cycles,
+            provider_ok: s.provider_ok,
+            queued: s.queue.len(),
+            tags: s.order.len(),
+        }
+    }
+
+    /// Ledger entries with a sequence number above `seq`, oldest first.
+    pub fn log_since(&self, seq: u64) -> Vec<Entry> {
+        lock(&self.0).ledger.since(seq)
+    }
+
+    /// The provider did not answer for these queued tags: their ledger entries say so (the writes stay queued).
+    pub fn no_reply<'a>(&self, tags: impl IntoIterator<Item = &'a str>) {
+        let mut s = lock(&self.0);
+        for t in tags {
+            s.sent.remove(t);
+            if let Some(old) = s.replaced.remove(t) {
+                for (seq, _) in old {
+                    s.ledger.set_state(seq, State::Rejected, REPLACED); // it never reached the provider
+                }
+                continue;
+            }
+            if let Some(&seq) = s.noted.get(t) {
+                s.ledger
+                    .set_state(seq, State::NoReply, "provider did not answer");
+            }
+        }
     }
 
     /// `write`, but only while the queue still holds `seen` for `tag` (`None`: nothing queued): a protocol write that landed since
@@ -195,7 +285,7 @@ impl Store {
         if kind_of(cur) != kind_of(v) {
             return Err(WriteError::WrongKind);
         }
-        s.queue.insert(tag.to_string(), v);
+        s.enqueue(tag, v);
         Ok(true)
     }
 
@@ -267,7 +357,7 @@ impl Store {
     }
 
     fn pending_where(&self, keep: impl Fn(Option<&usize>) -> bool) -> Vec<(String, String, Value)> {
-        let s = lock(&self.0);
+        let mut s = lock(&self.0);
         let mut out: Vec<_> = s
             .queue
             .iter()
@@ -277,6 +367,11 @@ impl Store {
             })
             .collect();
         out.sort_by_key(|(_, _, v)| matches!(v, Value::Analog(_))); // stable
+        for (tag, _, v) in &out {
+            if let Some(&seq) = s.noted.get(tag) {
+                s.sent.insert(tag.clone(), (seq, *v)); // from here on the provider may queue it
+            }
+        }
         out
     }
 
@@ -295,20 +390,25 @@ impl Store {
                 p.hold = Some((v, at + ACK_HOLD));
             }
         }
-        s.forget(tag, v);
+        s.forget(tag, v, State::Acked, "");
     }
 
     /// The provider rejected `v` for `tag`: stock drops it from the queue and applies it all the same (ww-a7r: with a provider that
     /// answers `ERR=` the datastore holds the written value at once, so a DNP3 input on the same tag reads it and an output status
     /// keeps it). The point takes `v` with no hold; the queue entry goes unless a newer write replaced it.
     pub fn reject(&self, tag: &str, v: Value) {
+        self.reject_why(tag, v, "provider rejected it");
+    }
+
+    /// `reject`, with the provider's words for the ledger.
+    pub fn reject_why(&self, tag: &str, v: Value, why: &str) {
         let mut s = lock(&self.0);
         if s.queue.get(tag).is_some_and(|q| same(q, &v)) {
             if let Some(p) = s.alias.get(tag).cloned().and_then(|a| s.points.get_mut(&a)) {
                 p.value = v;
             }
         }
-        s.forget(tag, v);
+        s.forget(tag, v, State::Rejected, why);
     }
 
     /// End of cycle: queued writes to device-local tags take effect.
@@ -317,7 +417,13 @@ impl Store {
         let queue = std::mem::take(&mut s.queue);
         for (tag, v) in queue {
             match s.internal.get_mut(&tag) {
-                Some(slot) => *slot = v,
+                Some(slot) => {
+                    *slot = v;
+                    if let Some(seq) = s.noted.remove(&tag) {
+                        // "local": the write took effect here and never went to the provider
+                        s.ledger.set_state(seq, State::Acked, "local");
+                    }
+                }
                 None => {
                     s.queue.insert(tag, v);
                 }
@@ -336,10 +442,45 @@ impl Inner {
 
     /// Erase the queue entry iff it still holds `v` (compare-and-erase, SPEC 3.2). An entry that never compared equal (a NaN) would
     /// be sent to the provider for ever.
-    fn forget(&mut self, tag: &str, v: Value) {
+    /// The ledger entry of that write, if any, ends in `state`.
+    fn forget(&mut self, tag: &str, v: Value, state: State, why: &str) {
+        let old = self.replaced.entry(tag.to_string()).or_default();
+        if let Some(i) = old.iter().position(|(_, fv)| same(fv, &v)) {
+            let (seq, _) = old.remove(i);
+            self.ledger.set_state(seq, state, why);
+        }
+        if old.is_empty() {
+            self.replaced.remove(tag);
+        }
         if self.queue.get(tag).is_some_and(|q| same(q, &v)) {
             self.queue.remove(tag);
+            if let Some(seq) = self.noted.remove(tag) {
+                self.ledger.set_state(seq, state, why);
+            }
         }
+    }
+
+    /// Queue `v`. A ledger entry of the write it replaces ends as rejected: that value will never reach the provider.
+    /// Unless that write is in flight: the provider may queue it, so its entry waits for the answer (`replaced`).
+    fn enqueue(&mut self, tag: &str, v: Value) {
+        self.queue.insert(tag.to_string(), v);
+        let Some(old) = self.noted.remove(tag) else {
+            return;
+        };
+        match self.sent.remove(tag) {
+            Some((seq, fv)) if seq == old => {
+                self.replaced
+                    .entry(tag.to_string())
+                    .or_default()
+                    .push((old, fv));
+            }
+            _ => self.ledger.set_state(old, State::Rejected, REPLACED),
+        }
+    }
+
+    /// A write of `v` to a device-local tag that holds `cur`, with nothing queued for it, changes nothing.
+    fn is_noop(&self, tag: &str, cur: Value, v: Value) -> bool {
+        !self.alias.contains_key(tag) && !self.queue.contains_key(tag) && same(&cur, &v)
     }
 }
 
@@ -489,6 +630,167 @@ mod tests {
         s.reject("to", Value::Analog(1.0));
         assert!(!s.is_queued("to"));
         assert_eq!(s.get_f64("to"), Some(1.0), "applied all the same");
+    }
+
+    #[test]
+    fn health_counts_cycles_queue_and_tags() {
+        let s = store();
+        assert_eq!(
+            s.health(),
+            Health {
+                cycles: 0,
+                provider_ok: false,
+                queued: 0,
+                tags: 6
+            }
+        );
+        s.write("to", Value::Analog(1.0)).unwrap();
+        s.cycle_done(true);
+        s.cycle_done(false);
+        assert_eq!(
+            s.health(),
+            Health {
+                cycles: 2,
+                provider_ok: false,
+                queued: 1,
+                tags: 6
+            }
+        );
+    }
+
+    fn states(s: &Store) -> Vec<(u64, State, String)> {
+        s.log_since(0)
+            .into_iter()
+            .map(|e| (e.seq, e.state, e.reason))
+            .collect()
+    }
+
+    #[test]
+    fn write_via_adds_a_queued_entry_and_write_adds_none() {
+        let s = store();
+        s.write("to", Value::Analog(1.0)).unwrap();
+        assert!(s.log_since(0).is_empty());
+        assert_eq!(
+            s.write_via("nope", Value::Analog(1.0), "me", "tui"),
+            Err(WriteError::UnknownTag)
+        );
+        assert_eq!(
+            s.write_via("tb", Value::Analog(1.0), "me", "tui"),
+            Err(WriteError::WrongKind)
+        );
+        assert!(s.log_since(0).is_empty(), "a refused write is not logged");
+        s.write_via("to", Value::Analog(2.0), "me", "tui").unwrap();
+        let e = &s.log_since(0)[0];
+        assert_eq!((e.by.as_str(), e.via, e.tag.as_str()), ("me", "tui", "to"));
+        assert_eq!((e.value, e.state), (Value::Analog(2.0), State::Queued));
+    }
+
+    /// The states follow the real paths: ACK, ERR (with the reason), no reply, a newer write, end of cycle.
+    #[test]
+    fn ledger_states() {
+        let s = store();
+        s.write_via("to", Value::Analog(1.0), "a", "tui").unwrap();
+        s.write_via("to2", Value::Analog(2.0), "a", "tui").unwrap();
+        s.write_via("ta", Value::Analog(3.0), "a", "tui").unwrap();
+        s.write_via("n", Value::Analog(4.0), "a", "tui").unwrap();
+        s.ack("to", Value::Analog(1.0));
+        s.reject_why("to2", Value::Analog(2.0), "bad tag");
+        s.no_reply(["ta", "nope"]);
+        s.apply_internal();
+        let got = states(&s);
+        assert_eq!(got[0], (1, State::Acked, "".into()));
+        assert_eq!(got[1], (2, State::Rejected, "bad tag".into()));
+        assert_eq!(got[2].1, State::NoReply);
+        assert_eq!(got[3], (4, State::Acked, "local".into()));
+        assert!(s.is_queued("ta"), "no reply leaves it queued");
+        s.ack("ta", Value::Analog(3.0));
+        assert_eq!(states(&s)[2].1, State::Acked, "a later ACK wins");
+    }
+
+    #[test]
+    fn plain_reject_has_a_reason_and_a_stale_ack_leaves_the_entry() {
+        let s = store();
+        s.write_via("to", Value::Analog(1.0), "a", "tui").unwrap();
+        s.ack("to", Value::Analog(9.0)); // not the queued value
+        assert_eq!(states(&s)[0].1, State::Queued);
+        s.reject("to", Value::Analog(1.0));
+        assert_eq!(
+            states(&s)[0],
+            (1, State::Rejected, "provider rejected it".into())
+        );
+    }
+
+    #[test]
+    fn a_newer_write_rejects_the_entry_it_replaces() {
+        let s = store();
+        s.write_via("to", Value::Analog(1.0), "a", "tui").unwrap();
+        s.write_via("to", Value::Analog(2.0), "a", "tui").unwrap();
+        s.ack("to", Value::Analog(1.0)); // stale send: must not touch entry 2
+        let got = states(&s);
+        assert_eq!(
+            got[0],
+            (1, State::Rejected, "replaced by a newer write".into())
+        );
+        assert_eq!(got[1].1, State::Queued);
+        s.write("to", Value::Analog(3.0)).unwrap(); // a plain write replaces too
+        assert_eq!(states(&s)[1].1, State::Rejected);
+        assert_eq!(
+            s.write_if_queued("to", Value::Analog(4.0), Some(Value::Analog(3.0))),
+            Ok(true)
+        );
+        s.write_via("to2", Value::Analog(5.0), "a", "tui").unwrap();
+        s.write_if_queued("to2", Value::Analog(6.0), Some(Value::Analog(5.0)))
+            .unwrap();
+        assert_eq!(states(&s)[2].1, State::Rejected);
+    }
+
+    #[test]
+    fn a_write_replaced_while_in_flight_still_gets_the_provider_answer() {
+        let s = store();
+        s.write_via("to", Value::Analog(1.0), "a", "tui").unwrap();
+        s.pending(0); // sent
+        s.write_via("to", Value::Analog(2.0), "a", "tui").unwrap();
+        assert_eq!(states(&s)[0].1, State::Queued, "the provider has it");
+        s.ack("to", Value::Analog(1.0));
+        let got = states(&s);
+        assert_eq!((got[0].1, got[1].1), (State::Acked, State::Queued));
+        s.pending(0);
+        s.write_via("to", Value::Analog(3.0), "a", "tui").unwrap();
+        s.reject_why("to", Value::Analog(2.0), "bad");
+        assert_eq!(states(&s)[1], (2, State::Rejected, "bad".into()));
+        s.pending(0);
+        s.write_via("to", Value::Analog(4.0), "a", "tui").unwrap();
+        s.no_reply(["to"]); // never answered: the replaced write never arrived
+        assert_eq!(states(&s)[2].1, State::Rejected);
+    }
+
+    #[test]
+    fn two_writes_replaced_in_flight_each_keep_their_ledger_entry() {
+        let s = store();
+        s.write_via("to", Value::Analog(1.0), "a", "tui").unwrap();
+        s.pending(0); // A in flight
+        s.write_via("to", Value::Analog(2.0), "a", "tui").unwrap(); // B replaces A
+        s.pending(0); // B in flight
+        s.write_via("to", Value::Analog(3.0), "a", "tui").unwrap(); // C replaces B
+        s.ack("to", Value::Analog(1.0));
+        s.reject_why("to", Value::Analog(2.0), "bad");
+        let got = states(&s);
+        assert_eq!(got[0].1, State::Acked);
+        assert_eq!(got[1], (2, State::Rejected, "bad".into()));
+        assert_eq!(got[2].1, State::Queued);
+    }
+
+    #[test]
+    fn a_device_local_write_that_changes_nothing_adds_no_ledger_entry() {
+        let s = store();
+        s.write_via("n", Value::Analog(7.0), "a", "tui").unwrap();
+        assert!(s.log_since(0).is_empty() && !s.is_queued("n"));
+        s.write_via("n", Value::Analog(1.0), "a", "tui").unwrap();
+        s.write_via("n", Value::Analog(7.0), "a", "tui").unwrap(); // back to the stored value: replaces the queued one
+        assert_eq!(s.log_since(0).len(), 2);
+        assert_eq!(s.queued("n"), Some(Value::Analog(7.0)));
+        s.write_via("to", Value::Analog(0.0), "a", "tui").unwrap(); // a provider tag: always sent
+        assert_eq!(s.log_since(0).len(), 3);
     }
 
     #[test]

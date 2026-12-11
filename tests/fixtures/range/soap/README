@@ -1,0 +1,2 @@
+Copied from ~/git/sceptre-phenix-topologies/soap at f00a766 (scenario, topology, injects/override/rtu-N_config.xml only).
+scenario.yaml and injects/override/rtu-1_config.xml come from the topology branch fix/soap-dead-points, commit d1b2eb7 (bus-alert is `type: alert`, rtu-1 keeps only the alarm input BI 5; needs sceptre-phenix-apps d3ea74a). The rest equals upstream f00a766.

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Issue } from "./api";
 import { ArrangeMenu } from "./ArrangeMenu";
 import { LadderContext, plcWithProgram } from "./BlockMenu";
@@ -13,6 +13,11 @@ import { TutorPanel } from "./TutorPanel";
 import { LivePanel, LivePlots, LiveStatus } from "./LivePanel";
 import { disarmRun, issuesOf, startRun, stopRun } from "./live";
 import { Palette } from "./Palette";
+import { RangePanel } from "./RangePanel";
+import { RangeView } from "./RangeView";
+import { driftCounts, useArm, useRange, useSync, type WriteRow } from "./rangeStore";
+import { ImpactPlot } from "./ImpactPlot";
+import { WriteFeed } from "./WriteFeed";
 import { TemplateDialog } from "./TemplateDialog";
 import { RunPanel } from "./RunPanel";
 import { say, useStore } from "./store";
@@ -38,6 +43,14 @@ export function App() {
   const [templating, setTemplating] = useState(false);
   const [lessons, setLessons] = useState(false);
   const [tutor, setTutor] = useState(false);
+  // Range mode swaps the diagram editor for the range network; it is a mode, not a route
+  const [rangeMode, setRangeMode] = useState(false);
+  const [rangeHost, setRangeHost] = useState<string>();
+  const [focusedWrite, setFocusedWrite] = useState<WriteRow>();
+  const { state: range, setConnected } = useRange();
+  const arm = useArm();
+  const sync = useSync(range.range, range.connected);
+  const drift = useMemo(() => driftCounts(sync.report), [sync.report]);
   // a block id means nothing in another diagram, and the simulate drawer belongs to one
   useEffect(() => {
     setSelected(undefined);
@@ -64,11 +77,11 @@ export function App() {
     if (typeof program === "string") setLadder({ block: id, program });
     else toast(`${id} has no ladder program.`);
   };
-  const plcs = canvasOf(state.open) ? plcWithProgram(state.open!.diagram.blocks) : [];
+  const plcs = !rangeMode && canvasOf(state.open) ? plcWithProgram(state.open!.diagram.blocks) : [];
   useEffect(() => setLadder(undefined), [state.open?.name]);
   const running = state.open?.name;
   // a run-only model has no canvas: it runs, but there is nothing to validate, simulate, arrange or bundle
-  const canvas = state.open !== undefined && state.open.model === undefined;
+  const canvas = !rangeMode && state.open !== undefined && state.open.model === undefined;
   const go = async () => {
     if (!running) return;
     try {
@@ -171,8 +184,8 @@ export function App() {
             )}
           </span>
         )}
-        {state.open && !state.run && hasHardware && <HardwareToggle name={state.open.name} on={hardware} onChange={setHardware} />}
-        {state.open &&
+        {!rangeMode && state.open && !state.run && hasHardware && <HardwareToggle name={state.open.name} on={hardware} onChange={setHardware} />}
+        {!rangeMode && state.open &&
           (state.run ? (
             <button className="btn red" onClick={() => void stopRun(state.open!.name).catch((e) => toast(say(e)))}>
               ■ Stop
@@ -184,24 +197,31 @@ export function App() {
           ))}
         {canvas && <ArrangeMenu picked={picked} subsystems={subsystems} onSubsystems={setSubsystems} />}
         {canvas && <Bundle key={state.open!.name} />}
-        <button className="btn" onClick={() => setTemplating(true)}>
-          New from template…
-        </button>
-        <button className="btn" aria-pressed={lessons} onClick={() => setLessons(!lessons)}>
-          Lessons
-        </button>
-        <button className="btn" aria-pressed={tutor} onClick={() => setTutor(!tutor)}>
-          Tutor
-        </button>
-        <button className="btn" onClick={() => setImporting(true)}>
-          Import…
+        {!rangeMode && (
+          <>
+            <button className="btn" onClick={() => setTemplating(true)}>
+              New from template…
+            </button>
+            <button className="btn" aria-pressed={lessons} onClick={() => setLessons(!lessons)}>
+              Lessons
+            </button>
+            <button className="btn" aria-pressed={tutor} onClick={() => setTutor(!tutor)}>
+              Tutor
+            </button>
+            <button className="btn" onClick={() => setImporting(true)}>
+              Import…
+            </button>
+          </>
+        )}
+        <button className="btn" aria-pressed={rangeMode} onClick={() => setRangeMode(!rangeMode)}>
+          Range
         </button>
         <LiveStatus />
         <button className="theme" title="Dark / light" aria-label="Toggle theme" onClick={toggleTheme}>
           ◐
         </button>
       </header>
-      {state.run && state.run.hardware !== "off" && (
+      {!rangeMode && state.run && state.run.hardware !== "off" && (
         <div className={state.run.hardware === "armed" ? "hwbar" : "hwbar off"} role="status" aria-label="Hardware">
           {state.run.hardware === "armed" ? (
             <>
@@ -220,10 +240,12 @@ export function App() {
         </div>
       )}
       <main>
-        <Palette selected={selected} from={dragFrom} />
+        {!rangeMode && <Palette selected={selected} from={dragFrom} />}
         <div className="center">
-          <div className="canvas">
-            {state.open?.model !== undefined ? (
+          <div className="canvas" aria-label={rangeMode ? "Range" : undefined}>
+            {rangeMode ? (
+              <RangeView state={range} theme={state.theme} selected={rangeHost} onSelect={setRangeHost} onConnect={(on) => void setConnected(on).catch((e) => toast(say(e)))} drift={drift} arm={arm} />
+            ) : state.open?.model !== undefined ? (
               <pre className="sub" aria-label="Model text">
                 {state.open.model}
               </pre>
@@ -233,10 +255,16 @@ export function App() {
               <p className="sub empty">Choose or create a diagram.</p>
             )}
           </div>
-          {state.open && state.run && <LivePlots key={state.open.name} />}
+          {rangeMode && range.range && (
+            <>
+              <WriteFeed writes={range.writes} focused={focusedWrite} onFocus={(w) => (setFocusedWrite(w), setRangeHost(w.host))} />
+              <ImpactPlot row={focusedWrite && range.writes.find((w) => w.host === focusedWrite.host && w.seq === focusedWrite.seq)} />
+            </>
+          )}
+          {!rangeMode && state.open && state.run && <LivePlots key={state.open.name} />}
           {canvas && !state.run && sim && <RunPanel key={state.open!.name} onClose={() => setSim(false)} />}
         </div>
-        {tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : <aside />}
+        {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : <aside />}
       </main>
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
       {templating && <TemplateDialog onClose={() => setTemplating(false)} />}

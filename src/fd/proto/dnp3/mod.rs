@@ -424,7 +424,9 @@ impl Sink for Commands<'_> {
             "dnp3 Server writeBinary",
             format!("Binary point command at address {index} with value {v}."),
         );
-        let _ = self.store.write(tag, Value::Binary(value));
+        let _ = self
+            .store
+            .write_via(tag, Value::Binary(value), "dnp3", "dnp3");
         self.log
             .log("info", "write binary", "Data successfully written.");
     }
@@ -435,7 +437,9 @@ impl Sink for Commands<'_> {
             "dnp3 Server writeAnalog",
             format!("Analog point command at address {index} with value {v}."),
         );
-        let _ = self.store.write(tag, Value::Analog(f64::from(value)));
+        let _ = self
+            .store
+            .write_via(tag, Value::Analog(f64::from(value)), "dnp3", "dnp3");
         self.log
             .log("info", "write analog", "Data successfully written.");
     }
@@ -481,6 +485,35 @@ async fn serve(mut stream: net::Conn, ctx: Ctx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec 9.1: a master's command gets a ledger entry with `via: dnp3`.
+    #[test]
+    fn a_master_command_gets_a_ledger_entry() {
+        let store = Store::new(crate::fd::store::Layout {
+            points: vec![],
+            external: vec![],
+            internal: vec![
+                ("bi".into(), Value::Binary(false)),
+                ("an".into(), Value::Analog(0.0)),
+            ],
+        });
+        let log = EventLog::to("dnp3", Box::new(std::io::sink()));
+        let mut sink = Commands::new(&store, &log);
+        sink.binary("bi", 1, true);
+        sink.analog("an", 2, 2.5);
+        let got: Vec<_> = store
+            .log_since(0)
+            .into_iter()
+            .map(|e| (e.tag, e.via, e.value))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("bi".to_string(), "dnp3", Value::Binary(true)),
+                ("an".to_string(), "dnp3", Value::Analog(2.5)),
+            ]
+        );
+    }
 
     fn tags() -> Tags {
         let mut t = Tags::default();

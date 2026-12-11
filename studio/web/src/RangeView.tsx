@@ -1,0 +1,119 @@
+import "@xyflow/react/dist/style.css";
+import { Panel, ReactFlow, useReactFlow, useStore, type Edge, type Node } from "@xyflow/react";
+import { useEffect, useMemo } from "react";
+import { HostNode, healthLabel, type HostData } from "./HostNode";
+import { plural } from "./rangeHelp";
+import { rangeLayout } from "./rangeLayout";
+import { RangeArmBar } from "./RangeArmDialog";
+import { useWriting, type ArmCtl, type RangeState } from "./rangeStore";
+import type { Theme } from "./theme";
+
+const nodeTypes = { host: HostNode };
+
+interface Props {
+  state: RangeState;
+  theme: Theme;
+  selected: string | undefined;
+  onSelect(host: string): void;
+  /** Connect (true) or Disconnect (false) */
+  onConnect(on: boolean): void;
+  /** sync items for each host, from the Sync tab */
+  drift?: Record<string, number>;
+  arm?: ArmCtl;
+}
+
+/** What the person must know before they trust the picture: the stream dropped, or a load failed. */
+function Notice({ state }: { state: RangeState }) {
+  return (
+    <>
+      {state.stale && <p role="alert" className="err">Stream lost, reconnecting. Health and values may be old.</p>}
+      {state.error && <p role="alert" className="err">Could not load the range: {state.error}</p>}
+    </>
+  );
+}
+
+// room for the Connect button and the arm bar at the top and the hidden-hosts note at the bottom, so no node is under them
+const FIT = { padding: { top: "64px", bottom: "40px", x: "24px" } } as const;
+
+/** Fit the graph again when its box changes size (the side panel was resized, expanded or collapsed). */
+function Refit() {
+  const { fitView } = useReactFlow();
+  const w = useStore((s) => s.width);
+  const h = useStore((s) => s.height);
+  useEffect(() => {
+    const t = requestAnimationFrame(() => void fitView({ duration: 0, ...FIT }));
+    return () => cancelAnimationFrame(t);
+  }, [w, h, fitView]);
+  return null;
+}
+
+export function RangeView({ state, theme, selected, onSelect, onConnect, drift, arm }: Props) {
+  const { range, health, connected } = state;
+  const writing = useWriting(state.writes);
+  const { nodes, edges } = useMemo(() => {
+    if (!range) return { nodes: [] as Node[], edges: [] as Edge[] };
+    const at = rangeLayout(range.nodes);
+    const nodes: Node[] = range.nodes.map((n) => {
+      const h = health[n.host] ?? "unreachable";
+      const data: HostData = { host: n.host, role: n.role, ip: n.ifaces[0]?.address ?? "", health: h, label: healthLabel(h, connected), drift: drift?.[n.host] ?? 0, writing: writing.has(n.host) };
+      return { id: n.host, type: "host", position: at[n.host]!, data: { ...data, onSelect }, selected: n.host === selected };
+    });
+    // an edge leaves the column on the left, so none loops back
+    const edges: Edge[] = range.edges.map((e) => {
+      const [source, target] = (at[e.from]?.x ?? 0) <= (at[e.to]?.x ?? 0) ? [e.from, e.to] : [e.to, e.from];
+      const hot = e.kind === "provider" && (writing.has(e.from) || writing.has(e.to));
+      return { id: `${e.from}>${e.to}`, source, target, className: hot ? `${e.kind} writing` : e.kind };
+    });
+    return { nodes, edges };
+  }, [range, health, connected, selected, drift, writing, onSelect]);
+  if (!range) {
+    return (
+      <>
+        <Notice state={state} />
+        <p className="sub empty">
+          No range is loaded. Start Studio with <code>ferrofire studio --range &lt;dir&gt;</code>.
+        </p>
+      </>
+    );
+  }
+  return (
+    <ReactFlow
+      nodes={nodes}
+      edges={edges}
+      nodeTypes={nodeTypes}
+      colorMode={theme}
+      proOptions={{ hideAttribution: true }}
+      nodesDraggable={false}
+      nodesConnectable={false}
+      nodesFocusable={false}
+      onNodeClick={(_, n) => onSelect(n.id)}
+      fitView
+      fitViewOptions={FIT}
+      aria-label="Range network"
+    >
+      <Refit />
+      <Panel position="top-left">
+        <button className="btn" onClick={() => onConnect(!connected)}>
+          {connected ? "Disconnect" : "Connect"}
+        </button>
+      </Panel>
+      {range.hidden > 0 && (
+        <Panel position="bottom-left" style={{ pointerEvents: "none" }}>
+          <p className="sub">
+            {plural(range.hidden, "other host")} in the topology {range.hidden === 1 ? "is" : "are"} not shown
+          </p>
+        </Panel>
+      )}
+      {(state.stale || state.error) && (
+        <Panel position="bottom-center">
+          <Notice state={state} />
+        </Panel>
+      )}
+      {arm?.armed && (
+        <Panel position="top-center">
+          <RangeArmBar armed={arm.armed} onDisarm={arm.disarm} onExpire={arm.disarm} />
+        </Panel>
+      )}
+    </ReactFlow>
+  );
+}

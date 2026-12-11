@@ -18,7 +18,10 @@ use std::time::Duration;
 use tokio_stream::StreamExt;
 use tower::ServiceExt as _;
 
-const TOOLS: [&str; 29] = [
+const TOOLS: [&str; 32] = [
+    "range_get",
+    "range_test",
+    "range_sync",
     "suggest",
     "list_templates",
     "create_from_template",
@@ -77,6 +80,7 @@ fn state(d: &std::path::Path, token: Option<&str>) -> AppState {
             hosts: vec![],
             bases: Bases::default().with_host(),
         }),
+        range: Default::default(),
         #[cfg(feature = "elastic")]
         tutor: Arc::new(ferrofire::studio::tutor::Tutor::new(true, None, None)),
     }
@@ -957,4 +961,56 @@ async fn mcp_set_program_takes_timer_compare_math() {
         g["diagram"]["programs"]["p"]["rungs"][1][1]["math"], "MUL",
         "{g}"
     );
+}
+
+#[tokio::test]
+async fn mcp_range_tools_are_read_only() {
+    // without a range the tools say how to get one
+    let c = client(state(&dir("range0"), None)).await;
+    for t in ["range_get", "range_sync", "range_test"] {
+        let (err, text) = tool(&c, t, json!({"host": "rtu-1"})).await;
+        assert!(err && text.contains("--range"), "{t}: {text}");
+    }
+    let mut st = state(&dir("range1"), None);
+    st.range = Arc::new(
+        ferrofire::studio::range_http::RangeState::open(std::path::Path::new(
+            "tests/fixtures/range/soap",
+        ))
+        .unwrap(),
+    );
+    let c = client(st).await;
+    let g = ok(&c, "range_get", json!({})).await;
+    assert_eq!(g["name"], "soap");
+    assert_eq!(g["nodes"].as_array().unwrap().len(), 5);
+    let s = ok(&c, "range_sync", json!({})).await;
+    assert_eq!(s["error"], false);
+    assert!(s["items"].as_array().unwrap().is_empty());
+    // the test needs Connect first and a host of the range; both answer before any socket
+    let (err, text) = tool(&c, "range_test", json!({"host": "rtu-1"})).await;
+    assert!(err && text.contains("press Connect first"), "{text}");
+    let (err, text) = tool(&c, "range_test", json!({"host": "nope"})).await;
+    assert!(err && text.contains("no such host"), "{text}");
+    // the range tools only read: they are annotated so, and no tool arms or writes the range
+    let tools = c.list_all_tools().await.unwrap();
+    let names: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
+    let range: Vec<_> = names.iter().filter(|n| n.starts_with("range")).collect();
+    assert_eq!(range, ["range_get", "range_sync", "range_test"]);
+    assert!(!names.iter().any(|n| n.contains("arm")));
+    for t in tools.iter().filter(|t| t.name.starts_with("range")) {
+        let a = t.annotations.as_ref().expect("annotated");
+        assert_eq!(a.read_only_hint, Some(true), "{}", t.name);
+    }
+}
+
+#[tokio::test]
+async fn mcp_has_no_write_tool() {
+    let c = client(state(&dir("nowrite"), None)).await;
+    let tools = c.list_all_tools().await.unwrap();
+    let names: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
+    // `run_write` writes a tag of a run Studio started itself. No tool arms, and none writes to a range.
+    let writers: Vec<_> = names.iter().filter(|n| n.contains("write")).collect();
+    assert_eq!(writers, ["run_write"]);
+    assert!(!names
+        .iter()
+        .any(|n| n.contains("arm") || n.starts_with("range_w")));
 }

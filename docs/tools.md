@@ -44,6 +44,15 @@ A value that just changed is bold yellow for a second. Keys: `/` filter (substri
   frames a second), and a `tail` connection fills the log pane. Only `ferrofire run` holds tag values; `pull-bridge`, `pypower` and `simulink` give the log pane only.
 - **Datagrams from any host**: `ferrofire top --stream 'udp://239.0.0.1:40000' [--server tcp://provider:5555] [--tags a,b*]` joins the publish endpoint like `probe watch`
   (tags come from `--tags` or the provider's QUERY).
+- **A field device**: `ferrofire top --fd tcp://127.0.0.1:1340` reads the control port of a field device (start the device with `--control`). It sends `QUERY=`, then `READ=` four times a second. It never writes.
+  Add `--write` to send writes from the screen. Move with the arrow keys or `j` and `k`. Then:
+  - `w` opens a prompt for the selected tag. A switch toggles when you press Enter. A number needs a finite number.
+  - Enter checks the value. The screen then asks `write sp 60 -> 80 ? [y/N]`. Press `y` to send, or `n` or Esc to cancel.
+  - `u` writes the last value back, with the same question.
+  - `e` shows the history pane: each write with its state, and the tags that moved after an acked write.
+  The `w` column marks the newest write of each tag: `..` queued, `ok` acked, `!!` rejected, `??` no reply. Each write goes to the
+  device as `BY=<your login>;WRITE=tag:value`. An ack means the write is queued at the provider, not that the process moved.
+  The `--stream`, `--replay` and local sources are read-only, and `w` says so.
 - **A recording**: `ferrofire top --replay run.csv [--speed 4]` plays back a `probe record` CSV at its recorded pace. A cell the recording marks stale is not replayed, so the tag goes
   stale on the viewer's clock.
 
@@ -105,6 +114,8 @@ read and leaks file descriptors); a failed read closes it and the next one recon
 provider=.. delta=..` (or `--json`), and an RTU that cannot be read prints `error=..` for its first failing point that cycle. `--cycles N`
 runs N comparisons `--every` seconds apart (default 1; `0` runs until SIGINT/SIGTERM, the blue-team monitor). It exits 1 if anything was
 printed. The map is written by hand; maps in a SCEPTRE `config.xml` or `reg_addrs` are not read.
+
+The map is not the same as the points that Studio shows. The [Range view](studio.md#range) reads the points from the `config.xml` of each field device. It does not derive them from `infrastructures.yaml` or from the register counter (a follow-up, bead ferrofire-4g10).
 
 `play` runs a script of timed writes (exercise injects): a YAML list of steps, each `at` seconds after the start (default 0, never
 earlier than the step before) with a `write: tag=val[,tag=val]` (globs as in `write`) and an optional `wait_for: "tag >= 3"` (`>= <= == != > <`,

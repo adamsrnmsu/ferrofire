@@ -386,6 +386,9 @@ fn args(dir: &std::path::Path) -> StudioArgs {
         base_x86_64: None,
         base_aarch64: None,
         mcp_stdio: false,
+        range: None,
+        range_allow_loopback: false,
+        sub: None,
     }
 }
 

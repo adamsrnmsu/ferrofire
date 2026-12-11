@@ -1,6 +1,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ApiError } from "./api";
 import { App } from "./App";
 import { StoreProvider } from "./store";
 
@@ -25,6 +26,7 @@ beforeEach(async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   h.api.mockReset();
   h.api.mockImplementation(async (_m: string, p: string) => {
+    if (p.startsWith("/api/range")) throw new ApiError(404, "no range");
     if (p === "/api/blocks") return [t];
     if (p === "/api/diagrams") return [{ name: "a", rev: 1, blocks: 1, kind: "diagram" }];
     if (p.includes("/lessons")) return [];

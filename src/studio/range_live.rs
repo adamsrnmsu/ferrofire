@@ -1,0 +1,872 @@
+//! The live link of a range: one poll thread reads the provider (`READ=`) and each field device (`STATUS`), and tells the
+//! browser through one broadcast of events. Nothing opens a socket before Connect, only while an SSE client listens, and
+//! only to addresses the range lists. Requests time out after 1 s and at most 16 run at once, so a dead host costs one
+//! timeout and blocks no other host.
+
+use super::range::{health, Health, RNode, Range};
+use crate::probe::rows_of;
+use crate::pull::{read_chunk, requests, update_msg};
+use crate::transport::Requester;
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::broadcast;
+use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
+
+/// Timeout of each request.
+pub const TIMEOUT_MS: i32 = 1000;
+/// Requests in flight at most.
+pub const IN_FLIGHT: usize = 16;
+const PERIOD: Duration = Duration::from_millis(500);
+/// A `values` event goes out at most 4 times a second.
+const VALUES_EVERY_MS: u64 = 250;
+/// After a write is acked, tags are watched for this long.
+const WINDOW_MS: u64 = 10_000;
+/// Moved tags listed for each write.
+const TOP: usize = 5;
+/// Events kept for `GET /api/range/events`.
+pub const LOG_CAP: usize = 500;
+
+/// How Studio reaches a node. The real one opens a ZMTP requester; tests use fakes.
+pub trait Connector: Send + Sync {
+    fn open(&self, endpoint: &str) -> Result<Box<dyn Requester>, String>;
+    /// A TCP connect to `endpoint` (`tcp://host:port`) that sends nothing.
+    fn reach(&self, endpoint: &str) -> Result<(), String>;
+}
+
+pub struct Net;
+
+/// At most `IN_FLIGHT` requests of the hub run at once, whoever asks: the poll, a test, a sync or a reach.
+struct Sem {
+    free: Mutex<usize>,
+    cv: Condvar,
+}
+
+/// A permit of the `Sem`, given back on drop.
+struct Permit<'a>(&'a Sem);
+
+impl Sem {
+    fn take(&self) -> Permit<'_> {
+        let mut n = self
+            .cv
+            .wait_while(self.free.lock().unwrap(), |n| *n == 0)
+            .unwrap();
+        *n -= 1;
+        Permit(self)
+    }
+}
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        *self.0.free.lock().unwrap() += 1;
+        self.0.cv.notify_one();
+    }
+}
+
+/// A requester whose calls each hold a permit.
+struct Limited(Box<dyn Requester>, Arc<Sem>);
+
+impl Requester for Limited {
+    fn call(&mut self, req: &[u8]) -> Result<Vec<u8>, String> {
+        let _p = self.1.take();
+        self.0.call(req)
+    }
+}
+
+/// `tcp://<ip>:<port>` as an address. A name is refused: a range can come from a POST, and a name would make Studio do a
+/// DNS lookup for whoever wrote the range.
+pub fn tcp_ip(endpoint: &str) -> Result<std::net::SocketAddr, String> {
+    (endpoint.strip_prefix("tcp://"))
+        .and_then(|a| a.parse().ok())
+        .ok_or_else(|| format!("{endpoint} is not tcp://<ip address>:<port>"))
+}
+
+impl Connector for Net {
+    fn open(&self, endpoint: &str) -> Result<Box<dyn Requester>, String> {
+        tcp_ip(endpoint)?;
+        crate::transport::requester(endpoint, TIMEOUT_MS)
+    }
+
+    fn reach(&self, endpoint: &str) -> Result<(), String> {
+        let sa = tcp_ip(endpoint)?;
+        std::net::TcpStream::connect_timeout(&sa, Duration::from_millis(TIMEOUT_MS as u64))
+            .map(drop)
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum RangeEvent {
+    Status {
+        host: String,
+        state: Health,
+        detail: String,
+    },
+    /// Only the tags that changed.
+    Values { values: BTreeMap<String, f64> },
+    /// A write in the ledger of a field device. It comes again, with the same `seq`, when its state changes.
+    Write {
+        seq: u64,
+        t_ms: u64,
+        host: String,
+        by: String,
+        via: String,
+        tag: String,
+        value: Value,
+        state: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        reason: String,
+    },
+    /// A tag that moved after the write `write_seq` of `host` (observed change, not proof of cause).
+    Moved {
+        write_seq: u64,
+        host: String,
+        tag: String,
+        before: f64,
+        after: f64,
+        dt_ms: u64,
+    },
+    /// A client fell behind: it must load the range again.
+    Resync,
+}
+
+/// An event with its number. The number grows by one for each event, so `since=<n>` can ask for the rest.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Stamped {
+    pub n: u64,
+    #[serde(flatten)]
+    pub ev: RangeEvent,
+}
+
+/// What a client sees for a broadcast item: a lag means `resync`.
+pub fn frame(r: Result<Stamped, BroadcastStreamRecvError>) -> Stamped {
+    r.unwrap_or(Stamped {
+        n: 0,
+        ev: RangeEvent::Resync,
+    })
+}
+
+/// `READ=` every tag. Returns the numeric values and the tags whose value is not a number.
+pub fn read_values(
+    req: &mut dyn Requester,
+    tags: &[String],
+) -> Result<(BTreeMap<String, f64>, Vec<String>), String> {
+    let (mut vals, mut bad) = (BTreeMap::new(), vec![]);
+    for q in requests(tags) {
+        for row in rows_of(&read_chunk(req, &q)?)? {
+            match crate::datagram::value(&row.value) {
+                Some(x) => vals.insert(row.tag, x),
+                None => {
+                    bad.push(row.tag);
+                    None
+                }
+            };
+        }
+    }
+    Ok((vals, bad))
+}
+
+/// `read_values`, except a tag the provider does not have is left out (and noted in `gone`) instead of failing the read.
+pub fn read_present(
+    req: &mut dyn Requester,
+    tags: &[String],
+    gone: &mut BTreeSet<String>,
+) -> Result<BTreeMap<String, f64>, String> {
+    loop {
+        let want: Vec<String> = tags
+            .iter()
+            .filter(|t| !gone.contains(*t))
+            .cloned()
+            .collect();
+        match read_values(req, &want) {
+            Ok((vals, _)) => return Ok(vals),
+            Err(e) => {
+                let t = (e.split_once("Tag '")).and_then(|(_, r)| r.split_once("' not found"));
+                if !t.is_some_and(|(t, _)| gone.insert(t.into())) {
+                    return Err(e);
+                }
+            }
+        }
+    }
+}
+
+/// A tag that moved: from `before` to `after`, `rel` is the change as a fraction of the span of the tag.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MovedTag {
+    pub tag: String,
+    pub before: f64,
+    pub after: f64,
+    pub rel: f64,
+}
+
+/// The moved rule (spec 8): a tag moved if `|after - before| > max(2 % of its span, 3 x its noise, 1e-6 of its size)`. `scale` gives the
+/// span and the noise of a tag. The top 5 by relative change, biggest first.
+/// ponytail: this is correlation. When two people write at once, a tag can be listed under the wrong write.
+pub fn moved(
+    before: &BTreeMap<String, f64>,
+    after: &BTreeMap<String, f64>,
+    scale: impl Fn(&str) -> (f64, f64),
+) -> Vec<MovedTag> {
+    let mut v: Vec<MovedTag> = (after.iter())
+        .filter_map(|(t, &a)| {
+            let b = *before.get(t)?;
+            let (span, noise) = scale(t);
+            let d = (a - b).abs();
+            // the floor: a 1-ulp difference of a tag that never changed is not a move
+            let floor = 1e-6 * b.abs().max(1.0);
+            (d > (0.02 * span).max(3.0 * noise).max(floor)).then(|| MovedTag {
+                tag: t.clone(),
+                before: b,
+                after: a,
+                rel: d / span.max(floor),
+            })
+        })
+        .collect();
+    v.sort_by(|a, b| b.rel.total_cmp(&a.rel).then_with(|| a.tag.cmp(&b.tag)));
+    v.truncate(TOP);
+    v
+}
+
+/// Holds back value changes so the `values` event goes out 4 times a second at most, with the tags that differ from
+/// what the client already has.
+#[derive(Default)]
+pub struct ValuesOut {
+    sent: BTreeMap<String, f64>,
+    pending: BTreeMap<String, f64>,
+    last_ms: Option<u64>,
+}
+
+impl ValuesOut {
+    pub fn feed(
+        &mut self,
+        now: &BTreeMap<String, f64>,
+        now_ms: u64,
+    ) -> Option<BTreeMap<String, f64>> {
+        for (t, x) in now {
+            if self.sent.get(t) == Some(x) {
+                self.pending.remove(t);
+            } else {
+                self.pending.insert(t.clone(), *x);
+            }
+        }
+        let due = self.last_ms.is_none_or(|l| now_ms - l >= VALUES_EVERY_MS);
+        if self.pending.is_empty() || !due {
+            return None;
+        }
+        self.last_ms = Some(now_ms);
+        self.sent.extend(self.pending.clone());
+        Some(std::mem::take(&mut self.pending))
+    }
+}
+
+/// What is known of one tag: its span since Connect, and how much it jitters (mean change between two polls).
+#[derive(Clone, Copy)]
+struct Stat {
+    min: f64,
+    max: f64,
+    last: f64,
+    noise: f64,
+}
+
+impl Stat {
+    fn new(x: f64) -> Stat {
+        Stat {
+            min: x,
+            max: x,
+            last: x,
+            noise: 0.0,
+        }
+    }
+
+    fn feed(&mut self, x: f64) {
+        self.noise = 0.8 * self.noise + 0.2 * (x - self.last).abs();
+        (self.min, self.max, self.last) = (self.min.min(x), self.max.max(x), x);
+    }
+}
+
+/// An acked write whose effect is watched.
+struct Watch {
+    host: String,
+    seq: u64,
+    start_ms: u64,
+    /// When the device took the write, on the clock of the hub.
+    wrote_ms: u64,
+    /// The values just before the write was seen, and the noise of each tag then.
+    before: BTreeMap<String, f64>,
+    noise: BTreeMap<String, f64>,
+    /// What each tag was when it was last listed, so a tag is listed again only when it moves on.
+    listed: BTreeMap<String, f64>,
+}
+
+/// The writes of one device that Studio has seen.
+#[derive(Default)]
+struct HostLog {
+    last: u64,
+    /// `queued` and `no_reply` entries: their state can still change.
+    open: BTreeMap<u64, String>,
+    uptime_ms: u64,
+    /// The first reply of the device was read: the entries in it are history and start no watch.
+    seeded: bool,
+}
+
+impl Live {
+    /// A new ledger entry for `tag` (not one of the history that a device shows at the first read). Tags older than the
+    /// window go, so a device that streams new tag names cannot grow the map for ever.
+    /// ponytail: the window starts when a poll sees the entry, so a write just before a test and not yet polled is not seen.
+    fn saw_write(&mut self, tag: String, now_ms: u64, history: bool) {
+        if !history {
+            self.last_write
+                .retain(|_, t| now_ms.saturating_sub(*t) < WINDOW_MS);
+            self.last_write.insert(tag, now_ms);
+        }
+    }
+}
+
+impl Live {
+    /// The newest read of the provider made at or before `t`, else the oldest one there is.
+    fn before(&self, t: u64) -> BTreeMap<String, f64> {
+        (self.snaps.iter().rev().find(|(at, _)| *at <= t))
+            .or(self.snaps.front())
+            .map_or_else(BTreeMap::new, |(_, v)| v.clone())
+    }
+
+    /// Remember a read of the provider; reads older than the window go.
+    fn keep(&mut self, at: u64, vals: &BTreeMap<String, f64>) {
+        self.snaps.push_back((at, vals.clone()));
+        while self
+            .snaps
+            .front()
+            .is_some_and(|(t, _)| at.saturating_sub(*t) > WINDOW_MS)
+        {
+            self.snaps.pop_front();
+        }
+    }
+}
+
+impl HostLog {
+    /// The `LOG=` argument: below the oldest entry that is not final yet, else the newest seq seen.
+    fn since(&self) -> u64 {
+        self.open.keys().next().map_or(self.last, |s| s - 1)
+    }
+}
+
+#[derive(Default)]
+struct Live {
+    logs: BTreeMap<String, HostLog>,
+    stats: BTreeMap<String, Stat>,
+    watches: Vec<Watch>,
+    n: u64,
+    log: VecDeque<Stamped>,
+    /// Time of the last good reply of each host.
+    ok_ms: BTreeMap<String, u64>,
+    /// What each host was last said to be: its state, and whether the detail was `ok`. A change of error text is not news.
+    shown: BTreeMap<String, (Health, bool)>,
+    values: BTreeMap<String, f64>,
+    /// The last reads of the provider with the time of each, oldest first, for the values before a write.
+    snaps: VecDeque<(u64, BTreeMap<String, f64>)>,
+    out: ValuesOut,
+    /// When a ledger entry for each tag was last seen, on the clock of the poll.
+    last_write: BTreeMap<String, u64>,
+    /// Tags the provider said it does not have: they are not asked for again (that drift shows in Sync).
+    /// ponytail: kept until Studio restarts; a tag the provider gains later is read after a restart.
+    gone: BTreeSet<String>,
+}
+
+pub struct RangeHub {
+    conn: Arc<dyn Connector>,
+    tx: broadcast::Sender<Stamped>,
+    t0: Instant,
+    /// Unix milliseconds at `t0`: the clock of a ledger `t_ms` is the wall clock of the device.
+    wall0_ms: u64,
+    /// Milliseconds added to the clock: a test moves time on without waiting.
+    skew_ms: AtomicU64,
+    clients: AtomicUsize,
+    connected: AtomicBool,
+    /// Which connect the poll thread belongs to; a thread of an older connect ends.
+    epoch: AtomicU64,
+    sem: Arc<Sem>,
+    st: Mutex<Live>,
+}
+
+impl Default for RangeHub {
+    fn default() -> Self {
+        Self::new(Arc::new(Net))
+    }
+}
+
+/// Counts an open SSE stream; polling runs while one exists.
+pub struct Client(Arc<RangeHub>);
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.0.clients.fetch_sub(1, SeqCst);
+    }
+}
+
+/// True when `ep` is an endpoint of the range: a provider, control or protocol port of a node. A `reach` address is not.
+pub fn allowed(r: &Range, ep: &str) -> bool {
+    r.nodes.iter().any(|n| {
+        let e = &n.endpoints;
+        [e.rep.as_deref(), e.control.as_deref()]
+            .into_iter()
+            .flatten()
+            .chain(e.protocols.iter().map(|p| p.1.as_str()))
+            .any(|x| x == ep)
+    })
+}
+
+impl RangeHub {
+    pub fn new(conn: Arc<dyn Connector>) -> RangeHub {
+        RangeHub {
+            conn,
+            tx: broadcast::channel(256).0,
+            t0: Instant::now(),
+            wall0_ms: unix_ms(),
+            skew_ms: AtomicU64::new(0),
+            clients: AtomicUsize::new(0),
+            connected: AtomicBool::new(false),
+            epoch: AtomicU64::new(0),
+            sem: Arc::new(Sem {
+                free: Mutex::new(IN_FLIGHT),
+                cv: Condvar::new(),
+            }),
+            st: Mutex::default(),
+        }
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<Stamped> {
+        self.tx.subscribe()
+    }
+
+    /// Milliseconds since the hub started: the clock of health and values.
+    pub fn now_ms(&self) -> u64 {
+        self.t0.elapsed().as_millis() as u64 + self.skew_ms.load(SeqCst)
+    }
+
+    /// The unix time of hub time 0, so a test can write a ledger time on the clock of the hub.
+    #[doc(hidden)]
+    pub fn wall0_ms(&self) -> u64 {
+        self.wall0_ms
+    }
+
+    /// Move the clock on by `ms`, for tests of what depends on time (an arm that ends).
+    #[doc(hidden)]
+    pub fn advance(&self, ms: u64) {
+        self.skew_ms.fetch_add(ms, SeqCst);
+    }
+
+    pub fn client(self: &Arc<Self>) -> Client {
+        self.clients.fetch_add(1, SeqCst);
+        Client(self.clone())
+    }
+
+    pub fn connected(&self) -> bool {
+        self.connected.load(SeqCst)
+    }
+
+    /// Start polling `get()`'s range, if not started. The thread ends on `disconnect`.
+    pub fn connect(self: &Arc<Self>, get: impl Fn() -> Option<Arc<Range>> + Send + 'static) {
+        if self.connected.swap(true, SeqCst) {
+            return;
+        }
+        // a device may have restarted while Studio was away: read its ledger again, as history
+        self.st.lock().unwrap().logs.clear();
+        let (hub, me) = (self.clone(), self.epoch.fetch_add(1, SeqCst) + 1);
+        std::thread::spawn(move || {
+            while hub.connected() && hub.epoch.load(SeqCst) == me {
+                if let Some(r) = get() {
+                    hub.tick(&r, hub.now_ms());
+                }
+                std::thread::sleep(PERIOD);
+            }
+        });
+    }
+
+    pub fn disconnect(&self) {
+        self.connected.store(false, SeqCst);
+    }
+
+    /// The current health of each host. A host that never answered is `unreachable`, a host that Studio never asks (no
+    /// control endpoint, not the provider) is `not_polled`.
+    pub fn healths(&self, r: &Range) -> BTreeMap<String, Health> {
+        let (l, now) = (self.st.lock().unwrap(), self.now_ms());
+        let provider = provider_of(r).map(|p| p.0);
+        r.nodes
+            .iter()
+            .map(|n| (n.host.clone(), node_health(&l, n, now, provider)))
+            .collect()
+    }
+
+    /// True when a device ledger showed a write to `tag` less than `WINDOW_MS` before `now_ms`.
+    pub fn written_recently(&self, tag: &str, now_ms: u64) -> bool {
+        let l = self.st.lock().unwrap();
+        (l.last_write.get(tag)).is_some_and(|t| now_ms.saturating_sub(*t) < WINDOW_MS)
+    }
+
+    pub fn values(&self) -> BTreeMap<String, f64> {
+        self.st.lock().unwrap().values.clone()
+    }
+
+    /// The logged events after number `since`, and the number of the last event.
+    pub fn events_since(&self, since: u64) -> (Vec<Stamped>, u64) {
+        let l = self.st.lock().unwrap();
+        let ev = l.log.iter().filter(|e| e.n > since).cloned().collect();
+        (ev, l.n)
+    }
+
+    pub fn allowed(&self, r: &Range, ep: &str) -> bool {
+        allowed(r, ep)
+    }
+
+    /// A requester for `ep`, if the range lists it.
+    pub fn open(&self, r: &Range, ep: &str) -> Result<Box<dyn Requester>, String> {
+        if !allowed(r, ep) {
+            return Err(format!("{ep} is not an address of the range"));
+        }
+        Ok(Box::new(Limited(
+            self.conn.open(&r.dial(ep))?,
+            self.sem.clone(),
+        )))
+    }
+
+    /// A TCP connect to `ep`, if the range lists it.
+    pub fn reach(&self, r: &Range, ep: &str) -> Result<(), String> {
+        if !allowed(r, ep) {
+            return Err(format!("{ep} is not an address of the range"));
+        }
+        let _p = self.sem.take();
+        self.conn.reach(&r.dial(ep))
+    }
+
+    fn ask(&self, r: &Range, ep: &str, req: &str) -> Result<String, String> {
+        update_msg(&self.open(r, ep)?.call(req.as_bytes())?)
+    }
+
+    /// The tags the provider at `rep` serves (`QUERY=`).
+    pub fn query_tags(&self, r: &Range, rep: &str) -> Result<Vec<String>, String> {
+        crate::probe::tag_list(&self.open(r, rep)?.call(b"QUERY=")?)
+    }
+
+    /// What a field device says about itself (`STATUS`).
+    pub fn status(&self, r: &Range, control: &str) -> Result<Value, String> {
+        serde_json::from_str(&self.ask(r, control, "STATUS")?).map_err(|e| e.to_string())
+    }
+
+    fn emit(&self, l: &mut Live, ev: RangeEvent) {
+        l.n += 1;
+        let s = Stamped { n: l.n, ev };
+        if !matches!(s.ev, RangeEvent::Values { .. }) {
+            if l.log.len() == LOG_CAP {
+                l.log.pop_front();
+            }
+            l.log.push_back(s.clone());
+        }
+        let _ = self.tx.send(s);
+    }
+
+    /// One poll of every node. Returns false, and opens nothing, unless connected with a client listening.
+    pub fn tick(&self, r: &Range, now_ms: u64) -> bool {
+        if !self.connected() || self.clients.load(SeqCst) == 0 {
+            return false;
+        }
+        let fds: Vec<&RNode> = r
+            .nodes
+            .iter()
+            .filter(|n| n.endpoints.control.is_some())
+            .collect();
+        let next = AtomicUsize::new(0);
+        // the provider is read while the devices are polled; what it says is applied after them, so a write seen in
+        // this poll still starts its watch from the values of the poll before
+        let fetched = std::thread::scope(|s| {
+            let provider = s.spawn(|| self.fetch_provider(r, now_ms));
+            for _ in 0..IN_FLIGHT.min(fds.len()) {
+                s.spawn(|| {
+                    while let Some(n) = fds.get(next.fetch_add(1, SeqCst)) {
+                        self.poll_fd(r, n, now_ms);
+                    }
+                });
+            }
+            provider.join().unwrap()
+        });
+        if let Some(f) = fetched {
+            self.apply_provider(f);
+        }
+        true
+    }
+
+    /// The time of a reply: never before the start of the poll that asked.
+    fn stamp(&self, now_ms: u64) -> u64 {
+        now_ms.max(self.now_ms())
+    }
+
+    /// Record the answer of `host`, and say so when its state changed, or the detail went to or from `ok`.
+    fn report(&self, host: &str, now_ms: u64, res: Result<String, String>) {
+        let mut l = self.st.lock().unwrap();
+        let detail = match res {
+            Ok(d) => {
+                l.ok_ms.insert(host.into(), now_ms);
+                d
+            }
+            Err(e) => e,
+        };
+        let state = host_health(&l, host, now_ms);
+        let key = (state, detail == "ok");
+        if l.shown.get(host) != Some(&key) {
+            l.shown.insert(host.into(), key);
+            let host = host.into();
+            self.emit(
+                &mut l,
+                RangeEvent::Status {
+                    host,
+                    state,
+                    detail,
+                },
+            );
+        }
+    }
+
+    fn poll_fd(&self, r: &Range, n: &RNode, now_ms: u64) {
+        let ep = n.endpoints.control.as_deref().unwrap_or_default();
+        let st = self.status(r, ep);
+        let res = (st.as_ref()).map(|s| provider_ok(s).map_or_else(|e| e, |_| "ok".into()));
+        self.report(&n.host, self.stamp(now_ms), res.map_err(|e| e.clone()));
+        if let Ok(s) = st {
+            self.poll_log(r, n, ep, s["uptime_ms"].as_u64(), now_ms);
+        }
+    }
+
+    /// `LOG=` of one device: a `write` event for each new entry, and again when an entry changes state. An entry that
+    /// ends `acked` starts a watch of the provider values. A device that restarted (lower uptime) starts its log again.
+    fn poll_log(&self, r: &Range, n: &RNode, ep: &str, uptime: Option<u64>, now_ms: u64) {
+        let mut l = self.st.lock().unwrap();
+        let log = l.logs.entry(n.host.clone()).or_default();
+        if let Some(up) = uptime {
+            if up < log.uptime_ms {
+                *log = HostLog::default();
+            }
+            log.uptime_ms = up;
+        }
+        let since = log.since();
+        drop(l);
+        // a device without the LOG verb answers an error: it has no ledger to show
+        let Ok(text) = self.ask(r, ep, &format!("LOG={since}")) else {
+            return;
+        };
+        let Ok(Value::Array(entries)) = serde_json::from_str(&text) else {
+            return;
+        };
+        let mut l = self.st.lock().unwrap();
+        let history =
+            !std::mem::replace(&mut l.logs.entry(n.host.clone()).or_default().seeded, true);
+        for e in &entries {
+            self.entry_seen(&mut l, &n.host, e, now_ms, history);
+        }
+    }
+
+    fn entry_seen(&self, l: &mut Live, host: &str, e: &Value, now_ms: u64, history: bool) {
+        let (Some(seq), Some(state)) = (e["seq"].as_u64(), e["state"].as_str()) else {
+            return;
+        };
+        let log = l.logs.entry(host.into()).or_default();
+        let known = log.open.get(&seq).cloned();
+        let fresh = seq > log.last;
+        if !fresh && known.as_deref().is_none_or(|k| k == state) {
+            return;
+        }
+        log.last = log.last.max(seq);
+        // a `no_reply` write can still be acked later, so it stays open like `queued`
+        match state {
+            "queued" | "no_reply" => log.open.insert(seq, state.into()),
+            _ => log.open.remove(&seq),
+        };
+        // a device can send anything: cut each text to what a real one sends (`control.rs` keeps `by` to 32)
+        let text = |k: &str, max: usize| {
+            e[k].as_str()
+                .unwrap_or_default()
+                .chars()
+                .take(max)
+                .collect::<String>()
+        };
+        l.saw_write(text("tag", 128), now_ms, history);
+        let ev = RangeEvent::Write {
+            seq,
+            t_ms: e["t_ms"].as_u64().unwrap_or_default(),
+            host: host.into(),
+            by: text("by", 64),
+            via: text("via", 16),
+            tag: text("tag", 128),
+            value: e["value"].clone(),
+            state: state.into(),
+            reason: text("reason", 256),
+        };
+        self.emit(l, ev);
+        // an acked write with reason `local` took effect on the device only: the provider has nothing to move
+        if state == "acked" && !(history && fresh) && text("reason", 256) != "local" {
+            self.start_watch(l, host, seq, e["t_ms"].as_u64(), now_ms);
+        }
+    }
+
+    /// Watch the provider values after an acked write.
+    fn start_watch(&self, l: &mut Live, host: &str, seq: u64, t_ms: Option<u64>, now_ms: u64) {
+        // The device stamps its own clock (unix ms). It can differ from ours. A clock that is behind only widens the span
+        // (the stamp is held to the window). A write cannot be after the ack that is seen, so a stamp that is ahead is not
+        // trusted: a poll can have read the moved value before the ack, so the span is the whole window.
+        let mapped = t_ms.map_or(now_ms, |t| t.saturating_sub(self.wall0_ms));
+        let oldest = now_ms.saturating_sub(WINDOW_MS);
+        let wrote_ms = if mapped > now_ms {
+            oldest
+        } else {
+            mapped.max(oldest)
+        };
+        l.watches.push(Watch {
+            host: host.into(),
+            seq,
+            start_ms: now_ms,
+            wrote_ms,
+            before: l.before(wrote_ms),
+            noise: l.stats.iter().map(|(t, s)| (t.clone(), s.noise)).collect(),
+            listed: BTreeMap::new(),
+        });
+    }
+
+    /// Tell what moved since each watched write, and drop the watches that ran out.
+    fn watch(&self, l: &mut Live, vals: &BTreeMap<String, f64>, now_ms: u64) {
+        l.watches
+            .retain(|w| now_ms.saturating_sub(w.start_ms) <= WINDOW_MS);
+        let mut events = vec![];
+        for w in &mut l.watches {
+            let scale = |t: &str| {
+                let s = l.stats[t];
+                (s.max - s.min, w.noise.get(t).copied().unwrap_or(0.0))
+            };
+            for m in moved(&w.before, vals, scale) {
+                if w.listed.insert(m.tag.clone(), m.after) != Some(m.after) {
+                    events.push(RangeEvent::Moved {
+                        write_seq: w.seq,
+                        host: w.host.clone(),
+                        tag: m.tag,
+                        before: m.before,
+                        after: m.after,
+                        dt_ms: now_ms - w.wrote_ms,
+                    });
+                }
+            }
+        }
+        for e in events {
+            self.emit(l, e);
+        }
+    }
+
+    /// `READ=` of the tags of the devices of the provider. `None` when there is nothing to read.
+    fn fetch_provider<'r>(&self, r: &'r Range, now_ms: u64) -> Option<Fetched<'r>> {
+        let (host, rep) = provider_of(r)?;
+        let tags: BTreeSet<String> = (r.config_tags_for(Some(rep)).into_iter())
+            .map(|t| t.name)
+            .collect();
+        if tags.is_empty() {
+            return None;
+        }
+        let tags: Vec<String> = tags.into_iter().collect();
+        let mut gone = self.st.lock().unwrap().gone.clone();
+        let res = self
+            .open(r, rep)
+            .and_then(|mut q| read_present(&mut *q, &tags, &mut gone));
+        self.st.lock().unwrap().gone = gone;
+        Some(Fetched {
+            host,
+            at: self.stamp(now_ms),
+            res,
+        })
+    }
+
+    fn apply_provider(&self, f: Fetched) {
+        let Fetched { host, at, res } = f;
+        match res {
+            Ok(vals) => {
+                self.report(host, at, Ok("ok".into()));
+                let mut l = self.st.lock().unwrap();
+                for (t, x) in &vals {
+                    (l.stats.entry(t.clone()))
+                        .and_modify(|s| s.feed(*x))
+                        .or_insert(Stat::new(*x));
+                }
+                self.watch(&mut l, &vals, at);
+                l.keep(at, &vals);
+                l.values = vals.clone();
+                if let Some(changed) = l.out.feed(&vals, at) {
+                    self.emit(&mut l, RangeEvent::Values { values: changed });
+                }
+            }
+            Err(e) => self.report(host, at, Err(e)),
+        }
+    }
+}
+
+fn unix_ms() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.unwrap_or_default().as_millis() as u64
+}
+
+/// What one read of the provider brought, and when.
+struct Fetched<'r> {
+    host: &'r str,
+    at: u64,
+    res: Result<BTreeMap<String, f64>, String>,
+}
+
+/// The provider of the range: the host and its REP endpoint. One provider for each range is assumed.
+pub fn provider_of(r: &Range) -> Option<(&str, &str)> {
+    r.nodes.iter().find_map(|n| {
+        let rep = n
+            .endpoints
+            .rep
+            .as_deref()
+            .filter(|_| n.role == "provider")?;
+        Some((n.host.as_str(), rep))
+    })
+}
+
+/// `Err` with the words for it when a device says it cannot reach its provider.
+pub fn provider_ok(status: &Value) -> Result<(), String> {
+    match status["provider_ok"] == true {
+        true => Ok(()),
+        false => Err("the device cannot reach its provider".into()),
+    }
+}
+
+/// The health of `n`. `provider` is the host of the provider, which Studio reads although it has no control endpoint.
+fn node_health(l: &Live, n: &RNode, now_ms: u64, provider: Option<&str>) -> Health {
+    match n.endpoints.control.is_none() && provider != Some(n.host.as_str()) {
+        true => Health::NotPolled,
+        false => host_health(l, &n.host, now_ms),
+    }
+}
+
+fn host_health(l: &Live, host: &str, now_ms: u64) -> Health {
+    health(
+        l.ok_ms
+            .get(host)
+            .map(|t| Duration::from_millis(now_ms.saturating_sub(*t))),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tag_seen_a_window_ago_is_dropped_and_history_is_not_kept() {
+        let mut l = Live::default();
+        l.saw_write("old".into(), 0, false);
+        l.saw_write("hist".into(), 5_000, true);
+        l.saw_write("new".into(), WINDOW_MS, false);
+        let tags: Vec<_> = l.last_write.keys().cloned().collect();
+        assert_eq!(tags, ["new"]);
+        l.saw_write("next".into(), WINDOW_MS + 1, false);
+        assert_eq!(l.last_write.len(), 2, "inside the window stays");
+    }
+}

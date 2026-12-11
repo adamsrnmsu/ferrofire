@@ -1,0 +1,4 @@
+Small range for the Studio e2e test (studio/web/e2e/range.spec.ts). Made for this repo, not copied.
+All hosts sit on loopback addresses in the ff-e2e container: a provider (tank-start-stop model), one live
+field device (e2e-fd, control port 1340) and one dead field device (e2e-dead, nothing listens).
+e2e-dead lists the tag ghost.level, which the provider does not serve: that is the seeded drift.

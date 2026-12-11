@@ -74,6 +74,7 @@ fn state_in(d: &std::path::Path, token: Option<&str>, hosts: &[&str], bases: Bas
             hosts: hosts.iter().map(|s| s.to_string()).collect(),
             bases,
         }),
+        range: Default::default(),
         #[cfg(feature = "elastic")]
         tutor: Arc::new(ferrofire::studio::tutor::Tutor::new(true, None, None)),
     }

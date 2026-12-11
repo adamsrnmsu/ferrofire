@@ -171,6 +171,13 @@ enum F {
     ShActual,
     /// Reads RATE_C, writes all three rating columns, as pybennu does.
     BrMva,
+    /// Branch flow column (PF, QF, PT or QT) from the last good solve; 0 while the branch is out of service (read-only).
+    /// A write to `active` reads 0 at once. bennu reads 0 at once too: its write runs a solve, and an out-of-service
+    /// branch publishes 0 (fork test `test_out_of_service_branch_reads_zero_and_others_stay_live`).
+    BrFlow(usize),
+    /// Branch current in amps at the from end (`true`) or the to end: |S| / (sqrt(3) * V) with V = Vm * base kV of that
+    /// bus; 0 while out of service or V is 0 (read-only). The to end is bennu's `current`.
+    BrAmps(bool),
     /// Generator ramp tags (only present once `enable_ramp` ran), read-only.
     RampState,
     RampTarget,
@@ -245,7 +252,7 @@ const GEN_FIELDS: [Field; 8] = [
     ("voltage", AN, gen(VG), true),
     ("active", BI, F::Flag(Flag::GenOn), true),
 ];
-const BRANCH_FIELDS: [Field; 9] = [
+const BRANCH_FIELDS: [Field; 15] = [
     ("source", AN, br(F_BUS), false),
     ("target", AN, br(T_BUS), false),
     ("resistance", AN, br(BR_R), true),
@@ -255,6 +262,13 @@ const BRANCH_FIELDS: [Field; 9] = [
     ("turns_ratio", AN, br(TAP), true),
     ("phase_angle", AN, br(SHIFT), true),
     ("active", BI, F::Flag(Flag::BranchOn), true),
+    // pybennu's PyPower provider serves these from the solve (fork branch fix/pypower-branch-flows), read-only
+    ("current_from", AN, F::BrAmps(true), false),
+    ("current", AN, F::BrAmps(false), false),
+    ("source_mw", AN, F::BrFlow(PF), false),
+    ("source_mvar", AN, F::BrFlow(QF), false),
+    ("target_mw", AN, F::BrFlow(PT), false),
+    ("target_mvar", AN, F::BrFlow(QT), false),
 ];
 
 pub struct Power {
@@ -281,6 +295,11 @@ pub struct Power {
     /// Bus row of every generator, and its angle offset in degrees (see `set_gen_angle`).
     gen_row: Vec<usize>,
     gen_angle: Vec<f64>,
+    /// Bus row of each branch's from and to end (a missing bus reads row 0, never used: `pf` rejects
+    /// a branch to an unknown bus, so no solve succeeds, `apply` does not run and the amps stay 0).
+    br_ends: Vec<(usize, usize)>,
+    /// Amps at the (from, to) end of each branch, worked out at each solve with its voltages, as bennu does.
+    amps: Vec<(f64, f64)>,
 }
 
 fn f2(x: f64) -> bool {
@@ -408,6 +427,15 @@ impl Power {
                 .map(|g| rows[&(g[GEN_BUS] as i64)])
                 .collect(),
             gen_angle: vec![0.0; case.gen.len()],
+            amps: vec![(0.0, 0.0); case.branch.len()],
+            br_ends: case
+                .branch
+                .iter()
+                .map(|b| {
+                    let row = |c: usize| rows.get(&(b[c] as i64)).copied().unwrap_or(0);
+                    (row(F_BUS), row(T_BUS))
+                })
+                .collect(),
             case,
         };
         p.build_tags(extra_loads, extra_shunts);
@@ -730,8 +758,56 @@ impl Power {
             F::ShActual if self.shunt_on[r] => self.case.bus[r][BS],
             F::ShActual => 0.0,
             F::BrMva => self.case.branch[r][RATE_C],
+            F::BrFlow(_) | F::BrAmps(_) => self.br_get(t.f, r),
             F::RampState | F::RampTarget => self.ramp_get(t.f, r),
         }
+    }
+
+    fn br_get(&self, f: F, r: usize) -> f64 {
+        match f {
+            F::BrFlow(col) => self.br_flow(r, col),
+            F::BrAmps(from) => self.br_amps(r, from),
+            _ => 0.0,
+        }
+    }
+
+    fn br_flow(&self, r: usize, col: usize) -> f64 {
+        if self.flag(Flag::BranchOn, r) {
+            self.case.branch[r][col]
+        } else {
+            0.0
+        }
+    }
+
+    /// Amps at one end from the last solve; 0 while the branch is out of service.
+    fn br_amps(&self, r: usize, from: bool) -> f64 {
+        let (f, t) = self.amps[r];
+        match (self.flag(Flag::BranchOn, r), from) {
+            (false, _) => 0.0,
+            (_, true) => f,
+            (_, false) => t,
+        }
+    }
+
+    /// |S| / (sqrt(3) V) in amps for S in MVA (`p`, `q`) at a bus: V is its Vm times its base kV, and 0 V gives 0 A.
+    fn amps_at(&self, bus: usize, p: f64, q: f64) -> f64 {
+        let kv = self.case.bus[bus][VM] * self.case.bus[bus][BASE_KV];
+        if kv > 0.0 {
+            1000.0 * p.hypot(q) / (3f64.sqrt() * kv)
+        } else {
+            0.0
+        }
+    }
+
+    /// Work the amps of every branch out of the flows and bus voltages of the solve that was just applied.
+    fn set_amps(&mut self) {
+        self.amps = (0..self.amps.len())
+            .map(|r| {
+                let (f, t) = self.br_ends[r];
+                let b = &self.case.branch[r];
+                (self.amps_at(f, b[PF], b[QF]), self.amps_at(t, b[PT], b[QT]))
+            })
+            .collect();
     }
 
     /// Edit the case. Read-only tags are ignored. Binary fields take any nonzero as true.
@@ -749,7 +825,7 @@ impl Power {
                     self.case.branch[r][col] = x;
                 }
             } // pybennu writes all three rating columns
-            F::GenSum(_) | F::RampState | F::RampTarget => {}
+            F::GenSum(_) | F::BrFlow(_) | F::BrAmps(_) | F::RampState | F::RampTarget => {}
         }
     }
 
@@ -863,6 +939,7 @@ impl Power {
             b[PT] = r[PT];
             b[QT] = r[QT];
         }
+        self.set_amps();
     }
 
     /// `pf::runpf`, retried from a flat start when it fails on a grid that has split.
@@ -917,6 +994,8 @@ impl Power {
                 for g in self.case.gen.iter_mut() {
                     g[QG] = 0.0;
                 }
+                // a DC result has no volts and no vars: amps from it would only look real
+                self.amps.fill((0.0, 0.0));
             }
         }
     }

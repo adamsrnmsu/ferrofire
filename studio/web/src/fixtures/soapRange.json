@@ -1,0 +1,325 @@
+{
+  "edges": [
+    {
+      "from": "rtu-1",
+      "kind": "provider",
+      "to": "power-provider"
+    },
+    {
+      "from": "rtu-2",
+      "kind": "provider",
+      "to": "power-provider"
+    },
+    {
+      "from": "rtu-3",
+      "kind": "provider",
+      "to": "power-provider"
+    },
+    {
+      "from": "rtu-4",
+      "kind": "provider",
+      "to": "power-provider"
+    }
+  ],
+  "health": {
+    "power-provider": "unreachable",
+    "rtu-1": "unreachable",
+    "rtu-2": "unreachable",
+    "rtu-3": "unreachable",
+    "rtu-4": "unreachable"
+  },
+  "issues": [],
+  "name": "soap",
+  "nodes": [
+    {
+      "config": null,
+      "endpoints": {
+        "control": null,
+        "protocols": [],
+        "publish": null,
+        "rep": "tcp://172.16.1.2:5555"
+      },
+      "host": "power-provider",
+      "ifaces": [
+        {
+          "address": "172.16.1.2",
+          "name": "mgmt",
+          "vlan": "MGMT"
+        }
+      ],
+      "os": "linux",
+      "provider": null,
+      "role": "provider"
+    },
+    {
+      "config": {
+        "comms": [
+          [
+            "dnp3-server",
+            "tcp://10.117.4.101:20000"
+          ]
+        ],
+        "input_endpoint": "udp://172.16.1.4;239.0.0.1:40000",
+        "output_endpoint": "tcp://172.16.1.2:5555",
+        "outputs": [
+          "bus-242.active",
+          "generator-1_bus-242.active",
+          "bus-alert.active"
+        ],
+        "path": "injects/override/rtu-1_config.xml",
+        "tags": [
+          "bus-242.voltage",
+          "bus-242.angle",
+          "bus-242.gen_mw",
+          "bus-242.gen_mvar",
+          "bus-242.load_mw",
+          "bus-242.load_mvar",
+          "bus-242.shunt_mvar",
+          "bus-242.active",
+          "bus-242.slack",
+          "generator-1_bus-242.voltage",
+          "generator-1_bus-242.mw",
+          "generator-1_bus-242.mvar",
+          "generator-1_bus-242.active",
+          "bus-alert.voltage",
+          "bus-alert.angle",
+          "bus-alert.gen_mw",
+          "bus-alert.gen_mvar",
+          "bus-alert.load_mw",
+          "bus-alert.load_mvar",
+          "bus-alert.shunt_mvar",
+          "bus-alert.active",
+          "bus-alert.slack"
+        ]
+      },
+      "endpoints": {
+        "control": "tcp://172.16.1.4:1340",
+        "protocols": [
+          [
+            "dnp3",
+            "tcp://10.117.4.101:20000"
+          ]
+        ],
+        "publish": "udp://172.16.1.4;239.0.0.1:40000",
+        "rep": "tcp://172.16.1.2:5555"
+      },
+      "host": "rtu-1",
+      "ifaces": [
+        {
+          "address": "10.117.4.101",
+          "name": "exp",
+          "vlan": "EXP"
+        },
+        {
+          "address": "172.16.1.4",
+          "name": "mgmt",
+          "vlan": "MGMT"
+        }
+      ],
+      "os": "linux",
+      "provider": "power-provider",
+      "role": "fd-server"
+    },
+    {
+      "config": {
+        "comms": [
+          [
+            "dnp3-server",
+            "tcp://10.117.4.102:20000"
+          ]
+        ],
+        "input_endpoint": "udp://172.16.1.5;239.0.0.1:40000",
+        "output_endpoint": "tcp://172.16.1.2:5555",
+        "outputs": [
+          "bus-243.active",
+          "load-1_bus-243.active",
+          "generator-1_bus-243.active"
+        ],
+        "path": "injects/override/rtu-2_config.xml",
+        "tags": [
+          "bus-243.voltage",
+          "bus-243.angle",
+          "bus-243.gen_mw",
+          "bus-243.gen_mvar",
+          "bus-243.load_mw",
+          "bus-243.load_mvar",
+          "bus-243.shunt_mvar",
+          "bus-243.active",
+          "bus-243.slack",
+          "load-1_bus-243.mw",
+          "load-1_bus-243.mvar",
+          "load-1_bus-243.active",
+          "generator-1_bus-243.voltage",
+          "generator-1_bus-243.mw",
+          "generator-1_bus-243.mvar",
+          "generator-1_bus-243.active"
+        ]
+      },
+      "endpoints": {
+        "control": "tcp://172.16.1.5:1340",
+        "protocols": [
+          [
+            "dnp3",
+            "tcp://10.117.4.102:20000"
+          ]
+        ],
+        "publish": "udp://172.16.1.5;239.0.0.1:40000",
+        "rep": "tcp://172.16.1.2:5555"
+      },
+      "host": "rtu-2",
+      "ifaces": [
+        {
+          "address": "10.117.4.102",
+          "name": "exp",
+          "vlan": "EXP"
+        },
+        {
+          "address": "172.16.1.5",
+          "name": "mgmt",
+          "vlan": "MGMT"
+        }
+      ],
+      "os": "linux",
+      "provider": "power-provider",
+      "role": "fd-server"
+    },
+    {
+      "config": {
+        "comms": [
+          [
+            "dnp3-server",
+            "tcp://10.117.4.103:20000"
+          ]
+        ],
+        "input_endpoint": "udp://172.16.1.6;239.0.0.1:40000",
+        "output_endpoint": "tcp://172.16.1.2:5555",
+        "outputs": [
+          "bus-244.active",
+          "branch-1_243-244.active"
+        ],
+        "path": "injects/override/rtu-3_config.xml",
+        "tags": [
+          "bus-244.voltage",
+          "bus-244.angle",
+          "bus-244.gen_mw",
+          "bus-244.gen_mvar",
+          "bus-244.load_mw",
+          "bus-244.load_mvar",
+          "bus-244.shunt_mvar",
+          "bus-244.active",
+          "bus-244.slack",
+          "branch-1_243-244.charging",
+          "branch-1_243-244.current",
+          "branch-1_243-244.source_mw",
+          "branch-1_243-244.target_mw",
+          "branch-1_243-244.phase_angle",
+          "branch-1_243-244.active"
+        ]
+      },
+      "endpoints": {
+        "control": "tcp://172.16.1.6:1340",
+        "protocols": [
+          [
+            "dnp3",
+            "tcp://10.117.4.103:20000"
+          ]
+        ],
+        "publish": "udp://172.16.1.6;239.0.0.1:40000",
+        "rep": "tcp://172.16.1.2:5555"
+      },
+      "host": "rtu-3",
+      "ifaces": [
+        {
+          "address": "10.117.4.103",
+          "name": "exp",
+          "vlan": "EXP"
+        },
+        {
+          "address": "172.16.1.6",
+          "name": "mgmt",
+          "vlan": "MGMT"
+        }
+      ],
+      "os": "linux",
+      "provider": "power-provider",
+      "role": "fd-server"
+    },
+    {
+      "config": {
+        "comms": [
+          [
+            "dnp3-server",
+            "tcp://10.117.4.104:20000"
+          ]
+        ],
+        "input_endpoint": "udp://172.16.1.7;239.0.0.1:40000",
+        "output_endpoint": "tcp://172.16.1.2:5555",
+        "outputs": [
+          "bus-245.active",
+          "load-1_bus-245.active",
+          "branch-1_242-245.active",
+          "branch-1_243-245.active"
+        ],
+        "path": "injects/override/rtu-4_config.xml",
+        "tags": [
+          "bus-245.voltage",
+          "bus-245.angle",
+          "bus-245.gen_mw",
+          "bus-245.gen_mvar",
+          "bus-245.load_mw",
+          "bus-245.load_mvar",
+          "bus-245.shunt_mvar",
+          "bus-245.active",
+          "bus-245.slack",
+          "load-1_bus-245.mw",
+          "load-1_bus-245.mvar",
+          "load-1_bus-245.active",
+          "branch-1_242-245.charging",
+          "branch-1_242-245.current",
+          "branch-1_242-245.source_mw",
+          "branch-1_242-245.target_mw",
+          "branch-1_242-245.phase_angle",
+          "branch-1_242-245.active",
+          "branch-1_243-245.charging",
+          "branch-1_243-245.current",
+          "branch-1_243-245.source_mw",
+          "branch-1_243-245.target_mw",
+          "branch-1_243-245.phase_angle",
+          "branch-1_243-245.active"
+        ]
+      },
+      "endpoints": {
+        "control": "tcp://172.16.1.7:1340",
+        "protocols": [
+          [
+            "dnp3",
+            "tcp://10.117.4.104:20000"
+          ]
+        ],
+        "publish": "udp://172.16.1.7;239.0.0.1:40000",
+        "rep": "tcp://172.16.1.2:5555"
+      },
+      "host": "rtu-4",
+      "ifaces": [
+        {
+          "address": "10.117.4.104",
+          "name": "exp",
+          "vlan": "EXP"
+        },
+        {
+          "address": "172.16.1.7",
+          "name": "mgmt",
+          "vlan": "MGMT"
+        }
+      ],
+      "os": "linux",
+      "provider": "power-provider",
+      "role": "fd-server"
+    }
+  ],
+  "reach": {
+    "control": {},
+    "reach": {}
+  },
+  "hidden": 4
+}

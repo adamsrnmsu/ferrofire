@@ -45,8 +45,8 @@ for (const view of views) {
   }
 }
 
-// Tab from the page start reaches each main control within a bound. Observed worst case 11 presses, plus 3.
-const MAX = 14;
+// Tab from the page start reaches each main control within a bound. Observed worst case 14 presses (Toggle theme, after the Range button was added), plus 4.
+const MAX = 18;
 const controls: [string, (p: Page) => ReturnType<Page["locator"]>][] = [
   ["Diagram", (p) => p.getByLabel("Diagram", { exact: true })],
   ["Arrange", (p) => p.getByRole("button", { name: /^Arrange/ })],

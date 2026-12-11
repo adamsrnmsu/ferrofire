@@ -172,7 +172,8 @@ impl Receiver {
     }
 }
 
-fn value(s: &str) -> Option<f64> {
+/// `1.5` -> 1.5, `true` -> 1, `false` -> 0; anything else (or not finite) is not a number.
+pub(crate) fn value(s: &str) -> Option<f64> {
     match s {
         "true" => Some(1.0),
         "false" => Some(0.0),

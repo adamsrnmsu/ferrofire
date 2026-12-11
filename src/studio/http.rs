@@ -43,6 +43,7 @@ pub struct AppState {
     pub ws: Shared,
     pub runs: Arc<Runs>,
     pub cfg: Arc<Config>,
+    pub range: Arc<super::range_http::RangeState>,
     #[cfg(feature = "elastic")]
     pub tutor: Arc<super::tutor::Tutor>,
 }
@@ -103,6 +104,7 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
         .route("/api/lessons/{name}/steps/{n}/show", post(lesson_show))
         .route("/api/lessons/{name}/steps/{n}/reset", post(lesson_reset))
         .route("/api/bundles/{file}", get(download))
+        .merge(super::range_http::routes())
         .route("/api/events", get(events))
         .fallback(spa)
         .with_state(state.clone());
@@ -132,7 +134,7 @@ async fn plain_rejections(req: Request, next: Next) -> Response {
 
 // ---- checks ----------------------------------------------------------------------------------------------------
 
-struct ApiErr(StatusCode, Value);
+pub(super) struct ApiErr(pub(super) StatusCode, pub(super) Value);
 
 impl IntoResponse for ApiErr {
     fn into_response(self) -> Response {
@@ -140,7 +142,7 @@ impl IntoResponse for ApiErr {
     }
 }
 
-fn refuse(code: StatusCode, msg: &str) -> ApiErr {
+pub(super) fn refuse(code: StatusCode, msg: &str) -> ApiErr {
     ApiErr(code, json!({ "error": msg }))
 }
 
@@ -285,9 +287,9 @@ async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response
 
 // ---- handlers --------------------------------------------------------------------------------------------------
 
-type Res = Result<Json<Value>, ApiErr>;
+pub(super) type Res = Result<Json<Value>, ApiErr>;
 
-fn body<T: DeserializeOwned>(b: &Bytes) -> Result<T, ApiErr> {
+pub(super) fn body<T: DeserializeOwned>(b: &Bytes) -> Result<T, ApiErr> {
     serde_json::from_slice(b).map_err(|e| refuse(StatusCode::BAD_REQUEST, &e.to_string()))
 }
 
@@ -441,7 +443,9 @@ fn snapshot(st: &AppState, name: &str) -> Result<Diagram, ApiErr> {
 }
 
 /// Run `f` on a blocking thread, outside the workspace lock.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiErr> {
+pub(super) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ApiErr> {
     let busy =
         |e: tokio::task::JoinError| refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string());
     tokio::task::spawn_blocking(f).await.map_err(busy)
@@ -789,14 +793,28 @@ impl Drop for Disarmer {
     }
 }
 
+fn range_event(
+    r: Result<super::range_live::Stamped, BroadcastStreamRecvError>,
+) -> Result<sse::Event, Infallible> {
+    Ok(sse::Event::default()
+        .event("range")
+        .json_data(super::range_live::frame(r))
+        .unwrap_or_default())
+}
+
 async fn events(
     State(st): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<sse::Event, Infallible>>> {
     let rx = st.ws.lock().unwrap().subscribe();
     let runs = BroadcastStream::new(st.runs.subscribe()).map(run_event);
-    let guard = Disarmer(st.runs.clone());
-    let stream = BroadcastStream::new(rx).map(sse_event).merge(runs);
-    // the page's live connection closing (a reload, a closed tab) disarms every armed run
+    let range = BroadcastStream::new(st.range.hub.subscribe()).map(range_event);
+    let guard = (Disarmer(st.runs.clone()), st.range.hub.client());
+    let stream = BroadcastStream::new(rx)
+        .map(sse_event)
+        .merge(runs)
+        .merge(range);
+    // the page's live connection closing (a reload, a closed tab) disarms every armed run and, as the last one, stops the
+    // range polling
     let stream = stream.map(move |e| {
         let _held = &guard;
         e

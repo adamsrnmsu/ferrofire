@@ -29,6 +29,7 @@ Full examples: `models/waterway.yaml` and `models/pump-station.yaml` in the repo
 - **Power cases**: a PYPOWER `.py` (literal subset), a MATPOWER `.m`, or `inline:` in the model.
 - **Coupling**: `power.drive` sets loads from process values, for example a pump flow sets a bus load in MW.
 - **Tags**: the waterway tags and the full PYPOWER/pybennu tag vocabulary (`bus-N.voltage`, `branch-1_F-T.active`, ...).
+- **Branch flow tags**: each branch also serves six read-only tags from the last good power flow, as the pybennu PyPower provider does with the branch-flow fix (a fork branch, `fix/pypower-branch-flows`, not in upstream bennu): `source_mw`, `source_mvar`, `target_mw`, `target_mvar` (MW and Mvar at each end, as PYPOWER PF, QF, PT and QT: positive is into the branch), `current_from` and `current` (amps at the from end and at the to end). Current is |S| / (sqrt(3) * V), with S in MVA and V in kV (bus voltage in pu times the bus base kV). A branch that is out of service reads 0 on all six. A current reads 0 when the bus base kV is 0. After a failed solve the last good values stay, and before a first good solve they read 0. A write to one of these tags is ignored.
 - **HELICS**: a `helics:` section makes `ferrofire run` a HELICS federate; see [HELICS](helics.md).
 - **Hardware**: a `hardware:` list; see below.
 

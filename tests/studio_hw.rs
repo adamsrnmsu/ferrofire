@@ -61,6 +61,7 @@ fn state(t: &str, y: &str) -> AppState {
             hosts: vec![],
             bases: Bases::default().with_host(),
         }),
+        range: Default::default(),
         #[cfg(feature = "elastic")]
         tutor: std::sync::Arc::new(ferrofire::studio::tutor::Tutor::new(true, None, None)),
     };

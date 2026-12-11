@@ -33,6 +33,7 @@ ferrofire studio --dir models/ --mcp-stdio  # MCP on stdin/stdout, no HTTP liste
 | `--listen ADDR` | default `127.0.0.1:7654`; anything but a loopback address needs `--token` |
 | `--token T` | required as `Authorization: Bearer T` on every API, MCP and event request (`?token=T` also works on `/api/events`, for `EventSource`) |
 | `--base-x86-64 PATH`, `--base-aarch64 PATH` | the ferrofire executable to bundle into for that architecture; the running executable fills its own slot. Bundling needs a Linux (ELF) base: on macOS the running executable is Mach-O, so pass `--base-aarch64` and `--base-x86-64` with the binaries from a Linux [release archive](install.md) |
+| `--range DIR` | load a SCEPTRE range (see [Range](#range)). Studio refuses to start if the directory has no hosts |
 | `--mcp-stdio` | serve MCP on stdin/stdout instead of HTTP |
 
 !!! warning "Anyone who reaches the studio can edit models and start runs"
@@ -143,6 +144,8 @@ A malformed field (`"direction": "up"`) is a 400 as for any op. A stale `base_re
 
 `GET /api/events` sends `change`, `deleted` and `error` events, each with the `Event` JSON as data (`name`, `rev`,
 `kind`, `diagram`, `ports`, `error`), and `resync` (no data) when a slow reader fell behind and should reload everything.
+
+The same stream carries `range` events when a range is connected (see [Range](#range)).
 
 ### Live run
 
@@ -739,6 +742,103 @@ Addresses: `%IX`/`%QX` 0.0 to 127.7, `%IW`/`%QW` 0 to 1023; `%MD`, `%ML` and any
 `contact`, `coil` (`mode` normal, set or reset), `timer`, `counter`, `compare`, `move`, `math` and `parallel`. Errors
 read `block.program.rung N: ...`. Every element runs; see [Ladder logic](ladder.md).
 
+## Range
+
+The Range view shows a SCEPTRE range: the hosts, the networks and the ferrofire field devices. It checks that the field
+device configs and the provider agree. It can also test a field device and show every write that a person makes at a
+terminal. For a walk-through, see the [Studio guide](studio-guide.md#range).
+
+Start Studio with `--range DIR`, or send the files to `POST /api/range`. `DIR` holds the scenario file, the topology file
+and the field device configs (`injects/override/<host>_config.xml`, or `<host>/config.xml`). An optional `range.yaml` maps
+a host to its control port (`control:`) and a host to a forwarded `address:port` (`reach:`). A `reach` address replaces the
+provider endpoint, or the control endpoint of a field device, when Studio opens a socket. It does not add an address to
+the range. Studio refuses an interface address that is not an IP address, and a `control` or `reach` value that is not
+`<ip>:<port>`: each is an error in the issues list. The Sync tab checks the devices of the first provider. Press the `Range` button in the
+header to open the view.
+
+Without `--range` the range routes answer 404, and the Range view is empty.
+
+Check a range without a browser:
+
+```sh
+ferrofire studio range check --dir tests/fixtures/range/soap [--server tcp://172.16.1.2:5555]
+```
+
+It prints the issues and the drift. It exits 1 when one item is an error. With `--server` it also asks the provider for its
+tags. This is the only part of the command that opens a socket.
+
+### What the view shows
+
+- A host node has its role, its address and its health: `ok`, `slow`, `down`, `unreachable` or `not_polled`. A field device with no control endpoint is `not_polled`: Studio never asks it. The provider is never `not_polled`. A plain host such as an HMI is not drawn at all (see the hidden count). The health is in words, not
+  only in colour. Before Connect the node says `not connected`.
+- The Node tab lists the interfaces, the endpoints and the points of the host.
+- The Sync tab lists what differs between the configs and the provider: a tag that a field device lists and the provider
+  does not serve, a provider tag that no device maps, an endpoint that points at the wrong place. The provider `QUERY`
+  lists tag names only. So Sync cannot tell whether an output tag is writable, and it has no `read_only_output` or
+  `unowned_output_tag` item.
+- The Test tab runs a ladder of read-only steps on one host: connect, query, read every tag, ask the device for its status.
+  It writes nothing.
+- The Arm tab arms the same-value test (below) and shows the audit lines.
+- The write feed lists each write that a field device received, newest first, with the person (`BY=`), the way it came in
+  (`tui`, `modbus`, `dnp3`), the tag, the value and the state. It also lists the tags that moved after the write.
+
+### Reading a write
+
+A write goes through four states: `queued`, `acked`, `rejected` and `no_reply`. `acked` means that the provider took the
+write into its queue. It does not mean that the process changed. The feed shows `applied` only when another tag moved
+after the write. Studio finds moved tags by comparing the values that it polls, before and after the write. This is a
+correlation. When two people write at the same time, a tag can be listed under the wrong write.
+
+Studio keeps the last 10 seconds of provider reads. The values "before" are the newest read that is not newer than the
+write time (`t_ms`) of the entry. So a poll that lands between the write and the ack does not hide the move. The `dt_ms`
+of a moved tag counts from that write time, not from the moment Studio saw the ack. The device and Studio can have
+different clocks. Studio holds the write time inside the last 10 seconds before the ack was seen. A device clock that
+runs ahead gives a write time after the ack that Studio saw. Studio does not trust it and compares with the values from 10
+seconds before. The move still shows, and `dt_ms` is 10 seconds. A clock that is behind also makes `dt_ms` too large, at most 10 seconds.
+
+### Safety rules
+
+1. Studio opens no socket before you press Connect, and none while no browser page listens to `/api/events`.
+2. Studio opens sockets only to addresses of the range and only to ports that the host serves. At most 16 requests run at once, for the poll and for every route together. Each request times out after 1 second.
+3. Every range route only reads, except the same-value test. The test needs an arm record. Arming lasts at most 15 minutes.
+   It ends at Disarm, at expiry, and when Studio stops. A write outside the arm scope gets 403.
+4. The same-value test reads a tag and writes the same value back. The process should not change. It still goes to the real
+   provider, so arm only on a range where that is safe. Studio has no route that sets a new process value.
+   The test proves an ACK: the provider took the write into its queue. It does not prove that the provider applied it,
+   because the provider applies its queue at the next tick, after the second read. The answer says `"proves": "ack"`.
+   Studio refuses the test (409) when a device ledger showed a write to the tag in the last 10 seconds, and when another
+   test of the same tag runs. The provider `QUERY` gives names only, so Studio cannot check limits or writability before
+   it sends. The provider refuses a bad write, and Studio shows that refusal.
+5. No MCP tool arms or writes. The MCP range tools are read-only.
+6. Arming needs the typed range name, the host list and a read-only check that passes. Each step goes into
+   `DIR/range-audit.jsonl` (`DIR` is the `--dir` of Studio). Without that file nothing can arm.
+7. The field device control port has no password. Use it on a private network. See
+   [The control port](field-device-config.md#the-control-port).
+8. The ledger and the feed are for display. Nothing allows or blocks a write because of them.
+
+### Range routes
+
+All routes use the same guard as the other routes (token, Origin check, JSON content type).
+
+| Route | Purpose |
+|---|---|
+| `GET /api/range` | the graph of the providers and field devices, the issues and the last health. `hidden` counts the other hosts of the topology, which are not listed. 404 without a range |
+| `POST /api/range` | load `{scenario, topology, configs?: {host: xml}, reach?}` as text. 422 with the issues when there are no hosts |
+| `POST /api/range/reload` | read the files of `--range` again |
+| `POST /api/range/connect`, `POST /api/range/disconnect` | start and stop polling |
+| `GET /api/range/sync` | the drift items, grouped by severity. With Connect it asks the provider. Without it, `live` is false and only the endpoints are checked |
+| `POST /api/range/{host}/test` | the read-only ladder for one host: `{host, ok, steps}`. Every step that has its inputs runs. A step has `status` (`pass`, `fail` or `not_run`), `title`, `endpoint`, `ms`, `summary`, `kind` (why it failed), `items` (`{tag, error}` of the failing tags) and `endpoints` (`{endpoint, status, ms, error}`, for `reach`). `ok` and `detail` stay as before. 409 before Connect |
+| `GET /api/range/arm` | `{armed, hosts, expires_ms, now_ms}`: the arm record and the Studio clock (`expires_ms` and `now_ms` are on the same clock, `expires_ms` is `null` when not armed) |
+| `POST /api/range/arm`, `DELETE /api/range/arm` | arm `{minutes: 1..15, ack: "<range name>", hosts: [..]}`, and disarm |
+| `POST /api/range/{host}/test/write` | armed only: the same-value test for `{tag}` |
+| `GET /api/range/events?since=N` | the logged events after `N`, the last values and the last event number. Use it after a page reload |
+| `GET /api/range/audit` | the audit lines |
+
+The `range` event of `GET /api/events` has a running number `n`. Its `type` is `status`, `values`, `write` or `moved`. Studio
+logs the `status`, `write` and `moved` events (the last 500). A `status` event comes when the state of a host changes, or when its detail goes to or from `ok`. A new error text alone (`timed out` after `No route to host`) sends nothing. So the reason on screen is the first error text, and it can be out of date until the host answers `ok` again. It does not log `values`, because they come four times a second.
+
+MCP has three range tools, `range_get`, `range_sync` and `range_test`. All read only. `range_test {host}` returns the same steps as the test route, and needs Connect in the Range view first. It opens a TCP connection to the host, as the Test tab does.
+
 ## MCP
 
 Tools (each returns its JSON result as text; a failure is a tool error, `isError: true`, with the API's message):
@@ -788,6 +888,7 @@ The HTTP endpoint is stateless (one JSON reply per POST, no session id).
 - Simulation is capped (200,000 steps, 5,000 returned samples) and runs off the request thread.
 - The token is compared in constant time (only its length can leak) and `?token=` on `/api/events` is
   percent-decoded. Keep the listener on a trusted network or behind TLS you terminate yourself.
+- The range routes follow [the range safety rules](#safety-rules): no socket before Connect, and no write without an arm record.
 - The `Content-Type` media type is matched case-insensitively (`Application/JSON; charset=utf-8` is fine).
 
 ## Editor tests and screenshots
@@ -795,7 +896,7 @@ The HTTP endpoint is stateless (one JSON reply per POST, no session id).
 For people working on the editor. `make web-check` runs the type check, the unit tests and the licence check. `make web-e2e` drives the
 editor in Chrome against a studio in a container, one spec per UI path in `studio/web/e2e/` (building a diagram, an edit arriving from an
 agent, issues, import, simulate, bundle, palette search, inspector edits, the Arrange layouts, the theme, keyboard and accessibility checks,
-live runs and writes, the ladder dialog, hardware mode with a fake LabJack T4). It needs Node and Chrome on the host, so it is outside
+live runs and writes, the ladder dialog, hardware mode with a fake LabJack T4, the Range view against a small range in the container). It needs Node and Chrome on the host, so it is outside
 `make check`. `make gallery` starts the same studio and writes 2x screenshots (3200x2000) of the six main views, in dark and light, to
 `target/gallery/`. It works on scratch copies, so `models/` is untouched. Both use the container `ff-e2e` and port 17654, so they cannot run
 together.

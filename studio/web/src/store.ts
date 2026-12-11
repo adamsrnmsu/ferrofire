@@ -2,6 +2,7 @@ import { createContext, createElement, useCallback, useContext, useEffect, useRe
 import { api, ApiError, type ArrangeReq, type BlockType, type Diagram, type Issue, type Kind, type Moved, type Op, type Ports, type Program, type RunEvent, type Summary, type WsEvent } from "./api";
 import { connect } from "./events";
 import { undoOps } from "./graph";
+import { emitRange } from "./rangeStore";
 import { lessonDiagram, pushUndo } from "./lessons";
 import { initTheme, toggleTheme, type Theme } from "./theme";
 
@@ -377,6 +378,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       connect(
         (e) => {
           if (e.type === "run") return dispatch({ type: "run", run: e.run });
+          if (e.type === "range") return emitRange(e.range);
           const ev = e.event;
           // a change above the editor's own rev that the editor did not make itself
           if (e.type === "change" && ev.name === current.current && ev.rev > (latest.current.open?.rev ?? Infinity) && inflight.current === 0 && !own.current.has(ev.rev)) {
@@ -391,7 +393,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               .catch(fail);
           }
         },
-        () => void reload(current.current),
+        () => {
+          void reload(current.current);
+          emitRange({ kind: "resync", n: 0 });
+        },
+        () => emitRange({ kind: "lost", n: 0 }),
       ),
     [reload, fail],
   );

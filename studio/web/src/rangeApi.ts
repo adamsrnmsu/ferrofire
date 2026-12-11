@@ -1,0 +1,99 @@
+import { api, ApiError } from "./api";
+
+/** Health as Studio reports it. `unreachable` means never answered, so the UI says "unreachable from Studio". `not_polled`: Studio has no control endpoint to ask. */
+export type Health = "ok" | "slow" | "down" | "unreachable" | "not_polled";
+export interface RIssue { severity: "error" | "warn" | "info"; host: string | null; msg: string }
+export interface RIface { name: string; vlan: string; address: string }
+export interface REndpoints { rep: string | null; publish: string | null; protocols: [string, string][]; control: string | null }
+export interface RNodeConfig {
+  path: string;
+  tags: string[];
+  outputs: string[];
+  input_endpoint: string | null;
+  output_endpoint: string | null;
+  comms: [string, string][];
+}
+export interface RNode {
+  host: string;
+  role: string;
+  os: string;
+  ifaces: RIface[];
+  provider: string | null;
+  endpoints: REndpoints;
+  config: RNodeConfig | null;
+}
+export interface REdge { from: string; to: string; kind: "provider" | "connected" }
+/** `GET /api/range`: the graph, its issues, and the health of each host. */
+export interface Range {
+  name: string;
+  nodes: RNode[];
+  edges: REdge[];
+  issues: RIssue[];
+  reach: { control: Record<string, string>; reach: Record<string, string> };
+  health: Record<string, Health>;
+  connected: boolean;
+  /** hosts of the topology that are not providers or field devices, and so not in `nodes` */
+  hidden: number;
+}
+/** One item of the sync diff. */
+export interface SyncItem { kind: string; severity: "error" | "warn" | "info"; host: string; tag: string; expected: string; actual: string }
+export interface SyncReport {
+  /** false when Studio is not connected: only the endpoint drift is known */
+  live: boolean;
+  provider_error: string | null;
+  error: boolean;
+  issues: RIssue[];
+  groups: Record<"error" | "warn" | "info", SyncItem[]>;
+}
+export interface TestItem { tag: string; error: string }
+export interface TestHop { endpoint: string; status: "ok" | "refused" | "timeout" | "unreachable"; ms: number; error: string }
+/** One step of the read-only ladder. `kind` is why it failed (a key of the help texts); a step that did not run says why in `summary`. */
+export interface TestStep {
+  step: "reach" | "query" | "read_all" | "control";
+  status: "pass" | "fail" | "not_run";
+  title: string;
+  endpoint: string | null;
+  ms: number;
+  summary: string;
+  kind: string | null;
+  items: TestItem[];
+  endpoints: TestHop[];
+  ok: boolean;
+  detail: string;
+}
+export interface TestResult { host: string; ok: boolean; steps: TestStep[] }
+/** An event of the `range` SSE stream. `n` numbers the logged ones (0 for a resync after a lag). */
+export type RangeEvent =
+  | { kind: "status"; host: string; state: Health; detail: string }
+  | { kind: "values"; values: Record<string, number> }
+  | { kind: "write"; seq: number; t_ms: number; host: string; by: string; via: string; tag: string; value: unknown; state: string; reason?: string }
+  | { kind: "moved"; write_seq: number; host: string; tag: string; before: number; after: number; dt_ms: number }
+  | { kind: "resync" }
+  /** not from the server: the browser lost the stream, and the view is stale until the next resync */
+  | { kind: "lost" };
+export type Stamped = RangeEvent & { n: number };
+export interface AuditLine { t_ms: number; line: string }
+export interface SameValue { host: string; tag: string; ok: boolean; before: string; after: string; /** the provider acked the write; the server does not prove it was applied */ proves: "ack" }
+export interface Replay { events: Stamped[]; values: Record<string, number>; last: number }
+
+const enc = encodeURIComponent;
+
+export const rangeApi = {
+  /** null when Studio has no range (404) */
+  get: (): Promise<Range | null> =>
+    api<Range>("GET", "/api/range").catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }),
+  connect: () => api<{ connected: boolean }>("POST", "/api/range/connect"),
+  disconnect: () => api<{ connected: boolean }>("POST", "/api/range/disconnect"),
+  events: (since: number) => api<Replay>("GET", `/api/range/events?since=${since}`),
+  sync: () => api<SyncReport>("GET", "/api/range/sync"),
+  arm: (minutes: number, ack: string, hosts: string[]) => api<{ armed: boolean; hosts: string[]; until_ms: number }>("POST", "/api/range/arm", { minutes, ack, hosts }),
+  /** the arm record and the server clock; `expires_ms` and `now_ms` are on that clock */
+  armStatus: () => api<{ armed: boolean; hosts: string[]; expires_ms: number; now_ms: number }>("GET", "/api/range/arm"),
+  disarm: () => api<{ armed: boolean }>("DELETE", "/api/range/arm"),
+  audit: () => api<{ lines: AuditLine[] }>("GET", "/api/range/audit"),
+  testWrite: (host: string, tag: string) => api<SameValue>("POST", `/api/range/${enc(host)}/test/write`, { tag }),
+  test: (host: string) => api<TestResult>("POST", `/api/range/${enc(host)}/test`),
+};

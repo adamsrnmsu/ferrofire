@@ -325,3 +325,41 @@ async fn stop_ends_the_connection() {
     d.stop.cancel();
     assert!(m.closed().await);
 }
+
+/// The soap range's rtu-1 (bus-alert is a `type: alert` device: only the alarm input is left) loads in the field device and
+/// the outstation serves just the listed addresses.
+#[tokio::test]
+async fn the_soap_rtu_1_config_is_served_with_its_address_gaps() {
+    let port = free_port();
+    let log = std::env::temp_dir().join(format!("soap-rtu1-{port}.log"));
+    let xml = include_str!("fixtures/range/soap/injects/override/rtu-1_config.xml")
+        .replace(
+            "tcp://10.117.4.101:20000",
+            &format!("tcp://127.0.0.1:{port}"),
+        )
+        .replace("rtu-1-dnp3-outstation.log", log.to_str().unwrap());
+    let (out, store) = common::load(&xml);
+    let stop = CancellationToken::new();
+    tokio::spawn(ferrofire::fd::proto::Module::run(out, store, stop.clone()));
+    let mut m = Master::connect(port).await;
+    let r = m.request(1, &INTEGRITY).await.unwrap();
+    stop.cancel();
+    // binary input 0-1, 3 and 5 (the alarm), binary output 2 and 4, analog input 0-9: no object for 2, 4 or 6+
+    for range in [
+        [1, 2, 0, 0, 1],
+        [1, 2, 0, 3, 3],
+        [1, 2, 0, 5, 5],
+        [10, 2, 0, 2, 2],
+        [10, 2, 0, 4, 4],
+        [30, 6, 0, 0, 9],
+    ] {
+        assert!(r.windows(5).any(|w| w == range), "{range:?} in {r:02x?}");
+    }
+    // and no other range of binary input or binary output: the gaps (BI 2 and 4, BO 0, 1, 3 and above 4) are not served
+    let ranges = |g: u8| -> Vec<[u8; 2]> {
+        let at = r.windows(5).filter(|w| w[..3] == [g, 2, 0]);
+        at.map(|w| [w[3], w[4]]).collect()
+    };
+    assert_eq!(ranges(1), [[0, 1], [3, 3], [5, 5]], "{r:02x?}");
+    assert_eq!(ranges(10), [[2, 2], [4, 4]], "{r:02x?}");
+}

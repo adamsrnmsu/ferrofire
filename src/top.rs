@@ -11,10 +11,13 @@ use crate::hint::lock;
 use crate::log::{pick, run_dirs};
 use crate::model::Value;
 use crate::probe::{follow, json_str, watched};
+use crate::pull::{read_chunk, requests, update_msg};
+use crate::transport::Requester;
+use crate::tui::Writer;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::sync::mpsc::{channel, Receiver as Inbox, Sender};
+use std::sync::mpsc::{channel, Receiver as Inbox, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 /// Frame period: how often a source hands the screen what changed.
@@ -33,6 +36,12 @@ pub enum Msg {
     Frame,
     /// A log line of the attached process, `Level: text`.
     Log(String),
+    /// A tag turned out to be a switch or a number (`--fd`, for the write prompt).
+    Kind(String, Kind),
+    /// Write ledger entries of a field device, newest state (`--fd --write`).
+    Ledger(Vec<LedgerRow>),
+    /// A write did not reach the device or the device refused it: its send number (1 for the first write sent), the tag and why.
+    WriteFailed(u64, String, String),
     /// The source ended (process exited, replay finished, listen failed).
     Closed(String),
 }
@@ -85,6 +94,11 @@ impl Table {
             t.hist.pop_front();
         }
         t.hist.push_back(value);
+    }
+
+    /// The newest value of `name`, whatever the screen shows (it may be paused).
+    pub fn value(&self, name: &str) -> Option<f64> {
+        self.tags.get(name).map(|t| t.value)
     }
 
     /// One row per tag, by name; a tag is stale once `stale_after` seconds have passed since its last update.
@@ -323,9 +337,230 @@ fn replay(rows: Vec<ReplayRow>, speed: f64, tx: Sender<Msg>) {
     });
 }
 
+/// Whether a tag is a switch or a number, learned from what a `READ` returns (`true`/`false` or a float).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Binary,
+    Analog,
+}
+
+pub type Kinds = BTreeMap<String, Kind>;
+
+/// Tag names of a field device control port (`QUERY=`). An `ERR=` (no mappings) is an error.
+pub fn fd_query(req: &mut dyn Requester) -> Result<Vec<String>, String> {
+    let reply = req.call(b"QUERY=").or_else(|_| req.call(b"QUERY="))?;
+    let names = update_msg(&reply)?;
+    Ok(names
+        .split(',')
+        .filter(|n| !n.is_empty())
+        .map(String::from)
+        .collect())
+}
+
+/// One poll: `READ` every tag in chunks and hand the values to the screen as `Msg::Tag`s ending in a `Frame`. A tag the
+/// reply leaves out, or gives no number, is skipped; a failed request sends nothing, so those tags age and turn stale.
+pub fn fd_cycle(
+    req: &mut dyn Requester,
+    tags: &[String],
+    now: f64,
+    kinds: &mut Kinds,
+    tx: &Sender<Msg>,
+) -> Result<(), String> {
+    let mut msg = String::new();
+    for r in requests(tags) {
+        msg += &read_chunk(req, &r)?;
+    }
+    for (name, text) in msg.split(',').filter_map(|p| p.split_once(':')) {
+        let (value, kind) = match text {
+            "true" | "false" => (f64::from(u8::from(text == "true")), Kind::Binary),
+            _ => match text.parse() {
+                Ok(v) => (v, Kind::Analog),
+                Err(_) => continue,
+            },
+        };
+        if kinds.insert(name.to_string(), kind) != Some(kind) {
+            let _ = tx.send(Msg::Kind(name.to_string(), kind));
+        }
+        let _ = tx.send(Msg::Tag {
+            name: name.to_string(),
+            value,
+            at: now,
+        });
+    }
+    let _ = tx.send(Msg::Frame);
+    Ok(())
+}
+
+/// One write the control port logged (`LOG=`): who sent what to which tag, and where it stands.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LedgerRow {
+    pub seq: u64,
+    pub tag: String,
+    pub value: f64,
+    /// `queued`, `acked`, `rejected` or `no_reply`.
+    pub state: String,
+    pub reason: String,
+    pub by: String,
+}
+
+/// The ledger entries above `since` (`LOG=<since>`).
+pub fn fd_log(req: &mut dyn Requester, since: u64) -> Result<Vec<LedgerRow>, String> {
+    let reply = req.call(format!("LOG={since}").as_bytes())?;
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(&update_msg(&reply)?).map_err(|e| format!("bad LOG reply: {e}"))?;
+    let text = |r: &serde_json::Value, k: &str| r[k].as_str().unwrap_or_default().to_string();
+    Ok(rows
+        .iter()
+        .filter_map(|r| {
+            let value = match &r["value"] {
+                serde_json::Value::Bool(b) => f64::from(u8::from(*b)),
+                v => v.as_f64().unwrap_or(f64::NAN),
+            };
+            Some(LedgerRow {
+                seq: r["seq"].as_u64()?,
+                tag: text(r, "tag"),
+                value,
+                state: text(r, "state"),
+                reason: text(r, "reason"),
+                by: text(r, "by"),
+            })
+        })
+        .collect())
+}
+
+/// The `uptime_ms` of the device (`STATUS`). `None` for a device that has no such verb.
+pub fn fd_uptime(req: &mut dyn Requester) -> Option<u64> {
+    let reply = req.call(b"STATUS").ok()?;
+    let v: serde_json::Value = serde_json::from_str(&update_msg(&reply).ok()?).ok()?;
+    v["uptime_ms"].as_u64()
+}
+
+/// True when the device restarted: its uptime fell. Its ledger starts again at seq 1, so `LOG=` must start at 0.
+pub fn restarted(prev: u64, now: Option<u64>) -> bool {
+    now.is_some_and(|n| n < prev)
+}
+
+/// Where the next `LOG=` starts: just under the oldest entry still queued (its state will change), else after the newest.
+pub fn next_since(since: u64, rows: &[LedgerRow]) -> u64 {
+    match rows
+        .iter()
+        .filter(|r| r.state == "queued")
+        .map(|r| r.seq)
+        .min()
+    {
+        Some(oldest) => oldest.saturating_sub(1),
+        None => rows.iter().map(|r| r.seq).fold(since, u64::max),
+    }
+}
+
+/// Poll a field device control port every `EVERY`. It sends `READ` and, when `writes` is given, the requests that arrive on it
+/// (`BY=..;WRITE=..`) and `LOG=` for their states. Without `writes` it never writes. A failure shows in the log pane once,
+/// and again when its text changes.
+pub fn fd_source(
+    mut req: Box<dyn Requester>,
+    tags: Vec<String>,
+    t0: Instant,
+    tx: Sender<Msg>,
+    writes: Option<Inbox<String>>,
+) {
+    std::thread::spawn(move || {
+        let (mut kinds, mut last) = (Kinds::new(), String::new());
+        let (mut led, mut pending): (Ledger, Vec<(u64, String)>) = (Ledger::default(), vec![]);
+        let mut sent = 0;
+        loop {
+            let now = t0.elapsed().as_secs_f64();
+            let mut fail = fd_cycle(&mut *req, &tags, now, &mut kinds, &tx).err();
+            if writes.is_some() {
+                send_writes(&mut *req, pending.drain(..), &tx);
+                fail = fail.or(led.poll(&mut *req, &tx));
+            }
+            report(fail, &mut last, &tx);
+            if !wait(&writes, &mut pending, &mut sent) {
+                break;
+            }
+        }
+    });
+}
+
+/// Where the ledger poll stands: the last row seen and the device uptime (a drop means a restart).
+#[derive(Default)]
+struct Ledger {
+    since: u64,
+    uptime: u64,
+}
+
+impl Ledger {
+    /// Fetch new ledger rows and send them; a failure comes back as text.
+    fn poll(&mut self, req: &mut dyn Requester, tx: &Sender<Msg>) -> Option<String> {
+        let up = fd_uptime(req);
+        if restarted(self.uptime, up) {
+            self.since = 0;
+        }
+        self.uptime = up.unwrap_or(self.uptime);
+        match fd_log(req, self.since) {
+            Ok(rows) if rows.is_empty() => None,
+            Ok(rows) => {
+                self.since = next_since(self.since, &rows);
+                let _ = tx.send(Msg::Ledger(rows));
+                None
+            }
+            Err(e) => Some(e),
+        }
+    }
+}
+
+fn send_writes(
+    req: &mut dyn Requester,
+    pending: impl Iterator<Item = (u64, String)>,
+    tx: &Sender<Msg>,
+) {
+    for (id, w) in pending {
+        let sent = req.call(w.as_bytes()).and_then(|r| update_msg(&r));
+        if let Err(e) = sent {
+            let _ = tx.send(Msg::WriteFailed(id, written_tag(&w), e.clone()));
+            let _ = tx.send(Msg::Log(format!("Warn: write failed: {e}")));
+        }
+    }
+}
+
+/// The tag of a `...;WRITE=tag:value` request.
+fn written_tag(request: &str) -> String {
+    let (_, w) = request.split_once("WRITE=").unwrap_or_default();
+    w.rsplit_once(':').map_or(w, |(tag, _)| tag).to_string()
+}
+
+/// Show a failure once, and again when its text changes; a good cycle clears it.
+fn report(fail: Option<String>, last: &mut String, tx: &Sender<Msg>) {
+    match fail {
+        Some(e) if e != *last => {
+            let _ = tx.send(Msg::Log(format!("Warn: {e}")));
+            *last = e;
+        }
+        Some(_) => {}
+        None => last.clear(),
+    }
+}
+
+/// Wait one `EVERY` (for a write when there is an inbox). False when the inbox is gone.
+/// The channel keeps order, so the n-th write received is the n-th the app sent: that count is the send number.
+fn wait(writes: &Option<Inbox<String>>, pending: &mut Vec<(u64, String)>, sent: &mut u64) -> bool {
+    match writes {
+        Some(w) => match w.recv_timeout(EVERY) {
+            Ok(r) => {
+                *sent += 1;
+                pending.push((*sent, r));
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return false,
+        },
+        None => std::thread::sleep(EVERY),
+    }
+    true
+}
+
 // ---- the command ------------------------------------------------------------------------------------------
 
-const USAGE: &str = "ferrofire top [--pid N | --name NAME | --stream udp://GROUP:PORT [--server tcp://H:P] [--tags a,b] | --replay run.csv [--speed 1]] [--stale-after 2] [--filter GLOB] [--once [--json]]";
+const USAGE: &str = "ferrofire top [--pid N | --name NAME | --fd tcp://H:1340 [--write] | --stream udp://GROUP:PORT [--server tcp://H:P] [--tags a,b] | --replay run.csv [--speed 1]] [--stale-after 2] [--filter GLOB] [--once [--json]]";
 
 #[derive(clap::Args)]
 pub struct TopArgs {
@@ -338,6 +573,12 @@ pub struct TopArgs {
     /// Listen to a datagram v1 publish endpoint instead (any VM); tags come from --tags or the provider's QUERY
     #[arg(long, value_name = "ENDPOINT", conflicts_with_all = ["replay", "pid", "name"])]
     stream: Option<String>,
+    /// Poll a field device control port (`fd --control`), read-only
+    #[arg(long, value_name = "ENDPOINT", conflicts_with_all = ["replay", "pid", "name", "stream"])]
+    fd: Option<String>,
+    /// With --fd: allow writes (w edit, y send, u undo, e history); each write goes to the device as `VIA=tui;BY=<user>;WRITE=`
+    #[arg(long, requires = "fd")]
+    write: bool,
     /// Provider REP endpoint, to list the tags of a --stream
     #[arg(long, default_value = "tcp://127.0.0.1:5555")]
     server: String,
@@ -382,29 +623,79 @@ fn run(a: TopArgs) -> Result<(), String> {
         return print_once(&table, end, &a);
     }
     let (t0, (tx, rx)) = (Instant::now(), channel());
-    let (label, speed) = start(&a, t0, tx)?;
+    let (label, speed, writer) = start(&a, t0, tx)?;
     match a.once {
         true => once(&mut table, &rx, t0, &a),
-        false => {
-            crate::tui::tui(table, label, a.filter, rx, (t0, speed)).map_err(|e| e.to_string())
-        }
+        false => crate::tui::tui(table, label, a.filter, rx, (t0, speed), writer)
+            .map_err(|e| e.to_string()),
+    }
+}
+
+/// The label `BY=` carries: the login name, cut down to what the control port takes as a label.
+fn user() -> String {
+    label(&std::env::var("USER").unwrap_or_default())
+}
+
+fn label(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c))
+        .collect();
+    match name.is_empty() {
+        true => "tui".into(),
+        false => name,
     }
 }
 
 /// Start the chosen source; its label for the screen header and the clock speed (replay may run faster).
-fn start(a: &TopArgs, t0: Instant, tx: Sender<Msg>) -> Result<(String, f64), String> {
+fn start(
+    a: &TopArgs,
+    t0: Instant,
+    tx: Sender<Msg>,
+) -> Result<(String, f64, Option<Writer>), String> {
     if let Some(f) = &a.replay {
-        let rows = parse_replay(&std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?)?;
-        replay(rows, a.speed, tx);
-        return Ok((format!("replay {f}"), a.speed));
+        return start_replay(f, a.speed, tx).map(|l| (l, a.speed, None));
+    }
+    if let Some(ep) = &a.fd {
+        let req = crate::transport::requester(ep, 1000)?;
+        return start_fd(ep, req, a.write, t0, tx).map(|w| (format!("fd {ep}"), 1.0, w));
     }
     if let Some(ep) = &a.stream {
-        let mut req = crate::transport::requester(&a.server, 2000)?;
-        stream(ep.clone(), watched(&mut *req, a.tags.clone())?, t0, tx);
-        return Ok((format!("stream {ep}"), 1.0));
+        return start_stream(ep, a, t0, tx).map(|l| (l, 1.0, None));
     }
-    let sock = local(a.pid, a.name.as_deref(), t0, tx)?;
-    Ok((sock, 1.0))
+    Ok((local(a.pid, a.name.as_deref(), t0, tx)?, 1.0, None))
+}
+
+fn start_replay(f: &str, speed: f64, tx: Sender<Msg>) -> Result<String, String> {
+    let rows = parse_replay(&std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?)?;
+    replay(rows, speed, tx);
+    Ok(format!("replay {f}"))
+}
+
+fn start_stream(ep: &str, a: &TopArgs, t0: Instant, tx: Sender<Msg>) -> Result<String, String> {
+    let mut req = crate::transport::requester(&a.server, 2000)?;
+    stream(ep.to_string(), watched(&mut *req, a.tags.clone())?, t0, tx);
+    Ok(format!("stream {ep}"))
+}
+
+/// Poll the field device behind `req`; with `write`, also open the write channel.
+fn start_fd(
+    ep: &str,
+    mut req: Box<dyn Requester>,
+    write: bool,
+    t0: Instant,
+    tx: Sender<Msg>,
+) -> Result<Option<Writer>, String> {
+    let tags = fd_query(&mut *req).map_err(|e| format!("{ep}: {e}"))?;
+    let (w, rx) = match write {
+        true => {
+            let (w, rx) = channel();
+            (Some(Writer { tx: w, by: user() }), Some(rx))
+        }
+        false => (None, None),
+    };
+    fd_source(req, tags, t0, tx, rx);
+    Ok(w)
 }
 
 /// Wait for the first frame, then print the table.
@@ -414,7 +705,7 @@ fn once(table: &mut Table, rx: &Inbox<Msg>, t0: Instant, a: &TopArgs) -> Result<
             Ok(Msg::Tag { name, value, at }) => table.apply(&name, value, at),
             Ok(Msg::Frame) => break,
             Ok(Msg::Closed(why)) => return Err(why),
-            Ok(Msg::Log(_)) => {}
+            Ok(Msg::Log(_) | Msg::Kind(..) | Msg::Ledger(_) | Msg::WriteFailed(..)) => {}
             Err(_) => return Err(format!("no tags within {}s", ONCE_WAIT.as_secs())),
         }
     }
@@ -430,6 +721,38 @@ fn print_once(table: &Table, now: f64, a: &TopArgs) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Quiet(&'static str);
+    impl Requester for Quiet {
+        fn call(&mut self, _: &[u8]) -> Result<Vec<u8>, String> {
+            Ok(format!("ACK={}", self.0).into_bytes())
+        }
+    }
+
+    #[test]
+    fn start_fd_opens_the_write_channel_only_when_asked() {
+        let (tx, _rx) = channel();
+        let w = start_fd("e", Box::new(Quiet("a")), true, Instant::now(), tx.clone());
+        assert_eq!(w.unwrap().unwrap().by, user());
+        let w = start_fd("e", Box::new(Quiet("a")), false, Instant::now(), tx.clone());
+        assert!(w.unwrap().is_none());
+        struct Down;
+        impl Requester for Down {
+            fn call(&mut self, _: &[u8]) -> Result<Vec<u8>, String> {
+                Err("down".into())
+            }
+        }
+        let e = start_fd("e", Box::new(Down), false, Instant::now(), tx).err();
+        assert_eq!(e.as_deref(), Some("e: down"));
+    }
+
+    #[test]
+    fn the_by_label_keeps_only_what_the_control_port_takes() {
+        assert_eq!(label("ry an!@a.b_c-1"), "ryana.b_c-1");
+        assert_eq!(label("!! "), "tui");
+        assert_eq!(label(""), "tui");
+        assert!(!user().is_empty());
+    }
 
     #[test]
     fn table_tracks_age_staleness_change_and_a_short_trend() {
@@ -566,7 +889,9 @@ mod tests {
                 Msg::Tag { name, value, at } => format!("{name}={value}@{at}"),
                 Msg::Frame => "F".into(),
                 Msg::Closed(w) => w,
-                Msg::Log(_) => unreachable!(),
+                Msg::Log(_) | Msg::Kind(..) | Msg::Ledger(_) | Msg::WriteFailed(..) => {
+                    unreachable!()
+                }
             })
             .collect();
         assert_eq!(got, ["a=1@0", "F", "a=2@0.5", "F", "replay finished"]);
@@ -595,6 +920,8 @@ mod tests {
             pid: None,
             name: None,
             stream: None,
+            fd: None,
+            write: false,
             server: String::new(),
             tags: vec![],
             replay: None,

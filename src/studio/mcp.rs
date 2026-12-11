@@ -164,6 +164,12 @@ struct ImportArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct RangeTestArgs {
+    /// Host name from range_get
+    host: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct BundleArgs {
     /// Diagram name
     name: String,
@@ -196,6 +202,8 @@ struct RunWriteArgs {
 }
 
 type Out = Result<String, String>;
+
+const NO_RANGE: &str = "no range: start studio with --range <dir>";
 
 fn text(v: Value) -> Out {
     Ok(v.to_string())
@@ -545,6 +553,35 @@ impl StudioMcp {
         let (d, warnings) = blocking(move || actions::import(&a.text, fmt)).await??;
         let rev = self.with_ws(move |w| w.create(&a.name, Some(d))).await?;
         text(json!({ "rev": rev, "warnings": warnings }))
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "The SCEPTRE range Studio holds: hosts with roles, interfaces and endpoints, edges, ingest issues and the health of each host. Read-only. An error means no range was loaded (start studio with --range <dir>)."
+    )]
+    async fn range_get(&self) -> Out {
+        let r = self.state.range.get().ok_or(NO_RANGE)?;
+        text(super::range_http::view(&r, &self.state.range.hub))
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "Sync check of the range: the ingest issues and the drift items found from the field device configs alone (a config that does not point at the provider the range names). Read-only; it opens no socket."
+    )]
+    async fn range_sync(&self) -> Out {
+        let r = self.state.range.get().ok_or(NO_RANGE)?;
+        text(json!(super::range_http::report(&r, None)))
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "The read-only test of one range host: Studio reaches each of its endpoints, the provider answers QUERY, every configured tag is served, the device reports its status. Every step that has its inputs runs. Each step has status (pass, fail, not_run), title, endpoint, ms, summary, kind (why it failed), items (failing tags with the reason) and endpoints (each one reached or not). Writes nothing. An error means no range, an unknown host, or Studio is not connected (the person presses Connect in the Range view first)."
+    )]
+    async fn range_test(&self, Parameters(a): Parameters<RangeTestArgs>) -> Out {
+        let r = self.state.range.get().ok_or(NO_RANGE)?;
+        let hub = self.state.range.hub.clone();
+        let v = blocking(move || super::range_http::test_host(&hub, &r, &a.host)).await?;
+        text(v.map_err(|(_, e)| e.to_string())?)
     }
 
     #[tool(

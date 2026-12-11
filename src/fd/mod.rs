@@ -3,10 +3,12 @@
 
 pub mod cmdif;
 pub mod config;
+pub mod control;
 pub mod eventlog;
 pub mod helics;
 pub mod input;
 pub mod ladder;
+pub mod ledger;
 pub mod logic;
 #[cfg(any(feature = "proto-iec61850", feature = "proto-iccp"))]
 pub mod mms;
@@ -43,6 +45,10 @@ pub struct Cli {
     /// Where installed external modules live (default $FERROFIRE_MODULES, else /opt/ferrofire/modules)
     #[arg(long)]
     modules_dir: Option<std::path::PathBuf>,
+    /// Serve the control port (STATUS, LOG and BY= beside the stock command interface verbs) at this endpoint; bare: tcp://127.0.0.1:1340. It has no
+    /// authentication: bind a non-loopback address on a private network only
+    #[arg(long, num_args = 0..=1, default_missing_value = control::DEFAULT)]
+    control: Option<String>,
     /// HELICS overrides for a device with a `<helics>` section
     #[command(flatten)]
     helics: crate::helics::Cli,
@@ -60,7 +66,7 @@ pub fn main(cli: Cli) -> i32 {
         proto::external::manifest::set_dir(d);
     }
     let file = cli.file.unwrap_or_default();
-    let cfg = match load(
+    let mut cfg = match load(
         &file,
         proto::REGISTRY,
         &Opts {
@@ -76,6 +82,7 @@ pub fn main(cli: Cli) -> i32 {
             return 1;
         }
     };
+    cfg.control = cli.control;
     crate::log::start("field-device");
     let code = match run_with(cfg, &cli.helics, CancellationToken::new(), true) {
         Ok(()) => 0,
@@ -136,6 +143,14 @@ pub fn run_with(
         if !proto::compiled(&tag) {
             external.push((tag, task));
         }
+    }
+    if let Some(ep) = cfg.control.clone() {
+        rt.spawn(control::serve(
+            ep,
+            cfg.name.clone(),
+            cfg.store.clone(),
+            stop.clone(),
+        ));
     }
     let (store, logic, ladder, cycle_ms) = (cfg.store.clone(), cfg.logic, cfg.ladder, cfg.cycle_ms);
     let stop2 = stop.clone();

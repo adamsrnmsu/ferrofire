@@ -1,0 +1,321 @@
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api";
+import soap from "./fixtures/soapRange.json";
+import { RangeArmBar, RangeArmDialog } from "./RangeArmDialog";
+import { RangePanel } from "./RangePanel";
+import type { Range } from "./rangeApi";
+import { emitRange, rangeInitial, rangeReducer, useArm, type ArmCtl } from "./rangeStore";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const h = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), api: h.api }));
+
+const range = soap as unknown as Range;
+const on = rangeReducer(rangeReducer(rangeInitial, { type: "loaded", range }), { type: "connected", on: true });
+let host: HTMLElement;
+let root: ReturnType<typeof createRoot>;
+const draw = (el: ReturnType<typeof createElement>) => act(async () => root.render(el));
+const click = (el: Element) => act(async () => el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+const btn = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === label)!;
+const type = (label: string, v: string) =>
+  act(async () => {
+    const i = host.querySelector(`[aria-label="${label}"]`) as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(i, v);
+    i.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+beforeEach(() => {
+  h.api.mockReset();
+  vi.useRealTimers();
+  host = document.createElement("div");
+  root = createRoot(host);
+});
+afterEach(async () => act(() => root.unmount()));
+
+describe("RangeArmDialog", () => {
+  const mk = (o: Record<string, unknown> = {}) => ({ range: "soap", hosts: ["rtu-1", "rtu-2"], initial: ["rtu-1"], onArm: vi.fn().mockResolvedValue(undefined), onCancel: vi.fn(), check: vi.fn().mockResolvedValue(undefined), ...o });
+  const open = (o = {}) => draw(createElement(RangeArmDialog, mk(o) as never));
+  it("has a dialog with a warning", async () => {
+    await open();
+    expect(host.querySelector("[role=dialog][aria-label='Arm range writes']")).not.toBeNull();
+    expect(host.textContent).toContain("same value");
+  });
+  it("Arm stays off until the check passed and the typed name matches", async () => {
+    await open();
+    expect(btn("Arm").disabled).toBe(true);
+    await type("Type the range name", "soap");
+    expect(btn("Arm").disabled).toBe(true); // no check yet
+    await click(btn("Check"));
+    expect(btn("Arm").disabled).toBe(false);
+    await type("Type the range name", "soa");
+    expect(btn("Arm").disabled).toBe(true);
+  });
+  it("a failed check blocks arming and shows why", async () => {
+    await open({ check: vi.fn().mockRejectedValue(new Error("rtu-1 did not answer")) });
+    await type("Type the range name", "soap");
+    await click(btn("Check"));
+    expect(host.textContent).toContain("rtu-1 did not answer");
+    expect(btn("Arm").disabled).toBe(true);
+  });
+  it("a new scope needs a new check", async () => {
+    await open();
+    await type("Type the range name", "soap");
+    await click(btn("Check"));
+    await click(host.querySelector("input[type=checkbox][aria-label='Arm rtu-2']")!);
+    expect(btn("Arm").disabled).toBe(true);
+  });
+  it("arms the chosen hosts for the chosen minutes", async () => {
+    const o = mk();
+    await draw(createElement(RangeArmDialog, o as never));
+    await type("Type the range name", "soap");
+    await type("Minutes", "7");
+    await click(btn("Check"));
+    await click(btn("Arm"));
+    expect(o.onArm).toHaveBeenCalledWith(7, ["rtu-1"], "soap");
+  });
+  it("minutes outside 1 to 15 do not arm, and no host does not arm", async () => {
+    await open();
+    await type("Type the range name", "soap");
+    await click(btn("Check"));
+    for (const m of ["0", "16", ""]) {
+      await type("Minutes", m);
+      expect(btn("Arm").disabled).toBe(true);
+    }
+    await type("Minutes", "15");
+    expect(btn("Arm").disabled).toBe(false);
+    await click(host.querySelector("input[type=checkbox][aria-label='Arm rtu-1']")!);
+    expect(btn("Arm").disabled).toBe(true);
+  });
+  it("shows the refusal of the server", async () => {
+    await open({ onArm: vi.fn().mockRejectedValue(new ApiError(422, "the audit line failed")) });
+    await type("Type the range name", "soap");
+    await click(btn("Check"));
+    await click(btn("Arm"));
+    expect(host.textContent).toContain("the audit line failed");
+  });
+  it("Cancel closes", async () => {
+    const o = mk();
+    await draw(createElement(RangeArmDialog, o as never));
+    await click(btn("Cancel"));
+    expect(o.onCancel).toHaveBeenCalled();
+  });
+});
+
+describe("RangeArmDialog keyboard", () => {
+  const mk = (o: Record<string, unknown> = {}) => ({ range: "soap", hosts: ["rtu-1", "rtu-2"], initial: ["rtu-1"], onArm: vi.fn().mockResolvedValue(undefined), onCancel: vi.fn(), check: vi.fn().mockResolvedValue(undefined), ...o });
+  const keydown = (el: Element, key: string, shiftKey = false) => act(async () => void el.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true })));
+  beforeEach(() => document.body.appendChild(host));
+  afterEach(() => host.remove());
+  it("is modal, takes focus on open and Escape cancels", async () => {
+    const o = mk();
+    await draw(createElement(RangeArmDialog, o as never));
+    expect(host.querySelector("[role=dialog]")!.getAttribute("aria-modal")).toBe("true");
+    expect(document.activeElement).toBe(host.querySelector("input[type=checkbox]"));
+    await keydown(document.activeElement!, "Escape");
+    expect(o.onCancel).toHaveBeenCalled();
+  });
+  it("Tab from the last control goes to the first, and Shift+Tab from the first to the last", async () => {
+    await draw(createElement(RangeArmDialog, mk() as never));
+    const first = host.querySelector<HTMLElement>("input[type=checkbox]")!;
+    const last = btn("Cancel"); // Arm is off, so Cancel is the last control that can take focus
+    last.focus();
+    await keydown(last, "Tab");
+    expect(document.activeElement).toBe(first);
+    await keydown(first, "Tab", true);
+    expect(document.activeElement).toBe(last);
+    const ev = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    const mid = host.querySelectorAll<HTMLElement>("input[type=checkbox]")[1]!;
+    mid.focus();
+    mid.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false); // a Tab in the middle is the browser's
+    const other = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    last.focus();
+    last.dispatchEvent(other);
+    expect(other.defaultPrevented).toBe(false); // only Tab is held in
+  });
+  it("a focused button that turns disabled gives the focus to the dialog, and the page behind is inert while open", async () => {
+    const page = document.createElement("button");
+    document.body.appendChild(page);
+    await draw(createElement(RangeArmDialog, mk() as never));
+    expect(page.hasAttribute("inert")).toBe(true);
+    btn("Check").focus();
+    await act(async () => void host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click()); // no host: Check turns off
+    expect(btn("Check").disabled).toBe(true);
+    expect(document.activeElement).toBe(host.querySelector("[role=dialog]"));
+    await act(async () => root.render(createElement("div")));
+    expect(page.hasAttribute("inert")).toBe(false);
+    page.remove();
+  });
+  it("focus goes back to the button that opened it", async () => {
+    const opener = document.createElement("button");
+    document.body.appendChild(opener);
+    opener.focus();
+    await draw(createElement(RangeArmDialog, mk() as never));
+    expect(document.activeElement).not.toBe(opener);
+    await act(async () => root.render(createElement("div")));
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+});
+
+describe("RangeArmBar", () => {
+  afterEach(() => vi.useRealTimers());
+  it("shows the warning, the countdown and Disarm", async () => {
+    vi.useFakeTimers();
+    const onDisarm = vi.fn();
+    await draw(createElement(RangeArmBar, { armed: { hosts: ["rtu-1"], endsAt: Date.now() + 90_000 }, onDisarm, onExpire: () => {} }));
+    expect(host.textContent).toContain("RANGE WRITES ARMED");
+    expect(host.textContent).toContain("1:30");
+    expect(host.textContent).toContain("rtu-1");
+    await act(async () => void vi.advanceTimersByTime(2000));
+    expect(host.textContent).toContain("1:28");
+    await click(btn("Disarm"));
+    expect(onDisarm).toHaveBeenCalled();
+  });
+  it("calls onExpire when the time is up", async () => {
+    vi.useFakeTimers();
+    const onExpire = vi.fn();
+    await draw(createElement(RangeArmBar, { armed: { hosts: ["rtu-1"], endsAt: Date.now() + 3000 }, onDisarm: () => {}, onExpire }));
+    await act(async () => void vi.advanceTimersByTime(3500));
+    expect(onExpire).toHaveBeenCalled();
+  });
+});
+
+describe("useArm", () => {
+  let a: ArmCtl;
+  const P = () => ((a = useArm()), null);
+  it("arm posts and sets the record, disarm and lost clear it", async () => {
+    h.api.mockResolvedValue({});
+    await draw(createElement(P));
+    await act(async () => a.arm(5, ["rtu-1"], "soap"));
+    expect(h.api).toHaveBeenCalledWith("POST", "/api/range/arm", { minutes: 5, ack: "soap", hosts: ["rtu-1"] });
+    expect(a.armed!.hosts).toEqual(["rtu-1"]);
+    await act(async () => a.disarm());
+    expect(h.api).toHaveBeenCalledWith("DELETE", "/api/range/arm");
+    expect(a.armed).toBeUndefined();
+    await act(async () => a.arm(1, ["rtu-1"], "soap"));
+    act(() => a.lost());
+    expect(a.armed).toBeUndefined();
+  });
+  it("a reload shows the arm of the server, on the clock of the server", async () => {
+    vi.useFakeTimers();
+    h.api.mockResolvedValue({ armed: true, hosts: ["rtu-1"], expires_ms: 5_090_000, now_ms: 5_000_000 });
+    await draw(createElement(P));
+    expect(h.api).toHaveBeenCalledWith("GET", "/api/range/arm");
+    expect(a.armed).toEqual({ hosts: ["rtu-1"], endsAt: Date.now() + 90_000 });
+    vi.useRealTimers();
+  });
+  it("a server that is not armed leaves the bar off, and a resync asks again", async () => {
+    h.api.mockResolvedValue({ armed: false, hosts: [], expires_ms: 0, now_ms: 1 });
+    await draw(createElement(P));
+    expect(a.armed).toBeUndefined();
+    h.api.mockResolvedValue({ armed: true, hosts: ["rtu-2"], expires_ms: 61_000, now_ms: 1000 });
+    await act(async () => emitRange({ kind: "resync", n: 0 }));
+    expect(a.armed!.hosts).toEqual(["rtu-2"]);
+    h.api.mockResolvedValue({ armed: false, hosts: [], expires_ms: 0, now_ms: 1 });
+    await act(async () => emitRange({ kind: "resync", n: 0 }));
+    expect(a.armed).toBeUndefined();
+  });
+  it("a failed status request keeps what the bar shows", async () => {
+    h.api.mockResolvedValue({ armed: true, hosts: ["rtu-1"], expires_ms: 61_000, now_ms: 1000 });
+    await draw(createElement(P));
+    h.api.mockRejectedValue(new Error("down"));
+    await act(async () => emitRange({ kind: "resync", n: 0 }));
+    expect(a.armed!.hosts).toEqual(["rtu-1"]);
+  });
+  it("an older status answer does not undo a newer arm, and a return to the tab asks again", async () => {
+    let answer!: (v: unknown) => void;
+    h.api.mockImplementation((m: string) => (m === "GET" ? new Promise((r) => (answer = r)) : Promise.resolve({})));
+    await draw(createElement(P));
+    await act(async () => a.arm(5, ["rtu-1"], "soap"));
+    await act(async () => answer({ armed: false, hosts: [], expires_ms: 0, now_ms: 1 }));
+    expect(a.armed!.hosts).toEqual(["rtu-1"]);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await act(async () => answer({ armed: false, hosts: [], expires_ms: 0, now_ms: 1 }));
+    expect(a.armed).toBeUndefined();
+  });
+  it("a refused arm leaves it off", async () => {
+    h.api.mockRejectedValue(new ApiError(422, "no"));
+    await draw(createElement(P));
+    await act(async () => a.arm(5, ["rtu-1"], "x").catch(() => {}));
+    expect(a.armed).toBeUndefined();
+  });
+});
+
+describe("Arm tab", () => {
+  const ctl = (o: Partial<ArmCtl> = {}): ArmCtl => ({ armed: undefined, arm: vi.fn(), disarm: vi.fn(), lost: vi.fn(), ...o });
+  const show = (arm: ArmCtl, hostName = "rtu-1") => draw(createElement(RangePanel, { state: on, host: hostName, arm }));
+  const open = () => click([...host.querySelectorAll("[role=tab]")].find((t) => t.textContent === "Arm")!);
+  const lines = { lines: [{ t_ms: 1, line: "2026-12-10 studio armed for 5 min" }, { t_ms: 2, line: "2026-12-10 studio disarmed: explicit" }] };
+  it("lists the audit lines", async () => {
+    h.api.mockResolvedValue(lines);
+    await show(ctl());
+    await open();
+    expect(h.api).toHaveBeenCalledWith("GET", "/api/range/audit");
+    expect(host.textContent).toContain("armed for 5 min");
+    expect(host.textContent).toContain("disarmed: explicit");
+  });
+  it("the same-value test is off when not armed, and when the host is outside the scope", async () => {
+    h.api.mockResolvedValue(lines);
+    await show(ctl());
+    await open();
+    expect(btn("Same-value test").disabled).toBe(true);
+    await show(ctl({ armed: { hosts: ["rtu-2"], endsAt: Date.now() + 60_000 } }));
+    expect(btn("Same-value test").disabled).toBe(true);
+  });
+  it("runs the same-value test on one tag when armed, and shows the result", async () => {
+    h.api.mockImplementation(async (_m: string, p: string) => (p.endsWith("/audit") ? lines : { host: "rtu-1", tag: "bus-242.active", ok: true, before: "1", after: "1", proves: "ack" }));
+    await show(ctl({ armed: { hosts: ["rtu-1"], endsAt: Date.now() + 60_000 } }));
+    await open();
+    expect(btn("Same-value test").disabled).toBe(false);
+    await click(btn("Same-value test"));
+    expect(h.api).toHaveBeenCalledWith("POST", "/api/range/rtu-1/test/write", { tag: "bus-242.active" });
+    expect(host.textContent).toContain("Provider acked (queued), not proven applied. Value read back: 1");
+  });
+  it("a 403 not_armed means the server ended the arm, so the bar clears", async () => {
+    const c = ctl({ armed: { hosts: ["rtu-1"], endsAt: Date.now() + 60_000 } });
+    h.api.mockImplementation(async (_m: string, p: string) => {
+      if (p.endsWith("/audit")) return lines;
+      throw new ApiError(403, "not_armed: arm Studio first");
+    });
+    await show(c);
+    await open();
+    await click(btn("Same-value test"));
+    expect(c.lost).toHaveBeenCalled();
+    expect(host.textContent).toContain("not_armed");
+  });
+  it("Arm opens the dialog and Disarm ends the arm", async () => {
+    h.api.mockResolvedValue(lines);
+    const c = ctl({ armed: { hosts: ["rtu-1"], endsAt: Date.now() + 60_000 } });
+    await show(c);
+    await open();
+    await click(btn("Disarm"));
+    expect(c.disarm).toHaveBeenCalled();
+    await show(ctl());
+    await click(btn("Arm range writes"));
+    expect(host.querySelector("[role=dialog]")).not.toBeNull();
+  });
+});
+
+describe("Arm flow focus", () => {
+  beforeEach(() => document.body.appendChild(host));
+  afterEach(() => host.remove());
+  it("after a successful arm, focus goes to Disarm", async () => {
+    h.api.mockImplementation(async (m: string, p: string) => {
+      if (p.endsWith("/audit")) return { lines: [] };
+      if (p.endsWith("/arm")) return m === "GET" ? { armed: false, hosts: [], expires_ms: 0, now_ms: 1 } : {};
+      return { ok: true, steps: [] };
+    });
+    const W = () => createElement(RangePanel, { state: on, host: "rtu-1", arm: useArm() });
+    await draw(createElement(W));
+    await click([...host.querySelectorAll("[role=tab]")].find((t) => t.textContent === "Arm")!);
+    btn("Arm range writes").focus();
+    await click(btn("Arm range writes"));
+    await click(btn("Check"));
+    await type("Type the range name", range.name);
+    await click([...host.querySelectorAll("[role=dialog] button")].find((b) => b.textContent === "Arm")!);
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+    expect(document.activeElement).toBe(btn("Disarm"));
+  });
+});

@@ -2,13 +2,16 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Diagram } from "./api";
+import { useRange } from "./rangeStore";
 import { useStore, StoreProvider } from "./store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const h = vi.hoisted(() => ({ api: vi.fn() }));
+const h = vi.hoisted(() => ({ api: vi.fn(), conn: [] as unknown[] }));
 vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), api: h.api }));
-vi.mock("./events", () => ({ connect: () => () => {} }));
+vi.mock("./events", () => ({
+  connect: (...a: unknown[]) => ((h.conn = a), () => {}),
+}));
 
 const NAME = "lesson-x";
 let server: { rev: number; diagram: Diagram };
@@ -76,5 +79,17 @@ describe("lesson undo in the store", () => {
     await act(() => store.undoLesson());
     expect(store.state.undoStack.stack).toHaveLength(0);
     expect(store.state.open!.diagram.blocks).toHaveLength(0);
+  });
+});
+
+describe("the event stream and the range view", () => {
+  it("a dropped stream marks the range view stale", async () => {
+    let r: ReturnType<typeof useRange>;
+    const Q = () => ((r = useRange()), null);
+    h.api.mockResolvedValue(null); // no range: the load ends at once
+    await act(async () => root.render(createElement(Q)));
+    expect(r!.state.stale).toBe(false);
+    await act(async () => (h.conn[2] as () => void)());
+    expect(r!.state.stale).toBe(true);
   });
 });
