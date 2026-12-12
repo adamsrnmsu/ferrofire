@@ -1,5 +1,5 @@
-//! The live link of a range: one poll thread reads the provider (`READ=`) and each field device (`STATUS`), and tells the
-//! browser through one broadcast of events. Nothing opens a socket before Connect, only while an SSE client listens, and
+//! The live link of a range: one poll thread reads the provider (`READ=`), each field device (`STATUS`) and the tags of
+//! each OPC UA gateway (`READ=` on its control port), and tells the browser through one broadcast of events. Nothing opens a socket before Connect, only while an SSE client listens, and
 //! only to addresses the range lists. Requests time out after 1 s and at most 16 run at once, so a dead host costs one
 //! timeout and blocks no other host.
 
@@ -253,7 +253,10 @@ impl ValuesOut {
                 self.pending.insert(t.clone(), *x);
             }
         }
-        let due = self.last_ms.is_none_or(|l| now_ms - l >= VALUES_EVERY_MS);
+        // a test tick can come after a later real tick: an earlier time is not due, not an overflow
+        let due = self
+            .last_ms
+            .is_none_or(|l| now_ms.saturating_sub(l) >= VALUES_EVERY_MS);
         if self.pending.is_empty() || !due {
             return None;
         }
@@ -366,6 +369,8 @@ struct Live {
     /// What each host was last said to be: its state, and whether the detail was `ok`. A change of error text is not news.
     shown: BTreeMap<String, (Health, bool)>,
     values: BTreeMap<String, f64>,
+    /// The last values of the gateway tags, keyed `<host>:<tag>`. They stay out of the moved rule: it is for provider tags.
+    gateway: BTreeMap<String, f64>,
     /// The last reads of the provider with the time of each, oldest first, for the values before a write.
     snaps: VecDeque<(u64, BTreeMap<String, f64>)>,
     out: ValuesOut,
@@ -508,7 +513,7 @@ impl RangeHub {
     }
 
     pub fn values(&self) -> BTreeMap<String, f64> {
-        self.st.lock().unwrap().values.clone()
+        all_values(&self.st.lock().unwrap())
     }
 
     /// The logged events after number `since`, and the number of the last event.
@@ -595,6 +600,12 @@ impl RangeHub {
         if let Some(f) = fetched {
             self.apply_provider(f);
         }
+        // one feed for each poll: a second feed would fall inside the cap and wait for the next poll
+        let mut l = self.st.lock().unwrap();
+        let all = all_values(&l);
+        if let Some(changed) = l.out.feed(&all, self.stamp(now_ms)) {
+            self.emit(&mut l, RangeEvent::Values { values: changed });
+        }
         true
     }
 
@@ -636,7 +647,30 @@ impl RangeHub {
         self.report(&n.host, self.stamp(now_ms), res.map_err(|e| e.clone()));
         if let Ok(s) = st {
             self.poll_log(r, n, ep, s["uptime_ms"].as_u64(), now_ms);
+            if n.role == "opc-gateway" {
+                self.read_gateway(r, n, ep);
+            }
         }
+    }
+
+    /// `READ=` of the tags of a gateway on its control port. The values are keyed `<host>:<tag>`: a provider tag never holds a
+    /// `:` (`rows_of` cuts a reply row at the first one) and a host name has none, so no key is a provider tag.
+    /// ponytail: one tag the gateway lacks fails the read, and the last values stay; read tag by tag if a file drifts.
+    fn read_gateway(&self, r: &Range, n: &RNode, ep: &str) {
+        let Some(c) = &n.config else { return };
+        let tags: BTreeSet<&String> = c.tags.iter().chain(&c.outputs).collect();
+        let tags: Vec<String> = tags.into_iter().cloned().collect();
+        let Ok((vals, _)) = self
+            .open(r, ep)
+            .and_then(|mut q| read_values(&mut *q, &tags))
+        else {
+            return;
+        };
+        let mut l = self.st.lock().unwrap();
+        (l.gateway).extend(
+            vals.into_iter()
+                .map(|(t, x)| (format!("{}:{t}", n.host), x)),
+        );
     }
 
     /// `LOG=` of one device: a `write` event for each new entry, and again when an entry changes state. An entry that
@@ -796,14 +830,18 @@ impl RangeHub {
                 }
                 self.watch(&mut l, &vals, at);
                 l.keep(at, &vals);
-                l.values = vals.clone();
-                if let Some(changed) = l.out.feed(&vals, at) {
-                    self.emit(&mut l, RangeEvent::Values { values: changed });
-                }
+                l.values = vals;
             }
             Err(e) => self.report(host, at, Err(e)),
         }
     }
+}
+
+/// The provider values and the gateway values, in one map.
+fn all_values(l: &Live) -> BTreeMap<String, f64> {
+    let mut all = l.gateway.clone();
+    all.extend(l.values.clone());
+    all
 }
 
 fn unix_ms() -> u64 {
@@ -868,5 +906,14 @@ mod tests {
         assert_eq!(tags, ["new"]);
         l.saw_write("next".into(), WINDOW_MS + 1, false);
         assert_eq!(l.last_write.len(), 2, "inside the window stays");
+    }
+
+    #[test]
+    fn values_fed_at_an_earlier_time_wait_and_do_not_panic() {
+        let mut o = ValuesOut::default();
+        let v = |x: f64| BTreeMap::from([("t".to_string(), x)]);
+        assert!(o.feed(&v(1.0), 5_000).is_some());
+        assert_eq!(o.feed(&v(2.0), 0), None, "earlier than the last send");
+        assert_eq!(o.feed(&v(2.0), 5_000 + VALUES_EVERY_MS), Some(v(2.0)));
     }
 }

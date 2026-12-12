@@ -8,7 +8,19 @@ allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.
 confidence-threshold = 0.9
 unused-allowed-license = "allow"
 # serialport (tokio-serial's port layer, feature proto-serial) is MPL-2.0: file-level copyleft, used unmodified as a library, so only that crate is excepted.
-exceptions = [{ allow = ["MPL-2.0"], crate = "serialport" }]
+# async-opcua (feature proto-opcua) is MPL-2.0 on all nine of its crates (eight for the server, plus the client), same reason: used unmodified, so only they are excepted.
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "serialport" },
+    { allow = ["MPL-2.0"], crate = "async-opcua" },
+    { allow = ["MPL-2.0"], crate = "async-opcua-client" }, # the client feature: `ferrofire opc read|ls|write` (and the in-process OPC UA tests)
+    { allow = ["MPL-2.0"], crate = "async-opcua-core" },
+    { allow = ["MPL-2.0"], crate = "async-opcua-core-namespace" },
+    { allow = ["MPL-2.0"], crate = "async-opcua-crypto" },
+    { allow = ["MPL-2.0"], crate = "async-opcua-macros" },
+    { allow = ["MPL-2.0"], crate = "async-opcua-nodes" },
+    { allow = ["MPL-2.0"], crate = "async-opcua-server" },
+    { allow = ["MPL-2.0"], crate = "async-opcua-types" },
+]
 
 [advisories]
 yanked = "deny"
@@ -16,6 +28,7 @@ yanked = "deny"
 # type and on rustls-pemfile only to read PEM files. Certificate verification is done by rustls 0.23, which uses the patched
 # rustls-webpki 0.103.x (both are in the lockfile), so the five webpki advisories below concern code that is linked but never called.
 # Remove these when rumqttc moves to webpki 0.103 and rustls-pki-types' PEM parser.
+# The last three come from async-opcua (feature proto-opcua), whose crypto crate no feature switch removes (docs/opc-gateway-spec.md section 8, 9).
 ignore = [
     "RUSTSEC-2025-0134", # rustls-pemfile unmaintained
     "RUSTSEC-2026-0049", # rustls-webpki 0.102.8: CRL matching
@@ -23,6 +36,9 @@ ignore = [
     "RUSTSEC-2026-0099", # rustls-webpki 0.102.8: wildcard name constraints
     "RUSTSEC-2026-0104", # rustls-webpki 0.102.8: CRL parsing panic
     "RUSTSEC-2026-0382", # rustls-webpki 0.102.8: distrusted intermediates
+    "RUSTSEC-2026-0543", # chrono unmaintained: async-opcua uses it for OPC UA date types only, no advisory-listed bug
+    "RUSTSEC-2023-0071", # rsa 0.9 Marvin timing side channel, no fix: the server offers SecurityPolicy None only, so no RSA key is made or used
+    "RUSTSEC-2024-0449", # unsafe-libyaml unmaintained (via serde_yaml in async-opcua-core): we never load an OPC UA YAML config
 ]
 
 [bans]

@@ -52,6 +52,8 @@ exclude_docs: |
   lessons/
   live-tools/
   bench/results/
+  plans/
+  opc-gateway-spec.md
   field-device-spec.md
   field-device-protocols-plan.md
   profiling.md

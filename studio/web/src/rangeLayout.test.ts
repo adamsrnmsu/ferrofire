@@ -26,6 +26,10 @@ describe("rangeLayout", () => {
     const seen = new Set(Object.values(rangeLayout(nodes)).map((q) => `${q.x},${q.y}`));
     expect(seen.size).toBe(nodes.length);
   });
+  it("puts the OPC UA gateway in the scada column", () => {
+    const p = rangeLayout([n("a", "provider"), n("s", "scada-server"), n("g", "opc-gateway")]);
+    expect(p.g!.x).toBe(p.s!.x);
+  });
   it("sends an unknown role to the last column", () => {
     const p = rangeLayout([n("a", "provider"), n("x", "weird")]);
     expect(p.x!.x).toBeGreaterThan(p.a!.x);

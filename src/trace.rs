@@ -7,11 +7,12 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::sync::{Mutex, OnceLock};
 use tracing::{Event, Level, Subscriber};
+use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, MakeWriter};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
-use tracing_subscriber::{filter::LevelFilter, reload, util::SubscriberInitExt, Registry};
+use tracing_subscriber::{reload, util::SubscriberInitExt, Registry};
 
 type Handle = reload::Handle<LevelFilter, Registry>;
 static LEVEL: OnceLock<Handle> = OnceLock::new();
@@ -77,7 +78,17 @@ pub fn init() {
             .event_format(Plain)
             .with_ansi(false)
             .with_writer(Out);
-        let _ = Registry::default().with(filter).with(layer).try_init();
+        // async-opcua logs its missing certificate as errors at start and on each connection: with SecurityPolicy None only
+        // (docs/opc-gateway-spec.md section 13, decision 2) nothing uses the certificate, the crypto or the channel security
+        let quiet = Targets::new()
+            .with_target("opcua_crypto", LevelFilter::OFF)
+            .with_target("opcua_core::comms::secure_channel", LevelFilter::OFF)
+            .with_default(LevelFilter::TRACE);
+        let _ = Registry::default()
+            .with(filter)
+            .with(quiet)
+            .with(layer)
+            .try_init();
         handle
     });
 }

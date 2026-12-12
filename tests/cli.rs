@@ -1,9 +1,13 @@
 //! The `ferrofire` binary as an operator runs it: `run` (REP + UDP RADIO until SIGTERM) and `check` (offline trace).
 
+#[path = "common/clients.rs"]
+mod clients;
+#[path = "common/opcua.rs"]
+mod opcua_client;
 #[path = "common/ports.rs"]
 mod ports;
+use clients::free_port;
 use ferrofire::bennu::{group_for, unframe};
-use ports::free_port;
 use std::io::Read;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
@@ -445,7 +449,7 @@ fn run_refuses_a_full_rate_shorter_than_the_publish_period() {
 
 #[test]
 fn every_subcommand_has_help_and_typos_get_a_suggestion() {
-    for sub in ["run", "pull-bridge", "pypower", "check", "scpi"] {
+    for sub in ["run", "pull-bridge", "pypower", "check", "scpi", "opc"] {
         let o = ff(&[sub, "--help"]);
         assert!(o.status.success(), "{sub}");
         assert!(
@@ -759,4 +763,242 @@ fn check_write_takes_a_mode_name_for_a_mode_input() {
     assert_eq!(o.status.code(), Some(2), "{e}");
     assert!(e.contains("ok, hi, lo") && e.contains("--help"), "{e}");
     let _ = std::fs::remove_file(path);
+}
+
+const PUMP_STATION: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/opc/pump-station-modbus.json"
+);
+
+/// `json` in a gateway file of this test process.
+fn opc_file(name: &str, json: &str) -> String {
+    let p = std::env::temp_dir().join(format!("ff-opc-{name}-{}.json", std::process::id()));
+    std::fs::write(&p, json).unwrap();
+    p.to_string_lossy().into_owned()
+}
+
+#[test]
+fn opc_check_prints_the_field_device_and_strict_makes_warnings_fatal() {
+    let o = ff(&["opc", "--check", "--strict", "--config", PUMP_STATION]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let xml = text(&o.stdout);
+    assert!(xml.starts_with("<SCEPTRE>"), "{xml}");
+    assert!(xml.contains("<modbus-client>") && xml.contains("<opcua-server>"));
+
+    let odd = opc_file(
+        "odd",
+        r#"{"color":"red","rtus":[{"name":"r","host":"127.0.0.1","points":[{"node":"a","read":{"type":"coil","address":1}}]}]}"#,
+    );
+    let o = ff(&["opc", "--check", "--config", &odd]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).contains("Warn: ") && text(&o.stderr).contains("unknown key `color`"));
+    let o = ff(&["opc", "--check", "--strict", "--config", &odd]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        text(&o.stderr).contains("1 warning(s), errors under --strict"),
+        "{}",
+        text(&o.stderr)
+    );
+    assert!(o.stdout.is_empty());
+
+    // the gateway file is fine, the field device it becomes is not: a host name where the server binds an address
+    let named = opc_file(
+        "named",
+        r#"{"opc_endpoint":"opc.tcp://gateway:4840","rtus":[{"name":"r","host":"127.0.0.1","points":[{"node":"a","read":{"type":"coil","address":1}}]}]}"#,
+    );
+    for (args, want) in [
+        (
+            vec!["--config", named.as_str()],
+            "does not load: endpoint `tcp://gateway:4840`",
+        ),
+        (
+            vec!["--config", "/nonexistent/opc.json"],
+            "/nonexistent/opc.json: ",
+        ),
+        (vec![], "/etc/sceptre/opc_gateway.json: "),
+    ] {
+        let o = ff(&[&["opc", "--check"][..], &args].concat());
+        assert_eq!(o.status.code(), Some(1), "{args:?}");
+        assert!(
+            text(&o.stderr).contains(want),
+            "{args:?}: {}",
+            text(&o.stderr)
+        );
+    }
+}
+
+/// `ferrofire opc` end to end: a Modbus RTU (a field device in this process), the gateway binary polling it, an OPC UA client
+/// reading and writing a node, and the control port's ledger showing the write.
+#[tokio::test(flavor = "multi_thread")]
+async fn opc_polls_an_rtu_serves_its_points_logs_writes_and_stops_on_sigterm() {
+    use ferrofire::model::Value::Analog;
+    use opcua::types::{StatusCode, Variant};
+    let (rtu_port, opc, ctl) = (free_port(), free_port(), free_port());
+    let rtu = clients::device(&format!(
+        r#"<SCEPTRE><field-device><name>rtu</name><cycle-time>20</cycle-time>
+<tags>
+ <internal-tag><name>level</name><value>0</value></internal-tag>
+ <internal-tag><name>setpoint</name><value>0</value></internal-tag>
+</tags>
+<comms><modbus-server><endpoint>tcp://127.0.0.1:{rtu_port}</endpoint><event-logging>/dev/null</event-logging>
+ <input-register><address>30000</address><max-value>1000</max-value><min-value>0</min-value><tag>level</tag></input-register>
+ <holding-register><address>40000</address><max-value>1000</max-value><min-value>0</min-value><tag>setpoint</tag></holding-register>
+</modbus-server></comms></field-device></SCEPTRE>"#
+    ));
+    rtu.store.write("level", Analog(250.0)).unwrap();
+    let cfg = opc_file(
+        "e2e",
+        &format!(
+            r#"{{"opc_endpoint":"opc.tcp://127.0.0.1:{opc}","poll_interval":0.1,"rtus":[{{"name":"rtu","host":"127.0.0.1","port":{rtu_port},"points":[
+{{"node":"level","read":{{"type":"input-register","address":30000}}}},
+{{"node":"setpoint","read":{{"type":"holding-register","address":40000}},"write":{{"type":"holding-register","address":40000}}}}]}}]}}"#
+        ),
+    );
+    let control = format!("tcp://127.0.0.1:{ctl}");
+    let child = Command::new(BIN)
+        .args(["opc", "--config", &cfg, "--control", &control])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (session, handle) = opcua_client::connect(opc).await;
+    opcua_client::until_shows(&session, "level", |dv| {
+        dv.status().is_good()
+            && matches!(dv.value, Some(Variant::Double(x)) if (x - 250.0).abs() < 0.02)
+    })
+    .await;
+    let wrote = opcua_client::write(&session, "setpoint", Variant::Double(500.0)).await;
+    assert_eq!(wrote, StatusCode::Good);
+    // 500 over [0, 1000] is 32767.5 counts: pre-rounding sends 32768 (500.0076), the fep client's truncation alone 32767 (499.992)
+    clients::until("the RTU has register 32768", Duration::from_secs(3), || {
+        rtu.store
+            .get_f64("setpoint")
+            .is_some_and(|x| (x - 32768.0 / 65.535).abs() < 1e-6)
+    })
+    .await;
+    let reply = text(&clients::command(ctl, "LOG=0").await);
+    println!("{reply}");
+    let body = reply.strip_prefix("ACK=").unwrap().trim_end_matches('\0');
+    let log: serde_json::Value = serde_json::from_str(body).unwrap();
+    let e = &log[0];
+    assert_eq!(
+        (&e["by"], &e["via"], &e["tag"]),
+        (
+            &"ferrofire-test".into(),
+            &"opcua".into(),
+            &"setpoint".into()
+        ),
+        "{reply}"
+    );
+    opcua_client::bye(session, handle).await;
+    let (ok, _) = terminate(child);
+    assert!(ok, "a clean stop on SIGTERM");
+}
+
+/// `ferrofire opc ls|read|write` against an in-process `<opcua-server>` (`opcua_client::gateway`): the three subcommands, the
+/// write in the store and its ledger, and the exit codes.
+#[tokio::test(flavor = "multi_thread")]
+async fn opc_client_lists_reads_and_writes_nodes() {
+    use ferrofire::model::Value::{Analog, Binary};
+    let port = free_port();
+    let gw = opcua_client::gateway(port);
+    let url = format!("opc.tcp://127.0.0.1:{port}/");
+    gw.store.write("level", Analog(250.12345)).unwrap();
+    gw.store.write("up", Binary(true)).unwrap();
+    let (session, handle) = opcua_client::connect(port).await; // the server is up
+    opcua_client::until_shows(&session, "level", |dv| dv.status().is_good()).await;
+    opcua_client::bye(session, handle).await;
+
+    let ls = ff(&["opc", "ls", "--url", &url]);
+    assert!(ls.status.success(), "{}", text(&ls.stderr));
+    assert_eq!(
+        text(&ls.stdout),
+        "ns=2;s=level\t250.123\tGood\nns=2;s=pump\t0\tGood\nns=2;s=setpoint\t0\tGood\n"
+    );
+
+    // a bare name is ns=2;s=<name>; a full node id is the same node
+    let read = ff(&["opc", "read", "-u", &url, "level", "ns=2;s=pump"]);
+    assert_eq!(
+        text(&read.stdout),
+        "ns=2;s=level\t250.123\tGood\nns=2;s=pump\t0\tGood\n"
+    );
+
+    // a negative value parses, and is clamped to the range of the node (0 to 1000)
+    let w = ff(&["opc", "write", "--url", &url, "setpoint", "-5"]);
+    assert_eq!(
+        (w.status.code(), text(&w.stdout)),
+        (Some(0), "Good\n".into())
+    );
+    let w = ff(&["opc", "write", "--url", &url, "setpoint", "500"]);
+    assert_eq!(w.status.code(), Some(0), "{}", text(&w.stderr));
+    clients::until(
+        "the write reaches the store",
+        Duration::from_secs(3),
+        || {
+            gw.store
+                .get_f64("setpoint/write")
+                .is_some_and(|x| (x - 500.0).abs() < 0.02)
+        },
+    )
+    .await;
+    let log = gw.store.log_since(0);
+    assert!(
+        log.iter()
+            .any(|e| e.by == "ferrofire-opc" && e.via == "opcua" && e.tag == "setpoint/write"),
+        "{log:?}"
+    );
+
+    // a read-only node: refused, exit 1, the status on stdout
+    let w = ff(&["opc", "write", "--url", &url, "level", "1"]);
+    assert_eq!(
+        (w.status.code(), text(&w.stdout)),
+        (Some(1), "BadUserAccessDenied\n".into())
+    );
+    // a node that does not exist: the read shows a Bad status and exits 1
+    let r = ff(&["opc", "read", "--url", &url, "nope"]);
+    assert_eq!(r.status.code(), Some(1));
+    assert!(
+        text(&r.stdout).starts_with("ns=2;s=nope\t-\tBadNodeIdUnknown"),
+        "{}",
+        text(&r.stdout)
+    );
+    // not a node id
+    let r = ff(&["opc", "read", "--url", &url, "ns=x;s=a"]);
+    assert_eq!(r.status.code(), Some(1));
+    assert!(
+        text(&r.stderr).starts_with("ferrofire opc: ns=x;s=a: not a node id"),
+        "{}",
+        text(&r.stderr)
+    );
+}
+
+/// No server on the url: the client says so and exits 1 at once (connection refused), not after a long wait.
+#[test]
+fn opc_client_with_no_server_fails_fast() {
+    let url = format!("opc.tcp://127.0.0.1:{}/", free_port());
+    let t = std::time::Instant::now();
+    let o = ff(&["opc", "read", "--url", &url, "a"]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = text(&o.stderr);
+    assert!(err.starts_with(&format!("ferrofire opc: {url}: ")), "{err}");
+    assert!(t.elapsed() < Duration::from_secs(6), "{:?}", t.elapsed());
+}
+
+/// A server that cannot bind ends `ferrofire opc` with exit 1 (ferrofire-wj29), so that a supervisor restarts it.
+#[test]
+fn opc_exits_non_zero_when_the_server_cannot_bind() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let cfg = opc_file(
+        "bind",
+        &format!(
+            r#"{{"opc_endpoint":"opc.tcp://127.0.0.1:{port}","rtus":[{{"name":"r","host":"127.0.0.1","port":1,"points":[{{"node":"a","read":{{"type":"coil","address":1}}}}]}}]}}"#
+        ),
+    );
+    let o = ff(&["opc", "--config", &cfg]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains("opcua-server"),
+        "{}",
+        text(&o.stderr)
+    );
 }

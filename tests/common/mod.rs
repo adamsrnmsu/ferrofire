@@ -6,6 +6,7 @@ pub mod clients;
 pub mod es;
 pub mod fake_labjack;
 pub mod modbus;
+pub mod opcua;
 pub mod ports;
 pub mod scpi;
 

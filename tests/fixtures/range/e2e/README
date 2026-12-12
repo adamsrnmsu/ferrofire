@@ -2,3 +2,11 @@ Small range for the Studio e2e test (studio/web/e2e/range.spec.ts). Made for thi
 All hosts sit on loopback addresses in the ff-e2e container: a provider (tank-start-stop model), one live
 field device (e2e-fd, control port 1340) and one dead field device (e2e-dead, nothing listens).
 e2e-dead lists the tag ghost.level, which the provider does not serve: that is the seeded drift.
+opc is an OPC UA gateway (`ferrofire opc`): Studio knows it by its injected /etc/sceptre/opc_gateway.json
+(injects/opc_gateway.json). It polls the Modbus server of e2e-fd and serves OPC UA on IF0.
+
+  host          address                       listens
+  e2e-provider  127.0.0.2                     5555 (provider REP)
+  e2e-fd        127.0.0.3                     1340 (control), 5020 (Modbus, for opc)
+  e2e-dead      127.0.0.4                     nothing
+  opc           127.0.0.5 IF0, 127.0.0.6 mgmt 4840 on IF0 (OPC UA), 1340 on mgmt (control)

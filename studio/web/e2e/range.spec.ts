@@ -4,13 +4,17 @@ import { expect, test, type Page } from "@playwright/test";
 import { auth, json, openEditor } from "./helpers";
 
 // The range is tests/fixtures/range/e2e, loaded by `make e2e-up` (studio --range): a provider, e2e-fd (live, control port
-// 127.0.0.3:1340) and e2e-dead (nothing listens; its config lists ghost.level, which the provider does not serve).
-// Everything runs on loopback in the ff-e2e container. A perl ZMTP client (fd-ask.pl) stands in for the terminal UI.
+// 127.0.0.3:1340), e2e-dead (nothing listens; its config lists ghost.level, which the provider does not serve) and opc, an
+// OPC UA gateway (`ferrofire opc`, control port 127.0.0.6:1340, OPC UA on 127.0.0.5:4840) that polls e2e-fd over Modbus.
+// Everything runs on loopback in the ff-e2e container. A perl ZMTP client (fd-ask.pl) stands in for the terminal UI, and
+// `ferrofire opc write` is the OPC UA client.
 test.describe.configure({ mode: "serial" });
 
 const FIX = "../../tests/fixtures/range";
 const docker = (...a: string[]) => execFileSync("docker", ["exec", "ff-e2e", ...a], { encoding: "utf8" });
 const ask = (line: string) => docker("perl", "/src/studio/web/e2e/fd-ask.pl", "127.0.0.3:1340", line).trim();
+/** `ferrofire opc write` in the container: the OPC UA client of the gateway. It prints the status code. */
+const opcWrite = (tag: string, v: number) => docker("/src/target-linux/release/ferrofire", "opc", "write", "--url", "opc.tcp://127.0.0.5:4840", tag, String(v));
 const node = (page: Page, host: string) => page.locator(`.react-flow__node[data-id="${host}"]`);
 
 test.afterEach(async ({ request }) => {
@@ -19,11 +23,17 @@ test.afterEach(async ({ request }) => {
   expect((await request.post("/api/range/reload", { headers: json, data: {} })).ok()).toBeTruthy();
 });
 
+const probe = (...a: string[]) => docker("/src/target-linux/release/ferrofire", "probe", "--server", "tcp://127.0.0.2:5555", ...a);
+/** Wait up to 10 s for the provider to say `motor=<on>`. */
+const motorIs = (on: boolean) => {
+  for (let i = 0; i < 50 && !probe("read", "motor").includes(`motor=${on}`); i++) execFileSync("sleep", ["0.2"], { encoding: "utf8" });
+  return probe("read", "motor").trim();
+};
+
 /** Stop the motor through the provider, so the write that follows has an effect whatever an earlier run left. */
 function motorOff() {
-  const probe = (...a: string[]) => docker("/src/target-linux/release/ferrofire", "probe", "--server", "tcp://127.0.0.2:5555", ...a);
   probe("write", "--confirm", "start=false,stop=true");
-  for (let i = 0; i < 50 && !/motor=false/.test(probe("read", "motor")); i++) execFileSync("sleep", ["0.2"], { encoding: "utf8" });
+  motorIs(false);
   probe("write", "--confirm", "stop=false");
 }
 
@@ -326,4 +336,48 @@ test("a dropped event stream shows a banner, and it goes when the stream is back
   await expect(banner).toContainText("may be old");
   await page.evaluate(() => (window as unknown as { __es: EventSource[] }).__es[0]!.dispatchEvent(new Event("open")));
   await expect(banner).toHaveCount(0);
+});
+
+// Last in the file: the write goes on to the start coil of e2e-fd and to the provider.
+test("the OPC UA gateway shows its tags, live values and RTU edge, syncs, and an OPC UA write to it shows in the feed", async ({ page }) => {
+  await openRange(page);
+  const gw = node(page, "opc");
+  await expect(gw).toContainText("OPC UA gateway");
+  await expect(page.getByTestId("rf__edge-opc>e2e-fd")).toBeAttached();
+  await gw.click();
+  const panel = page.getByRole("complementary", { name: "Range panel" });
+  const points = panel.getByRole("table", { name: "Points", exact: true });
+  for (const t of ["e2e-fd.motor", "e2e-fd.level", "e2e-fd.start", "e2e-fd/status"]) await expect(points).toContainText(t);
+  await expect(panel.getByRole("table", { name: "Endpoints" })).toContainText("tcp://127.0.0.5:4840");
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(gw).toContainText("ok");
+  // the values come from the gateway control port (READ), keyed by host, not from the provider
+  const value = (t: string) => points.getByRole("row").filter({ hasText: t }).first().getByRole("cell").nth(2);
+  await expect(value("e2e-fd/status")).toHaveText("1");
+  await page.getByRole("tab", { name: "Arm" }).click();
+  await expect(panel).toContainText("takes writes on its OPC UA port");
+  await page.getByRole("tab", { name: "Test" }).click();
+  await page.getByRole("button", { name: "Run test" }).click();
+  await expect(page.getByLabel("Test summary")).toContainText("2 of 2 checks passed.");
+  await page.getByRole("tab", { name: "Node" }).click();
+  // a real OPC UA client write. A write of the value a tag holds gets no ledger entry (Store::put), and earlier tests leave
+  // start true: 0, then 1, so one is real. The motor stops between them (after the 0, which e2e-fd passes on), so the 1
+  // starts it
+  expect(opcWrite("e2e-fd.start", 0)).toContain("Good");
+  await expect(value("e2e-fd.start")).toHaveText("0");
+  motorOff();
+  expect(opcWrite("e2e-fd.start", 1)).toContain("Good");
+  await expect(value("e2e-fd.start")).toHaveText("1");
+  expect(motorIs(true)).toBe("motor=true");
+  const rows = page.getByRole("region", { name: "Write feed" }).getByRole("listitem");
+  const gwRow = rows.filter({ hasText: "e2e-fd.start" }).filter({ hasText: "opcua" });
+  await expect(gwRow.first()).toContainText(/\sopc\s+opcua\s/, { timeout: 20_000 });
+  await expect(gwRow.first()).toContainText("acked");
+  // the gateway wrote the start coil of e2e-fd over Modbus: that ledger entry is the one whose effect is watched. Which tags
+  // it lists after the full suite varies (fresh stack: only tank.level, reused: only start; cause unknown, ferrofire-impw),
+  // so the motor is checked at the provider above, and again where it comes back: the provider's datagram reaches e2e-fd,
+  // the gateway polls it, and its own e2e-fd.motor row turns 1
+  const fdRow = rows.filter({ hasText: "var_start" }).filter({ hasText: "modbus" }).filter({ hasText: "Moved after the write" });
+  await expect(fdRow.first()).toContainText("applied", { timeout: 20_000 });
+  await expect(value("e2e-fd.motor")).toHaveText("1", { timeout: 20_000 });
 });

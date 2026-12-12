@@ -8,7 +8,15 @@
             <external-tag><name>var_level</name><io>e2e-fd_I1</io><type>analog</type></external-tag>
             <external-tag><name>var_start</name><io>e2e-fd_O0</io><type>binary</type></external-tag>
         </tags>
-        <comms></comms>
+        <comms>
+            <modbus-server>
+                <endpoint>tcp://127.0.0.3:5020</endpoint>
+                <event-logging>/dev/null</event-logging>
+                <discrete-input><address>10000</address><tag>var_motor</tag></discrete-input>
+                <input-register><address>30000</address><max-value>10</max-value><min-value>0</min-value><tag>var_level</tag></input-register>
+                <coil><address>0</address><tag>var_start</tag></coil>
+            </modbus-server>
+        </comms>
         <input>
             <endpoint>udp://127.0.0.3;239.0.0.1:40000</endpoint>
             <binary><id>e2e-fd_I0</id><name>motor</name></binary>

@@ -42,11 +42,16 @@ tokio-stream = { version = "0.1", default-features = false, features = ["sync"],
 # studio MCP server (src/studio/mcp.rs): stdio and streamable HTTP, tools described with schemars
 rmcp = { version = "3.12.0", default-features = false, features = ["server", "macros", "transport-io", "transport-streamable-http-server"], optional = true }
 
+# OPC UA server (src/fd/proto/opcua): pinned, the crate is pre-1.0 and its minors change the API. The client feature is for `ferrofire opc read|ls|write`.
+async-opcua = { version = "=0.19.0", default-features = false, features = ["server", "client"], optional = true }
+# the node manager trait of async-opcua is an async_trait one; already in the tree through async-opcua
+async-trait = { version = "0.1", optional = true }
+
 [features]
 # One feature per protocol module (docs/field-device-protocols-plan.md section 2). The parity set is default; extras are opt-in.
 # proto-mqtt is the exception: the quality gates (crap, mutate) build the default features only, and deny.toml carries advisory ignores
 # for rumqttc's unused webpki 0.102 (bead ww-otj.56 follow-up: drop both once rumqttc moves on). Build without it: --no-default-features.
-default = ["studio", "proto-modbus", "proto-dnp3", "proto-iec104", "proto-bacnet", "proto-serial", "proto-iec61850", "proto-iccp", "proto-mqtt", "proto-scpi", "elastic", "helics", "external"]
+default = ["studio", "proto-modbus", "proto-dnp3", "proto-iec104", "proto-bacnet", "proto-serial", "proto-iec61850", "proto-iccp", "proto-mqtt", "proto-opcua", "proto-scpi", "elastic", "helics", "external"]
 proto-modbus = []
 proto-dnp3 = []
 proto-iec104 = []
@@ -56,6 +61,9 @@ proto-iec61850 = ["dep:iec61850-rs"]
 proto-iccp = ["dep:iec61850-rs"]
 proto-mqtt = ["dep:rumqttc", "dep:prost", "dep:rustls"]
 # default-on like proto-mqtt: the crap and mutate gates build the default features only
+# OPC UA gateway (docs/opc-gateway-spec.md): default-on for the same reason. Security None only, but async-opcua always compiles
+# its RustCrypto code in (no feature turns it off), so deny.toml carries three advisory ignores and the MPL-2.0 exceptions.
+proto-opcua = ["dep:async-opcua", "dep:async-trait"]
 proto-scpi = []
 # ffmod/1: external protocol modules (src/fd/proto/external); default-on for the same reason
 external = []
@@ -64,7 +72,7 @@ elastic = ["dep:rustls", "dep:rustls-native-certs", "dep:base64"]
 # default-on for the same reason: `ferrofire run` as a HELICS federate (src/helics). No crate: libhelics is dlopen'd at run time.
 helics = []
 # default-on for the same reason: `ferrofire studio` (src/studio), the diagram workspace, JSON API and MCP server
-studio = ["dep:axum", "dep:tokio-stream", "dep:rmcp"]
+studio = ["dep:axum", "dep:tokio-stream", "dep:rmcp", "proto-opcua"]
 all-protocols = ["default", "proto-iec61850", "proto-iccp"]
 
 [profile.release]
@@ -93,3 +101,5 @@ opt-level = 2
 # iec61850-rs 0.4.0 plus one fix (Initiate nesting level negotiated up); see third_party/iec61850-rs/PATCHES.md. Remove when upstream releases it.
 [patch.crates-io]
 iec61850-rs = { path = "third_party/iec61850-rs" }
+# async-opcua-server 0.19.0 plus one fix (no filter notifies on a status change); see third_party/async-opcua-server/PATCHES.md. Local only.
+async-opcua-server = { path = "third_party/async-opcua-server" }

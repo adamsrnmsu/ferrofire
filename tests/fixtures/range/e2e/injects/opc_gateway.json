@@ -1,0 +1,18 @@
+{
+  "opc_endpoint": "opc.tcp://127.0.0.5:4840",
+  "poll_interval": 0.5,
+  "scale": [0, 10],
+  "rtus": [
+    {
+      "name": "e2e-fd",
+      "host": "127.0.0.3",
+      "port": 5020,
+      "unit": 1,
+      "points": [
+        {"node": "e2e-fd.motor", "read": {"type": "discrete-input", "address": 10000}},
+        {"node": "e2e-fd.level", "read": {"type": "input-register", "address": 30000}},
+        {"node": "e2e-fd.start", "read": {"type": "coil", "address": 0}, "write": {"type": "coil", "address": 0}}
+      ]
+    }
+  ]
+}

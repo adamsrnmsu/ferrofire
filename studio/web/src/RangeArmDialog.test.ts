@@ -285,6 +285,17 @@ describe("Arm tab", () => {
     expect(c.lost).toHaveBeenCalled();
     expect(host.textContent).toContain("not_armed");
   });
+  it("a gateway lists no tag to test: it takes writes on its OPC UA port", async () => {
+    h.api.mockResolvedValue(lines);
+    const rtu = range.nodes.find((n) => n.host === "rtu-1")!;
+    const gw = { ...rtu, host: "opc", role: "opc-gateway", config: { ...rtu.config!, outputs: ["e2e-fd.start"] } };
+    const state = rangeReducer(on, { type: "loaded", range: { ...range, nodes: [...range.nodes, gw] } });
+    await draw(createElement(RangePanel, { state, host: "opc", arm: ctl({ armed: { hosts: ["opc"], endsAt: Date.now() + 60_000 } }) }));
+    await open();
+    expect(host.querySelectorAll("[aria-label='Tag to test'] option")).toHaveLength(0);
+    expect(btn("Same-value test").disabled).toBe(true);
+    expect(host.textContent).toContain("takes writes on its OPC UA port");
+  });
   it("Arm opens the dialog and Disarm ends the arm", async () => {
     h.api.mockResolvedValue(lines);
     const c = ctl({ armed: { hosts: ["rtu-1"], endsAt: Date.now() + 60_000 } });
