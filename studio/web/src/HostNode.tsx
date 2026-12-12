@@ -16,6 +16,11 @@ export interface HostData extends Record<string, unknown> {
   onSelect?(host: string): void;
 }
 
+/** The words for a role: the id of the gateway says less than its name. */
+export function roleName(role: string): string {
+  return role === "opc-gateway" ? "OPC UA gateway" : role;
+}
+
 /** Before Connect nothing was asked, so "not connected". After it, a host that never answered is unreachable from Studio. */
 export function healthLabel(h: Health, connected: boolean): string {
   if (h === "not_polled") return "not polled";
@@ -25,13 +30,13 @@ export function healthLabel(h: Health, connected: boolean): string {
 
 export function HostNode({ data, selected }: NodeProps & { data: HostData }) {
   return (
-    <div className={`hnode${selected ? " picked" : ""}${data.writing ? " pulse" : ""}`} title={`${data.host} · ${data.role}`}>
+    <div className={`hnode${selected ? " picked" : ""}${data.writing ? " pulse" : ""}`} data-role={data.role} title={`${data.host} · ${roleName(data.role)}`}>
       <Handle type="target" position={Position.Left} />
       <div className="hhead">
         <button type="button" className="id hbtn" aria-pressed={!!selected} onClick={() => data.onSelect?.(data.host)}>
           {data.host}
         </button>
-        <span className="rolepill">{data.role}</span>
+        <span className="rolepill">{roleName(data.role)}</span>
       </div>
       <div className="ty">{data.ip || "no address"}</div>
       <div className="hhealth">

@@ -43,3 +43,27 @@ spec:
             type: ethernet
             vlan: MGMT
       type: VirtualMachine
+    - general:
+        hostname: opc
+      hardware:
+        os_type: linux
+      network:
+        interfaces:
+          - address: 127.0.0.5
+            mask: 16
+            name: IF0
+            proto: static
+            type: ethernet
+            vlan: SCADA
+          - address: 127.0.0.6
+            mask: 16
+            name: mgmt
+            proto: static
+            type: ethernet
+            vlan: MGMT
+      type: VirtualMachine
+      injections:
+        - src: /phenix/topologies/e2e/injects/opc_gateway.json
+          dst: /etc/sceptre/opc_gateway.json
+          description: opc_gateway.json
+          permissions: '0644'

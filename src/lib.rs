@@ -24,6 +24,8 @@ pub mod hw;
 pub mod lessons;
 pub mod log;
 pub mod model;
+#[cfg(feature = "proto-opcua")]
+pub mod opc;
 pub mod power;
 pub mod probe;
 pub mod pull;

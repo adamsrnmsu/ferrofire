@@ -2,7 +2,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import soap from "./fixtures/soapRange.json";
-import { HostNode, healthLabel } from "./HostNode";
+import { HostNode, healthLabel, roleName } from "./HostNode";
 import { RangePanel } from "./RangePanel";
 import { RangeView } from "./RangeView";
 import type { Range } from "./rangeApi";
@@ -147,6 +147,12 @@ describe("HostNode", () => {
     await draw(createElement(HostNode as never, { id: "rtu-1", data, selected: false }));
     const t = host.textContent!;
     for (const s of ["rtu-1", "fd-server", "172.16.1.4", "down", "2 drift"]) expect(t).toContain(s);
+  });
+  it("names the OPC UA gateway in words and marks its node", async () => {
+    await draw(createElement(HostNode as never, { id: "opc", data: { ...data, host: "opc", role: "opc-gateway" }, selected: false }));
+    expect(host.querySelector(".rolepill")!.textContent).toBe("OPC UA gateway");
+    expect(host.querySelector('.hnode[data-role="opc-gateway"]')).not.toBeNull();
+    expect(roleName("fd-server")).toBe("fd-server");
   });
   it("shows no drift text for zero", async () => {
     await draw(createElement(HostNode as never, { id: "rtu-1", data: { ...data, drift: 0 }, selected: true }));

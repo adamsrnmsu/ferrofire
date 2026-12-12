@@ -80,9 +80,12 @@ impl RangeState {
     }
 }
 
-/// The hosts Studio is expected to reach: a provider and the field devices. Other hosts only get counted.
+/// The hosts Studio is expected to reach: a provider, the field devices and the OPC UA gateways. Other hosts only get counted.
 fn reachable(n: &range::RNode) -> bool {
-    matches!(n.role.as_str(), "provider" | "fd-server" | "fd-client")
+    matches!(
+        n.role.as_str(),
+        "provider" | "fd-server" | "fd-client" | "opc-gateway"
+    )
 }
 
 /// The range for the browser: the graph of the providers and field devices, and the health of each (`unreachable` until

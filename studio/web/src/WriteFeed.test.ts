@@ -36,6 +36,8 @@ describe("WriteFeed", () => {
     await draw(createElement(WriteFeed, { writes: [row()], onFocus: () => {} }));
     const t = host.textContent!;
     for (const x of ["rtu-1", "tui", "pump.cmd", "1"]) expect(t).toContain(x);
+    await draw(createElement(WriteFeed, { writes: [row({ host: "opc", via: "opcua" })], onFocus: () => {} }));
+    expect(host.querySelector(".rolepill")!.textContent).toBe("opcua");
     expect(host.querySelector("[aria-live=polite]")).not.toBeNull();
   });
   it("shows a badge for each state, and the reason of a rejection", async () => {

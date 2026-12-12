@@ -169,6 +169,10 @@ pub fn run_with(
     if let Some(msg) = proto::external::take_fatal() {
         return Err(msg);
     }
+    #[cfg(feature = "proto-opcua")]
+    if let Some(msg) = proto::opcua::take_fatal() {
+        return Err(msg);
+    }
     fed_end
 }
 

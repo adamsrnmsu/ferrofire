@@ -83,6 +83,9 @@ enum Cmd {
     },
     /// Stand-in for bennu-field-device: reads a sceptre config.xml, serves protocols over the provider's data
     FieldDevice(ferrofire::fd::Cli),
+    /// OPC UA gateway: polls the RTUs of an opc_gateway.json and serves their points as OPC UA nodes
+    #[cfg(feature = "proto-opcua")]
+    Opc(ferrofire::opc::Cli),
     /// Supervise a pushable firmware executable as the field device; restart it when the firmware or config changes
     Watch(ferrofire::watch::Cli),
     /// Serve a directory of block diagrams over a JSON API and live events
@@ -180,6 +183,8 @@ fn device(cmd: Cmd) -> Option<Cmd> {
             std::process::exit(code)
         }
         Cmd::Watch(a) => std::process::exit(ferrofire::watch::main(a)),
+        #[cfg(feature = "proto-opcua")]
+        Cmd::Opc(a) => std::process::exit(ferrofire::opc::main(a)),
         Cmd::Bench(a) => std::process::exit(ferrofire::bench::main(a)),
         other => Some(other),
     }

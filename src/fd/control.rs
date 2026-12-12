@@ -23,7 +23,7 @@ const MAX_LINE: usize = 1024;
 const MAX_BY: usize = 32;
 
 /// `by` as a label: letters, digits and `._-`, at most `MAX_BY` of them.
-fn label(by: &str) -> String {
+pub(crate) fn label(by: &str) -> String {
     (by.chars())
         .filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c))
         .take(MAX_BY)

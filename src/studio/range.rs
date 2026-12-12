@@ -21,6 +21,8 @@ const PROTOCOLS: [(&str, u16); 5] = [
 ];
 const PROVIDER_PORT: u16 = 5555;
 const CONTROL_PORT: u16 = 1340;
+/// A topology node that injects this file is an OPC UA gateway (`ferrofire opc`).
+const GATEWAY_FILE: &str = "/etc/sceptre/opc_gateway.json";
 const DEFAULT_PUBLISH: &str = "udp://*;239.0.0.1:40000";
 /// Scenario keys that list the hosts a role talks to.
 const LINKS: [&str; 3] = ["connected_rtus", "connected_scadas", "primary"];
@@ -156,6 +158,22 @@ struct TNode {
     hardware: Hardware,
     #[serde(default)]
     network: Network,
+    #[serde(default)]
+    injections: Vec<Inject>,
+}
+
+#[derive(Deserialize, Default)]
+struct Inject {
+    #[serde(default)]
+    src: String,
+    #[serde(default)]
+    dst: String,
+}
+
+/// The `src` of the gateway file a node injects: Some for an OPC UA gateway.
+fn gateway_src(t: &TNode) -> Option<&str> {
+    let i = t.injections.iter().find(|i| i.dst == GATEWAY_FILE)?;
+    Some(i.src.as_str())
 }
 
 #[derive(Deserialize, Default)]
@@ -273,6 +291,8 @@ struct Ctx {
     issues: Vec<Issue>,
     /// `Some(allow_loopback)` for a range that came from a POST: its addresses are screened by class. None for files on disk.
     screen: Option<bool>,
+    /// `(gateway, RTU host)` of each RTU a gateway file names: they become edges once every node is known.
+    rtus: Vec<(String, String)>,
 }
 
 impl Ctx {
@@ -344,6 +364,7 @@ fn load_with(
     let mut cx = Ctx {
         issues: vec![],
         screen,
+        rtus: vec![],
     };
     let reach = &clean_reach(reach, &mut cx);
     let Some((sc, mut tp)) = parse_pair(scenario, topology, &mut cx) else {
@@ -372,7 +393,8 @@ fn load_with(
     }
     let by_host: BTreeMap<&str, &RNode> = nodes.iter().map(|n| (n.host.as_str(), n)).collect();
     let derived = derive(&nodes, &by_host, &hosts, &tp);
-    let edges = build_edges(&hosts, &by_host, &mut cx);
+    let mut edges = build_edges(&hosts, &by_host, &mut cx);
+    edges.extend(gateway_edges(&nodes, &mut cx));
     for (n, (rep, publish)) in nodes.iter_mut().zip(derived) {
         n.endpoints.rep = n.endpoints.rep.take().or(rep);
         n.endpoints.publish = publish;
@@ -596,6 +618,30 @@ fn build_edges(hosts: &Hosts, by_host: &BTreeMap<&str, &RNode>, cx: &mut Ctx) ->
     edges
 }
 
+/// A `connected` edge from a gateway to the host of each RTU its file names. The RTU `host` is an interface address or a host
+/// name; one that matches no node is a warning.
+fn gateway_edges(nodes: &[RNode], cx: &mut Ctx) -> Vec<REdge> {
+    let mut edges = vec![];
+    for (gw, rtu) in std::mem::take(&mut cx.rtus) {
+        // `Config::parse` refuses an empty host, so an interface with a refused (cleared) address never matches
+        let to =
+            (nodes.iter()).find(|n| n.host == rtu || n.ifaces.iter().any(|i| i.address == rtu));
+        match to {
+            Some(n) => edges.push(REdge {
+                from: gw,
+                to: n.host.clone(),
+                kind: "connected",
+            }),
+            None => cx.add(
+                "warn",
+                Some(&gw),
+                format!("opc_gateway.json: rtu host `{rtu}` is not in the topology"),
+            ),
+        }
+    }
+    edges
+}
+
 fn mgmt_ip<'a>(tp: &'a Doc, host: &str) -> Option<&'a str> {
     let n = tp.spec.nodes.iter().find(|n| n.general.hostname == host)?;
     Some(mgmt(n)?.address.as_str()).filter(|a| !a.is_empty())
@@ -610,10 +656,7 @@ fn node(
 ) -> RNode {
     let host = t.general.hostname.as_str();
     let meta = s.map(|s| &s.metadata);
-    let role = meta
-        .and_then(|m| text_of(m, "type"))
-        .unwrap_or("plain")
-        .to_string();
+    let role = role_of(t, meta);
     let mut endpoints = Endpoints::default();
     if role == "provider" {
         endpoints.rep = (t.network.interfaces.first())
@@ -636,20 +679,12 @@ fn node(
                     .push((name.to_string(), format!("tcp://{ip}:{p}")));
             }
         }
-        endpoints.control = reach.control.get(host).cloned().or_else(|| {
-            let m = mgmt(t).filter(|i| !i.address.is_empty());
-            m.map(|i| format!("tcp://{}:{CONTROL_PORT}", i.address))
-        });
+        endpoints.control = control_ep(t, reach);
     }
-    let config = config.and_then(
-        |xml| match parse_config(&format!("{host}/config.xml"), xml) {
-            Ok(c) => Some(c),
-            Err(e) => {
-                cx.add("error", Some(host), format!("config.xml: {e}"));
-                None
-            }
-        },
-    );
+    let config = match role == "opc-gateway" {
+        true => gateway(t, config, reach, cx, &mut endpoints),
+        false => xml_config(host, config, cx),
+    };
     RNode {
         host: host.into(),
         role,
@@ -661,6 +696,89 @@ fn node(
         endpoints,
         config,
     }
+}
+
+/// A node that injects the gateway file is a gateway, whatever the scenario says; else the scenario `type`, else `plain`.
+fn role_of(t: &TNode, meta: Option<&BTreeMap<String, serde_json::Value>>) -> String {
+    match gateway_src(t) {
+        Some(_) => "opc-gateway",
+        None => meta.and_then(|m| text_of(m, "type")).unwrap_or("plain"),
+    }
+    .to_string()
+}
+
+fn xml_config(host: &str, xml: Option<&String>, cx: &mut Ctx) -> Option<NodeConfig> {
+    match parse_config(&format!("{host}/config.xml"), xml?) {
+        Ok(c) => Some(c),
+        Err(e) => {
+            cx.add("error", Some(host), format!("config.xml: {e}"));
+            None
+        }
+    }
+}
+
+/// The control port of a device: from `range.yaml`, else port 1340 on its mgmt address.
+fn control_ep(t: &TNode, reach: &Reach) -> Option<String> {
+    reach.control.get(&t.general.hostname).cloned().or_else(|| {
+        let m = mgmt(t).filter(|i| !i.address.is_empty());
+        m.map(|i| format!("tcp://{}:{CONTROL_PORT}", i.address))
+    })
+}
+
+/// An OPC UA gateway: its control port, and from its `opc_gateway.json` (read with the translation `ferrofire opc` runs) its
+/// tags, its OPC UA port on the protocol interface and the RTUs it polls. No file: a warning, and no tags or OPC UA port.
+fn gateway(
+    t: &TNode,
+    json: Option<&String>,
+    reach: &Reach,
+    cx: &mut Ctx,
+    e: &mut Endpoints,
+) -> Option<NodeConfig> {
+    let host = t.general.hostname.as_str();
+    e.control = control_ep(t, reach);
+    let Some(json) = json else {
+        cx.add(
+            "warn",
+            Some(host),
+            "no opc_gateway.json: its tags and OPC UA port are unknown",
+        );
+        return None;
+    };
+    let cfg = match parse_gateway(json) {
+        Ok(c) => c,
+        Err(err) => {
+            cx.add("error", Some(host), format!("opc_gateway.json: {err}"));
+            return None;
+        }
+    };
+    if let Some(i) = protocol_iface(t) {
+        e.protocols
+            .push(("opcua".into(), format!("tcp://{}:{}", i.address, cfg.port)));
+    }
+    cx.rtus
+        .extend(cfg.rtus.iter().map(|r| (host.to_string(), r.host.clone())));
+    let tags = crate::opc::translate::gateway_tags(&cfg);
+    Some(NodeConfig {
+        path: format!("{host}/opc_gateway.json"),
+        tags: (tags.nodes.iter().map(|n| n.read.clone()))
+            .chain(tags.status.into_iter().map(|s| s.1))
+            .collect(),
+        outputs: tags.nodes.into_iter().filter_map(|n| n.write).collect(),
+        ..NodeConfig::default()
+    })
+}
+
+fn parse_gateway(json: &str) -> Result<crate::opc::config::Config, String> {
+    if json.len() as u64 > MAX_FILE {
+        return Err("file is over 2 MiB".into());
+    }
+    let e = |e: crate::fd::config::ConfigError| {
+        let e = e.to_string();
+        e.strip_prefix("opc_gateway.json: ")
+            .unwrap_or(&e)
+            .to_string()
+    };
+    crate::opc::config::Config::parse(json).map_err(e)
 }
 
 /// Read a range from `dir`: the scenario and topology YAML (found by `kind`, joined by the scenario's topology
@@ -736,24 +854,22 @@ fn pick_topology<'a>(docs: &'a [(String, Doc)], sc: &(String, Doc)) -> Option<&'
     named.or_else(|| tops.next())
 }
 
-/// Each host's `config.xml` text, and its path under `dir` (its own, else the injected override).
+/// Each host's config text, and its path under `dir`: a field device's `config.xml` (its own, else the injected override), a
+/// gateway's `opc_gateway.json` (its own, else the injected file by the name of its `src`).
 fn read_configs(
     dir: &Path,
     tp: &(String, Doc),
 ) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
     let (mut configs, mut paths) = (BTreeMap::new(), BTreeMap::new());
-    let hosts: BTreeSet<&str> =
+    for t in
         tp.1.spec
             .nodes
             .iter()
-            .map(|n| n.general.hostname.as_str())
-            .collect();
-    for h in hosts.into_iter().filter(|h| name_ok(h)) {
-        let own = dir.join(h).join("config.xml");
-        let injected = dir.join("injects/override").join(format!("{h}_config.xml"));
-        if let Some((p, x)) = [own, injected]
-            .into_iter()
-            .find_map(|p| read_small(&p).ok().map(|x| (p, x)))
+            .filter(|t| name_ok(&t.general.hostname))
+    {
+        let h = t.general.hostname.as_str();
+        if let Some((p, x)) =
+            (config_paths(dir, t).into_iter()).find_map(|p| read_small(&p).ok().map(|x| (p, x)))
         {
             let shown = p.strip_prefix(dir).unwrap_or(&p).display().to_string();
             paths.insert(h.to_string(), shown);
@@ -761,6 +877,24 @@ fn read_configs(
         }
     }
     (configs, paths)
+}
+
+/// Where the config of node `t` can be, first match wins. A `src` with no file name gives no injected path.
+fn config_paths(dir: &Path, t: &TNode) -> Vec<std::path::PathBuf> {
+    let h = t.general.hostname.as_str();
+    match gateway_src(t) {
+        Some(src) => [Some(dir.join(h).join("opc_gateway.json"))]
+            .into_iter()
+            .chain([Path::new(src)
+                .file_name()
+                .map(|f| dir.join("injects").join(f))])
+            .flatten()
+            .collect(),
+        None => vec![
+            dir.join(h).join("config.xml"),
+            dir.join("injects/override").join(format!("{h}_config.xml")),
+        ],
+    }
 }
 
 // ---- sync diff -------------------------------------------------------------------------------------------------

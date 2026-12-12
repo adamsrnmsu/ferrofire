@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { healthLabel } from "./HostNode";
+import { healthLabel, roleName } from "./HostNode";
 import { ApiError } from "./api";
 import { RangeArmDialog } from "./RangeArmDialog";
 import { RangeFrame } from "./RangeFrame";
@@ -13,8 +13,10 @@ const fmt = (v: number | undefined) => (v === undefined ? "–" : String(+v.toFi
 
 function Points({ n, values }: { n: RNode; values: Record<string, number> }) {
   const c = n.config;
-  if (!c) return <p className="sub">This host has no config.xml, so it has no points.</p>;
+  if (!c) return <p className="sub">This host has no {n.role === "opc-gateway" ? "opc_gateway.json" : "config.xml"}, so it has no points.</p>;
   const rows = [...c.tags.map((t) => [t, "input"] as const), ...c.outputs.map((t) => [t, "output"] as const)];
+  // the hub keys gateway values `<host>:<tag>`, so a gateway tag never meets a provider tag of the same name
+  const key = (t: string) => (n.role === "opc-gateway" ? `${n.host}:${t}` : t);
   return (
     <table aria-label="Points">
       <thead>
@@ -29,7 +31,7 @@ function Points({ n, values }: { n: RNode; values: Record<string, number> }) {
           <tr key={k + t}>
             <td>{t}</td>
             <td>{k}</td>
-            <td>{fmt(values[t])}</td>
+            <td>{fmt(values[key(t)])}</td>
           </tr>
         ))}
       </tbody>
@@ -45,7 +47,7 @@ function NodeTab({ n, state }: { n: RNode; state: RangeState }) {
     <>
       <h3>{n.host}</h3>
       <div className="sub">
-        {n.role} · {n.os || "no os"}
+        {roleName(n.role)} · {n.os || "no os"}
       </div>
       <p className="sub">
         Health: {healthLabel(state.health[n.host] ?? "unreachable", state.connected)}
@@ -110,7 +112,9 @@ function ArmTab({ n, state, arm }: { n: RNode; state: RangeState; arm: ArmCtl | 
     rangeApi.audit().then((r) => live && setLines(r.lines), () => {});
     return () => void (live = false);
   }, [round, arm?.armed]);
-  const outputs = n.config?.outputs ?? [];
+  // a gateway has no provider to test against: it takes writes on its OPC UA port
+  const gateway = n.role === "opc-gateway";
+  const outputs = gateway ? [] : (n.config?.outputs ?? []);
   const pick = tag || outputs[0] || "";
   const inScope = !!arm?.armed?.hosts.includes(n.host);
   const test = () => {
@@ -147,6 +151,7 @@ function ArmTab({ n, state, arm }: { n: RNode; state: RangeState; arm: ArmCtl | 
       <button className="btn" disabled={!inScope || !pick} onClick={test}>
         Same-value test
       </button>
+      {gateway && <p className="sub">An OPC UA gateway takes writes on its OPC UA port (ferrofire opc write), so it has no same-value test.</p>}
       {!inScope && <p className="sub">Arm this host first.</p>}
       {out && <p className="sub">{out}</p>}
       <h4>Audit</h4>

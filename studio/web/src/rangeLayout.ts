@@ -1,6 +1,6 @@
 // Deterministic columns by role group: providers, then field devices, then scada side, then the rest. A group with no
 // host takes no column. Rows keep the input order.
-const GROUPS = [["provider"], ["fd-server", "fd-client", "fep"], ["opc", "scada-server", "hmi", "historian"]];
+const GROUPS = [["provider"], ["fd-server", "fd-client", "fep"], ["opc", "opc-gateway", "scada-server", "hmi", "historian"]];
 export const COL = 280;
 export const ROW = 130;
 

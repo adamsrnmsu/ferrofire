@@ -6,6 +6,8 @@
 
 minimum_prek_version = "0.4.3"
 default_language_version.python = "3.12"
+# Vendored crates (third_party/) keep their upstream text: no hook rewrites them.
+exclude = { glob = ["third_party/**"] }
 
 # Hooks at the same priority run concurrently; lower priorities run first, so
 # the fixers finish before the checks. cargo fmt --check needs the ff-rust

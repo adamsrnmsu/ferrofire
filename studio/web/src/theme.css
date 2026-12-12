@@ -258,6 +258,7 @@ aside.insp > input.in { text-align: left; width: 100%; box-sizing: border-box; m
 
 /* Range view */
 .hnode { min-width: 150px; padding: 6px 12px; background: var(--node); border: 1px solid var(--border2); border-radius: 6px; box-shadow: 0 1.5px 3px #0000002e; }
+.hnode[data-role="opc-gateway"] { border-left: 3px solid light-dark(#0d9488, #2dd4bf); }
 .hnode.picked { border-color: #2563eb; box-shadow: 0 0 0 1.5px #2563eb; }
 .hnode .hhead { display: flex; align-items: center; gap: 8px; }
 .hnode .id { font-weight: 600; font-size: 12px; }

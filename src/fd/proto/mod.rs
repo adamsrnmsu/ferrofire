@@ -17,6 +17,8 @@ pub mod iec61850;
 pub mod modbus;
 #[cfg(feature = "proto-mqtt")]
 pub mod mqtt;
+#[cfg(feature = "proto-opcua")]
+pub mod opcua;
 pub mod point;
 #[cfg(feature = "proto-scpi")]
 pub mod scpi;
@@ -112,6 +114,8 @@ pub static REGISTRY: &[(&str, Start)] = &[
     ("iccp-server", start::<iccp::Server>),
     #[cfg(feature = "proto-mqtt")]
     ("mqtt-client", start::<mqtt::Client>),
+    #[cfg(feature = "proto-opcua")]
+    ("opcua-server", start::<opcua::Server>),
     #[cfg(feature = "proto-scpi")]
     ("scpi-server", start::<scpi::Server>),
     #[cfg(feature = "proto-scpi")]
@@ -140,6 +144,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("iec61850-rtu", "proto-iec61850"),
     ("iccp-server", "proto-iccp"),
     ("mqtt-client", "proto-mqtt"),
+    ("opcua-server", "proto-opcua"),
     ("scpi-server", "proto-scpi"),
     ("scpi-client", "proto-scpi"),
     ("external-module", "external"),

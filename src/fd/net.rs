@@ -42,7 +42,7 @@ pub fn parse(ep: &str) -> Result<Endpoint, String> {
     }
 }
 
-fn tcp(ep: &str) -> Result<SocketAddr, String> {
+pub(crate) fn tcp(ep: &str) -> Result<SocketAddr, String> {
     match parse(ep)? {
         Endpoint::Tcp(a) => Ok(a),
         Endpoint::Serial(p) => Err(format!(

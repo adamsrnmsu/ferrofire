@@ -537,6 +537,177 @@ fn waterway_and_ffarm64_ingest() {
     assert_eq!(node(&f, "probe").role, "plain");
 }
 
+// ---- the OPC UA gateway ------------------------------------------------------------------------------------------
+
+const E2E: &str = "tests/fixtures/range/e2e";
+
+fn e2e(f: &str) -> String {
+    std::fs::read_to_string(format!("{E2E}/{f}")).unwrap()
+}
+
+fn host_issues(r: &Range, h: &str) -> Vec<String> {
+    (r.issues.iter())
+        .filter(|i| i.host.as_deref() == Some(h))
+        .map(|i| format!("{}: {}", i.severity, i.msg))
+        .collect()
+}
+
+#[test]
+fn a_node_that_injects_opc_gateway_json_is_a_gateway_with_its_tags_ports_and_rtu_edge() {
+    let r = load(Path::new(E2E));
+    let g = node(&r, "opc");
+    assert_eq!(g.role, "opc-gateway");
+    let c = g.config.as_ref().unwrap();
+    assert_eq!(c.path, "injects/opc_gateway.json");
+    assert_eq!(
+        c.tags,
+        [
+            "e2e-fd.motor",
+            "e2e-fd.level",
+            "e2e-fd.start",
+            "e2e-fd/status"
+        ]
+    );
+    assert_eq!(c.outputs, ["e2e-fd.start"]);
+    let e = &g.endpoints;
+    assert_eq!(e.control.as_deref(), Some("tcp://127.0.0.6:1340"));
+    assert_eq!(
+        e.protocols,
+        [("opcua".to_string(), "tcp://127.0.0.5:4840".to_string())]
+    );
+    // no provider: Studio never asks one about the gateway's tags
+    assert_eq!((e.rep.as_deref(), e.publish.as_deref()), (None, None));
+    let edges: Vec<_> = (r.edges.iter())
+        .filter(|e| e.from == "opc")
+        .map(|e| (e.to.as_str(), e.kind))
+        .collect();
+    assert_eq!(edges, [("e2e-fd", "connected")]);
+    assert!(r.issues.is_empty(), "{:?}", r.issues);
+    let q = q(&["motor", "tank.level", "start"]);
+    let items = r.sync(&q);
+    assert!(items.iter().all(|i| i.host != "opc"), "{items:?}");
+    assert!(r.config_tags().iter().any(|t| t.host == "opc"));
+}
+
+#[test]
+fn a_gateway_file_of_its_own_wins_and_range_yaml_names_its_control_port() {
+    let d = tmp("gw-own");
+    for f in ["scenario.yaml", "topology.yaml"] {
+        std::fs::write(d.join(f), e2e(f)).unwrap();
+    }
+    std::fs::create_dir_all(d.join("opc")).unwrap();
+    std::fs::create_dir_all(d.join("injects")).unwrap();
+    let own = e2e("injects/opc_gateway.json").replace("4840", "4841");
+    std::fs::write(d.join("opc/opc_gateway.json"), own).unwrap();
+    std::fs::write(d.join("injects/opc_gateway.json"), "{").unwrap();
+    std::fs::write(
+        d.join("range.yaml"),
+        "control: {opc: 'tcp://127.0.0.9:2000'}",
+    )
+    .unwrap();
+    let r = load(&d);
+    let g = node(&r, "opc");
+    assert_eq!(g.config.as_ref().unwrap().path, "opc/opc_gateway.json");
+    assert_eq!(g.endpoints.protocols[0].1, "tcp://127.0.0.5:4841");
+    assert_eq!(g.endpoints.control.as_deref(), Some("tcp://127.0.0.9:2000"));
+    // the injected file, by the name of its src
+    std::fs::remove_file(d.join("opc/opc_gateway.json")).unwrap();
+    let r = load(&d);
+    assert!(node(&r, "opc").config.is_none());
+    assert!(host_issues(&r, "opc")[0].starts_with("error: opc_gateway.json: "));
+    // a src with no file name points at no file: the gateway has no tags and no OPC UA port, and says so
+    let tp = e2e("topology.yaml").replace(
+        "src: /phenix/topologies/e2e/injects/opc_gateway.json",
+        "src: /",
+    );
+    std::fs::write(d.join("topology.yaml"), tp).unwrap();
+    let r = load(&d);
+    let g = node(&r, "opc");
+    assert_eq!(g.role, "opc-gateway");
+    assert!(g.config.is_none() && g.endpoints.protocols.is_empty());
+    assert_eq!(g.endpoints.control.as_deref(), Some("tcp://127.0.0.9:2000"));
+    assert_eq!(
+        host_issues(&r, "opc"),
+        ["warn: no opc_gateway.json: its tags and OPC UA port are unknown"]
+    );
+    assert!(!r.has_error(&[]));
+    std::fs::remove_dir_all(&d).ok();
+}
+
+fn posted_gateway(json: &str, allow: bool) -> Range {
+    let c = BTreeMap::from([("opc".to_string(), json.to_string())]);
+    load_posted(
+        &e2e("scenario.yaml"),
+        &e2e("topology.yaml"),
+        &c,
+        &Reach::default(),
+        allow,
+    )
+}
+
+#[test]
+fn a_posted_gateway_file_comes_in_configs_and_its_loopback_ports_need_the_opt_in() {
+    let r = posted_gateway(&e2e("injects/opc_gateway.json"), true);
+    let g = node(&r, "opc");
+    assert_eq!(g.config.as_ref().unwrap().path, "opc/opc_gateway.json");
+    assert_eq!(g.endpoints.protocols[0].1, "tcp://127.0.0.5:4840");
+    assert_eq!(g.endpoints.control.as_deref(), Some("tcp://127.0.0.6:1340"));
+    let r = posted_gateway(&e2e("injects/opc_gateway.json"), false);
+    let g = node(&r, "opc");
+    assert!(g.endpoints.protocols.is_empty() && g.endpoints.control.is_none());
+    let e: Vec<_> = (host_issues(&r, "opc").into_iter())
+        .filter(|m| m.starts_with("error"))
+        .collect();
+    assert!(
+        e.len() == 2 && e.iter().all(|m| m.contains("loopback")),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn bad_gateway_files_are_issues_and_rtus_match_by_address_or_host_name() {
+    for (json, want) in [
+        ("{", "error: opc_gateway.json: EOF"),
+        (r#"{"rtus":[]}"#, "error: opc_gateway.json: rtus is empty"),
+    ] {
+        let r = posted_gateway(json, true);
+        assert!(node(&r, "opc").config.is_none());
+        let got = host_issues(&r, "opc");
+        assert!(got.len() == 1 && got[0].starts_with(want), "{got:?}");
+    }
+    let big = format!("{{\"x\":\"{}\"}}", "a".repeat(3 << 20));
+    assert_eq!(
+        host_issues(&posted_gateway(&big, true), "opc"),
+        ["error: opc_gateway.json: file is over 2 MiB"]
+    );
+    // exactly 2 MiB is still read: trailing spaces after the JSON value are allowed
+    let json = e2e("injects/opc_gateway.json");
+    let edge = format!("{json}{}", " ".repeat((2 << 20) - json.len()));
+    let r = posted_gateway(&edge, true);
+    assert!(node(&r, "opc").config.is_some(), "{:?}", r.issues);
+    let rtu = |name: &str, host: &str| {
+        format!(
+            r#"{{"name":"{name}","host":"{host}","points":[{{"node":"{name}.x","read":{{"type":"coil","address":1}}}}]}}"#
+        )
+    };
+    let json = format!(
+        r#"{{"rtus":[{},{},{}]}}"#,
+        rtu("a", "e2e-dead"),
+        rtu("b", "127.0.0.2"),
+        rtu("c", "10.9.9.9")
+    );
+    let r = posted_gateway(&json, true);
+    let to: Vec<_> = (r.edges.iter())
+        .filter(|e| e.from == "opc")
+        .map(|e| e.to.as_str())
+        .collect();
+    assert_eq!(to, ["e2e-dead", "e2e-provider"]);
+    assert_eq!(
+        host_issues(&r, "opc"),
+        ["warn: opc_gateway.json: rtu host `10.9.9.9` is not in the topology"]
+    );
+}
+
 // ---- routes, the check command -----------------------------------------------------------------------------------
 
 mod web {
@@ -633,6 +804,24 @@ async fn get_range_serves_the_graph() {
     assert_eq!(v["edges"].as_array().unwrap().len(), 4);
     assert_eq!(v["health"]["rtu-1"], "unreachable");
     assert_eq!(v["health"].as_object().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn get_range_shows_the_opc_ua_gateway_and_its_rtu_edge() {
+    let (app, _) = web::app(Some(E2E), None);
+    let (s, v) = web::call(&app, "GET", "/api/range", None, &[]).await;
+    assert_eq!(s, 200);
+    let hosts: Vec<_> = (v["nodes"].as_array().unwrap().iter())
+        .map(|n| n["host"].as_str().unwrap())
+        .collect();
+    assert!(hosts.contains(&"opc"), "{hosts:?}");
+    assert_eq!(v["hidden"], 0);
+    assert!(v["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["from"] == "opc" && e["to"] == "e2e-fd"));
+    assert_eq!(v["health"]["opc"], "unreachable");
 }
 
 #[tokio::test]

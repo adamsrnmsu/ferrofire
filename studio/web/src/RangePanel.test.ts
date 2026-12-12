@@ -72,6 +72,18 @@ describe("RangePanel tabs", () => {
     expect(host.textContent).not.toContain("unreachable from Studio");
     expect(host.textContent).toContain("STATUS ok");
   });
+  it("the point table of a gateway shows the values the hub keys host:tag, not a provider tag of the same name", async () => {
+    const rtu = range.nodes.find((n) => n.host === "rtu-1")!;
+    const gw = { ...rtu, host: "opc", role: "opc-gateway", config: { ...rtu.config!, tags: ["bus-242.voltage"], outputs: [] } };
+    const loadedGw = rangeReducer(on, { type: "loaded", range: { ...range, nodes: [...range.nodes, gw] } });
+    const s = rangeReducer(loadedGw, { type: "event", ev: { kind: "values", values: { "bus-242.voltage": 1.0125, "opc:bus-242.voltage": 7 }, n: 1 } });
+    await draw(s, undefined, "opc");
+    const row = [...host.querySelectorAll("tr")].find((r) => r.textContent!.includes("bus-242.voltage"))!;
+    expect(row.lastElementChild!.textContent).toBe("7");
+    await draw(s, undefined, "rtu-1");
+    const own = [...host.querySelectorAll("tr")].find((r) => r.textContent!.includes("bus-242.voltage"))!;
+    expect(own.lastElementChild!.textContent).toBe("1.0125");
+  });
   it("the point table shows live values", async () => {
     const s = rangeReducer(on, { type: "event", ev: { kind: "values", values: { "bus-242.voltage": 1.0125 }, n: 1 } });
     await draw(s, undefined);

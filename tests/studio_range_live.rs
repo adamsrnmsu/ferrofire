@@ -2,7 +2,7 @@
 #[path = "common/range_fake.rs"]
 mod fake;
 use fake::*;
-use ferrofire::studio::range::{Endpoints, Health, Range};
+use ferrofire::studio::range::{Endpoints, Health, RNode, Range};
 use ferrofire::studio::range_live::{
     frame, read_values, Connector, RangeEvent, RangeHub, Stamped, ValuesOut, TIMEOUT_MS,
 };
@@ -1580,4 +1580,188 @@ fn a_local_ack_starts_no_watch() {
     assert_eq!(writes(&w.tick(500)).len(), 1);
     w.set("x", 50.0);
     assert!(moves(&w.tick(1_000)).is_empty());
+}
+
+// ---- the OPC UA gateway ----------------------------------------------------------------------------------------
+
+/// A gateway `a`, as the loader makes it: a control port and an OPC UA port, no provider.
+fn gateway() -> RNode {
+    node(
+        "a",
+        "opc-gateway",
+        Endpoints {
+            control: Some("tcp://a:1340".into()),
+            protocols: vec![("opcua".into(), "tcp://a:4840".into())],
+            ..Default::default()
+        },
+        &["e2e-fd.start", "e2e-fd/status"],
+    )
+}
+
+#[test]
+fn a_gateway_ladder_is_reach_and_control_and_never_asks_the_provider() {
+    let (h, f) = hub();
+    serve(&f, &["x"], OK);
+    let r = range(vec![gateway()]);
+    let s = ladder(&h, &r, "a").unwrap();
+    let got: Vec<_> = s.iter().map(|s| (s.step, s.status)).collect();
+    assert_eq!(got, [("reach", "pass"), ("control", "pass")]);
+    let hops: Vec<_> = s[0].endpoints.iter().map(|h| h.endpoint.as_str()).collect();
+    assert_eq!(hops, ["tcp://a:1340", "tcp://a:4840"]);
+    assert_eq!(f.opens(), 1, "only the control port was asked");
+}
+
+#[test]
+fn an_opc_ua_write_in_the_gateway_ledger_is_a_write_event_via_opcua_and_starts_no_watch() {
+    let mut w = world(&["x"]);
+    w.r = range(vec![gateway()]);
+    w.log(
+        json!({"by": "ferrofire-test", "reason": "local", "seq": 1, "state": "acked", "t_ms": 1,
+                 "tag": "e2e-fd.start", "value": 500.0076, "via": "opcua"}),
+    );
+    let ev = w.tick(0);
+    let got: Vec<_> = writes(&ev)
+        .into_iter()
+        .map(|e| match e {
+            RangeEvent::Write { host, via, tag, .. } => (host.clone(), via.clone(), tag.clone()),
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(got, [("a".into(), "opcua".into(), "e2e-fd.start".into())]);
+    w.set("x", 9.0);
+    assert!(moves(&w.tick(500)).is_empty());
+}
+
+/// The control port of gateway `a`, as `ferrofire opc --control` answers: `STATUS`, an empty `LOG=`, and `READ=` of one tag
+/// (a batch is refused, as the stock interface does). `vals: None` makes every read fail. Returns what was asked.
+fn serve_gateway(
+    f: &Fake,
+    vals: Arc<Mutex<Option<BTreeMap<String, f64>>>>,
+) -> Arc<Mutex<Vec<String>>> {
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let a = asked.clone();
+    f.on("tcp://a:1340", move |req| {
+        a.lock().unwrap().push(req.into());
+        if req.starts_with("LOG=") {
+            return Ok("ACK=[]".into());
+        }
+        let Some(t) = req.strip_prefix("READ=") else {
+            return Ok(OK.into());
+        };
+        let v = vals.lock().unwrap();
+        match v.as_ref().and_then(|v| v.get(t)) {
+            Some(x) => Ok(format!("ACK={t}:{x}")),
+            None => Ok(format!("ERR=Client does not have a mapping for tag '{t}'")),
+        }
+    });
+    asked
+}
+
+fn gw_vals(p: &[(&str, f64)]) -> Arc<Mutex<Option<BTreeMap<String, f64>>>> {
+    Arc::new(Mutex::new(Some(
+        p.iter().map(|(t, x)| (t.to_string(), *x)).collect(),
+    )))
+}
+
+fn m(p: &[(&str, f64)]) -> BTreeMap<String, f64> {
+    p.iter().map(|(t, x)| (t.to_string(), *x)).collect()
+}
+
+#[test]
+fn gateway_tags_are_read_on_its_control_port_as_host_colon_tag_in_one_values_event_with_the_provider(
+) {
+    let (h, f) = hub();
+    f.on(REP, |req| {
+        assert_eq!(req, "READ=x");
+        Ok("ACK=x:1.5".into())
+    });
+    let fd_asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let fa = fd_asked.clone();
+    f.on("tcp://f:1340", move |req| {
+        fa.lock().unwrap().push(req.into());
+        Ok(OK.into())
+    });
+    let vals = gw_vals(&[
+        ("e2e-fd.start", 1.0),
+        ("e2e-fd/status", 1.0),
+        ("s/write", 7.0),
+    ]);
+    let asked = serve_gateway(&f, vals);
+    let mut gw = gateway();
+    // a shared read/write tag is in both lists; a split write tag is only an output
+    gw.config.as_mut().unwrap().outputs = vec!["e2e-fd.start".into(), "s/write".into()];
+    let r = range(vec![ctl("f", &["x"]), gw]);
+    let _c = h.client();
+    h.connect(|| None);
+    let mut rx = h.subscribe();
+    h.tick(&r, 0);
+    let want = m(&[
+        ("x", 1.5),
+        ("a:e2e-fd.start", 1.0),
+        ("a:e2e-fd/status", 1.0),
+        ("a:s/write", 7.0),
+    ]);
+    assert_eq!(
+        rx.try_iter_values(),
+        std::slice::from_ref(&want),
+        "one event for the poll"
+    );
+    assert_eq!(h.values(), want, "the replay has both");
+    let mut one: Vec<String> = (asked.lock().unwrap().iter())
+        .filter(|q| q.starts_with("READ=") && !q.contains(','))
+        .cloned()
+        .collect();
+    one.sort();
+    assert_eq!(
+        one,
+        ["READ=e2e-fd.start", "READ=e2e-fd/status", "READ=s/write"]
+    );
+    assert!(
+        !fd_asked
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|q| q.starts_with("READ=")),
+        "a field device is not read on its control port"
+    );
+}
+
+#[test]
+fn a_gateway_alone_sends_values_and_a_failed_read_keeps_them_while_the_provider_reads_on() {
+    let (h, f) = hub();
+    let x = Arc::new(Mutex::new(1.5));
+    let xr = x.clone();
+    f.on(REP, move |_| Ok(format!("ACK=x:{}", xr.lock().unwrap())));
+    f.on("tcp://f:1340", |_| Ok(OK.into()));
+    let vals = gw_vals(&[("e2e-fd.start", 1.0), ("e2e-fd/status", 0.0)]);
+    serve_gateway(&f, vals.clone());
+    let _c = h.client();
+    h.connect(|| None);
+    let mut rx = h.subscribe();
+    // no provider tags: the provider is not read, the gateway still is
+    h.tick(&range(vec![gateway()]), 0);
+    let gw = m(&[("a:e2e-fd.start", 1.0), ("a:e2e-fd/status", 0.0)]);
+    assert_eq!(rx.try_iter_values(), std::slice::from_ref(&gw));
+    *vals.lock().unwrap() = None;
+    *x.lock().unwrap() = 2.5;
+    let r = range(vec![ctl("f", &["x"]), gateway()]);
+    h.tick(&r, 500);
+    let mut ev = vec![];
+    while let Ok(s) = rx.try_recv() {
+        ev.push(s.ev);
+    }
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, RangeEvent::Status { host, .. } if host == "a")),
+        "a failed read does not change the health of the gateway: {ev:?}"
+    );
+    assert!(
+        ev.contains(&RangeEvent::Values {
+            values: m(&[("x", 2.5)])
+        }),
+        "{ev:?}"
+    );
+    let mut all = gw;
+    all.insert("x".into(), 2.5);
+    assert_eq!(h.values(), all, "the last gateway values stay");
 }
