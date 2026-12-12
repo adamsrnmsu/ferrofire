@@ -1,3 +1,31 @@
+# [2026.12.12](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.2...v2026.12.12) - 2026-12-12
+
+### 🚀 Features
+
+- _(opc)_ add ferrofire opc, an OPC UA gateway, and show it in Studio (#56) [_(4bacaea)_](https://github.com/adamsrnmsu/ferrofire/commit/4bacaea3604d91b06bd44f55d57518a5355c9850) ([PR 56](https://github.com/adamsrnmsu/ferrofire/pull/56))
+
+- _(studio)_ show a SCEPTRE range and test and write its field devices (#55) [_(c4ab58a)_](https://github.com/adamsrnmsu/ferrofire/commit/c4ab58a4ce2f57d3cdacd377b3734a6f1f054a34) ([PR 55](https://github.com/adamsrnmsu/ferrofire/pull/55))
+
+- _(helics)_ a field device's command can write JSON, and run reads it (#49) [_(1bb62ea)_](https://github.com/adamsrnmsu/ferrofire/commit/1bb62eacbb21599f3285d773561cb12ab07e915a) ([PR 49](https://github.com/adamsrnmsu/ferrofire/pull/49))
+
+### 🐛 Bug Fixes
+
+- _(deps)_ bump serde_json to 1.0.157 (RUSTSEC-2026-0649, -0650, -0659) and yanked serde to 1.0.230 (#53) [_(efcd572)_](https://github.com/adamsrnmsu/ferrofire/commit/efcd572f9af64f99e65894c32d443eab0de1e4c3) ([PR 53](https://github.com/adamsrnmsu/ferrofire/pull/53))
+
+- _(deps)_ bump yanked pin-project-lite 0.2.17 to 0.2.19 (#50) [_(83e4e1d)_](https://github.com/adamsrnmsu/ferrofire/commit/83e4e1d3443a4efa37384dfbfbc078f182e7005e) ([PR 50](https://github.com/adamsrnmsu/ferrofire/pull/50))
+
+### ⚡ Performance
+
+- _(fd)_ one store lock per Modbus read, event log on a writer thread, one-server device on current_thread (#54) [_(51cc682)_](https://github.com/adamsrnmsu/ferrofire/commit/51cc682b26a6f0e1e00a28ee440a7a5895829385) ([PR 54](https://github.com/adamsrnmsu/ferrofire/pull/54))
+
+### 📚 Documentation
+
+- _(bench)_ field-device channels, one process with N Modbus servers vs N processes (#52) [_(d155a98)_](https://github.com/adamsrnmsu/ferrofire/commit/d155a986cf103eafb4428aeae6e98eb541f9a44f) ([PR 52](https://github.com/adamsrnmsu/ferrofire/pull/52))
+
+### ⚙️ Miscellaneous Tasks
+
+- make mutate-changed mutates only changed src lines, coverage off [_(a0b6813)_](https://github.com/adamsrnmsu/ferrofire/commit/a0b68134aefa4cd7ad18a0873d6e59caa1b57b39)
+
 # [2026.12.2](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.1...v2026.12.2) - 2026-12-02
 
 ### 🚀 Features
