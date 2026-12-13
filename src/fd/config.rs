@@ -29,6 +29,9 @@ pub struct Opts {
     pub strict: bool,
     /// Modbus server, SPEC Q4: a value outside its register's range wraps to 16 bits as stock arm64 does, instead of clamping.
     pub compat_wrap: bool,
+    /// DNP3 outstation (ferrofire-z9mh.20): sweep a tag the provider has not published yet as ONLINE 0, as stock does, instead of
+    /// leaving its points RESTART.
+    pub compat_startup: bool,
 }
 
 impl Opts {

@@ -703,6 +703,44 @@ mod dnp3 {
         .await;
     }
 
+    /// A restarted RTU answers every scan, but with every point RESTART until its provider publishes: the FEP keeps the
+    /// status false, so its old values do not show as good (ferrofire-z9mh.24), and turns it true with the first value.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dnp3_an_outstation_whose_points_all_await_the_provider_keeps_the_status_false() {
+        let (rtu_port, udp) = (free_port(), free_port());
+        let pts = "<analog-input><address>0</address><tag>level</tag></analog-input>";
+        let rtu = device(&format!(
+            r#"<SCEPTRE><field-device><name>rtu</name><cycle-time>20</cycle-time>
+<tags><external-tag><name>level</name><io>I0</io><type>analog</type></external-tag></tags>
+<comms><dnp3-server><endpoint>tcp://127.0.0.1:{rtu_port}</endpoint><address>10</address><event-logging>/dev/null</event-logging>{pts}</dnp3-server></comms>
+<input><endpoint>udp://127.0.0.1:{udp}</endpoint><analog><id>I0</id><name>p.level</name></analog></input>
+</field-device></SCEPTRE>"#
+        ));
+        listening(rtu_port, true).await;
+        let tap = tap(rtu_port).await;
+        let fep = device(&format!(
+            r#"<SCEPTRE><field-device><name>fep</name><cycle-time>40</cycle-time>
+<comms><dnp3-client><address>1</address><scan-rate>1</scan-rate><mode>fep</mode>
+ <dnp3-connection><endpoint>tcp://127.0.0.1:{}</endpoint><address>10</address><status-tag>rtu-up</status-tag>{pts}</dnp3-connection>
+</dnp3-client></comms></field-device></SCEPTRE>"#,
+            tap.port
+        ));
+        until("the scans going", S(8), || {
+            requests(&tap).iter().filter(|r| r[0] == 1).count() >= 3
+        })
+        .await;
+        // the RTU answers each scan (1 s) with its point RESTART: the status stays false through two more scans
+        for _ in 0..25 {
+            assert_eq!(fep.store.get_bool("rtu-up"), Some(false));
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(rtu.store.publish("p.level", 7.0, 1));
+        until("up with the provider's value", S(6), || {
+            fep.store.get_bool("rtu-up") == Some(true) && fep.store.get_f64("level") == Some(7.0)
+        })
+        .await;
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn dnp3_a_silent_outstation_never_comes_up_and_the_other_connection_keeps_scanning() {
         let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

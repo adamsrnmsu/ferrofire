@@ -42,6 +42,8 @@ pub struct Outstation {
     ana: Table<f64>,
     /// `<event-buffer-size>`: events kept per type.
     cap: u16,
+    /// `--compat-startup`: sweep a never-published tag's 0 as ONLINE, as stock does.
+    compat_startup: bool,
 }
 
 /// opendnp3 parsing of `<sbo>`: a boost `bool` is `0`, `1`, `true` or `false`.
@@ -252,6 +254,7 @@ impl Module for Outstation {
             bin,
             ana,
             cap,
+            compat_startup: opts.compat_startup,
         })
     }
 
@@ -269,7 +272,12 @@ impl Module for Outstation {
             }
         };
         let dev = Arc::new(Mutex::new(self.device()));
-        tokio::spawn(refresh(dev.clone(), store.clone(), stop.clone()));
+        tokio::spawn(refresh(
+            dev.clone(),
+            store.clone(),
+            self.compat_startup,
+            stop.clone(),
+        ));
         let ctx = Ctx {
             dev,
             store,
@@ -387,11 +395,46 @@ impl Source for Store {
     }
 }
 
+/// The store as the running outstation sees it (ferrofire-z9mh.20): a provider point the provider has never published
+/// (timestamp 0) has no value yet, so its DNP3 points keep the power-up RESTART flag and a master does not take the store's 0
+/// for a reading. Stock bennu sweeps that 0 as ONLINE (`--compat-startup`, and the golden replays, use the plain store). An
+/// internal tag has no timestamp and always has a value.
+pub struct Published<'a>(pub &'a Store);
+
+impl Published<'_> {
+    fn ok(&self, tag: &str) -> bool {
+        self.0.timestamp(tag) != Some(0)
+    }
+}
+
+impl Source for Published<'_> {
+    fn binary(&self, tag: &str) -> Option<bool> {
+        Source::binary(self.0, tag).filter(|_| self.ok(tag))
+    }
+    fn analog(&self, tag: &str) -> Option<(f64, u64)> {
+        Source::analog(self.0, tag).filter(|_| self.ok(tag))
+    }
+    fn pending(&self, tag: &str) -> bool {
+        Source::pending(self.0, tag)
+    }
+}
+
 /// One refresh task for the whole outstation, whatever the connections do.
-async fn refresh(dev: Arc<Mutex<Device>>, store: Store, stop: CancellationToken) {
+async fn refresh(
+    dev: Arc<Mutex<Device>>,
+    store: Store,
+    compat_startup: bool,
+    stop: CancellationToken,
+) {
     let mut every = tokio::time::interval(Duration::from_secs(1));
     loop {
-        tokio::select! { _ = stop.cancelled() => return, _ = every.tick() => lock(&dev).refresh(&store) }
+        tokio::select! {
+            _ = stop.cancelled() => return,
+            _ = every.tick() => match compat_startup {
+                true => lock(&dev).refresh(&store),
+                false => lock(&dev).refresh(&Published(&store)),
+            },
+        }
     }
 }
 
@@ -485,6 +528,34 @@ async fn serve(mut stream: net::Conn, ctx: Ctx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ferrofire-z9mh.20: a tag the provider has never published has no value for the outstation, so its points keep the
+    /// power-up RESTART flag and a master does not take the 0 as a value. Internal tags always have one.
+    #[test]
+    fn a_tag_the_provider_never_published_has_no_value_yet() {
+        let store = Store::new(crate::fd::store::Layout {
+            points: vec![
+                ("p.a".into(), Kind::Analog, None),
+                ("p.b".into(), Kind::Binary, None),
+            ],
+            external: vec![("ta".into(), "p.a".into()), ("tb".into(), "p.b".into())],
+            internal: vec![
+                ("n".into(), Value::Analog(7.0)),
+                ("s".into(), Value::Binary(true)),
+            ],
+        });
+        // the plain store is stock's: 0 before any publish
+        assert_eq!(Source::analog(&store, "ta"), Some((0.0, 0)));
+        let src: &dyn Source = &Published(&store);
+        assert_eq!(src.analog("ta"), None);
+        assert_eq!(src.binary("tb"), None);
+        assert_eq!(src.analog("n"), Some((7.0, 0)));
+        assert_eq!(src.binary("s"), Some(true));
+        store.publish("p.a", 0.0, 42);
+        store.publish("p.b", 1.0, 43);
+        assert_eq!(src.analog("ta"), Some((0.0, 42)));
+        assert_eq!(src.binary("tb"), Some(true));
+    }
 
     /// Spec 9.1: a master's command gets a ledger entry with `via: dnp3`.
     #[test]
