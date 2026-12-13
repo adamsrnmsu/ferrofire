@@ -67,6 +67,44 @@ fn waterway() -> Model {
     Model::load(ferrofire::WATERWAY_YAML).unwrap()
 }
 
+/// The mid-chamber hold, the one rule the original physics.rs did not have.
+const HOLD: &str = r#"{at: 150, open: "lowervalve.open == 0 && uppervalve.open == 0"}, "#;
+
+/// The model as the original physics.rs ran it: without the mid-chamber hold.
+fn original() -> Model {
+    assert!(ferrofire::WATERWAY_YAML.contains(HOLD));
+    Model::load(&ferrofire::WATERWAY_YAML.replace(HOLD, "")).unwrap()
+}
+
+/// While a valve moves the lock level, the boat in the chamber waits at x=150; it sails on once the level is reached.
+#[test]
+fn the_boat_waits_mid_chamber_while_the_lock_fills_or_drains() {
+    let mut m = waterway();
+    let dt = 0.05;
+    let (mut held, mut through) = (0.0, false);
+    for _ in 0..(600.0 / dt) as usize {
+        let s = snap(&m);
+        set(&mut m, rtu_logic(&s));
+        let (x, lk) = (s["boat.location"], s["lock.height"]);
+        m.step(dt);
+        let n = snap(&m);
+        let valve = n["lowervalve.open"] + n["uppervalve.open"] > 0.0;
+        if valve && x > 100.0 && x <= 200.0 && n["lock.height"] != lk {
+            let nx = n["boat.location"];
+            assert!(
+                !(x <= 150.0 && nx > 150.0 || x > 150.0 && nx <= 150.0),
+                "the boat crossed mid-chamber while the level moved: {x} -> {nx}"
+            );
+            if nx == x {
+                held += dt;
+            }
+        }
+        through |= n["boat.location"] >= 300.0;
+    }
+    assert!(held > 30.0, "the boat waited only {held} s in the chamber");
+    assert!(through, "the boat never reached the upper end");
+}
+
 #[test]
 fn full_transit_with_rtu_logic() {
     let mut m = waterway();
@@ -149,7 +187,7 @@ fn golden_trace_from_original_physics() {
     let rows: Vec<Vec<f64>> = lines
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    let mut m = waterway();
+    let mut m = original();
     let dt = 0.05;
     for k in 0..(600.0 / dt) as usize {
         let s = snap(&m);

@@ -60,7 +60,14 @@ fn traces_are_bit_identical_to_the_evaluate_everything_code() {
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
     let got = [
         run(OSC, 2000),
-        run(&read("waterway.yaml"), 2000),
+        // z9mh.22 added a mid-chamber hold to the boat; this hash is of the model as recorded, without it
+        run(
+            &read("waterway.yaml").replace(
+                r#"{at: 150, open: "lowervalve.open == 0 && uppervalve.open == 0"}, "#,
+                "",
+            ),
+            2000,
+        ),
         run(&read("pump-station.yaml"), 2000),
         run(MESH, 2000),
     ];
