@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { api, ApiError, type Trace } from "./api";
 import { issuesOf, useTags } from "./live";
 import { defaultTags, Plot, PlotTagPicker } from "./PlotChart";
 import { say, useStore } from "./store";
+import { tagGroups } from "./tagGroups";
 
 interface Write { t: string; tag: string; value: string }
 
@@ -23,6 +24,7 @@ export function RunPanel({ onClose }: { onClose(): void }) {
   const [picked, setPicked] = useState<string[]>();
   const [busy, setBusy] = useState(false);
   const [trace, setTrace] = useState<Trace & { tags: string[] }>();
+  const groups = useMemo(() => tagGroups(tags, o.diagram.blocks, state.registry), [tags, o.diagram.blocks, state.registry]);
   const chosen = picked ?? defaultTags(tags);
   const writable = tags.filter((t) => t.writable);
   const edit = (i: number, w: Partial<Write>) => setWrites((ws) => ws.map((x, j) => (j === i ? { ...x, ...w } : x)));
@@ -67,7 +69,7 @@ export function RunPanel({ onClose }: { onClose(): void }) {
           seconds
           <input className="in" type="number" min="0" step="any" value={seconds} onChange={(e) => setSeconds(e.target.value)} aria-label="Seconds" />
         </label>
-        <PlotTagPicker tags={tags} picked={chosen} onChange={setPicked} />
+        <PlotTagPicker tags={tags} picked={chosen} groups={groups} onChange={setPicked} />
         <h4>Timed writes</h4>
         {writes.map((w, i) => (
           <div className="wr" key={i}>

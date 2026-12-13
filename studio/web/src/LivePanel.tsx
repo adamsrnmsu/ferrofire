@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { say, useStore } from "./store";
-import { blockLabel, controls, faultBadge, push, sig, useTags, writeTags, type Control, type Sample } from "./live";
+import { blockLabel, controls, faultBadge, sig, useTags, writeTags, type Control } from "./live";
 import { Ladder } from "./LadderDialog";
 import { defaultTags, Plot, PlotTagPicker } from "./PlotChart";
+import { PlotWindow } from "./PlotWindow";
+import { tagGroups } from "./tagGroups";
 
 /** `● LIVE t=… · step x ms of dt ms · overruns n`, for the header. */
 export function LiveStatus() {
@@ -132,13 +134,14 @@ export function LivePanel() {
 
 /** The bottom drawer while a run goes: rolling plots of the picked tags. */
 export function LivePlots() {
-  const { state } = useStore();
+  const { state, dispatch } = useStore();
   const o = state.open!;
   const run = state.run!;
   const tags = useTags(o.name, o.rev);
-  const [hist, setHist] = useState<Sample[]>([]);
-  const [picked, setPicked] = useState<string[]>();
-  useEffect(() => setHist((h) => push(h, run)), [run]);
+  const { hist, picked } = state.plot;
+  const [view, setView] = useState<"drawer" | "full" | "window">("drawer");
+  const live = useMemo(() => tags.filter((x) => x.tag in run.values), [tags, run.values]);
+  const groups = useMemo(() => tagGroups(live, o.diagram.blocks, state.registry), [live, o.diagram.blocks, state.registry]);
   const chosen = picked ?? defaultTags(tags.filter((t) => t.tag in run.values));
   const range: [number, number] = [Math.max(0, run.t - 120), Math.max(0, run.t - 120) + 120];
   const t = hist.map((s) => s.t);
@@ -146,20 +149,53 @@ export function LivePlots() {
     const names = chosen.filter((n) => (tags.find((x) => x.tag === n)?.kind ?? "analog") === kind);
     return names.length ? [{ kind, lines: names.map((n) => ({ name: n, y: hist.map((s) => s.v[n] ?? NaN) })) }] : [];
   });
-  return (
-    <div className="bottom">
-      <div className="plots">
-        <div className="bar">
-          <b>Live</b>
-          <PlotTagPicker tags={tags.filter((x) => x.tag in run.values)} picked={chosen} onChange={setPicked} />
-        </div>
-        <div className="plotrow">
-          {plots.length === 0 && <p className="sub">Pick a tag to plot.</p>}
-          {plots.map((p) => (
-            <Plot key={p.kind} title={p.kind === "analog" ? "Analog tags" : "Binary tags"} t={t} lines={p.lines} range={range} />
-          ))}
-        </div>
+  const content = (
+    <div className={view === "drawer" ? "plots" : "plots fill"}>
+      <div className="bar">
+        <b>Live</b>
+        <PlotTagPicker tags={live} picked={chosen} groups={groups} onChange={(tags) => dispatch({ type: "plotTags", tags })} />
+        {view !== "window" && (
+          <>
+            <button className="btn" onClick={() => setView(view === "full" ? "drawer" : "full")}>
+              {view === "full" ? "Shrink plots" : "Expand plots"}
+            </button>
+            <button className="btn" onClick={() => setView("window")}>
+              Open plots in a new window
+            </button>
+          </>
+        )}
       </div>
+      <div className="plotrow">
+        {plots.length === 0 && <p className="sub">Pick a tag to plot.</p>}
+        {plots.map((p) => (
+          <Plot key={p.kind} title={p.kind === "analog" ? "Analog tags" : "Binary tags"} t={t} lines={p.lines} range={range} fill={view !== "drawer"} />
+        ))}
+      </div>
+    </div>
+  );
+  return (
+    <div className={view === "full" ? "bottom full" : "bottom"}>
+      {view === "window" ? (
+        <>
+          <div className="plots">
+            <p className="sub">Plots are open in another window.</p>
+            <button className="btn" onClick={() => setView("drawer")}>
+              Bring back
+            </button>
+          </div>
+          <PlotWindow
+            title={`Plots: ${o.name}`}
+            onClose={(blocked) => {
+              setView("drawer");
+              if (blocked) dispatch({ type: "toast", text: "The browser blocked the plot window." });
+            }}
+          >
+            {content}
+          </PlotWindow>
+        </>
+      ) : (
+        content
+      )}
     </div>
   );
 }
