@@ -94,7 +94,7 @@ Judged three ways, all against the same server: byte for byte against stock, by 
 | `q4` | the `edges` config, no provider | 23 values outside every range (SPEC Q4); not byte-equal by design, see below | `stock-q4.*` |
 | `divergent` | the `diff` config | frames that we refuse and stock does not (below); a record, not a golden | `stock-divergent.golden` |
 
-`make diff-modbus` runs `diff`, `waterway` and `edges`; `q4` and `divergent` are asserted in `tests/modbus_golden.rs` instead. `q4` is asserted twice: the clamp by default, and with `--compat-wrap` byte-equal to the stock transcript.
+`make diff-modbus` runs `diff`, `waterway` and `edges`; `q4` and `divergent` are asserted in `tests/modbus_golden.rs` instead. `q4` is asserted twice: the clamp by default, and with `--compat-wrap` byte-equal to the stock transcript. The ferrofire side runs with `--compat-startup`: by default a DNP3 point stays RESTART until the provider publishes its tag (SPEC Q12), and stock sweeps it as ONLINE 0.
 `--strict` (Q1) is not recorded against stock, which has no such mode: `src/fd/proto/modbus/device.rs` unit-tests it. A strict server answers a unit id other than its `<unit-id>` (stock ignores the key and serves every id) with silence.
 Runs of `differential.sh` must not overlap, for the reason given under DNP3. Stock applies a write the provider never acknowledged about
 15 s after the REQ client gives up, which changes what a read returns: the provider-down probes read before they write and finish within 15 s.

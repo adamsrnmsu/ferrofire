@@ -36,7 +36,7 @@ fi
 case $who in
   stock) docker exec -d ff-diff-$set-dut sh -c 'cd /tmp && LD_LIBRARY_PATH=/usr/local/lib bennu-field-device --f /tmp/cfg.xml > /tmp/dut.out 2>&1' ;;
   rust)  docker cp "${FF_BIN:-$root/target-linux/debug/ferrofire}" ff-diff-$set-dut:/usr/local/bin/ferrofire
-         docker exec -d ff-diff-$set-dut sh -c 'cd /tmp && ferrofire field-device --file /tmp/cfg.xml > /tmp/dut.out 2>&1' ;;
+         docker exec -d ff-diff-$set-dut sh -c 'cd /tmp && ferrofire field-device --compat-startup --file /tmp/cfg.xml > /tmp/dut.out 2>&1' ;;
   *) echo "stock|rust" >&2; exit 2 ;;
 esac
 sleep 6

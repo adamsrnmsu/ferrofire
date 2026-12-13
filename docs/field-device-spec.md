@@ -273,6 +273,7 @@ file contents were not captured: UNVERIFIED on a live run). Replicate: ELK/dashb
 | Q9 | Modbus MBAP `length` read into a 1024-byte buffer: **frames > ~1018 bytes corrupt memory**; `O:` a 1100-byte frame was answered, a 3000-byte frame killed the listener (reply reset, later connects refused, log `...accepting an incoming connection: Already open`) | **not replicated**: length > 254 → close the connection | — |
 | Q10 | type-mismatched published value / mapping crashes the device (§3.2) | **not replicated** | — |
 | Q11 | sample `ep/iec60870-5-104-server.xml` has no `<subtype>`; the loader throws `No such node (subtype)` and **never starts the server** (`O:`; `MOD:comms/iec60870-5/module/DataHandler.cpp:56`) | `subtype` required as stock; missing = clear error naming the key | `--lenient` defaults to `single` |
+| Q12 | DNP3 outstation: the 1 Hz sweep copies every tag into its point from start, so a tag the provider has not published yet goes out as ONLINE 0 (an integrity poll right after start, or after a restart before the first provider update) | leave the point RESTART until the provider publishes its tag, so a master does not take the 0 for a reading (ferrofire-z9mh.20: `ferrofire opc` showed a lower pool of 0 after an RTU restart) | `--compat-startup` sweeps it as stock does. The golden replays (`tests/dnp3_golden.rs`) and `conformance/differential.sh` use the stock behavior |
 
 ---
 

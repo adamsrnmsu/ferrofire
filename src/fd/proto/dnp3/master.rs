@@ -109,6 +109,8 @@ pub struct Response {
     pub con: bool,
     pub fin: bool,
     pub seen: Vec<Seen>,
+    /// Points that came without ONLINE (`offline`): no value, the tag keeps its last one.
+    pub offline: usize,
     /// The object headers and data as received: a command's echo.
     pub objects: Vec<u8>,
 }
@@ -117,6 +119,16 @@ impl Response {
     /// IIN1.7: the outstation restarted.
     pub fn restart(&self) -> bool {
         self.iin & app::iin::RESTART != 0
+    }
+}
+
+/// Whether the outstation is still restarting after response `r`: yes when all its points were offline, no when one had a
+/// value, unchanged when it had none (an event scan with no events). ponytail: an outstation with some points back counts as up.
+fn restarting(was: bool, r: &Response) -> bool {
+    match (r.seen.is_empty(), r.offline) {
+        (false, _) => false,
+        (true, 0) => was,
+        (true, _) => true,
     }
 }
 
@@ -200,12 +212,23 @@ fn number_in(b: &[u8], float: bool) -> f64 {
     }
 }
 
-/// The value in one byte-sized object `b` of group `g`, variation `v`, when it is a point value.
+/// Whether an object of group `g` (its `NUMBERS` row, if any) leads with a flag octet that lacks ONLINE: a restarted
+/// outstation's power-up 0 or a lost point, no value. Byte-sized binaries always carry flags; analogs where the number starts at 1.
+fn offline(g: u8, row: Option<&Number>, b: &[u8]) -> bool {
+    let flagged = matches!(g, 1 | 2 | 10 | 11) || row.is_some_and(|r| r.2 == 1);
+    flagged && b[0] & super::db::ONLINE == 0
+}
+
+fn number_row(g: u8, v: u8) -> Option<&'static Number> {
+    NUMBERS
+        .iter()
+        .find(|(gs, vs, ..)| gs.contains(&g) && vs.contains(&v))
+}
+
+/// The value in one byte-sized object `b` of group `g`, variation `v`, when it is a point value (`sized` drops offline ones).
 fn value(g: u8, v: u8, idx: u16, b: &[u8]) -> Option<Seen> {
     let state = b[0] & 0x80 != 0;
-    let row = NUMBERS
-        .iter()
-        .find(|(gs, vs, ..)| gs.contains(&g) && vs.contains(&v));
+    let row = number_row(g, v);
     let analog = row.map_or(0.0, |&(_, _, at, octets, float)| {
         number_in(&b[at..at + octets], float)
     });
@@ -281,27 +304,32 @@ fn sized(
     gv: (u8, u8),
     each: usize,
     (start, count, prefix): (usize, usize, usize),
-    seen: &mut Vec<Seen>,
+    r: &mut Response,
 ) -> Result<(), Bad> {
     for i in 0..count {
         let idx = match prefix {
             0 => start + i,
             w => uint(buf, w)?,
         };
-        seen.extend(value(gv.0, gv.1, idx as u16, take(buf, each)?));
+        let b = take(buf, each)?;
+        if offline(gv.0, number_row(gv.0, gv.1), b) {
+            r.offline += 1;
+        } else {
+            r.seen.extend(value(gv.0, gv.1, idx as u16, b));
+        }
     }
     Ok(())
 }
 
 /// One object header and its objects, off the front of `buf`.
-fn objects(buf: &mut &[u8], seen: &mut Vec<Seen>) -> Result<(), Bad> {
+fn objects(buf: &mut &[u8], r: &mut Response) -> Result<(), Bad> {
     let head = take(buf, 3)?;
     let (g, v, q) = (head[0], head[1], head[2]);
     let (start, count, prefix) = range(buf, q)?;
     match (size(g, v).ok_or(Bad::Object(g, v))?, prefix) {
-        (Size::Bits(each), 0) => packed(buf, g, each, (start, count), seen),
+        (Size::Bits(each), 0) => packed(buf, g, each, (start, count), &mut r.seen),
         (Size::Bits(_), _) => Err(Bad::Qualifier(q)),
-        (Size::Bytes(each), _) => sized(buf, (g, v), each, (start, count, prefix), seen),
+        (Size::Bytes(each), _) => sized(buf, (g, v), each, (start, count, prefix), r),
     }
 }
 
@@ -323,10 +351,11 @@ pub fn decode(fragment: &[u8]) -> Result<Response, Bad> {
         con: head[0] & CON != 0,
         fin: head[0] & FIN != 0,
         seen: vec![],
+        offline: 0,
         objects: buf.to_vec(),
     };
     while !buf.is_empty() {
-        objects(&mut buf, &mut r.seen)?;
+        objects(&mut buf, &mut r)?;
     }
     Ok(r)
 }
@@ -488,6 +517,7 @@ impl Module for Client {
                 todo: vec![],
                 next_tick: Instant::now(),
                 up: false,
+                restarting: false,
                 status_read: true,
                 reading_status: false,
             });
@@ -535,6 +565,9 @@ struct FepState {
     todo: Vec<(String, Value)>,
     next_tick: Instant,
     up: bool,
+    /// The last answer with points had them all offline (a restarted outstation before its first provider update): the status
+    /// stays down, or the old values would show as good (ferrofire-z9mh.24).
+    restarting: bool,
     /// The output-status read goes on: an outstation that does not answer it is left alone for the rest of the session.
     status_read: bool,
     /// The output-status read is under way: its timeout is not the outstation gone, and only its output values are taken.
@@ -1089,7 +1122,8 @@ impl Session {
                 tracing::warn!("dnp3-client: {}: no answer to the output-status read; not asking again on this connection", self.name);
             }
         }
-        self.set_up(true);
+        let up = self.fep.as_ref().is_some_and(|f| !f.restarting);
+        self.set_up(up);
         Ok(())
     }
 
@@ -1201,6 +1235,9 @@ impl Session {
     async fn absorb(&mut self, wire: &mut Wire, r: &Response) -> Result<(), Lost> {
         self.answered = true;
         self.take(r);
+        if let Some(fep) = &mut self.fep {
+            fep.restarting = restarting(fep.restarting, r);
+        }
         if r.con {
             wire.send(&mut self.tseq, &confirm(r.seq, r.unsol)).await?;
         }
@@ -1506,6 +1543,43 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_with_every_point_offline_means_the_outstation_is_still_restarting() {
+        let r = |hex: &str| decode(&unhex(&format!("c0810000{hex}"))).unwrap();
+        let (all_off, one_on, none) = (
+            r("1e01000001 02 00000000 02 00000000"),
+            r("1e01000001 02 00000000 01 2a000000"),
+            r(""),
+        );
+        assert_eq!((all_off.offline, one_on.offline, none.offline), (2, 1, 0));
+        assert!(restarting(false, &all_off));
+        assert!(!restarting(true, &one_on));
+        assert!(restarting(true, &none) && !restarting(false, &none));
+    }
+
+    #[test]
+    fn a_point_without_the_online_flag_is_not_a_value() {
+        use Seen::{Analog, AnalogOutput, Binary, BinaryOutput};
+        // a restarted outstation answers 0 with RESTART (0x02) until its first provider update: no value, the tag keeps
+        // its last one. Analog 0 RESTART, analog 1 ONLINE 42; same for g40, g1v2, g2v1 and g10v2.
+        assert_eq!(
+            resp("1e01000001 02 00000000 01 2a000000").unwrap(),
+            [Analog(1, 42.0)]
+        );
+        assert_eq!(
+            resp("2802000001 02 0000 01 0500").unwrap(),
+            [AnalogOutput(1, 5.0)]
+        );
+        assert_eq!(resp("0102000001 02 81").unwrap(), [Binary(1, true)]);
+        assert_eq!(resp("0201170200 02 01 81").unwrap(), [Binary(1, true)]);
+        assert_eq!(resp("0a02000001 02 81").unwrap(), [BinaryOutput(1, true)]);
+        // COMM_LOST (0x04) without ONLINE is not a value either
+        assert_eq!(resp("2001170103 04 2a000000").unwrap(), []);
+        // variations without a flag octet always carry a value
+        assert_eq!(resp("1e03000000 00000000").unwrap(), [Analog(0, 0.0)]);
+        assert_eq!(resp("010100000000").unwrap(), [Binary(0, false)]);
+    }
+
+    #[test]
     fn every_variation_an_outstation_may_choose_is_read() {
         use Seen::{Analog, AnalogOutput, Binary, BinaryOutput};
         // g1v1: packed bits 3..=12
@@ -1521,7 +1595,7 @@ mod tests {
         );
         // g2 events with a one-octet and a two-octet index prefix; v2 carries a time, v3 a relative time
         assert_eq!(
-            resp("0201170207810900").unwrap(),
+            resp("0201170207810901").unwrap(),
             [Binary(7, true), Binary(9, false)]
         );
         assert_eq!(
@@ -1826,6 +1900,7 @@ mod tests {
             con: false,
             fin: true,
             objects: vec![],
+            offline: 0,
             seen: vec![
                 Seen::Binary(5, true),
                 Seen::BinaryOutput(5, false),

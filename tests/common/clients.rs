@@ -26,7 +26,12 @@ impl Drop for Modules {
 
 /// Start the `<comms>` modules of `xml` on the current runtime. No scan cycle runs: queued writes stay queued.
 pub fn modules(xml: &str) -> Modules {
-    let cfg = Config::parse(xml, REGISTRY, &Opts::default()).expect("config");
+    modules_with(xml, &Opts::default())
+}
+
+/// `modules` with command-line switches.
+pub fn modules_with(xml: &str, opts: &Opts) -> Modules {
+    let cfg = Config::parse(xml, REGISTRY, opts).expect("config");
     let stop = CancellationToken::new();
     for (_, start) in cfg.modules {
         tokio::spawn(start(cfg.store.clone(), stop.clone()));

@@ -149,7 +149,13 @@ async fn every_command_of_the_stock_transcript_gets_the_stock_reply() {
     for line in transcript(GOLDEN) {
         match line {
             Line::Mark("server started") => {
-                server = Some(modules(&server_xml(port)));
+                // the transcript's outstation is stock: after its restart it sweeps never-published tags as ONLINE 0
+                // (SPEC Q12), and the stock master reads that 0
+                let stock = ferrofire::fd::config::Opts {
+                    compat_startup: true,
+                    ..Default::default()
+                };
+                server = Some(modules_with(&server_xml(port), &stock));
                 listening(port, true).await;
                 after_a_scan(&t).await;
             }

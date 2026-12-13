@@ -39,6 +39,9 @@ pub struct Cli {
     /// Modbus server: reproduce stock's 16-bit wrap of a value outside its register range (SPEC Q4) instead of clamping
     #[arg(long)]
     compat_wrap: bool,
+    /// DNP3 server: sweep a tag the provider has not published yet as ONLINE 0, as stock does, instead of leaving it RESTART
+    #[arg(long)]
+    compat_startup: bool,
     /// Print the protocol modules this binary has and exit
     #[arg(long)]
     list_protocols: bool,
@@ -72,6 +75,7 @@ pub fn main(cli: Cli) -> i32 {
         &Opts {
             strict: cli.strict,
             compat_wrap: cli.compat_wrap,
+            compat_startup: cli.compat_startup,
         },
     ) {
         Ok(c) => c,
@@ -293,6 +297,7 @@ mod tests {
             &Opts {
                 strict: false,
                 compat_wrap: false,
+                compat_startup: false,
             },
         );
         assert!(cfg.unwrap().ladder.is_some());
