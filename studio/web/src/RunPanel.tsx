@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { api, ApiError, type Trace } from "./api";
 import { issuesOf, useTags } from "./live";
-import { defaultTags, Plot, PlotTagPicker } from "./PlotChart";
+import { normalize, NORMALIZE_UNIT, ratingTag, type Normalize } from "./normalize";
+import { defaultTags, NormalizeSelect, Plot, PlotTagPicker } from "./PlotChart";
 import { say, useStore } from "./store";
 import { tagGroups } from "./tagGroups";
 
@@ -24,6 +25,7 @@ export function RunPanel({ onClose }: { onClose(): void }) {
   const [picked, setPicked] = useState<string[]>();
   const [busy, setBusy] = useState(false);
   const [trace, setTrace] = useState<Trace & { tags: string[] }>();
+  const [norm, setNorm] = useState<Normalize>("none");
   const groups = useMemo(() => tagGroups(tags, o.diagram.blocks, state.registry), [tags, o.diagram.blocks, state.registry]);
   const chosen = picked ?? defaultTags(tags);
   const writable = tags.filter((t) => t.writable);
@@ -42,7 +44,10 @@ export function RunPanel({ onClose }: { onClose(): void }) {
     }
     setBusy(true);
     try {
-      const r = await api<Trace>("POST", `/api/diagrams/${encodeURIComponent(o.name)}/simulate`, { seconds: secs, writes: sent, tags: chosen });
+      // the ratings ride along, so Percent of rating works without a new run
+      const known = (x: string) => tags.some((t) => t.tag === x);
+      const ratings = chosen.flatMap((n) => ratingTag(n, known) ?? []).filter((r, i, a) => !chosen.includes(r) && a.indexOf(r) === i);
+      const r = await api<Trace>("POST", `/api/diagrams/${encodeURIComponent(o.name)}/simulate`, { seconds: secs, writes: sent, tags: [...chosen, ...ratings] });
       setTrace({ ...r, tags: chosen });
     } catch (e) {
       const issues = issuesOf(e);
@@ -55,7 +60,13 @@ export function RunPanel({ onClose }: { onClose(): void }) {
   };
 
   const kind = (n: string) => tags.find((x) => x.tag === n)?.kind ?? "analog";
-  const names = trace ? Object.keys(trace.series) : [];
+  const names = trace ? trace.tags.filter((n) => n in trace.series) : [];
+  const series = (ns: string[]) => ns.map((n) => ({ name: n, y: trace!.series[n]! }));
+  const rating = (n: string) => {
+    const r = ratingTag(n, (x) => !!trace && x in trace.series);
+    return r ? trace!.series[r] : undefined;
+  };
+  const analog = trace ? normalize(series(names.filter((n) => kind(n) === "analog")), norm, rating) : { lines: [], skipped: [] };
   return (
     <div className="bottom sim">
       <div className="simin">
@@ -70,6 +81,7 @@ export function RunPanel({ onClose }: { onClose(): void }) {
           <input className="in" type="number" min="0" step="any" value={seconds} onChange={(e) => setSeconds(e.target.value)} aria-label="Seconds" />
         </label>
         <PlotTagPicker tags={tags} picked={chosen} groups={groups} onChange={setPicked} />
+        <NormalizeSelect value={norm} onChange={setNorm} />
         <h4>Timed writes</h4>
         {writes.map((w, i) => (
           <div className="wr" key={i}>
@@ -111,12 +123,11 @@ export function RunPanel({ onClose }: { onClose(): void }) {
         {!trace && <p className="sub">Pick tags and press Run.</p>}
         {trace && (
           <div className="plotrow">
-            {(["analog", "binary"] as const).map((k) => {
-              const ns = names.filter((n) => kind(n) === k);
-              return ns.length ? <Plot key={k} title={k === "analog" ? "Analog tags" : "Binary tags"} t={trace.t} lines={ns.map((n) => ({ name: n, y: trace.series[n]! }))} /> : null;
-            })}
+            {analog.lines.length > 0 && <Plot title="Analog tags" unit={NORMALIZE_UNIT[norm]} t={trace.t} lines={analog.lines} />}
+            {names.some((n) => kind(n) === "binary") && <Plot title="Binary tags" t={trace.t} lines={series(names.filter((n) => kind(n) === "binary"))} />}
           </div>
         )}
+        {analog.skipped.length > 0 && <p className="sub">No rating, so not shown: {analog.skipped.join(", ")}</p>}
         {trace && trace.refused.length > 0 && (
           <div className="refused" aria-label="Refused writes">
             <b>Refused</b>

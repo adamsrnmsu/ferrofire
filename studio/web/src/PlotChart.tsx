@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { TagInfo } from "./api";
 import { sig } from "./live";
 import { MARGIN, path, scale } from "./plot";
+import { NORMALIZE, NORMALIZE_LABEL, type Normalize } from "./normalize";
 import type { TagGroup } from "./tagGroups";
 
 export interface Line { name: string; y: number[] }
@@ -10,7 +11,7 @@ export const seriesColor = (i: number) => `var(--s${i % 6})`;
 
 /** A responsive SVG line plot of `lines` against `t`. `range` fixes the time axis. With `fill`, the plot is as tall as its box
  * (never under `height`), for the expanded drawer and the plot window. */
-export function Plot({ title, t, lines, range, height = 190, fill = false }: { title: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean }) {
+export function Plot({ title, unit = "", t, lines, range, height = 190, fill = false }: { title: string; unit?: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 480, h: 0 });
   useEffect(() => {
@@ -28,7 +29,7 @@ export function Plot({ title, t, lines, range, height = 190, fill = false }: { t
   return (
     <div className={fill ? "plot fill" : "plot"}>
       <div className="pt">
-        {title} <span className="sub">vs time (s)</span>
+        {title} <span className="sub">{unit && `${unit} `}vs time (s)</span>
       </div>
       <div className="sub legend">
         {lines.map((l, i) => (
@@ -58,6 +59,22 @@ export function Plot({ title, t, lines, range, height = 190, fill = false }: { t
       </svg>
       </div>
     </div>
+  );
+}
+
+/** The Normalize select of a plot bar. */
+export function NormalizeSelect({ value, onChange }: { value: Normalize; onChange(v: Normalize): void }) {
+  return (
+    <label className="sub norm">
+      Normalize{" "}
+      <select aria-label="Normalize" value={value} onChange={(e) => onChange(e.target.value as Normalize)}>
+        {NORMALIZE.map((m) => (
+          <option key={m} value={m}>
+            {NORMALIZE_LABEL[m]}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
