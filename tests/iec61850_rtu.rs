@@ -42,8 +42,14 @@ async fn a_goose_trip_on_the_wire_writes_false_to_the_entry_0_tag() {
         &cid.display().to_string(),
         &log.display().to_string(),
     ));
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let read = || std::fs::read_to_string(&log).unwrap_or_default();
+    // the log is written on its own thread: wait for the subscribe line (or the refusal) instead of a fixed sleep
+    until("the subscribe line", Duration::from_secs(5), || {
+        let t = read();
+        t.contains("subscribing on lo") || t.contains("needs CAP_NET_RAW")
+    })
+    .await;
+    let logged = read();
     if logged.contains("needs CAP_NET_RAW") {
         eprintln!("skipped: no CAP_NET_RAW ({logged})");
         return;

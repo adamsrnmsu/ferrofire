@@ -15,6 +15,13 @@ export async function openEditor(page: Page) {
 export async function pick(page: Page, name: string) {
   await page.getByLabel("Diagram", { exact: true }).selectOption(name);
   await expect(page.locator(".react-flow__renderer")).toBeVisible();
+  await ready(page);
+}
+
+/** The canvas is usable: React Flow shows a block only once it has measured it (before that it is visibility:hidden, so a focus() or an event on it does nothing), then fits the view. */
+async function ready(page: Page) {
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".react-flow__node")].every((n) => getComputedStyle(n).visibility !== "hidden"))).toBe(true);
+  await settled(page, ".react-flow__viewport");
 }
 
 export const node = (page: Page, id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);

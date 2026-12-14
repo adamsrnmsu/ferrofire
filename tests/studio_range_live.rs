@@ -646,8 +646,16 @@ async fn connect_then_sse_carries_range_events() {
     );
     // the page goes away: polling stops
     drop(body);
-    std::thread::sleep(Duration::from_millis(50));
-    let n = f.opens();
+    // the poll thread may be inside a tick that began before the drop: let it finish (opens stop changing) before counting
+    let mut n = f.opens();
+    loop {
+        std::thread::sleep(Duration::from_millis(150));
+        let now = f.opens();
+        if now == n {
+            break;
+        }
+        n = now;
+    }
     std::thread::sleep(Duration::from_millis(1_200));
     assert_eq!(f.opens(), n, "no listener, no polling");
     assert_eq!(

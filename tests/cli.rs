@@ -374,9 +374,11 @@ fn run_spreads_the_full_set_with(model_extra: &str, flags: &[&str]) {
         format!("version: 1\ndt: 0.05\n{model_extra}outputs:\n{outs}"),
     )
     .unwrap();
+    // The spread counts publishes, not seconds, so only the first datagram waits on the clock: the process must start and load the
+    // model first, which a loaded host (containers compiling) stretched past 5 s. A passing read returns at once.
     let rx = || {
         let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         s
     };
     let (all, slice) = (rx(), rx());

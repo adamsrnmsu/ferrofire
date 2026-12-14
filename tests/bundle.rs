@@ -176,13 +176,31 @@ fn stop(mut c: Child) {
 fn bundled_provider_serves_model() {
     let exe = bundle("serve", &model("ieee9.yaml"));
     let server = format!("tcp://127.0.0.1:{}", free_port());
-    let child = exec(|| {
+    let mut child = exec(|| {
         Command::new(&exe)
             .args(["--server", &server, "--publish", "udp://*;127.0.0.1:45998"])
             .args(["--rate", "0.05"])
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .spawn()
     });
+    // The provider prints its "Info: ferrofire run" line once the REP socket is up. Wait for that line, not a fixed poll budget:
+    // the instrumented (make crap) build is slow to start on a shared runner. A provider that dies first closes stdout at once.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let out = child.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for l in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            let _ = tx.send(l);
+        }
+    });
+    let mut said = vec![];
+    while let Ok(l) = rx.recv_timeout(Duration::from_secs(120)) {
+        let up = l.contains("ferrofire run");
+        said.push(l);
+        if up {
+            break;
+        }
+    }
     let mut hz = None;
     for _ in 0..50 {
         if let Some(r) =
@@ -195,7 +213,8 @@ fn bundled_provider_serves_model() {
     }
     stop(child);
     assert!(
-        (hz.expect("freq.hz answered") - 60.0).abs() < 1e-6,
+        (hz.unwrap_or_else(|| panic!("freq.hz answered; the provider said {said:?}")) - 60.0).abs()
+            < 1e-6,
         "{hz:?}"
     );
 }
