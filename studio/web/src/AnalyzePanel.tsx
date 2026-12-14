@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { analyzePower, type NMinus1, type PowerReport } from "./api";
-import { busLabel, failBanner, fmtLoading, fmtNum, fmtViolation, worstFirst } from "./analyze";
+import { busLabel, failBanner, fmtLoading, fmtNum, fmtViolation, outageBad, worstFirst } from "./analyze";
 import { say, useStore } from "./store";
 
 const SUBS = ["Buses", "Branches", "Violations", "N-1"] as const;
@@ -59,7 +59,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
         <>
           {!rep.converged && <p className="err" role="alert">{failBanner(rep.error)}</p>}
           <p className="sub">
-            Generation {fmtNum(rep.totals.gen_mw, 1)} MW, load {fmtNum(rep.totals.load_mw, 1)} MW, loss {fmtNum(rep.totals.loss_mw, 2)} MW
+            Generation {fmtNum(rep.totals.gen_mw, 1)} MW, load {fmtNum(rep.totals.load_mw, 1)} MW, loss {fmtNum(rep.totals.loss_mw, 2)} MW, shunt {fmtNum(rep.totals.shunt_mw, 2)} MW
           </p>
           <div className="scroll">
             {sub === "Buses" && <Buses rep={rep} />}
@@ -129,20 +129,22 @@ function Outages({ n1, busy, run }: { n1: NMinus1 | undefined; busy: boolean; ru
           {n1.not_run > 0 && <p className="sub">{n1.not_run} outages did not run: the time budget ended.</p>}
           {n1.skipped.length > 0 && <p className="sub">Skipped: {n1.skipped.join(", ")}</p>}
           <table aria-label="Outages">
-            <thead><tr><th>Outage</th><th>Dead buses</th><th>Worst Vm</th><th>Worst loading</th><th>Violations</th></tr></thead>
+            <thead><tr><th>Outage</th><th>Dead buses</th><th>Islands</th><th>Worst Vm</th><th>Worst loading</th><th>Violations</th><th>New</th></tr></thead>
             <tbody>
               {n1.rows.map((r) => (
-                <tr key={`${r.kind}-${r.element}`} className={!r.converged || r.violations > 0 || r.dead_buses > 0 ? "bad" : ""}>
+                <tr key={`${r.kind}-${r.element}`} className={outageBad(r) ? "bad" : ""}>
                   <td>{r.element}</td>
                   {r.converged ? (
                     <>
                       <td>{r.dead_buses}</td>
+                      <td title={r.islands > 1 ? "Split: an island without the reference bus uses a local reference and ignores PMAX" : undefined}>{r.islands}</td>
                       <td>{r.worst_vm ? `${r.worst_vm[0]} ${fmtNum(r.worst_vm[1])}` : "-"}</td>
                       <td>{r.worst_loading ? `${r.worst_loading[0]} ${fmtLoading(r.worst_loading[1])}` : "-"}</td>
                       <td>{r.violations}</td>
+                      <td>{r.new_violations}</td>
                     </>
                   ) : (
-                    <td colSpan={4}>did not converge</td>
+                    <td colSpan={6}>did not converge</td>
                   )}
                 </tr>
               ))}

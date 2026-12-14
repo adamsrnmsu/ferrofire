@@ -430,3 +430,119 @@ fn case300_n1_time() {
         n.not_run
     );
 }
+
+/// Bus 1 slack, bus 2 a load, bus 3 a generator that has no reference of its own when a branch opens.
+const SPLIT: &str = "mpc.baseMVA = 100;\n\
+    mpc.bus = [\n 1 3 0 0 0 0 1 1 0 13.8 1 1.1 0.9;\n 2 1 20 0 0 0 1 1 0 13.8 1 1.1 0.9;\n 3 2 0 0 0 0 1 1 0 13.8 1 1.1 0.9;\n];\n\
+    mpc.gen = [\n 1 0 0 1000 -1000 1 100 1 1000 0 0 0 0 0 0 0 0 0 0 0 0;\n 3 0 0 1000 -1000 1 100 1 1000 0 0 0 0 0 0 0 0 0 0 0 0;\n];\n\
+    mpc.branch = [\n 1 2 0 0.1 0 0 0 0 0 0 1 -360 360;\n 2 3 0 0.1 0 0 0 0 0 0 1 -360 360;\n];\n";
+
+#[test]
+fn an_outage_that_splits_off_a_generator_counts_two_islands() {
+    let n = analyze::n_minus_1(&grid(SPLIT, Islands::Fail).snapshot(), MINUTE, 1);
+    let row = |e: &str| n.rows.iter().find(|r| r.element == e).unwrap();
+    for e in ["branch-1_1-2", "branch-1_2-3"] {
+        assert!(row(e).converged, "{e}");
+        assert_eq!((row(e).dead_buses, row(e).islands), (0, 2), "{e}");
+    }
+    // a generator outage leaves the grid whole, and an outage that only kills a bus keeps one island
+    assert_eq!(row("generator-1_bus-3").islands, 1);
+    let r = grid(&THREE.replace("BR2", "1"), Islands::Fail);
+    let n = analyze::n_minus_1(&r.snapshot(), MINUTE, 1);
+    assert_eq!(n.rows.iter().map(|r| r.islands).collect::<Vec<_>>(), [1, 1]);
+}
+
+#[test]
+fn a_row_that_did_not_converge_has_no_islands() {
+    let n = analyze::n_minus_1(&committed("case14").snapshot(), MINUTE, 1);
+    assert!(!n.rows[0].converged);
+    assert_eq!(n.rows[0].islands, 0);
+    assert_eq!(n.rows[1].islands, 1);
+}
+
+/// Two parallel branches 1-2 (x 0.2 each) feed bus 2, which sits below its 0.99 limit; bus 3 hangs off bus 2, has no load and no limit.
+const PARALLEL: &str = "mpc.baseMVA = 100;\n\
+    mpc.bus = [\n 1 3 0 0 0 0 1 1 0 13.8 1 1.1 0.99;\n 2 1 200 0 0 0 1 1 0 13.8 1 1.1 0.99;\n 3 1 0 0 0 0 1 1 0 13.8 1 0 0;\n];\n\
+    mpc.gen = [\n 1 0 0 1000 -1000 1 100 1 1000 0 0 0 0 0 0 0 0 0 0 0 0;\n];\n\
+    mpc.branch = [\n 1 2 0 0.2 0 0 0 0 0 0 1 -360 360;\n 1 2 0 0.2 0 0 0 0 0 0 1 -360 360;\n 2 3 0 0.1 0 0 0 0 0 0 1 -360 360;\n];\n";
+
+#[test]
+fn new_violations_leave_out_what_the_base_case_already_has() {
+    let n = analyze::n_minus_1(&grid(PARALLEL, Islands::Fail).snapshot(), MINUTE, 1);
+    let row = |e: &str| n.rows.iter().find(|r| r.element == e).unwrap();
+    // base: bus 2 is low. One parallel branch out makes it lower: still one violation, and it is worse.
+    let r = row("branch-1_1-2");
+    assert_eq!((r.violations, r.new_violations), (1, 1));
+    // the dead end bus 3 goes dark: bus 2 is as low as before, so nothing is new
+    let r = row("branch-1_2-3");
+    assert_eq!((r.dead_buses, r.violations, r.new_violations), (1, 1, 0));
+}
+
+#[test]
+fn a_violation_the_outage_removes_or_a_bus_not_in_the_base_is_counted_right() {
+    // base case is clean; an outage that opens a violation counts it as new
+    let two = two_bus(10.0, 0.95, 0.0, "", 1);
+    let clean = analyze::n_minus_1(&grid(&two, Islands::Fail).snapshot(), MINUTE, 1);
+    assert!(clean.rows.iter().all(|r| r.new_violations <= r.violations));
+    let n = analyze::n_minus_1(&committed("case14").snapshot(), MINUTE, 1);
+    assert!(n.rows.iter().all(|r| r.new_violations <= r.violations));
+    assert!(
+        n.rows.iter().any(|r| r.violations > r.new_violations),
+        "case14 has base violations that carry into its rows"
+    );
+}
+
+/// Bus 1 slack at 1 pu, bus 2 a 20 MW load, bus 3 a 40 MW load at the end of a long branch. `lim` is the VMIN of bus 1 and 2
+/// (VMAX 1.1); bus 3 has no limit when `lim3` is 0.
+fn limits(lim: f64, lim3: f64) -> String {
+    let (hi3, lo3) = if lim3 > 0.0 { (1.1, lim3) } else { (0.0, 0.0) };
+    format!(
+        "mpc.baseMVA = 100;\n\
+         mpc.bus = [\n 1 3 0 0 0 0 1 1 0 13.8 1 1.1 {lim};\n 2 1 20 0 0 0 1 1 0 13.8 1 1.1 {lim};\n 3 1 40 0 0 0 1 1 0 13.8 1 {hi3} {lo3};\n];\n\
+         mpc.gen = [\n 1 0 0 1000 -1000 1 100 1 1000 0 0 0 0 0 0 0 0 0 0 0 0;\n];\n\
+         mpc.branch = [\n 1 2 0 0.05 0 0 0 0 0 0 1 -360 360;\n 1 2 0 0.05 0 0 0 0 0 0 1 -360 360;\n 2 3 0 0.2 0 0 0 0 0 0 1 -360 360;\n];\n"
+    )
+}
+
+#[test]
+fn worst_vm_is_the_bus_with_the_least_margin_to_its_limits() {
+    let outage = |m: String| {
+        let n = analyze::n_minus_1(&grid(&m, Islands::Fail).snapshot(), MINUTE, 1);
+        n.rows[0].worst_vm.clone().unwrap()
+    };
+    // bus 3 is the farthest from 1 pu but has no limit; bus 1 holds 1 pu (margin 0.1), bus 2 sags (margin below 0.1)
+    assert_eq!(outage(limits(0.9, 0.0)).0, "bus-2");
+    // with a limit on bus 3 as well it has the least margin
+    assert_eq!(outage(limits(0.9, 0.9)).0, "bus-3");
+    // no bus has a limit: the bus farthest from 1 pu
+    let none = limits(0.0, 0.0).replace(" 1.1 0;", " 0 0;");
+    assert_eq!(outage(none).0, "bus-3");
+}
+
+#[test]
+fn totals_count_the_bus_shunts_and_balance() {
+    // bus 2 has a 10 MW conductance and a 20 MVAr capacitor at 1 pu
+    let m = two_bus(100.0, 0.9, 0.0, "", 1).replace(" 2 1 100 0 0 0 1 1", " 2 1 100 0 10 20 1 1");
+    let r = analyze::report(&grid(&m, Islands::Fail).snapshot());
+    assert!(r.converged, "{:?}", r.error);
+    let t = &r.totals;
+    assert!(t.shunt_mw > 9.0 && t.shunt_mw < 10.5, "{t:?}");
+    assert!(t.shunt_mvar < -18.0, "a capacitor gives Mvar: {t:?}");
+    assert!(
+        (t.gen_mw - t.load_mw - t.loss_mw - t.shunt_mw).abs() < 1e-6,
+        "{t:?}"
+    );
+    assert!(
+        (t.gen_mvar - t.load_mvar - t.loss_mvar - t.shunt_mvar).abs() < 1e-6,
+        "{t:?}"
+    );
+}
+
+#[test]
+fn a_dead_bus_shunt_counts_for_nothing() {
+    let m = THREE
+        .replace("BR2", "0")
+        .replace(" 3 1 20 0 0 0", " 3 1 20 0 5 0");
+    let r = analyze::report(&grid(&m, Islands::Deenergize).snapshot());
+    assert_eq!(r.totals.shunt_mw, 0.0);
+}

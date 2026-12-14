@@ -13,7 +13,8 @@ loading, loss_mw and violations are the analysis rules of docs (Studio Analyze) 
   violations: low_voltage / high_voltage (VMAX > VMIN and VM outside), thermal (branch in service, loading > 100),
   q_limit (generator in service, QMAX > QMIN, QG within 1e-6 of a limit). Elements: bus-N, branch-C_F-T, generator-N_bus-B.
   n1 (pandapower only): one entry per in-service branch, that line or transformer set out of service, runpp(enforce_q_lims=True):
-  {branch: row, converged, dead_buses: buses with no result, worst_vm: [bus number, vm] of the live bus farthest from 1 pu,
+  {branch: row, converged, dead_buses: buses with no result, worst_vm: [bus number, vm] of the live bus with the least margin min(vm - VMIN, VMAX - vm) among those with a limit
+  (VMAX > VMIN), else the live bus farthest from 1 pu,
   worst_loading: [branch row, percent] of the most loaded other branch, against RATE_C when above 0 else RATE_A}.
 """
 import copy, importlib, importlib.metadata, importlib.util, inspect, json, math, os, sys
@@ -108,7 +109,14 @@ else:
                 vm = np.array(c["VM"])
                 row["dead_buses"] = int(np.isnan(vm).sum())
                 if row["dead_buses"] < len(vm):
-                    k = int(np.nanargmax(np.abs(vm - 1)))
+                    # least margin to the limits among the live buses that have one; none has one: the farthest from 1 pu
+                    live = ~np.isnan(vm)
+                    lim = live & (ppc["bus"][:, VMAX] > ppc["bus"][:, VMIN])
+                    if lim.any():
+                        score = np.where(lim, np.minimum(vm - ppc["bus"][:, VMIN], ppc["bus"][:, VMAX] - vm), np.inf)
+                    else:
+                        score = np.where(live, -np.abs(vm - 1), np.inf)
+                    k = int(np.argmin(score))
                     row["worst_vm"] = [int(ids[k]), float(vm[k])]
                 best = None
                 for j, b in enumerate(ppc["branch"]):

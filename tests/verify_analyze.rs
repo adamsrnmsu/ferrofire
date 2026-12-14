@@ -265,7 +265,7 @@ fn goldens_record_their_pinned_versions() {
 
 /// (case, outage, the cause seen): the outage cuts off a bus that has a generator and no reference. ferrofire keeps that island
 /// energized on a local reference, pandapower drops every island without an ext_grid, so the dead buses and the worst VM differ.
-/// These outages are checked for convergence and for fewer dead buses in ferrofire; the VM and loading are not compared.
+/// These outages are checked for convergence, for fewer dead buses in ferrofire and for more than one island (the split result); the VM and loading are not compared.
 const N1_ISLAND_WITH_GENERATOR: &[(&str, &str, &str)] = &[
     ("case9", "branch-1_1-4", "the reference bus 1 is left alone and the 8 buses with generators 2 and 3 have no reference: ferrofire keeps them, pandapower drops all 8"),
     ("case9", "branch-1_3-6", "bus 3 (a generator) is left on its own: ferrofire keeps it, pandapower has 1 dead bus"),
@@ -304,10 +304,10 @@ fn check_n1(committed: bool, c: &str) -> Vec<String> {
         let loose = Q_LIMIT_SET_DIFFERS.iter().any(|d| d.0 == c);
         if island {
             let dead = w["dead_buses"].as_u64().unwrap();
-            if !r.converged || (r.dead_buses as u64) >= dead || dead == 0 {
+            if !r.converged || (r.dead_buses as u64) >= dead || dead == 0 || r.islands < 2 {
                 why.push(format!(
-                    "island outage: converged {}, dead {} vs {dead}",
-                    r.converged, r.dead_buses
+                    "island outage: converged {}, dead {} vs {dead}, islands {}",
+                    r.converged, r.dead_buses, r.islands
                 ));
             }
         } else if r.converged != w["converged"].as_bool().unwrap() {
