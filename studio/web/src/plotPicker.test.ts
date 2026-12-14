@@ -32,8 +32,9 @@ function mount(tags: TagInfo[], start: string[] = [], groups?: TagGroup[]) {
   const host = document.createElement("div");
   document.body.append(host);
   let picked = start;
+  let live = groups;
   const root = createRoot(host);
-  const draw = () => root.render(createElement(PlotTagPicker, { tags, picked, groups, onChange: (n: string[]) => { picked = n; act(draw); } }));
+  const draw = () => root.render(createElement(PlotTagPicker, { tags, picked, groups: live, onChange: (n: string[]) => { picked = n; act(draw); } }));
   act(draw);
   const btn = (name: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === name)!;
   const type = (v: string) => {
@@ -51,7 +52,7 @@ function mount(tags: TagInfo[], start: string[] = [], groups?: TagGroup[]) {
     });
   };
   const rows = () => [...host.querySelectorAll(".chips input")].length;
-  return { host, btn, type, group, rows, picked: () => picked, count: () => host.querySelector("[aria-live]")!.textContent };
+  return { host, btn, regroup: (g?: TagGroup[]) => { live = g; act(draw); }, type, group, rows, picked: () => picked, count: () => host.querySelector("[aria-live]")!.textContent };
 }
 
 describe("PlotTagPicker", () => {
@@ -134,6 +135,14 @@ describe("PlotTagPicker", () => {
     expect(m.host.textContent).toContain("Plotting is capped at 24 tags; 6 shown tags were not added.");
     m.group("All tags");
     expect(m.host.textContent).not.toContain("capped at 24");
+  });
+  it("a chosen group that leaves groups[] falls back to all tags", () => {
+    const m = mount(abc, [], ab);
+    m.group("ab");
+    expect(m.count()).toBe("2 of 3");
+    m.regroup([{ label: "other", tags: ["c.x"] }]);
+    expect(m.host.querySelector<HTMLSelectElement>('[aria-label="Tag group"]')!.value).toBe("");
+    expect(m.count()).toBe("3 of 3");
   });
   it("draws no group select without groups", () => {
     expect(mount(abc).host.querySelector('[aria-label="Tag group"]')).toBeNull();

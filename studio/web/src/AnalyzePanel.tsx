@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { analyzePower, ApiError, type NMinus1, type PowerReport } from "./api";
-import { busLabel, failBanner, fmtLoading, fmtNum, fmtViolation, outageBad, sortViolations, worstFirst } from "./analyze";
+import { busLabel, failBanner, fmtLoading, fmtNum, fmtViolation, KIND, outageBad, sortViolations, worstFirst } from "./analyze";
 import { say, useStore } from "./store";
 
 const SUBS = ["Buses", "Branches", "Violations", "N-1"] as const;
 type Sub = (typeof SUBS)[number];
-const KIND: Record<string, string> = { low_voltage: "low voltage", high_voltage: "high voltage", thermal: "thermal", q_limit: "Q limit" };
 
 /** The Analyze panel: one tab, Power. It solves the live run's case when it opens. */
 export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void }) {
@@ -42,6 +41,17 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
     return () => void ++seq.current;
   }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // WAI-ARIA tabs: arrows move and select, Home and End jump, the ends wrap
+  const tabKeys = (e: KeyboardEvent<HTMLElement>) => {
+    const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    const i = SUBS.indexOf(sub);
+    const next = e.key === "Home" ? 0 : e.key === "End" ? SUBS.length - 1 : d ? (i + d + SUBS.length) % SUBS.length : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    setSub(SUBS[next]!);
+    document.getElementById(`analyze-tab-${SUBS[next]}`)?.focus();
+  };
+
   return (
     <aside className="analyze">
       <div className="head">
@@ -55,9 +65,9 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
         <button className="btn" role="tab" id="analyze-tab-power" aria-selected="true" aria-controls="analyze-power">Power</button>
       </div>
       <div role="tabpanel" id="analyze-power" aria-labelledby="analyze-tab-power" className="scroll">
-        <div className="tabs" role="tablist" aria-label="Power views">
+        <div className="tabs" role="tablist" aria-label="Power views" onKeyDown={tabKeys}>
           {SUBS.map((s) => (
-            <button key={s} className="btn" role="tab" id={`analyze-tab-${s}`} aria-selected={sub === s} aria-controls={sub === s ? `analyze-${s}` : undefined} onClick={() => setSub(s)}>{s}</button>
+            <button key={s} className="btn" role="tab" id={`analyze-tab-${s}`} tabIndex={sub === s ? 0 : -1} aria-selected={sub === s} aria-controls={sub === s ? `analyze-${s}` : undefined} onClick={() => setSub(s)}>{s}</button>
           ))}
         </div>
         <p className="sub" role="status" aria-live="polite" style={busy ? undefined : { margin: 0 }}>{busy === "n1" ? "Running N-1..." : busy === "base" ? "Analyzing..." : ""}</p>

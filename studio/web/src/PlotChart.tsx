@@ -97,7 +97,8 @@ export function PlotTagPicker({ tags, picked, groups, onChange }: { tags: TagInf
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState(false);
   const [note, setNote] = useState("");
-  const [group, setGroup] = useState("");
+  const [chosen, setGroup] = useState("");
+  const group = groups?.some((g) => g.label === chosen) ? chosen : ""; // a group that left groups[] means all tags
   const inGroup = new Set(groups?.find((g) => g.label === group)?.tags);
   const box = useRef<HTMLDetailsElement>(null);
   const shown = tags.filter((t) => (!group || inGroup.has(t.tag)) && matches(t.tag, query) && (!only || picked.includes(t.tag)));
