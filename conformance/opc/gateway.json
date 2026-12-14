@@ -5,7 +5,7 @@
   "rtus": [
     {
       "name": "rtu1",
-      "host": "RTU_IP",
+      "host": "ff-opc-rtu",
       "port": 5020,
       "unit": 1,
       "points": [

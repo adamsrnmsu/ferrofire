@@ -239,9 +239,40 @@ pub fn open_serial(path: &str) -> Result<tokio_serial::SerialStream, String> {
         .map_err(|e| format!("open {path}: {e}"))
 }
 
+/// `host:port` of a `tcp://hostname:port` client endpoint (`None`: an IP, or another scheme, for `parse`). The name is resolved at
+/// each connect, so one that resolves later still works, and a failure is a connect failure the caller retries.
+fn tcp_name(ep: &str) -> Option<Result<&str, String>> {
+    let hp = ep.strip_prefix("tcp://")?;
+    if hp.parse::<SocketAddr>().is_ok() {
+        return None;
+    }
+    let ok = hp
+        .rsplit_once(':')
+        .is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok());
+    Some(if ok {
+        Ok(hp)
+    } else {
+        Err(format!(
+            "endpoint `{}`: expected tcp://host:port",
+            crate::hint::show(ep)
+        ))
+    })
+}
+
+async fn connect_name(name: Result<&str, String>) -> Result<Conn, String> {
+    let name = name?;
+    TcpStream::connect(name)
+        .await
+        .map(Conn::Tcp)
+        .map_err(|e| format!("connect {name}: {e}"))
+}
+
 /// Connect a client endpoint: `tcp://ip:port`, `udp://ip:port` (a socket on an ephemeral port, connected to the peer: it
 /// succeeds whether or not anyone listens, and a refused datagram fails a later write), or a serial device path.
 pub async fn connect(ep: &str) -> Result<Conn, String> {
+    if let Some(name) = tcp_name(ep) {
+        return connect_name(name).await;
+    }
     match parse(ep)? {
         Endpoint::Tcp(addr) => TcpStream::connect(addr)
             .await
@@ -296,6 +327,27 @@ mod tests {
             .unwrap_err()
             .contains("unsupported scheme `sctp`"));
         assert_eq!(parse(""), Err("endpoint is empty".into()));
+    }
+
+    #[tokio::test]
+    async fn a_tcp_hostname_is_resolved_at_connect() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let ep = format!("tcp://localhost:{port}");
+        let (c, a) = tokio::join!(connect(&ep), async {
+            tokio::time::timeout(Duration::from_secs(5), l.accept()).await
+        });
+        assert!(c.is_ok() && a.is_ok(), "{:?} {a:?}", c.err());
+        // a name that does not resolve is a connect failure, not a config error
+        let e = connect("tcp://no-such-host.invalid:502")
+            .await
+            .err()
+            .unwrap();
+        assert!(e.starts_with("connect no-such-host.invalid:502:"), "{e}");
+        for bad in ["tcp://host", "tcp://host:x", "tcp://:502"] {
+            let e = connect(bad).await.err().unwrap();
+            assert!(e.contains("expected tcp://host:port"), "{bad}: {e}");
+        }
     }
 
     #[cfg(feature = "proto-serial")]

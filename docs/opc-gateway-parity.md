@@ -14,7 +14,7 @@ Bead ferrofire-z9mh.9. Spec: [opc-gateway-spec.md](opc-gateway-spec.md). Run dat
 | Largest difference to the RTU value | 0.0000 | 0.0350 (below one register count of the 2400-wide range) |
 | Quality mismatches | 0 | 0 |
 | Writable nodes written | 4 | 13 |
-| Largest register difference, Python to ferrofire | 0 | 1 count |
+| Largest register difference, Python to ferrofire | 0 | 0 (1 count before ferrofire-ftd8) |
 | Lost RTU: nodes Bad after (Python, ferrofire) | 1.0 s, 0.3 s | 0.3 s, 0.9 s |
 | Lost RTU: Good again after (Python, ferrofire) | 1.1 s, 0.9 s | 0.8 s, 1.3 s |
 
@@ -40,7 +40,7 @@ Run the target twice: both runs passed on both configs.
 
 ## Findings
 
-1. Tie rounding (difference, not a failure). A write of 700.0 on the range 0 to 1000 is count 45874.5. Python `round()` rounds half to even and writes 45874. ferrofire rounds half away from zero (`f64::round` in `src/fd/proto/opcua/mod.rs`) and writes 45875. This happens for 3 of the 13 pump-station writes. The result is inside the one-count limit. Spec section 6 says both write the same register, which is not true for an exact tie. Follow-up bead ferrofire-ftd8: use `round_ties_even`.
+1. Tie rounding (fixed). A write of 700.0 on the range 0 to 1000 is count 45874.5. Python `round()` rounds half to even and writes 45874. ferrofire rounded half away from zero and wrote 45875, for 3 of the 13 pump-station writes. ferrofire now uses `round_ties_even` in `src/fd/proto/opcua/mod.rs` (ferrofire-ftd8), and both gateways write the same register.
 2. Bad status code. Both gateways use `BadCommunicationError` (0x80050000) for a lost RTU.
 
 ## Limits of this test

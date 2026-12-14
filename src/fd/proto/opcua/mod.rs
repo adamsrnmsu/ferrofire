@@ -108,7 +108,8 @@ fn shown(v: Value, up: Option<bool>, seen: &mut bool) -> (Option<f64>, StatusCod
 }
 
 /// The tag value a client write of `v` becomes. Non-zero is true for a binary tag. An analog one with a register range is rounded
-/// to the nearest count (spec section 6): the fep client truncates, so it then sends the count that Python's rounding sends.
+/// to the nearest count, a tie to the even one (spec section 6): the fep client truncates, so it then sends the count that
+/// Python's `round()` sends.
 fn to_tag(w: &Write, v: &Variant) -> Result<Value, StatusCode> {
     let Variant::Double(x) = *v else {
         return Err(StatusCode::BadTypeMismatch);
@@ -119,7 +120,9 @@ fn to_tag(w: &Write, v: &Variant) -> Result<Value, StatusCode> {
     Ok(match (w.kind, w.range) {
         (Kind::Binary, _) => Value::Binary(x != 0.0),
         (Kind::Analog, Some((lo, hi))) => {
-            let count = ((x - lo) / (hi - lo) * 65535.0).round().clamp(0.0, 65535.0);
+            let count = ((x - lo) / (hi - lo) * 65535.0)
+                .round_ties_even()
+                .clamp(0.0, 65535.0);
             Value::Analog(lo + count / 65535.0 * (hi - lo))
         }
         (Kind::Analog, None) => Value::Analog(x),
@@ -498,6 +501,12 @@ mod tests {
         };
         assert_eq!(count(0.012), 1, "0.786 counts: truncation would send 0");
         assert_eq!(count(0.007), 0);
+        assert_eq!(
+            count(700.0),
+            45874,
+            "a tie (45874.5) goes to even, as Python round()"
+        );
+        assert_eq!(count(800.0), 52428, "52428.0");
         assert_eq!((count(250.0), count(1000.0)), (16384, 65535));
         assert_eq!((count(-5.0), count(2000.0)), (0, 65535), "clamped");
         let off = w(Kind::Analog, Some((-600.0, 1800.0)));
