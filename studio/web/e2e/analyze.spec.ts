@@ -21,6 +21,19 @@ test("Analyze shows the ieee9 report", async ({ page }) => {
   await analyze(page);
   await page.getByRole("tab", { name: "Violations" }).click();
   await expect(page.getByText("No violations")).toBeVisible();
+  // the tab and its panel point at each other, and Analyze again is not a tab
+  await expect(page.getByRole("tab", { name: "Violations" })).toHaveAttribute("aria-controls", "analyze-Violations");
+  await expect(page.getByRole("tabpanel", { name: "Violations" })).toBeVisible();
+  await expect(page.getByRole("tablist").getByRole("button", { name: "Analyze again" })).toHaveCount(0);
+});
+
+test("Analyze closes when the run stops", async ({ page, request }) => {
+  await analyze(page);
+  await stopRun(request, "ieee9");
+  await expect(page.getByRole("heading", { name: "Analyze" })).toHaveCount(0);
+  await page.getByRole("button", { name: "▶ Run live" }).click();
+  await expect(page.getByRole("button", { name: "Analyze", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Analyze" })).toHaveCount(0);
 });
 
 test("A violation opens its tags in the plot", async ({ page, request }) => {
@@ -34,11 +47,15 @@ test("A violation opens its tags in the plot", async ({ page, request }) => {
     await page.getByRole("button", { name: "Analyze again" }).click();
     await expect(rows.first()).toBeVisible({ timeout: 1000 });
   }).toPass();
-  await rows.first().getByRole("button", { name: "plot" }).click();
+  const first = rows.first();
+  const [kind = "", element = ""] = await first.locator("td").allTextContents();
+  await first.getByRole("button", { name: "plot" }).click();
   await page.getByText("Tags (", { exact: false }).click();
-  const n = await page.locator(".picker input[type=checkbox]:checked").count();
-  expect(n).toBeGreaterThan(0);
-  await expect(page.locator(".picker summary")).toHaveText(`Tags (${n})`);
+  const picked = (await page.locator(".picker label:has(input:checked)").allTextContents()).map((t) => t.trim()).sort();
+  const rep = await (await request.post("/api/diagrams/ieee9/analyze/power", { headers: json, data: {} })).json();
+  const v = rep.violations.find((x: { kind: string; element: string }) => x.element === element && x.kind === kind.toLowerCase().replace(" ", "_"));
+  expect(v, `violation ${kind} ${element}`).toBeTruthy();
+  expect(picked).toEqual([...v.tags].sort());
 });
 
 test("N-1 lists the outages", async ({ page }) => {
@@ -47,7 +64,7 @@ test("N-1 lists the outages", async ({ page }) => {
   await page.getByRole("button", { name: "Run N-1" }).click();
   // 9 branches and the 2 generators that are not on the reference bus
   await expect(page.getByRole("table", { name: "Outages" }).locator("tbody tr")).toHaveCount(11);
-  await expect(page.getByRole("table", { name: "Outages" }).locator("thead th")).toContainText(["Islands", "New"]);
+  await expect(page.getByRole("table", { name: "Outages" }).locator("thead th")).toContainText(["Islands", "New violations"]);
 });
 
 test("A refused N-1 keeps the base report and shows the error", async ({ page }) => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { busLabel, failBanner, fmtLoading, fmtViolation, outageBad, worstFirst } from "./analyze";
-import type { BranchRes, OutageRow } from "./api";
+import { busLabel, failBanner, fmtLoading, fmtViolation, outageBad, sortViolations, worstFirst } from "./analyze";
+import type { BranchRes, OutageRow, Violation } from "./api";
 
 const br = (device: string, loading: number | null): BranchRes => ({ device, from: 1, to: 2, on: true, mva: 0, rate_a: null, rate_c: null, loading, loss_mw: 0, loss_mvar: 0 });
 
@@ -43,7 +43,17 @@ describe("analyze helpers", () => {
     const v = fmtViolation({ kind: "low_voltage", value: 0.8996, limit: 0.9 });
     expect(v).toEqual({ value: "0.8996 pu", limit: "0.9000 pu" });
     expect(fmtViolation({ kind: "high_voltage", value: 1.1, limit: 1.05 }).value).toBe("1.1000 pu");
-    expect(fmtViolation({ kind: "thermal", value: 185.05, limit: 100 })).toEqual({ value: "185.1 %", limit: "100.0 %" });
+    expect(fmtViolation({ kind: "thermal", value: 185.07, limit: 100 })).toEqual({ value: "185.1 %", limit: "100.0 %" });
     expect(fmtViolation({ kind: "q_limit", value: 310.456, limit: 300 })).toEqual({ value: "310.46 MVAr", limit: "300.00 MVAr" });
+  });
+  it("fmtViolation adds decimals when value and limit would print the same", () => {
+    expect(fmtViolation({ kind: "thermal", value: 100.04, limit: 100 })).toEqual({ value: "100.04 %", limit: "100.00 %" });
+    expect(fmtViolation({ kind: "low_voltage", value: 0.89996, limit: 0.9 })).toEqual({ value: "0.89996 pu", limit: "0.90000 pu" });
+    expect(fmtViolation({ kind: "thermal", value: 100, limit: 100 })).toEqual({ value: "100.0 %", limit: "100.0 %" });
+  });
+  it("sortViolations puts bus-2 before bus-10 inside a kind and keeps the kind order", () => {
+    const v = (kind: Violation["kind"], element: string): Violation => ({ kind, element, value: 0, limit: 0, tags: [] });
+    const out = sortViolations([v("low_voltage", "bus-10"), v("thermal", "line-9"), v("low_voltage", "bus-2"), v("thermal", "line-10")]);
+    expect(out.map((x) => x.element)).toEqual(["bus-2", "bus-10", "line-9", "line-10"]);
   });
 });

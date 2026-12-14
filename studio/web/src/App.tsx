@@ -45,6 +45,8 @@ export function App() {
   const [lessons, setLessons] = useState(false);
   const [tutor, setTutor] = useState(false);
   const [analyze, setAnalyze] = useState(false);
+  // the panel belongs to one run: close it when the run ends
+  useEffect(() => { if (!state.run) setAnalyze(false); }, [state.run]);
   // Range mode swaps the diagram editor for the range network; it is a mode, not a route
   const [rangeMode, setRangeMode] = useState(false);
   const [rangeHost, setRangeHost] = useState<string>();

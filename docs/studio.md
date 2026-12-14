@@ -882,7 +882,8 @@ The HTTP endpoint is stateless (one JSON reply per POST, no session id).
 ## Analyze: Power
 
 The route `POST /api/diagrams/{name}/analyze/power` studies the power case of a live run, as it is now. It needs a run
-with a `power` block. The run keeps its writes. The server takes its copy of the case at the top of a step, before the queued writes apply. A changed load or a tripped breaker therefore shows after the next step.
+with a `power` block. The run keeps its writes. The server takes its copy of the case at the top of a step, before the
+queued writes apply. A changed load or a tripped breaker therefore shows after the next step.
 
 The body is `{"n1": bool, "budget_s": number}`. Both fields are optional. `n1` is false by default. `budget_s` is the
 most time N-1 may take. It is 30 by default, and the server keeps it between 1 and 120.
@@ -893,24 +894,26 @@ true, the reply also has `n1`. It holds one row for each outage, the number of o
 elements it `skipped`. An outage is a branch or a generator, taken out one at a time.
 
 The analysis always solves with Q limits on. If the run does not enforce them, the Analyze values can differ from the
-live tags that the plot button opens. In an N-1 row, `worst_vm` is the energized bus with the least margin to its voltage limits, min(vm - vmin, vmax - vm). A bus with
-no limit does not count. If no energized bus has a limit, it is the bus that is farthest from 1 pu. An N-1 row also has `islands`,
-the number of energized islands (1 for an intact grid), and `new_violations`, the violations that the base report does not have or
-has with a smaller excess. A thermal violation is new when its flow in MVA is higher than in the base, because the base rates a branch on RATE_A
-and an outage rates it on RATE_C when it is set. A Q-limit violation is new when the generator sits on the other limit than in the base. When `islands` is above 1, an island without the reference bus runs on a local reference, and this
-ignores the generator PMAX. The `totals` hold `shunt_mw` and `shunt_mvar`, the bus shunts at their solved voltage, so generation
-minus load, loss and shunt is zero.
+live tags that the plot button opens. In an N-1 row, `worst_vm` is the energized bus with the least margin to its
+voltage limits, min(vm - vmin, vmax - vm). A bus with no limit does not count. If no energized bus has a limit, it is
+the bus that is farthest from 1 pu. An N-1 row also has `islands`, the number of energized islands (1 for an intact
+grid), and `new_violations`, the violations that the base report does not have or has with a smaller excess. A value
+counts as worse only when it is worse by more than the 1e-6 noise band. A thermal violation is new when its flow in
+MVA is higher than in the base. The base rates a branch on RATE_A, and an outage rates it on RATE_C when it is set. A
+Q-limit violation is new when the generator sits on the other limit than in the base. When `islands` is above 1, an
+island without the reference bus runs on a local reference, and this ignores the generator PMAX. The `totals` hold
+`shunt_mw` and `shunt_mvar`, the bus shunts at their solved voltage, so generation minus load, loss and shunt is zero.
 
-In the page, press Analyze while a run is going. The panel has the sub-tabs Buses, Branches, Violations and N-1. Each
-violation has a plot button that opens its tags. In N-1, press Run N-1 to start the outages. Press Analyze again to take a
-new copy of the case.
+In the page, press Analyze while a run is going. The panel closes when the run stops. It has the sub-tabs Buses,
+Branches, Violations and N-1. Each violation has a plot button that opens its tags. In N-1, press Run N-1 to start the
+outages. Press Analyze again to take a new copy of the case.
 
 The run thread gives the server a copy of the case between two steps. The analysis then runs on other threads, and one
 core stays free for the run. For one request, N-1 does not make the run miss its steps. The server runs one N-1 at a
-time. A second request with `n1` true gets 409 until the first ends. Closing the page does not stop an N-1, so it
-holds the slot until it ends or its budget runs out. The base report is never refused. Up to 4 runs can go at once. On a
-host with one core, N-1 uses one thread. In these cases a run can miss steps. A panic in the analysis is a 500. It does not stop
-the server or the run.
+time. A second request with `n1` true gets 409 until the first ends. Closing the page does not stop an N-1, so it holds
+the slot until it ends or its budget runs out. The base report is never refused. Up to 4 runs can go at once. On a host
+with one core, N-1 uses one thread. In these cases a run can miss steps. A panic in the analysis is a 500. It does not
+stop the server or the run.
 
 Errors:
 
