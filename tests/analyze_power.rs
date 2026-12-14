@@ -278,6 +278,8 @@ fn units_that_are_off_or_on_dead_buses_count_for_nothing() {
 }
 
 const MINUTE: Duration = Duration::from_secs(60);
+/// For a test that compares results, not speed: a loaded host must not turn a slow run into a different row count.
+const SLOW_HOST: Duration = Duration::from_secs(600);
 
 fn committed(name: &str) -> Power {
     let c = case::load_file(std::path::Path::new(&format!(
@@ -399,9 +401,14 @@ fn rows_come_back_in_case_order_whatever_the_thread_count() {
     let mut p = Power::new_with(c, Islands::Fail, (false, true), &[], &[]).unwrap();
     p.solve();
     let s = p.snapshot();
-    let one = analyze::n_minus_1(&s, MINUTE, 1);
+    // fxst: every outage solve is deterministic (the snapshot is read-only, no state is shared), so the only way this
+    // failed was the budget running out on a loaded host. Check that first, and give a slow host room.
+    let one = analyze::n_minus_1(&s, SLOW_HOST, 1);
+    assert_eq!(one.not_run, 0, "budget ran out: the host is too loaded");
     assert_eq!(one.rows.len(), s.branch_dev.len() + s.gen_dev.len() - 1);
-    assert_eq!(one.rows, analyze::n_minus_1(&s, MINUTE, 4).rows);
+    let four = analyze::n_minus_1(&s, SLOW_HOST, 4);
+    assert_eq!(four.not_run, 0, "budget ran out: the host is too loaded");
+    assert_eq!(one.rows, four.rows);
 }
 
 #[test]

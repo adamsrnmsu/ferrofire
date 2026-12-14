@@ -99,15 +99,12 @@ fn cols(s: &Case) -> Value {
         "QT": s.branch.iter().map(|b| b[QT]).collect::<Vec<_>>(),
     })
 }
-/// The report of the case as the references got it. `Power` supplies the device names; the case is the pristine input, not the live
-/// model's solved state: `Power::solve` writes its result back into the case, and with a slack generator pinned at a Q limit every
-/// re-solve of that written-back case moves the generator schedule again (case14: VM at bus 1 1.06771 -> 1.06773 -> 1.06774 over
-/// two re-solves, flows up to 0.25 MVA), so the solved state is not the reference's input.
+/// The report of the case as the references got it. `Power` supplies the device names and the schedule: its snapshot starts from the
+/// scheduled PG, so the solve inside `Power::new_with` does not change what the report solves from.
 fn snapshot_of(c: &Case) -> Snapshot {
-    let p = Power::new_with(c.clone(), Islands::Fail, (false, true), &[], &[]).unwrap();
-    let mut s = p.snapshot();
-    s.case = c.clone();
-    s
+    Power::new_with(c.clone(), Islands::Fail, (false, true), &[], &[])
+        .unwrap()
+        .snapshot()
 }
 fn report_of(c: &Case) -> Report {
     analyze::report(&snapshot_of(c))
@@ -369,4 +366,33 @@ fn branch_outages_match_pandapower() {
         .flat_map(|(committed, c)| check_n1(committed, c))
         .collect();
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// kqtm: case14 with Q limits holds its slack at QMIN, so the balancing PG lands on a PV gen. Each solve must start from the
+/// schedule, not from the PG the last solve wrote back: every solve gives the same VM and flows as a fresh one. Newton stops at 1e-8 pu
+/// from a warm start, so the gate is 1e-6 (the drift was 1e-1 MVA).
+#[test]
+fn resolving_with_q_limits_does_not_drift() {
+    let mut p = Power::new_with(
+        case_of(true, "case14"),
+        Islands::Fail,
+        (false, true),
+        &[],
+        &[],
+    )
+    .unwrap();
+    let state = |p: &Power| {
+        let c = p.snapshot().case;
+        let vm = c.bus.iter().map(|b| b[VM]);
+        let fl = c.branch.iter().flat_map(|b| [b[PF], b[QF], b[PT], b[QT]]);
+        vm.chain(fl).collect::<Vec<f64>>()
+    };
+    let fresh = state(&p);
+    for n in 1..=4 {
+        p.solve();
+        let worst = (state(&p).iter().zip(&fresh))
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max);
+        assert!(worst < 1e-6, "solve {n} moved VM or a flow by {worst:e}");
+    }
 }

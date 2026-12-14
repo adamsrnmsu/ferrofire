@@ -109,6 +109,7 @@ pub fn report(s: &Snapshot) -> Report {
     let (case, island) = match solved {
         Some(r) => (r.case, r.island),
         None => {
+            // totals here use the scheduled PG (the snapshot's), as nothing was solved
             // heuristic: dead means VM == 0, so a type-4 bus with a stale VM can read live
             let live = |b: &BusRow| usize::from(b[VM] > 0.0);
             (s.case.clone(), s.case.bus.iter().map(live).collect())
