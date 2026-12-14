@@ -71,9 +71,9 @@ pub async fn write(session: &Session, id: &str, v: Variant) -> StatusCode {
     timeout(T, session.write(&[w])).await.unwrap().unwrap()[0]
 }
 
-/// Read node `id` until `ok` holds for what it shows; panics after 3 s.
+/// Read node `id` until `ok` holds for what it shows; panics after 9 s (3 s idle, tripled for the llvm-cov build of `make crap`).
 pub async fn until_shows(session: &Session, id: &str, ok: impl Fn(&DataValue) -> bool) {
-    for _ in 0..150 {
+    for _ in 0..450 {
         if ok(&read(session, node(id)).await) {
             return;
         }
