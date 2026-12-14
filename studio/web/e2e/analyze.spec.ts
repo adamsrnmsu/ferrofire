@@ -50,6 +50,18 @@ test("N-1 lists the outages", async ({ page }) => {
   await expect(page.getByRole("table", { name: "Outages" }).locator("thead th")).toContainText(["Islands", "New"]);
 });
 
+test("A refused N-1 keeps the base report and shows the error", async ({ page }) => {
+  await analyze(page);
+  await page.route("**/analyze/power", (r) =>
+    r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "An N-1 is already running. Try again when it ends." }) }),
+  );
+  await page.getByRole("tab", { name: "N-1" }).click();
+  await page.getByRole("button", { name: "Run N-1" }).click();
+  await expect(page.getByRole("alert")).toContainText("An N-1 is already running");
+  await page.getByRole("tab", { name: "Buses" }).click();
+  await expect(page.getByRole("table", { name: "Buses" }).locator("tbody tr")).toHaveCount(9);
+});
+
 test("A diagram with no power model shows the server's reason", async ({ page }) => {
   await openEditor(page);
   await pick(page, "tank-start-stop");
