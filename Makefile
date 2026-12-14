@@ -36,7 +36,8 @@ MUTATE_LOCK := .mutate.lock
 MUTATE_TIMEOUT ?= 1200
 MUTATE_TEST = timeout -k 10 $(MUTATE_TIMEOUT) cargo test
 
-.PHONY: siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden linux crap dry deny mutate mutate-changed fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu
+ANALYZE_CASES := case9 case14 case30 case57 case118 case300
+.PHONY: test-one siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden golden-analyze-committed linux crap dry deny mutate mutate-changed fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu
 help:    # list targets
 	@grep -E '^[a-z0-9-]+:.*#' $(MAKEFILE_LIST) | sed -E 's/^([a-z0-9-]+):[^#]*#/\1\t/'
 src-free:   # fail fast while make mutate is rewriting src/
@@ -53,8 +54,15 @@ lint: image src-free   # cargo clippy --all-targets -D warnings
 golden:  # PYPOWER 5.1.19 and pandapower 3.5.6 reference results -> target/golden (needs uv and network or a warm uv cache for both PYPOWER and pandapower; generated, never committed; the offline set under tests/golden/committed/ needs neither and is what verify_power uses)
 	uv run --python 3.11 --with PYPOWER==5.1.19 --with 'numpy<2' --with 'scipy<1.14' python -I -W ignore tests/golden/gen_pypower.py target/golden
 	uv run --python 3.11 --with pandapower==3.5.6 --with numpy==2.4.6 --with scipy==1.17.1 --with pandas==2.3.3 python -I -W ignore tests/golden/gen_pandapower.py target/golden
+	uv run --python 3.11 --with PYPOWER==5.1.19 --with 'numpy<2' --with 'scipy<1.14' python -I -W ignore tests/golden/gen_analyze.py pypower target/golden $(ANALYZE_CASES)
+	uv run --python 3.11 --with pandapower==3.5.6 --with numpy==2.4.6 --with scipy==1.17.1 --with pandas==2.3.3 python -I -W ignore tests/golden/gen_analyze.py pandapower target/golden $(ANALYZE_CASES)
+golden-analyze-committed:  # the two offline Q-limited analysis goldens (case9, case14) -> tests/golden/committed (commit the result; needs uv and network or a warm cache)
+	uv run --python 3.11 --with PYPOWER==5.1.19 --with 'numpy<2' --with 'scipy<1.14' python -I -W ignore tests/golden/gen_analyze.py pypower tests/golden/committed case9 case14
+	uv run --python 3.11 --with pandapower==3.5.6 --with numpy==2.4.6 --with scipy==1.17.1 --with pandas==2.3.3 python -I -W ignore tests/golden/gen_analyze.py pandapower tests/golden/committed case9 case14
 test: golden image src-free   # unit + integration tests in the container (no cargo needed on the host)
 	$(IN) cargo test
+test-one: image src-free   # one tests/ binary in the container: make test-one T=analyze_power ARGS="name"
+	$(IN) cargo test --test $(T) $(ARGS)
 netns: image src-free   # ww-1df.27: RADIO publisher in a private netns with one interface address (needs a privileged container: CAP_SYS_ADMIN, /dev/net/tun)
 	$(subst docker run --rm,docker run --rm --privileged,$(IN)) cargo test --test netns -- --nocapture
 wireshark:   # tshark + Lua: datagram v1 test vector, and iccp.lua over tests/pcaps/iccp (field goldens, 0 malformed; host tool, not in check)

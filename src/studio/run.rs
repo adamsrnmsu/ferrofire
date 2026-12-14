@@ -7,12 +7,14 @@ use super::workspace::{Event, EventKind};
 use crate::hw::{self, Dir as HwDir};
 use crate::model::diagram::{ladder, Diagram, Dir, Param};
 use crate::model::{Kind, Model, Value, WriteSpec};
+use crate::power::Snapshot;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -110,6 +112,8 @@ const HW_DISARM: u8 = 2;
 const HW_DISARMED: u8 = 3;
 /// A disarm was asked for and a device is down: its safe values are written when it is back.
 const HW_DISARMING: u8 = 4;
+/// The longest a power snapshot waits for the run thread.
+const SNAP_WAIT: Duration = Duration::from_secs(1);
 /// The longest `disarm` waits for the safe values to be written.
 const DISARM_WAIT: Duration = Duration::from_secs(30);
 
@@ -141,7 +145,11 @@ struct Run {
     latest: Mutex<Option<RunEvent>>,
     tags: Vec<TagInfo>,
     handle: Mutex<Option<JoinHandle<()>>>,
+    /// Waiting snapshot requests: the run thread answers each between two steps.
+    snaps: Mutex<Vec<Sender<SnapReply>>>,
 }
+
+type SnapReply = Result<Snapshot, &'static str>;
 
 impl Run {
     fn ask_disarm(&self) {
@@ -317,6 +325,7 @@ impl Runs {
             latest: Mutex::new(Some(first.clone())),
             tags: tags.clone(),
             handle: Mutex::default(),
+            snaps: Mutex::default(),
         });
         // held until the thread is registered, so a run that ends at once still finds its entry
         let mut table = self.table.lock().unwrap();
@@ -430,6 +439,19 @@ impl Runs {
         Ok(())
     }
 
+    /// The power model's effective case, taken by the run thread between two steps. The outer error: no run, or it ended
+    /// before it answered; the inner one: the diagram has no (balanced) power model.
+    pub fn power_snapshot(&self, name: &str) -> Result<SnapReply, RunError> {
+        let run = self.get(name)?;
+        let (tx, rx) = channel();
+        run.snaps.lock().unwrap().push(tx);
+        if let Some(h) = run.handle.lock().unwrap().as_ref() {
+            h.thread().unpark();
+        }
+        // a run that ends first never answers: the wait times out
+        rx.recv_timeout(SNAP_WAIT).map_err(|_| RunError::NotRunning)
+    }
+
     /// The latest event of a running diagram.
     pub fn status(&self, name: &str) -> Option<RunEvent> {
         let run = self.get(name).ok()?;
@@ -523,6 +545,10 @@ fn drive(
     loop {
         if run.stop.load(Ordering::Acquire) {
             return run.reason.lock().unwrap().clone();
+        }
+        let waiting = std::mem::take(&mut *run.snaps.lock().unwrap());
+        for tx in waiting {
+            let _ = tx.send(m.power_snapshot());
         }
         let s = run.hw.load(Ordering::Acquire);
         let now_state = hw_next(&mut m, s);

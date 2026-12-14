@@ -352,3 +352,15 @@ aside.insp .card h4 { margin: 0 0 4px; text-transform: none; font-size: 14px; co
 .why { font-weight: 700; }
 .hops li { padding: 2px 0; }
 .hops code { font-size: 12px; white-space: nowrap; }
+
+aside.analyze { width: 520px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border); padding: 14px; box-sizing: border-box; min-height: 0; }
+aside.analyze .head { display: flex; justify-content: space-between; align-items: center; }
+aside.analyze h3 { margin: 0; font-size: 15px; }
+aside.analyze .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+aside.analyze .tabs .btn[aria-selected="true"] { background: var(--tag); border-color: var(--sub); }
+aside.analyze .scroll { overflow: auto; min-height: 0; flex: 1; }
+aside.analyze table { width: 100%; border-collapse: collapse; font-size: 13px; }
+aside.analyze th { text-align: left; color: var(--sub); font-size: 11px; text-transform: uppercase; position: sticky; top: 0; background: var(--panel); }
+aside.analyze td, aside.analyze th { padding: 4px 6px; border-bottom: 1px solid var(--border); }
+aside.analyze tr.bad td { color: var(--errtx); }
+aside.analyze .err { background: var(--errbg); border: 1px solid var(--errbd); color: var(--errtx); border-radius: 6px; padding: 6px 8px; }

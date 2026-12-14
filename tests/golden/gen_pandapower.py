@@ -33,7 +33,7 @@ def load(name, patch=()):
         ppc["bus"][:, 9] = 100.0
     return ppc
 
-def run(ppc, dc=False):
+def run(ppc, dc=False, qlim=False):
     """Returns (net, converged, ppc as converted, flipped mask). A transformer whose from bus is the lower-voltage end has the
     MATPOWER tap on the LV side, which from_ppc cannot express (it always puts the ratio on the HV side), so such a branch is
     converted end-swapped: from <-> to, tap 1/t, shift -shift, r and x times t^2, b over t^2. That is the exact same 2-port
@@ -53,17 +53,19 @@ def run(ppc, dc=False):
         got = pi_y(*br[i, [2, 3, 4, 8, 9]])[::-1, ::-1]
         assert np.abs(got - want).max() < 1e-9 * np.abs(want).max(), ("flip", i)
     net = from_ppc(ppc, f_hz=60)  # carries the case's own R X B tap shift, asserted in check_branches
+    return net, solve(net, ppc, dc, qlim), ppc, flipped
+
+def solve(net, ppc, dc=False, qlim=False):
+    """Run the power flow on net; True when it converged."""
     try:
         if dc:
             pp.rundcpp(net, calculate_voltage_angles=True, trafo_model="pi")
-            ok = True
-        else:
-            pp.runpp(net, algorithm="nr", calculate_voltage_angles=True, init="flat", trafo_model="pi",
-                     tolerance_mva=1e-12 * ppc["baseMVA"], max_iteration=30, enforce_q_lims=False)
-            ok = bool(net.converged)
+            return True
+        pp.runpp(net, algorithm="nr", calculate_voltage_angles=True, init="flat", trafo_model="pi",
+                 tolerance_mva=1e-12 * ppc["baseMVA"], max_iteration=30, enforce_q_lims=qlim)
+        return bool(net.converged)
     except pp.LoadflowNotConverged:
-        ok = False
-    return net, ok, ppc, flipped
+        return False
 
 def pi_y(r, x, b, tap, shift_deg):
     """MATPOWER branch model: [[Yff, Yft], [Ytf, Ytt]] in per unit (tap on the from side)."""
@@ -118,7 +120,7 @@ def collect(ppc, net, flipped):
     return {"VM": vm, "VA": va, "PG": pg, "QG": qg, "PF": pf, "QF": qf, "PT": pt, "QT": qt}
 
 SHIFTERS = ["case9_shift", "case9_shift_dc", "case14_shift"]  # defined, with their patches, by gen_pypower.py
-for name in CASES + SHIFTERS:
+for name in (CASES + SHIFTERS if __name__ == "__main__" else []):  # gen_analyze.py imports run, load and collect
     base, patch, dc = name, (), False
     if name in SHIFTERS:
         ref = json.load(open(os.path.join(out, name + ".tight.json")))
@@ -131,4 +133,5 @@ for name in CASES + SHIFTERS:
     # a DC run has no reactive quantities: pandapower leaves res_*.q_mvar NaN for the generators, PYPOWER publishes 0
     d = {k: [0.0 if dc and np.isnan(x) else float(x) for x in v] for k, v in d.items()}
     json.dump({"tool": TOOL, "success": int(ok), **d}, open(os.path.join(out, name + ".pp.json"), "w"))
-print("pandapower golden written to", out)
+if __name__ == "__main__":
+    print("pandapower golden written to", out)

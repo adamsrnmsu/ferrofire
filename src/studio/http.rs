@@ -10,6 +10,7 @@ use super::workspace::{
 use crate::bundle::Arch;
 use crate::model::diagram::{layout, tc6};
 use crate::model::diagram::{registry, Diagram};
+use crate::power::analyze;
 use crate::templates::{self, DataMode, Template};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, Request, State};
@@ -26,6 +27,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
@@ -86,6 +88,7 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
         )
         .route("/api/diagrams/{name}/run/writes", post(run_writes))
         .route("/api/diagrams/{name}/run/disarm", post(run_disarm))
+        .route("/api/diagrams/{name}/analyze/power", post(analyze_power))
         .route("/api/diagrams/{name}/hardware/check", post(hardware_check))
         .route("/api/runs", get(run_list))
         .route("/api/import", post(import))
@@ -558,6 +561,34 @@ async fn run_start(State(st): State<AppState>, Path(name): Path<String>, b: Byte
     })
     .await??;
     ok(json!({ "tags": tags }))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct AnalyzePower {
+    n1: bool,
+    /// Seconds N-1 may run: 30 when absent, clamped to 1..=120.
+    budget_s: Option<f64>,
+}
+
+/// Report on the live power case of a run, and the N-1 table when asked. The snapshot is taken between two run ticks, and the
+/// analysis then runs on a blocking thread with one core left free for the run (a panic there is a 500, see `blocking`).
+async fn analyze_power(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
+    let r: AnalyzePower = body(&b)?;
+    let budget = Duration::from_secs_f64(r.budget_s.unwrap_or(30.0).clamp(1.0, 120.0));
+    let runs = st.runs.clone();
+    let v = blocking(move || {
+        let s = runs
+            .power_snapshot(&name)?
+            .map_err(|m| refuse(StatusCode::UNPROCESSABLE_ENTITY, m))?;
+        let mut v = json!(analyze::report(&s));
+        if r.n1 {
+            v["n1"] = json!(analyze::n_minus_1(&s, budget, analyze::free_threads()));
+        }
+        Ok::<_, ApiErr>(v)
+    })
+    .await??;
+    ok(v)
 }
 
 #[derive(Deserialize)]

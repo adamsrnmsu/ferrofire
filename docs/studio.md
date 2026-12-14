@@ -69,6 +69,7 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/run` | `{publish_ms?, hardware?}` | `{tags}`: starts a live run (see below; `hardware: true` drives the diagram's hardware blocks, see "Hardware mode"); 409 if it already runs or four are going, 422 `{error, issues}` if it does not load |
 | `POST /api/diagrams/{name}/run/writes` | `{writes: [{tag, value}]}` | `{refused: [{tag, reason}]}`; 404 if not running; a run's tag list also holds `<plc>.force.<var>` and `<plc>.forceval.<var>` for every `%I` variable of a plc block, declared only when compiled for a run (not by `tags`, `check`, `bundle` or `simulate`), see [Ladder logic](ladder.md) |
 | `POST /api/diagrams/{name}/run/disarm` | | `{}`: writes every hardware output its `safe` value and stops writing, the run goes on; 404 if not running |
+| `POST /api/diagrams/{name}/analyze/power` | `{n1?, budget_s?}` | the power report of the live run, plus `n1` when asked, see [Analyze: Power](#analyze-power) |
 | `POST /api/diagrams/{name}/hardware/check` | | `{devices: [{block, endpoint, ok, error?, outputs: [{port, safe}], watchdog, inputs: [{port, value}]}]}`: connects to each hardware block's device and polls it once; writes nothing |
 | `GET /api/diagrams/{name}/run` | | the latest run event; 404 if not running |
 | `DELETE /api/diagrams/{name}/run` | | `{}`; 404 if not running |
@@ -877,6 +878,38 @@ in-memory diagrams and every change is broadcast at once. A stdio server is a se
 only through the disk poll, about a second late. In stdio mode stdout carries only JSON-RPC; logs go to stderr.
 
 The HTTP endpoint is stateless (one JSON reply per POST, no session id).
+
+## Analyze: Power
+
+The route `POST /api/diagrams/{name}/analyze/power` studies the power case of a live run, as it is now. It needs a run
+with a `power` block. The run keeps its writes. The server takes its copy of the case at the top of a step, before the queued writes apply. A changed load or a tripped breaker therefore shows after the next step.
+
+The body is `{"n1": bool, "budget_s": number}`. Both fields are optional. `n1` is false by default. `budget_s` is the
+most time N-1 may take. It is 30 by default, and the server keeps it between 1 and 120.
+
+The reply is the report: `converged`, `error`, `buses`, `branches`, `totals` and `violations`. Each violation names its
+element, a `value` and a `limit`, and its `tags`. Every tag is a tag of the run, so a page can plot it. When `n1` is
+true, the reply also has `n1`. It holds one row for each outage, the number of outages not run (`not_run`) and the
+elements it `skipped`. An outage is a branch or a generator, taken out one at a time.
+
+The analysis always solves with Q limits on. If the run does not enforce them, the Analyze values can differ from the
+live tags that the plot button opens. In an N-1 row, `worst_vm` is the energized bus that is farthest from 1 pu.
+
+In the page, press Analyze while a run is going. The panel has the sub-tabs Buses, Branches, Violations and N-1. Each
+violation has a plot button that opens its tags. In N-1, press Run N-1 to start the outages. Press Analyze again to take a
+new copy of the case.
+
+The run thread gives the server a copy of the case between two steps. The analysis then runs on other threads, and one
+core stays free for the run. For one request, N-1 does not make the run miss its steps. Nothing limits the number of
+N-1 calls at the same time, and up to 4 runs can go at once. On a host with one core, N-1 uses one thread. In these cases
+a run can miss steps. A panic in the analysis is a 500. It does not stop
+the server or the run.
+
+Errors:
+
+- 404: the diagram has no live run.
+- 422: the diagram has no power model, or it is a feeder.
+- 400: the body is not valid JSON.
 
 ## Security
 
