@@ -868,3 +868,44 @@ fn dense_guard_refuses_big_cases() {
     assert!(ferrofire::power::dense_guard(3344).is_ok());
     assert!(ferrofire::power::dense_guard(3345).is_err());
 }
+
+// ---- the schedule of a PV gen is not the solved PG (ferrofire-kqtm) ----------------------------------------------
+
+/// A gen that is an island's local slack shows the balance, and goes back to its schedule when the island rejoins.
+#[test]
+fn a_local_slack_gen_returns_to_its_schedule_when_the_island_rejoins() {
+    let mut p = Power::new(case_of("case9"), Islands::Deenergize, false, &[], &[]).unwrap();
+    let (mw, br) = (
+        p.tag_index("generator-1_bus-2.mw").unwrap(),
+        p.tag_index("branch-1_8-2.active").unwrap(),
+    );
+    let sched = p.get(mw);
+    assert!(sched > 100.0, "{sched}");
+    p.set(br, 0.0);
+    p.solve();
+    assert!(
+        p.get(mw) < 1.0,
+        "bus 2 alone carries no load: {}",
+        p.get(mw)
+    );
+    p.set(br, 1.0);
+    p.solve();
+    assert!((p.get(mw) - sched).abs() < 1e-6, "{} vs {sched}", p.get(mw));
+}
+
+/// With Q limits the slack hands its balance to the first PV gen. Writing that gen's shown `.mw` back is a command: it becomes
+/// the schedule (a value compare against the last solve would miss it).
+#[test]
+fn writing_back_the_shown_mw_of_the_q_limit_handoff_gen_sets_its_schedule() {
+    let mut p = Power::new_with(case_of("case14"), Islands::Fail, (false, true), &[], &[]).unwrap();
+    let mw = p.tag_index("generator-1_bus-2.mw").unwrap();
+    let sched = p.snapshot().case.gen[1][PG];
+    let shown = p.get(mw);
+    assert!(
+        (shown - sched).abs() > 0.05,
+        "{shown} vs {sched}: no handoff"
+    );
+    p.set(mw, shown);
+    p.solve();
+    assert_eq!(p.snapshot().case.gen[1][PG], shown);
+}

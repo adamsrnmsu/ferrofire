@@ -79,7 +79,8 @@ pub trait Grid: Send {
 /// A copy of a solved `Power` that an analysis can re-solve without touching the live model.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
-    /// `Power::effective()`: bus types and switched-off loads and shunts applied, warm VM and VA.
+    /// `Power::effective()`: bus types and switched-off loads and shunts applied, warm VM and VA, and the scheduled PG of every generator
+    /// (not the solved PG).
     pub case: Case,
     /// Device name of every generator row (`generator-1_bus-1`) and branch row (`branch-1_1-4`), as the tags use them.
     pub gen_dev: Vec<String>,
@@ -335,6 +336,10 @@ pub struct Power {
     gen_isl: Vec<usize>,
     /// Bus row of every generator, and its angle offset in degrees (see `set_gen_angle`).
     gen_row: Vec<usize>,
+    /// Each gen's scheduled PG (MW). The solve starts from it, and `case` shows the solved PG. Only a PG write, a ramp step or a spin-up
+    /// moves it, and a gen the solve takes out (off, or on a dead bus) takes its solved 0. So a solve that moves the balancing PG
+    /// onto a PV gen (a slack held at a Q limit, an island's local slack) does not change the start of the next solve.
+    sched_pg: Vec<f64>,
     gen_angle: Vec<f64>,
     /// Bus row of each branch's from and to end (a missing bus reads row 0, never used: `pf` rejects
     /// a branch to an unknown bus, so no solve succeeds, `apply` does not run and the amps stay 0).
@@ -469,6 +474,7 @@ impl Power {
                 .map(|g| rows[&(g[GEN_BUS] as i64)])
                 .collect(),
             gen_angle: vec![0.0; case.gen.len()],
+            sched_pg: case.gen.iter().map(|g| g[PG]).collect(),
             amps: vec![(0.0, 0.0); case.branch.len()],
             br_ends: case
                 .branch
@@ -585,7 +591,7 @@ impl Power {
                 .ok_or(format!("ramp: no generator {name}"))?;
             rate[r] = *x;
         }
-        let sp: Vec<f64> = self.case.gen.iter().map(|g| g[PG]).collect();
+        let sp = self.sched_pg.clone();
         let n = sp.len();
         self.ramp = Some(Ramp {
             rate,
@@ -610,18 +616,19 @@ impl Power {
     /// off) to the setpoint; spin-down falls to 0, then drops status. Mid-ramp commands retarget from the current PG.
     fn ramp_status(&mut self, r: usize, on: bool) {
         let was_on = self.case.gen[r][GEN_STATUS] > 0.0;
-        let pg = self.case.gen[r][PG];
+        let pg = self.sched_pg[r];
         let Some(rp) = self.ramp.as_mut() else { return };
         if on && !was_on {
             self.case.gen[r][GEN_STATUS] = 1.0;
             self.case.gen[r][PG] = 0.0;
+            self.sched_pg[r] = 0.0;
         } else if !on && was_on && pg <= 0.0 {
             self.case.gen[r][GEN_STATUS] = 0.0;
         }
         if on {
             rp.target[r] = rp.setpoint[r];
             rp.to_off[r] = false;
-            rp.moving[r] = self.case.gen[r][PG] != rp.setpoint[r];
+            rp.moving[r] = self.sched_pg[r] != rp.setpoint[r];
         } else if was_on && pg > 0.0 {
             rp.target[r] = 0.0;
             rp.to_off[r] = true;
@@ -643,7 +650,7 @@ impl Power {
     /// spinning down, which keeps the setpoint for the next spin-up).
     fn ramp_setpoint(&mut self, r: usize, x: f64) {
         let live = self.case.gen[r][GEN_STATUS] > 0.0;
-        let pg = self.case.gen[r][PG];
+        let pg = self.sched_pg[r];
         let Some(rp) = self.ramp.as_mut() else { return };
         rp.setpoint[r] = x;
         if live && !rp.to_off[r] {
@@ -665,8 +672,10 @@ impl Power {
             moved = true;
             let g = &mut self.case.gen[r];
             let step = rp.rate[r] * dt;
-            g[PG] += (rp.target[r] - g[PG]).clamp(-step, step);
-            if g[PG] == rp.target[r] {
+            let sched = &mut self.sched_pg[r];
+            *sched += (rp.target[r] - *sched).clamp(-step, step);
+            g[PG] = *sched;
+            if *sched == rp.target[r] {
                 rp.moving[r] = false;
                 if std::mem::take(&mut rp.to_off[r]) {
                     g[GEN_STATUS] = 0.0;
@@ -683,7 +692,7 @@ impl Power {
         match f {
             F::RampTarget => rp.target[r],
             _ if !rp.moving[r] => 0.0,
-            _ if rp.target[r] > self.case.gen[r][PG] => 1.0,
+            _ if rp.target[r] > self.sched_pg[r] => 1.0,
             _ => 2.0,
         }
     }
@@ -853,6 +862,14 @@ impl Power {
             .collect();
     }
 
+    /// A cell write; a PG write is also the new schedule.
+    fn set_cell(&mut self, tab: Tab, r: usize, col: usize, x: f64) {
+        *self.cell_mut(tab, r, col) = x;
+        if matches!((tab, col), (Tab::Gen, PG)) {
+            self.sched_pg[r] = x;
+        }
+    }
+
     /// Edit the case. Read-only tags are ignored. Binary fields take any nonzero as true.
     pub fn set(&mut self, i: usize, x: f64) {
         let (f, r, writable) = (self.tags[i].f, self.tags[i].row, self.tags[i].writable);
@@ -860,7 +877,7 @@ impl Power {
             return;
         }
         match f {
-            F::Cell(tab, col) => *self.cell_mut(tab, r, col) = x,
+            F::Cell(tab, col) => self.set_cell(tab, r, col, x),
             F::Flag(fl) => self.set_flag(fl, r, x),
             F::ShActual => self.case.bus[r][BS] = x,
             F::BrMva => {
@@ -875,6 +892,9 @@ impl Power {
     /// The case as the solver sees it: bus types from active/slack, de-activated loads and shunts zeroed.
     fn effective(&self) -> Case {
         let mut c = self.case.clone();
+        for (g, row) in c.gen.iter_mut().enumerate() {
+            row[PG] = self.sched_pg[g];
+        }
         let shift = self.angle_shifts();
         for (i, b) in c.bus.iter_mut().enumerate() {
             if shift[self.bus_isl[i]] != 0.0 {
@@ -961,6 +981,13 @@ impl Power {
             } else {
                 0
             };
+        }
+        // a gen the solve takes out (off, or on a dead bus) is read back at 0 MW and stays there (pybennu parity); every other gen
+        // keeps its schedule; the solve moves only the case PG it reports (e.g. the balancing PG of a slack held at a Q limit)
+        for g in 0..self.sched_pg.len() {
+            if self.gen_isl[g] == 0 {
+                self.sched_pg[g] = s.case.gen[g][PG];
+            }
         }
         let shift = self.angle_shifts();
         let s = &s.case;

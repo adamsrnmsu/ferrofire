@@ -71,6 +71,7 @@ Optional `units: m3/s` on an input, state or output is documentation only; `ferr
 - If every PV and slack generator violates, the solve reports no solution (`bus-alert`).
 - A system with several slacks cannot hold one (an error, as in PYPOWER).
 - Writing `generator-N_bus-M.mvar_max` changes the limit live.
+- A new solve starts from the scheduled `.mw` of each generator. The `.mw` tag shows the solved value, so the balance that moved to another generator does not carry over.
 
 The default is off, because SCEPTRE's PyPower simulator runs without it.
 
@@ -79,6 +80,8 @@ The default is off, because SCEPTRE's PyPower simulator runs without it.
 With `islands: deenergize`, every island with an in-service generator stays energized with its own reference, frequency and drifting phase
 angle, and an open branch between two live islands reads a sync-check angle and slip; islands without a unit read 0 V. With `fail`, the
 solve raises `bus-alert` (the behaviour of SCEPTRE's PyPower simulator).
+
+A generator that is the local slack of an island shows the balance in `.mw`. When the island rejoins, the generator goes back to its scheduled `.mw`.
 
 ## Hardware in the loop
 
