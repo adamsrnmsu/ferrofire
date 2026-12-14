@@ -54,7 +54,7 @@ fn modbus_rtu(port: u16) -> Device {
 }
 
 /// The gateway over the RTU at `rtu`, reading input registers `reads` (point i is `p<i>`); `p2` also writes holding register 40000.
-fn modbus_gateway(rtu: u16, opc: u16, reads: &[u16]) -> Device {
+fn modbus_gateway(host: &str, rtu: u16, opc: u16, reads: &[u16]) -> Device {
     let points: Vec<String> = reads
         .iter()
         .enumerate()
@@ -65,7 +65,7 @@ fn modbus_gateway(rtu: u16, opc: u16, reads: &[u16]) -> Device {
         .collect();
     gateway(&format!(
         r#"{{"opc_endpoint": "opc.tcp://127.0.0.1:{opc}", "poll_interval": 0.1, "scale": [0, 1000],
- "rtus": [{{"name": "rtu-t", "host": "127.0.0.1", "port": {rtu}, "unit": 1, "points": [{}]}}]}}"#,
+ "rtus": [{{"name": "rtu-t", "host": "{host}", "port": {rtu}, "unit": 1, "points": [{}]}}]}}"#,
         points.join(",")
     ))
 }
@@ -99,7 +99,7 @@ async fn modbus_read_write_no_echo_outage_and_recovery() {
     let tap = tap(rtu_port).await;
     rtu.store.write("ir0", Analog(250.0)).unwrap();
     rtu.store.write("ir1", Analog(500.0)).unwrap();
-    let _gw = modbus_gateway(tap.port, opc, &[30000, 30001, 30002]);
+    let _gw = modbus_gateway("127.0.0.1", tap.port, opc, &[30000, 30001, 30002]);
     let (session, handle) = connect(opc).await;
 
     // namespace index 2
@@ -162,7 +162,12 @@ async fn modbus_contiguous_registers_are_one_read_and_a_gap_is_another() {
     listening(rtu_port, true).await;
     let tap = tap(rtu_port).await;
     rtu.store.write("ir5", Analog(500.0)).unwrap();
-    let _gw = modbus_gateway(tap.port, opc, &[30000, 30001, 30002, 30005, 30006]);
+    let _gw = modbus_gateway(
+        "127.0.0.1",
+        tap.port,
+        opc,
+        &[30000, 30001, 30002, 30005, 30006],
+    );
     let (session, handle) = connect(opc).await;
     until_shows(&session, "rtu-t.p3", |v| close(v, 500.0)).await;
     let want = [(30000, 3), (30005, 2)];
@@ -170,6 +175,19 @@ async fn modbus_contiguous_registers_are_one_read_and_a_gap_is_another() {
     let got = reads(&tap);
     assert_eq!(got[..2], want, "{got:?}");
     assert!(got.iter().all(|r| want.contains(r)), "{got:?}");
+    bye(session, handle).await;
+}
+
+/// ferrofire-17e8: an RTU `host` that is a name, not an IP, is resolved at connect.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_rtu_host_may_be_a_hostname() {
+    let (rtu_port, opc) = (free_port(), free_port());
+    let rtu = modbus_rtu(rtu_port);
+    listening(rtu_port, true).await;
+    rtu.store.write("ir0", Analog(250.0)).unwrap();
+    let _gw = modbus_gateway("localhost", rtu_port, opc, &[30000]);
+    let (session, handle) = connect(opc).await;
+    until_shows(&session, "rtu-t.p0", |v| close(v, 250.0)).await;
     bye(session, handle).await;
 }
 

@@ -63,7 +63,7 @@ The bennu schema, unchanged:
 
 | Key | Where | Default | Meaning |
 |---|---|---|---|
-| `<endpoint>` | a connection | required | `tcp://ip:port` of the remote device |
+| `<endpoint>` | a connection | required | `tcp://ip:port` of the remote device. A client endpoint may also be `tcp://hostname:port`: the name is resolved at each connect |
 | `<unit-id>` | `<modbus-connection>` | 0 | Modbus unit id |
 | `<max-value>`, `<min-value>` | a register | -1000 to 2000 unless both are given | the range a register is scaled over |
 | `<address>` | `<dnp3-client>`; `<dnp3-connection>` | required | the master's link address; the outstation's |

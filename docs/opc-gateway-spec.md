@@ -60,7 +60,7 @@ Each RTU:
 | Key | Default | Meaning |
 |---|---|---|
 | `name` | required | RTU name, first part of a node name. |
-| `host` | required | RTU address. |
+| `host` | required | RTU address: an IP or a hostname. A hostname is resolved at each connect, so a name that resolves later works. A name that does not resolve is a connect failure that retries. |
 | `protocol` | Modbus | `"dnp3"` selects DNP3. Any other value is an error (Python treats any other value as Modbus). |
 | `port` | 502 (Modbus), 20000 (DNP3) | TCP port. |
 | `unit` | 1 | Modbus unit id. Modbus only. |
@@ -128,7 +128,7 @@ Poll:
 Write:
 
 - A client write to a writable node goes to the tag of the write point. The `fep` client sends it: FC6 (holding register), FC5 (coil) or a DNP3 direct operate with g41v3 (float32, the only variation the ferrofire outstation applies). The echo rule in `fep` mode stops a polled value from going back to the RTU.
-- Before the value goes to the tag, the gateway rounds it to the nearest 16-bit count of the RTU scale. The `fep` client truncates, and Python rounds. With the pre-rounding, both give the same register.
+- Before the value goes to the tag, the gateway rounds it to the nearest 16-bit count of the RTU scale. The `fep` client truncates, and Python rounds. A tie (for example 700.0 on 0..1000, which is count 45874.5) goes to the even count, as Python `round()` does (45874). With the pre-rounding, both give the same register.
 - A read point and a write point that name the same type and address share one tag. Two different addresses are two tags. The node value always shows the read point, as in Python.
 - The OPC UA write call returns Good when the tag accepted the value. It does not wait for the RTU. If the RTU write fails, the next poll shows the real state, as in Python. The node value comes from the read tag only. When the read point and the write point have two tags, a client cannot read back an unconfirmed value. When they share one tag, the node shows the written value after the next FD cycle, before the RTU confirms it (section 9).
 - A write to a read-only node returns `BadUserAccessDenied` (measured).
@@ -158,7 +158,7 @@ Every item below was read in the source. "As is" means that no change to the fil
 Known differences that the tests must cover:
 
 - Unit id: 0 in ferrofire, 1 in the gateway. Translator writes it.
-- Rounding: truncation in ferrofire, rounding in Python. Pre-rounding in the OPC layer (section 6).
+- Rounding: truncation in ferrofire, rounding in Python. Pre-rounding in the OPC layer, half to even as in Python (section 6).
 - DNP3 output status: the `fep` master feeds output tags from a g40 status read, and the gateway reads the analog input. The node shows the read tag, so the gateway is not affected.
 - Partial poll: Python marks the whole RTU Bad if one point is missing. The `fep` client is tolerant (exception 2 split). Outage tests still give the same result.
 
