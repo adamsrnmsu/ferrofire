@@ -37,7 +37,7 @@ MUTATE_TIMEOUT ?= 1200
 MUTATE_TEST = timeout -k 10 $(MUTATE_TIMEOUT) cargo test
 
 ANALYZE_CASES := case9 case14 case30 case57 case118 case300
-.PHONY: test-one siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden golden-analyze-committed linux crap dry deny mutate mutate-changed fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu
+.PHONY: test-one siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist opc-e2e bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden golden-analyze-committed linux crap dry deny mutate mutate-changed fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu
 help:    # list targets
 	@grep -E '^[a-z0-9-]+:.*#' $(MAKEFILE_LIST) | sed -E 's/^([a-z0-9-]+):[^#]*#/\1\t/'
 src-free:   # fail fast while make mutate is rewriting src/
@@ -180,6 +180,8 @@ siren-check: src-free   # bennu's unchanged pybennu-siren on a software LabJack 
 	$(IN) cargo build --release --bin ferrofire
 	$(call PUBLISH,release/ferrofire)
 	sh bench/siren/run.sh
+opc-e2e: dut   # ferrofire opc against a fake RTU, driven by asyncua 2.1.0 in python:3.12-slim (conformance/opc/); one PASS or FAIL line per check
+	conformance/opc/e2e.sh
 conformance-selftest:   # prove the harness fails on a damaged and on an empty capture (negative control)
 	$(TP) SELFTEST=1 conformance/run.sh dnp3
 

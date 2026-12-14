@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The fake RTU of make opc-e2e: a Modbus server with one input register (level) and one holding register (setpoint), both over 0..1000. -->
+<SCEPTRE><field-device><name>rtu1</name><cycle-time>20</cycle-time>
+<tags>
+  <internal-tag><name>level</name><value>250</value></internal-tag>
+  <internal-tag><name>setpoint</name><value>0</value></internal-tag>
+</tags>
+<comms><modbus-server><endpoint>tcp://0.0.0.0:5020</endpoint><event-logging>/dev/null</event-logging>
+  <input-register><address>30000</address><max-value>1000</max-value><min-value>0</min-value><tag>level</tag></input-register>
+  <holding-register><address>40000</address><max-value>1000</max-value><min-value>0</min-value><tag>setpoint</tag></holding-register>
+</modbus-server></comms></field-device></SCEPTRE>

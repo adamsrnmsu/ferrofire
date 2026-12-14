@@ -1,0 +1,17 @@
+{
+  "opc_endpoint": "opc.tcp://0.0.0.0:4840",
+  "poll_interval": 0.2,
+  "scale": [0, 1000],
+  "rtus": [
+    {
+      "name": "rtu1",
+      "host": "RTU_IP",
+      "port": 5020,
+      "unit": 1,
+      "points": [
+        {"node": "rtu1.level", "read": {"type": "input-register", "address": 30000}},
+        {"node": "rtu1.setpoint", "read": {"type": "holding-register", "address": 40000}, "write": {"type": "holding-register", "address": 40000}}
+      ]
+    }
+  ]
+}
