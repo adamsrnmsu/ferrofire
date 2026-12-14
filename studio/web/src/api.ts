@@ -197,3 +197,27 @@ export interface ScoreResult {
   beat_reference: boolean;
   unverified: boolean;
 }
+
+// ---- power analysis (`POST /api/diagrams/{name}/analyze/power`); names mirror src/power/analyze.rs ----
+export type BusStatus = "ok" | "low" | "high" | "dead" | "no_limit";
+export type ViolationKind = "low_voltage" | "high_voltage" | "thermal" | "q_limit";
+export type OutageKind = "branch" | "generator";
+export interface BusRes { bus: number; tag: string; vm: number; va: number; vmin: number | null; vmax: number | null; status: BusStatus }
+export interface BranchRes {
+  device: string; from: number; to: number; on: boolean; mva: number;
+  rate_a: number | null; rate_c: number | null; loading: number | null; loss_mw: number; loss_mvar: number;
+}
+export interface PowerTotals { gen_mw: number; gen_mvar: number; load_mw: number; load_mvar: number; loss_mw: number; loss_mvar: number }
+export interface Violation { kind: ViolationKind; element: string; value: number; limit: number; tags: string[] }
+export interface OutageRow {
+  element: string; kind: OutageKind; converged: boolean; dead_buses: number;
+  worst_vm: [string, number] | null; worst_loading: [string, number] | null; violations: number;
+}
+export interface NMinus1 { rows: OutageRow[]; not_run: number; skipped: string[] }
+export interface PowerReport {
+  converged: boolean; error: string | null; buses: BusRes[]; branches: BranchRes[];
+  totals: PowerTotals; violations: Violation[]; n1?: NMinus1;
+}
+/** Solve the live run's power case now; `n1` adds the one-outage-at-a-time table. A 404 or 422 carries the reason in the error. */
+export const analyzePower = (name: string, n1: boolean): Promise<PowerReport> =>
+  api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/power`, n1 ? { n1: true } : {});

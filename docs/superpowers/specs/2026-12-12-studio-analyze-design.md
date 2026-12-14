@@ -8,52 +8,44 @@ Studio runs a model live. Today the user can watch tags and write values. The us
 
 The goal in the user's words: "in studio you can just hit do analysis and it does it right there on the live data so you can get a sense of what is happening or what the expected outcomes would be for a given scenario before you commit to doing a long set or campaign of runs for scenarios."
 
-The user decided that all machine learning (ML) must be written in Rust and live inside ferrofire.
+On 2026-12-13 the user removed the machine learning (ML) part: the Anomalies tab, the ML stack and outcome prediction. This document no longer covers them.
 
 ## Users
 
-The user named three users.
+The user named three users. The third user, the data science and ML engineer, is out of scope since the user removed the ML part.
 
 1. The system designer builds the cyber network and a first version of the power network or other physical process. This person is a computer science and cyber specialist. The designer gets plots that group by device type, a quick check that the power model is sane, and a way to try an attacker action before a long run.
 2. The power engineer cares about the physics of the model. This person expects the tools of PowerWorld and MATLAB/Simulink, and scenario analysis. The engineer gets a power flow report, limit checks, losses, violations, and N-1 contingency results. N-1 means the loss of one element at a time.
-3. The data science and ML engineer builds anomaly detection for cyber and resilience work. This person gets live anomaly scores on tags with a "since when" time. Later, this person gets a way to export labeled runs.
 
 ## Decisions by the user
 
 The user approved this picture and this order.
 
-- One Analyze panel in Studio, on the live run, with three tabs: Power, Scenarios, Anomalies.
+- One Analyze panel in Studio, on the live run, with two tabs: Power and Scenarios.
 - Power tab: power flow (PF) results, limits, losses, violations, N-1.
 - Scenarios tab: a what-if list (outages, load growth, generator out, breakers an attacker opens), with a compare to the base case.
-- Anomalies tab: Rust ML on live tags flags what looks wrong, with a score and a since-when time.
 - Plot work shows the tags that each tab points to. The beads are ferrofire-a54j (pop-out and expand) and ferrofire-nohw (group picker).
-- Order: plots first, then power analysis, then ML.
+- Order: plots first, then power analysis, then scenarios.
 - Tier 2 comes after tier 1. Tier 2 is PTDF/LODF (power transfer and outage distribution factors), short circuit, PV/QV curves, and optimal power flow (OPF).
 - Time-domain dynamics are out of scope for now.
 
 The user handed the "how" to Claude. Every pick in the Approaches section is Claude's pick.
 
-## Claude's proposal (the user did not object)
-
-A physics solver answers steady-state what-if questions exactly and fast. So ML has two jobs. First, anomaly detection on live tags. Second, outcome prediction where physics is slow, such as long time-domain runs or campaign outcomes learned from earlier runs. The second job is later work and has no data today (see Findings).
-
 ## Goals
 
 - One click starts analysis on the live run. The live run does not pause.
 - Power results match MATPOWER and pandapower on the standard cases.
-- Anomaly results show a score, the tag, and a since-when time.
-- Models without power (for example the waterway) still get the Anomalies tab and the plot grouping.
+- Models without power (for example the waterway) still get the plot grouping and cyber-edit scenarios.
 
 ## Non-goals
 
 - Time-domain dynamics (stability, transients).
 - Tier 2 studies in the first release.
-- Training ML in Python, or any C or C++ ML dependency.
+- Any ML: anomaly detection, outcome prediction, or an ML dependency.
 - A campaign or batch runner. No such runner exists today (`src/probe.rs` `play` runs one script on one live run).
 
 ## Anti-goals
 
-- An ML tool that flags every tag. A tag with a noisy but normal signal must not stay red.
 - Analysis that blocks or slows the live run. The run loop in `src/studio/run.rs` (`drive`) keeps wall-clock steps and stops the run on a missed budget only as it does today.
 - Numbers that a power engineer cannot reproduce against MATPOWER or pandapower.
 - A second copy of the power solver.
@@ -90,7 +82,7 @@ About runs and data:
 
 - No labeled data exists. No run series is stored. `probe record` writes CSV, but it is not aligned to `probe play` timing.
 - Fault state is a writable tag `<id>.fault` (`industrial.rs`). The mode is in the stream. No event log records it.
-- No attack or anomaly code exists in the repo.
+- No attack code exists in the repo.
 
 ## Approaches
 
@@ -100,7 +92,7 @@ Part 1: where analysis runs.
 - B. A separate process.
 - C. Inside the run thread.
 
-Pick A. It reuses a proven pattern and shares no mutable state with the run. B adds process management with no gain. C breaks the "never share the live Model" rule and can slow the run. The Anomalies tab is the exception. It scores the same event stream the browser gets, so it runs as a subscriber to the run broadcast, not in the run thread.
+Pick A. It reuses a proven pattern and shares no mutable state with the run. B adds process management with no gain. C breaks the "never share the live Model" rule and can slow the run.
 
 Part 2: how results reach the browser.
 
@@ -108,27 +100,9 @@ Part 2: how results reach the browser.
 - B. Push through the existing SSE stream.
 - C. A new WebSocket.
 
-Pick A for Power and Scenarios. A press is a deliberate act and the result is a snapshot. Pick B for Anomalies, with a new named SSE event, `analyze`, next to `run` and `range`. Anomalies must update live. Skip C, because SSE already carries the live data. The 256-event broadcast cap and the `resync` path (`http.rs`) already cover a slow client.
+Pick A. A press is a deliberate act and the result is a snapshot. Skip B and C, because nothing in the Analyze panel needs a live push.
 
-Part 3: the ML stack.
-
-The user decided: use well-known, tested Rust libraries, not hand-written ML. All three options below meet that rule. Each still needs a small amount of glue code, because no Rust ML crate trains online: the glue fits a model on the baseline, then scores each new sample.
-
-- A. linfa 0.9 (MIT or Apache-2.0, pure Rust by default, the best-known Rust ML toolkit, modeled on scikit-learn) for the models, plus augurs 0.10 (MIT or Apache-2.0, pure Rust, from Grafana Labs) for the time-series parts.
-  - linfa-reduction: PCA. The residual of a sample against the PCA of its tag group is the group score.
-  - linfa-clustering: Gaussian mixture and DBSCAN, for scores on groups whose normal state has more than one mode (for example a pump that is on or off).
-  - augurs-outlier: the MAD and DBSCAN detectors that compare peer series at one time step (for example one breaker current against the other breakers in its group).
-  - augurs-ets (or augurs-mstl): a forecast with a prediction band for each analog tag. A sample outside the band is a per-tag anomaly. The forecast also gives "expected value" lines for the plots.
-  - linfa-ensemble (random forest) and linfa-elasticnet (ridge) for outcome prediction later.
-  - Cost: ndarray 0.16, sprs and rand 0.8 come in as dependencies.
-- B. smartcore 0.9 (Apache-2.0, pure Rust). One crate with PCA, random forest, ridge, k-means and kNN. It has no time-series forecast and no peer-outlier detector, and its 0.9.0 release is new (2026-12-12).
-- C. tract-onnx 0.23 (MIT or Apache-2.0, pure Rust ONNX inference). ML engineers train in Python (scikit-learn, PyTorch), export ONNX, and ferrofire runs the model. This needs a trained model to exist first, and tree ensemble support in tract is limited.
-
-Pick A. linfa and augurs are the most used and most active pure Rust options, both pass the license list in `deny.toml`, and together they cover per-tag, per-group and peer anomalies plus later outcome prediction. Skip anomaly_detection (GPL-3.0, fails `cargo deny`), ort (it links a prebuilt C++ runtime), and candle and burn (deep learning frameworks, far larger than the need). Add C later, when the ML engineers have a model of their own to load.
-
-The new crates go behind a cargo feature, `analyze-ml`, in the default set next to `studio`. The quality gates build the default features, so the glue code gets the CRAP and mutation gates. The builder must make sure that the ndarray 0.16 that linfa needs does not clash with another crate, and that the rand 0.8 tree is the only rand version that the feature adds where possible.
-
-Part 4: scenario format.
+Part 3: scenario format.
 
 - A. Reuse the existing write model. A scenario is a list of tag writes plus an optional timed script, like `probe play` steps (`at`, `write`).
 - B. A new scenario file format.
@@ -180,21 +154,7 @@ Non-power models: the Power tab is disabled when the diagram has no power block 
 - For non-power models, tag-write scenarios run a short offline run in the style of `actions::simulate` (`actions.rs`) on a fresh Model, and the tab shows the resulting trace. This gives the waterway a what-if.
 - The same list can later feed a campaign runner. That runner is out of scope here.
 
-### Part D: Anomalies tab (last)
-
-- A subscriber to the run broadcast feeds each event to a detector set. The detectors run in a separate task and never block the run thread.
-- The baseline (the user's decision, option C):
-  - If the diagram has a saved baseline, the detectors use it from the first sample. The user makes a saved baseline with "mark this run as baseline" on a clean run. Studio saves the fitted detector state as a file in the diagram folder, next to the scenario files.
-  - If the diagram has no saved baseline, the first N samples (default 5 minutes of run time) fit the baseline. The tab shows "learning" until then. The user can press "relearn" to refit.
-  - The tab always shows which baseline is in use: the saved one with its date, or "learned from this run".
-  - A saved baseline that names tags the diagram no longer has ignores those tags. A tag with no baseline value learns from the current run.
-- Detectors (all from libraries, see Approaches part 3): a forecast band for each analog tag (augurs-ets), a PCA residual for each tag group from Part A (linfa-reduction), a peer-outlier score inside each group (augurs-outlier), and a Gaussian mixture score for groups with more than one normal mode (linfa-clustering). Binary tags use a rate-of-change count against the baseline. The glue fits each detector on the baseline and scores each new sample.
-- Output for each tag: score, a flag, and the since-when time (the first sample of the current flagged streak).
-- Guard against flag floods: a flag needs the score over a threshold for K samples in a row. A tag that flags for a long time moves into the baseline only when the user accepts it. The tab shows a top-N list and a count, not every tag.
-- Pushed through the `analyze` SSE event at 1 Hz, not at the 10 Hz event rate.
-- The scored tag list has the same cap as `MAX_STUDIO_TAGS` (50,000). The detector must cost a bounded time for each event. The builder must measure this.
-
-### Part E: Fix suggestions for violations
+### Part D: Fix suggestions for violations
 
 The user asked for suggested fixes when the rule checks of the Power tab find a problem. A rule check is a limit check: bus voltage out of its range, branch loading over 100 percent, a generator held at its Q limit, an island, or a solve that does not converge.
 
@@ -216,7 +176,6 @@ The user asked for suggested fixes when the rule checks of the Power tab find a 
 - Power flow: compare to MATPOWER and pandapower on case9 to case300. The repo already has this harness (`tests/verify_power.rs`, goldens made at test time). Gates stay at VM 1e-6 pu and flows 1e-4 MW.
 - Loading, losses, and violations: add golden checks against pandapower results. Check the PowerWorld-class anchor with TAMU ACTIVSg200 (`tests/verify_tamu.rs`, `make tamu`).
 - N-1: compare each outage case to a direct pandapower run with that branch out of service.
-- Detectors: unit tests with synthetic series (step, drift, noise, constant, a pump that switches between two normal modes). Include a test that a noisy normal tag does not flag. The tests cover the glue code, not the libraries. Mutation test the changed lines.
 - UI: vitest for the new store and group logic. Playwright for the pop-out and the Analyze tabs.
 - Timing: a test that the live run keeps its step budget while an N-1 runs.
 
@@ -226,15 +185,13 @@ The user asked for suggested fixes when the rule checks of the Power tab find a 
 2. Power tier 1: the limits and `RATE_A` wiring, the what-if entry point, the violation list, the PF report endpoint, and the Power tab.
 3. Scenarios: the edit list, the compare view, the Scenarios tab.
 4. Fix suggestions: the rule table, the candidate solve loop, the suggestion list in the Power tab, and the "try as scenario" link. It needs sub-projects 2 and 3.
-5. Anomalies: the detector module, the subscriber, the `analyze` SSE event, the saved baseline file, the Anomalies tab.
-6. Tier 2: PTDF/LODF first (reuses the DC matrix `make_bdc`), then short circuit, PV/QV, OPF.
-7. Later: outcome prediction from stored runs.
+5. Tier 2: PTDF/LODF first (reuses the DC matrix `make_bdc`), then short circuit, PV/QV, OPF.
 
 Related beads: ferrofire-aeg (flat start) affects sub-project 2 and 3. Claim a new bead for each sub-project before work starts.
 
 ## Decisions after the builder check
 
-A builder read this document and asked 8 questions. Claude settled 7 of them. These decisions override the text above where the two differ.
+A builder read this document and asked 8 questions. Claude settled 7 of them. Decision 7 and question 5 were about the Anomalies tab and went away with the ML part. These decisions override the text above where the two differ.
 
 1. The base state is the live state. The user asked for analysis "right there on the live data". The run thread owns the `Model`, and `Model` does not implement `Clone`. Between two ticks, the run thread answers a snapshot request with a copy of the effective power case (`Power::effective()`). The analysis runs on that copy, off the run thread. A snapshot costs one case copy, so the run keeps its tick budget.
 2. A scenario has two kinds of edits. A power edit (outage, load scale, generator out, or a write to a power tag such as a branch status) applies to the snapshot at once, and the tab shows the result in under a second. A cyber edit (a write to a tag that reaches the power network only through device logic, such as a PLC coil that trips a breaker) needs the full model. It runs as a short offline run on a fresh `Model`, the same way as `simulate` in `src/studio/http.rs`. The run starts from the diagram, so its result is a preview from the initial state, and the tab labels it that way.
@@ -242,15 +199,9 @@ A builder read this document and asked 8 questions. Claude settled 7 of them. Th
 4. N-1 is one request with a time limit (default 30 s). The answer lists every outage that finished in that time, with a row for each outage that did not converge, and a line that tells how many outages were not run. A job queue with progress is out of scope until a case needs more than 30 s.
 5. Branch loading is MVA flow divided by `RATE_A`, as MATPOWER does it. A branch with `RATE_A` = 0 has no limit and gets no loading number. The golden test compares the flows, which both tools give, and computes the loading from them.
 6. A cyber-edit scenario runs for 60 s of model time by default. It traces the tags that the scenario writes and the tags that are picked in the plots. The compare view shows the base trace and the scenario trace in one plot for each tag.
-7. The `analyze` SSE event goes on the run's existing event stream, with its own cap.
-
-Question 5 (how Anomalies learn what is normal): the user picked option C. Part D describes it.
 
 ## Open items for the builder
 
 - Measure case300 and larger solve times to choose the N-1 thread budget.
 - Decide the fix for ferrofire-aeg, or show "did not converge" as a result.
-- Choose the final default for warm-up length, threshold, and K.
-- Decide how long to keep a stored run for ML training. Nothing records runs today, and labels would need a joined event log of faults and writes.
-- Decide whether `analyze` events need a cap for 50,000-tag diagrams.
 - Decide the feeder report scope.

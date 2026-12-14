@@ -2,8 +2,10 @@
 //! committed). Birchfield et al., IEEE Trans. Power Syst. 32(4), 2017, doi 10.1109/TPWRS.2016.2616385. Verification only: the
 //! stored state is a PowerWorld Simulator solve (file header: "Created from ACTIV_SG_200.pwb, saved by PowerWorld Simulator,
 //! version 20 Beta"), used as an independent reference with stated differences.
+use ferrofire::power::analyze;
 use ferrofire::power::case::*;
 use ferrofire::power::pf;
+use ferrofire::power::{Islands, Power};
 
 fn load() -> Case {
     let p = std::env::var("TAMU_CASE").unwrap_or_else(|_| {
@@ -121,6 +123,44 @@ fn activsg200_matches_its_stored_powerworld_state() {
             g_on[i].1
         );
     }
+}
+
+/// Gate for the report's branch MVA against the stored branch flows (the file has no branch-flow gate before this one). Measured 2026-12-13:
+/// worst gap 2.7e-2 MVA at branch row 242, the size of the PG gap above (0.029 MW) and so of the file's two-decimal rounding; gate 10x, equal to the PG gate.
+const MVA_GATE: f64 = 0.3;
+
+#[test]
+#[ignore = "manual: make tamu"]
+fn analysis_of_activsg200_converges_and_matches_its_stored_flows() {
+    let stored = load();
+    // Power supplies the device names; the case is the flat start of the other test, so the stored flows are not seen by the solver
+    let mut snap = Power::new_with(stored.clone(), Islands::Fail, (false, true), &[], &[])
+        .unwrap()
+        .snapshot();
+    snap.case = flat(&stored);
+    let r = analyze::report(&snap);
+    assert!(r.converged, "{:?}", r.error);
+    assert_eq!(r.branches.len(), stored.branch.len());
+    let mut worst = (0.0f64, 0usize);
+    for (i, (b, s)) in r.branches.iter().zip(&stored.branch).enumerate() {
+        let mva = s[PF].hypot(s[QF]).max(s[PT].hypot(s[QT]));
+        if (b.mva - mva).abs() > worst.0 {
+            worst = ((b.mva - mva).abs(), i);
+        }
+        // the loading of the report is the stored rating arithmetic, not a tolerance
+        let want = (s[RATE_A] > 0.0).then(|| 100.0 * b.mva / s[RATE_A]);
+        assert_eq!(b.loading.is_some(), want.is_some(), "row {i}");
+        if let (Some(a), Some(w)) = (b.loading, want) {
+            assert!((a - w).abs() < 1e-9, "row {i}: {a} vs {w}");
+        }
+    }
+    println!("ACTIVSg200 report: worst branch MVA gap {:.3e} at row {} (gate {MVA_GATE:.1e}), {} violations", worst.0, worst.1, r.violations.len());
+    assert!(
+        worst.0 < MVA_GATE,
+        "branch MVA gap {:.3e} at row {}",
+        worst.0,
+        worst.1
+    );
 }
 
 #[test]

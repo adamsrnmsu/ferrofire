@@ -24,3 +24,9 @@ helics = { max-threads = 1 }
 [[profile.default.overrides]]
 filter = 'binary(helics) | binary(fd_helics)'
 test-group = 'helics'
+
+# The N-1 test runs a 300-bus analysis on the other cores while a live run keeps its tick budget: it takes half the slots,
+# like the timing tests above. The override is on the default profile, so local `make crap` gets it too.
+[[profile.default.overrides]]
+filter = 'binary(studio_analyze)'
+threads-required = 4

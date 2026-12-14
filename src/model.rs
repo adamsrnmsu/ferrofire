@@ -1476,6 +1476,13 @@ impl Model {
         }
     }
 
+    /// The power model's effective case now, for `power::analyze`.
+    pub fn power_snapshot(&self) -> Result<crate::power::Snapshot, &'static str> {
+        use crate::power::analyze::{FEEDER, NO_POWER};
+        let p = self.power.as_ref().ok_or(NO_POWER)?;
+        p.pw.snapshot().ok_or(FEEDER)
+    }
+
     /// Iterations the last power solve took (a feeder only).
     pub fn iterations(&self) -> Option<usize> {
         self.power.as_ref()?.pw.iterations()

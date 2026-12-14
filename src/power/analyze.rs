@@ -1,0 +1,423 @@
+//! Studio Analyze, power: limits, loading, losses and violations of a solved grid, worked out from a `Snapshot`.
+//! Violation tags are the names the run's pybennu provider publishes, so a violation can be traced on the wire.
+
+use super::case::*;
+use super::{pf, runpf_retry, Snapshot};
+use serde::Serialize;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Report {
+    pub converged: bool,
+    pub error: Option<String>,
+    pub buses: Vec<BusRes>,
+    pub branches: Vec<BranchRes>,
+    pub totals: Totals,
+    pub violations: Vec<Violation>,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum BusStatus {
+    Ok,
+    Low,
+    High,
+    Dead,
+    NoLimit,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct BusRes {
+    pub bus: i64,
+    pub tag: String,
+    pub vm: f64,
+    pub va: f64,
+    pub vmin: Option<f64>,
+    pub vmax: Option<f64>,
+    pub status: BusStatus,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct BranchRes {
+    pub device: String,
+    pub from: i64,
+    pub to: i64,
+    pub on: bool,
+    pub mva: f64,
+    pub rate_a: Option<f64>,
+    pub rate_c: Option<f64>,
+    pub loading: Option<f64>,
+    pub loss_mw: f64,
+    pub loss_mvar: f64,
+}
+
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Totals {
+    pub gen_mw: f64,
+    pub gen_mvar: f64,
+    pub load_mw: f64,
+    pub load_mvar: f64,
+    pub loss_mw: f64,
+    pub loss_mvar: f64,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum ViolationKind {
+    LowVoltage,
+    HighVoltage,
+    Thermal,
+    QLimit,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Violation {
+    pub kind: ViolationKind,
+    pub element: String,
+    pub value: f64,
+    pub limit: f64,
+    pub tags: Vec<String>,
+}
+
+/// Every analysis solve: Q limits on, tol 1e-8, 10 iterations, the live reference island kept as island 1.
+pub(crate) fn opts(s: &Snapshot) -> pf::Opts {
+    pf::Opts {
+        enforce_q_lims: true,
+        deenergize: s.deenergize,
+        prefer: s.prefer,
+        ..Default::default()
+    }
+}
+
+/// A limit is set when the bus has VMAX above VMIN; otherwise there is none.
+fn limit(b: &BusRow) -> Option<(f64, f64)> {
+    (b[VMAX] > b[VMIN]).then_some((b[VMIN], b[VMAX]))
+}
+
+/// Re-solve the snapshot and report. A solve that fails reports the snapshot's own numbers and no violations.
+pub fn report(s: &Snapshot) -> Report {
+    let (solved, error) = match runpf_retry(&s.case, &opts(s), s.split) {
+        Ok(r) if r.success => (Some(r), None),
+        Ok(_) => (None, Some("Power flow did not converge".to_string())),
+        Err(e) => (None, Some(e)),
+    };
+    let converged = solved.is_some();
+    let (case, island) = match solved {
+        Some(r) => (r.case, r.island),
+        None => {
+            // heuristic: dead means VM == 0, so a type-4 bus with a stale VM can read live
+            let live = |b: &BusRow| usize::from(b[VM] > 0.0);
+            (s.case.clone(), s.case.bus.iter().map(live).collect())
+        }
+    };
+    let buses = bus_results(&case, &island);
+    let branches = branch_results(s, &case, false);
+    let mut violations = vec![];
+    if converged {
+        violations = find_violations(s, &case, &island, &buses, &branches);
+    }
+    Report {
+        converged,
+        error,
+        totals: totals(&case, &island, &branches),
+        buses,
+        branches,
+        violations,
+    }
+}
+
+fn bus_results(case: &Case, island: &[usize]) -> Vec<BusRes> {
+    case.bus
+        .iter()
+        .zip(island)
+        .map(|(b, &k)| {
+            let lim = limit(b);
+            let status = match lim {
+                _ if k == 0 => BusStatus::Dead,
+                None => BusStatus::NoLimit,
+                Some((lo, _)) if b[VM] < lo => BusStatus::Low,
+                Some((_, hi)) if b[VM] > hi => BusStatus::High,
+                Some(_) => BusStatus::Ok,
+            };
+            BusRes {
+                bus: b[BUS_I] as i64,
+                tag: format!("bus-{}.voltage", b[BUS_I] as i64),
+                vm: b[VM],
+                va: b[VA],
+                vmin: lim.map(|l| l.0),
+                vmax: lim.map(|l| l.1),
+                status,
+            }
+        })
+        .collect()
+}
+
+/// Loading is against RATE_A; with `emergency` (N-1) against RATE_C when that is set.
+fn branch_results(s: &Snapshot, case: &Case, emergency: bool) -> Vec<BranchRes> {
+    let rating = |x: f64| (x > 0.0).then_some(x);
+    case.branch
+        .iter()
+        .zip(&s.branch_dev)
+        .map(|(b, dev)| {
+            let mva = b[PF].hypot(b[QF]).max(b[PT].hypot(b[QT]));
+            let rate_a = rating(b[RATE_A]);
+            let rated = rating(b[RATE_C]).filter(|_| emergency).or(rate_a);
+            BranchRes {
+                device: dev.clone(),
+                from: b[F_BUS] as i64,
+                to: b[T_BUS] as i64,
+                on: b[BR_STATUS] > 0.0,
+                mva,
+                rate_a,
+                rate_c: rating(b[RATE_C]),
+                loading: rated.map(|r| 100.0 * mva / r),
+                loss_mw: b[PF] + b[PT],
+                loss_mvar: b[QF] + b[QT],
+            }
+        })
+        .collect()
+}
+
+/// In-service generators and the loads of the energized buses; losses over the branches.
+fn totals(case: &Case, island: &[usize], branches: &[BranchRes]) -> Totals {
+    let row = |bus: f64| case.bus.iter().position(|b| b[BUS_I] == bus);
+    let mut t = Totals::default();
+    for (b, _) in case.bus.iter().zip(island).filter(|(_, &k)| k > 0) {
+        t.load_mw += b[PD];
+        t.load_mvar += b[QD];
+    }
+    for g in case.gen.iter().filter(|g| g[GEN_STATUS] > 0.0) {
+        if row(g[GEN_BUS]).is_some_and(|r| island[r] > 0) {
+            t.gen_mw += g[PG];
+            t.gen_mvar += g[QG];
+        }
+    }
+    for b in branches {
+        t.loss_mw += b.loss_mw;
+        t.loss_mvar += b.loss_mvar;
+    }
+    t
+}
+
+fn find_violations(
+    s: &Snapshot,
+    case: &Case,
+    island: &[usize],
+    buses: &[BusRes],
+    branches: &[BranchRes],
+) -> Vec<Violation> {
+    let mut v = voltage_violations(buses);
+    v.extend(thermal_violations(branches));
+    v.extend(q_violations(s, case, island));
+    v.sort_by(|a, b| (a.kind, &a.element).cmp(&(b.kind, &b.element)));
+    v
+}
+
+fn voltage_violations(buses: &[BusRes]) -> Vec<Violation> {
+    let mut v = vec![];
+    for b in buses {
+        let (kind, limit) = match (b.status, b.vmin, b.vmax) {
+            (BusStatus::Low, Some(lo), _) => (ViolationKind::LowVoltage, lo),
+            (BusStatus::High, _, Some(hi)) => (ViolationKind::HighVoltage, hi),
+            _ => continue,
+        };
+        v.push(Violation {
+            kind,
+            element: format!("bus-{}", b.bus),
+            value: b.vm,
+            limit,
+            tags: vec![b.tag.clone()],
+        });
+    }
+    v
+}
+
+fn thermal_violations(branches: &[BranchRes]) -> Vec<Violation> {
+    let mut v = vec![];
+    for b in branches.iter().filter(|b| b.on) {
+        if let Some(l) = b.loading.filter(|&l| l > 100.0) {
+            v.push(Violation {
+                kind: ViolationKind::Thermal,
+                element: b.device.clone(),
+                value: l,
+                limit: 100.0,
+                tags: vec![
+                    format!("{}.current", b.device),
+                    format!("{}.source_mw", b.device),
+                ],
+            });
+        }
+    }
+    v
+}
+
+fn q_violations(s: &Snapshot, case: &Case, island: &[usize]) -> Vec<Violation> {
+    let mut v = vec![];
+    for (g, dev) in case.gen.iter().zip(&s.gen_dev) {
+        let row = case.bus.iter().position(|b| b[BUS_I] == g[GEN_BUS]);
+        if g[GEN_STATUS] <= 0.0 || g[QMAX] <= g[QMIN] || !row.is_some_and(|r| island[r] > 0) {
+            continue;
+        }
+        if let Some(&at) = [g[QMAX], g[QMIN]]
+            .iter()
+            .find(|&&q| (g[QG] - q).abs() <= 1e-6)
+        {
+            v.push(Violation {
+                kind: ViolationKind::QLimit,
+                element: dev.clone(),
+                value: at,
+                limit: at,
+                tags: vec![format!("{dev}.mvar")],
+            });
+        }
+    }
+    v
+}
+
+/// Why a diagram has no power snapshot: it has no power block.
+pub const NO_POWER: &str = "No power model in this diagram";
+/// Why a diagram has no power snapshot: it is a feeder.
+pub const FEEDER: &str = "Power analysis covers balanced cases. A feeder report is not done yet.";
+
+/// One thread fewer than the machine has, at least one: the live run keeps a core.
+pub fn free_threads() -> usize {
+    let n = std::thread::available_parallelism().map_or(1, |n| n.get());
+    n.saturating_sub(1).max(1)
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OutageKind {
+    Branch,
+    Generator,
+}
+
+/// One outage, re-solved. `worst_vm` is the energized bus farthest from 1 pu, `worst_loading` the most loaded branch in service
+/// (percent of RATE_C when set, else RATE_A). A solve that fails has `converged` false and nothing else.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct OutageRow {
+    pub element: String,
+    pub kind: OutageKind,
+    pub converged: bool,
+    pub dead_buses: usize,
+    pub worst_vm: Option<(String, f64)>,
+    pub worst_loading: Option<(String, f64)>,
+    pub violations: usize,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct NMinus1 {
+    /// In outage order: branches in case order, then generators.
+    pub rows: Vec<OutageRow>,
+    /// Outages left unsolved when the budget ran out.
+    pub not_run: usize,
+    pub skipped: Vec<String>,
+}
+
+/// Take every in-service branch, then every in-service generator off the reference bus, out one at a time, until `budget` runs out.
+/// Each solve warm-starts from the snapshot and always de-energizes, so a radial outage reports its dead buses.
+pub fn n_minus_1(s: &Snapshot, budget: Duration, threads: usize) -> NMinus1 {
+    let deadline = Instant::now() + budget;
+    let ref_bus = |g: &GenRow| {
+        s.case
+            .bus
+            .iter()
+            .any(|b| b[BUS_I] == g[GEN_BUS] && b[BUS_TYPE] == REF)
+    };
+    let mut skipped = vec![];
+    let outages: Vec<(OutageKind, usize)> = s
+        .case
+        .branch
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b[BR_STATUS] > 0.0)
+        .map(|(i, _)| (OutageKind::Branch, i))
+        .chain(
+            s.case
+                .gen
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g[GEN_STATUS] > 0.0)
+                .filter(|(i, g)| {
+                    let slack = ref_bus(g);
+                    if slack {
+                        skipped.push(format!("{} (slack)", s.gen_dev[*i]));
+                    }
+                    !slack
+                })
+                .map(|(i, _)| (OutageKind::Generator, i)),
+        )
+        .collect();
+    let next = AtomicUsize::new(0);
+    let worker = || {
+        let mut done = vec![];
+        while Instant::now() < deadline {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let Some(&(kind, i)) = outages.get(at) else {
+                break;
+            };
+            done.push((at, solve_outage(s, kind, i)));
+        }
+        done
+    };
+    let mut done: Vec<_> = std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..threads.max(1)).map(|_| sc.spawn(worker)).collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    done.sort_by_key(|d| d.0);
+    NMinus1 {
+        not_run: outages.len() - done.len(),
+        rows: done.into_iter().map(|d| d.1).collect(),
+        skipped,
+    }
+}
+
+fn solve_outage(s: &Snapshot, kind: OutageKind, i: usize) -> OutageRow {
+    let mut case = s.case.clone();
+    let element = match kind {
+        OutageKind::Branch => {
+            case.branch[i][BR_STATUS] = 0.0;
+            s.branch_dev[i].clone()
+        }
+        OutageKind::Generator => {
+            case.gen[i][GEN_STATUS] = 0.0;
+            s.gen_dev[i].clone()
+        }
+    };
+    let mut row = OutageRow {
+        element,
+        kind,
+        converged: false,
+        dead_buses: 0,
+        worst_vm: None,
+        worst_loading: None,
+        violations: 0,
+    };
+    let o = pf::Opts {
+        deenergize: true,
+        ..opts(s)
+    };
+    let r = match runpf_retry(&case, &o, s.split) {
+        Ok(r) if r.success => r,
+        _ => return row,
+    };
+    let (buses, branches) = (
+        bus_results(&r.case, &r.island),
+        branch_results(s, &r.case, true),
+    );
+    row.converged = true;
+    row.dead_buses = r.island.iter().filter(|&&k| k == 0).count();
+    row.worst_vm = buses
+        .iter()
+        .filter(|b| b.status != BusStatus::Dead)
+        .max_by(|a, b| (a.vm - 1.0).abs().total_cmp(&(b.vm - 1.0).abs()))
+        .map(|b| (format!("bus-{}", b.bus), b.vm));
+    row.worst_loading = branches
+        .iter()
+        .filter(|b| b.on)
+        .filter_map(|b| Some((b.device.clone(), b.loading?)))
+        .max_by(|a, b| a.1.total_cmp(&b.1));
+    row.violations = find_violations(s, &r.case, &r.island, &buses, &branches).len();
+    row
+}

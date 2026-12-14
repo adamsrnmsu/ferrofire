@@ -10,6 +10,7 @@ import { ImportDialog } from "./ImportDialog";
 import { Inspector } from "./Inspector";
 import { LessonsPanel } from "./LessonsPanel";
 import { TutorPanel } from "./TutorPanel";
+import { AnalyzePanel } from "./AnalyzePanel";
 import { LivePanel, LivePlots, LiveStatus } from "./LivePanel";
 import { disarmRun, issuesOf, startRun, stopRun } from "./live";
 import { Palette } from "./Palette";
@@ -43,6 +44,7 @@ export function App() {
   const [templating, setTemplating] = useState(false);
   const [lessons, setLessons] = useState(false);
   const [tutor, setTutor] = useState(false);
+  const [analyze, setAnalyze] = useState(false);
   // Range mode swaps the diagram editor for the range network; it is a mode, not a route
   const [rangeMode, setRangeMode] = useState(false);
   const [rangeHost, setRangeHost] = useState<string>();
@@ -208,6 +210,11 @@ export function App() {
             <button className="btn" aria-pressed={tutor} onClick={() => setTutor(!tutor)}>
               Tutor
             </button>
+            {state.run && (
+              <button className="btn" aria-pressed={analyze} onClick={() => setAnalyze(!analyze)}>
+                Analyze
+              </button>
+            )}
             <button className="btn" onClick={() => setImporting(true)}>
               Import…
             </button>
@@ -264,7 +271,7 @@ export function App() {
           {!rangeMode && state.open && state.run && <LivePlots key={state.open.name} />}
           {canvas && !state.run && sim && <RunPanel key={state.open!.name} onClose={() => setSim(false)} />}
         </div>
-        {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : <aside />}
+        {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} /> : analyze && state.run ? <AnalyzePanel key={state.run.name} name={state.run.name} onClose={() => setAnalyze(false)} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : <aside />}
       </main>
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
       {templating && <TemplateDialog onClose={() => setTemplating(false)} />}

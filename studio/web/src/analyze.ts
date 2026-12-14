@@ -1,0 +1,23 @@
+import type { BranchRes, BusStatus, Violation } from "./api";
+
+/** Most loaded first; a branch with no limit goes last. Equal loadings keep their order. */
+export const worstFirst = (b: BranchRes[]): BranchRes[] =>
+  b
+    .map((x, i) => ({ x, i }))
+    .sort((p, q) => (p.x.loading === q.x.loading ? p.i - q.i : p.x.loading === null ? 1 : q.x.loading === null ? -1 : q.x.loading - p.x.loading))
+    .map((p) => p.x);
+
+export const fmtLoading = (x: number | null): string => (x === null ? "no limit" : `${x.toFixed(1)} %`);
+
+/** The banner for a failed solve: the server error alone, since it already says what failed. */
+export const failBanner = (error: string | null | undefined): string => error || "Power flow did not converge";
+
+export const busLabel = (s: BusStatus): string => (s === "no_limit" ? "no limit" : s);
+
+export const fmtNum = (x: number, d = 3): string => x.toFixed(d);
+
+/** Value and limit of a violation with their unit: pu (4 decimals, so 0.8996 does not read as 0.90), % or MVAr. */
+export function fmtViolation(v: Pick<Violation, "kind" | "value" | "limit">): { value: string; limit: string } {
+  const [d, u] = v.kind === "thermal" ? [1, "%"] : v.kind === "q_limit" ? [2, "MVAr"] : [4, "pu"];
+  return { value: `${v.value.toFixed(d)} ${u}`, limit: `${v.limit.toFixed(d)} ${u}` };
+}

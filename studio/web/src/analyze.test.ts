@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import { busLabel, failBanner, fmtLoading, fmtViolation, worstFirst } from "./analyze";
+import type { BranchRes } from "./api";
+
+const br = (device: string, loading: number | null): BranchRes => ({ device, from: 1, to: 2, on: true, mva: 0, rate_a: null, rate_c: null, loading, loss_mw: 0, loss_mvar: 0 });
+
+describe("analyze helpers", () => {
+  it("worstFirst sorts by loading, null last, ties keep their order", () => {
+    const out = worstFirst([br("a", null), br("b", 50), br("c", 90), br("d", 50), br("e", null)]);
+    expect(out.map((x) => x.device)).toEqual(["c", "b", "d", "a", "e"]);
+  });
+  it("worstFirst does not change its input", () => {
+    const a = [br("a", 1), br("b", 2)];
+    worstFirst(a);
+    expect(a.map((x) => x.device)).toEqual(["a", "b"]);
+  });
+  it("fmtLoading", () => {
+    expect(fmtLoading(null)).toBe("no limit");
+    expect(fmtLoading(87.46)).toBe("87.5 %");
+  });
+  it("failBanner prints the error once", () => {
+    expect(failBanner("Power flow did not converge")).toBe("Power flow did not converge");
+    expect(failBanner("singular matrix")).toBe("singular matrix");
+    expect(failBanner(null)).toBe("Power flow did not converge");
+  });
+  it("busLabel", () => {
+    expect(busLabel("no_limit")).toBe("no limit");
+    expect(busLabel("ok")).toBe("ok");
+    expect(busLabel("low")).toBe("low");
+    expect(busLabel("high")).toBe("high");
+    expect(busLabel("dead")).toBe("dead");
+  });
+  it("fmtViolation shows a unit and keeps a near miss apart from its limit", () => {
+    const v = fmtViolation({ kind: "low_voltage", value: 0.8996, limit: 0.9 });
+    expect(v).toEqual({ value: "0.8996 pu", limit: "0.9000 pu" });
+    expect(fmtViolation({ kind: "high_voltage", value: 1.1, limit: 1.05 }).value).toBe("1.1000 pu");
+    expect(fmtViolation({ kind: "thermal", value: 185.05, limit: 100 })).toEqual({ value: "185.1 %", limit: "100.0 %" });
+    expect(fmtViolation({ kind: "q_limit", value: 310.456, limit: 300 })).toEqual({ value: "310.46 MVAr", limit: "300.00 MVAr" });
+  });
+});

@@ -6,6 +6,7 @@
 //! - a bus keeps its PV/PQ type when `active`/`slack` are written (pybennu turns every non-slack bus into PQ);
 //! - `islands: deenergize` publishes VM = 0 for buses no reference generator can reach.
 
+pub mod analyze;
 pub mod case;
 pub mod feeder;
 pub mod lu;
@@ -69,6 +70,42 @@ pub trait Grid: Send {
     fn cost(&mut self) -> Result<Option<Cost>, String> {
         Ok(None)
     }
+    /// The solved state as a self-contained copy for `analyze` (none for a model without one).
+    fn snapshot(&self) -> Option<Snapshot> {
+        None
+    }
+}
+
+/// A copy of a solved `Power` that an analysis can re-solve without touching the live model.
+#[derive(Clone, Debug)]
+pub struct Snapshot {
+    /// `Power::effective()`: bus types and switched-off loads and shunts applied, warm VM and VA.
+    pub case: Case,
+    /// Device name of every generator row (`generator-1_bus-1`) and branch row (`branch-1_1-4`), as the tags use them.
+    pub gen_dev: Vec<String>,
+    pub branch_dev: Vec<String>,
+    pub deenergize: bool,
+    /// The grid has split at some point (`runpf_retry` then tries a flat start).
+    pub split: bool,
+    /// Bus row of the live reference island, kept as island 1 while it is energized.
+    pub prefer: Option<usize>,
+}
+
+/// `pf::runpf`, retried from a flat start when it fails on a grid that has split.
+pub(crate) fn runpf_retry(eff: &Case, o: &pf::Opts, split: bool) -> Result<pf::Solved, String> {
+    let r = pf::runpf(eff, o);
+    if !split || o.dc || matches!(&r, Ok(s) if s.success) {
+        return r;
+    }
+    // After islands split and merge the warm start can sit a long way from the network (a tie closed across a
+    // large angle), where Newton diverges; a failed solve keeps the last solution, so it would diverge from the
+    // same point every tick until a flat start is tried.
+    // ponytail: only once split, so unsplit models publish exactly as before; drop `split` to try flat starts everywhere.
+    let mut flat = eff.clone();
+    flat.bus
+        .iter_mut()
+        .for_each(|b| (b[VM], b[VA]) = (1.0, 0.0));
+    pf::runpf(&flat, o)
 }
 
 /// Seconds spent on one tick's parts of a feeder, as `Grid::cost` measures them.
@@ -136,6 +173,9 @@ impl Grid for Power {
     }
     fn converged(&self) -> bool {
         !self.alert
+    }
+    fn snapshot(&self) -> Option<Snapshot> {
+        Some(Power::snapshot(self))
     }
 }
 
@@ -282,6 +322,7 @@ pub struct Power {
     split: bool,
     ramp: Option<Ramp>,
     gen_dev: Vec<String>,
+    br_dev: Vec<String>,
     tags: Vec<Tag>,
     by_name: HashMap<String, usize>,
     bus_active: Vec<bool>,
@@ -412,6 +453,7 @@ impl Power {
             split: false,
             ramp: None,
             gen_dev: vec![],
+            br_dev: vec![],
             tags: vec![],
             by_name: HashMap::new(),
             bus_active: case.bus.iter().map(|b| b[BUS_TYPE] != NONE).collect(),
@@ -657,6 +699,7 @@ impl Power {
             *c += 1;
             let dev = format!("branch-{}_{}-{}", c, f, t);
             self.add_device(&dev, r, &BRANCH_FIELDS);
+            self.br_dev.push(dev);
         }
     }
 
@@ -942,21 +985,23 @@ impl Power {
         self.set_amps();
     }
 
-    /// `pf::runpf`, retried from a flat start when it fails on a grid that has split.
-    fn runpf(&self, eff: &Case, o: &pf::Opts) -> Result<pf::Solved, String> {
-        let r = pf::runpf(eff, o);
-        if !self.split || o.dc || matches!(&r, Ok(s) if s.success) {
-            return r;
+    /// The state an analysis solves again: see `Snapshot`.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            case: self.effective(),
+            gen_dev: self.gen_dev.clone(),
+            branch_dev: self.br_dev.clone(),
+            deenergize: self.islands == Islands::Deenergize,
+            split: self.split,
+            prefer: self.prefer(),
         }
-        // After islands split and merge the warm start can sit a long way from the network (a tie closed across a
-        // large angle), where Newton diverges; a failed solve keeps the last solution, so it would diverge from the
-        // same point every tick until a flat start is tried.
-        // ponytail: only once split, so unsplit models publish exactly as before; drop `split` to try flat starts everywhere.
-        let mut flat = eff.clone();
-        flat.bus
-            .iter_mut()
-            .for_each(|b| (b[VM], b[VA]) = (1.0, 0.0));
-        pf::runpf(&flat, o)
+    }
+
+    /// Once split, the reference island stays island 1 (its first bus row) as the load moves.
+    fn prefer(&self) -> Option<usize> {
+        (self.n_islands() > 1)
+            .then(|| self.bus_isl.iter().position(|&k| k == 1))
+            .flatten()
     }
 
     /// Solve from the stored (warm) voltages. On failure keep the last good results, raise `bus-alert`
@@ -966,13 +1011,10 @@ impl Power {
         let o = pf::Opts {
             deenergize: self.islands == Islands::Deenergize,
             enforce_q_lims: self.enforce_q_lims,
-            // once split, the reference island stays island 1 (its first bus row) as the load moves
-            prefer: (self.n_islands() > 1)
-                .then(|| self.bus_isl.iter().position(|&k| k == 1))
-                .flatten(),
+            prefer: self.prefer(),
             ..Default::default()
         };
-        let r = self.runpf(&eff, &o);
+        let r = runpf_retry(&eff, &o, self.split);
         let why = match r {
             Ok(s) if s.success => {
                 self.apply(&s);
