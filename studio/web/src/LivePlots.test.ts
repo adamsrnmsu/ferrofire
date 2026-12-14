@@ -1,0 +1,61 @@
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { LivePlots } from "./LivePanel";
+import { StoreProvider, useStore } from "./store";
+import { Toasts } from "./Toasts";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const h = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), api: h.api }));
+vi.mock("./events", () => ({ connect: () => () => {} }));
+vi.mock("./PlotChart", async (orig) => ({ ...(await orig<typeof import("./PlotChart")>()), Plot: () => null })); // no canvas in jsdom
+
+let store: ReturnType<typeof useStore>;
+let host: HTMLElement;
+let root: ReturnType<typeof createRoot>;
+const Probe = () => ((store = useStore()), store.state.open && store.state.run ? createElement(LivePlots) : null);
+
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  h.api.mockReset();
+  h.api.mockImplementation(async (m: string, p: string) => {
+    if (p === "/api/blocks" || p === "/api/runs") return [];
+    if (p === "/api/diagrams") return [{ name: "a", rev: 3, blocks: 0 }];
+    if (p.endsWith("/validate")) return { issues: [] };
+    if (p.endsWith("/tags")) return { tags: [{ tag: "x", kind: "analog", writable: false, min: null, max: null, refused: null }] };
+    if (m === "GET") return { diagram: { version: 2, dt: 0.1, blocks: [], wires: [] }, rev: 3, ports: {} };
+    throw new Error("missing " + p);
+  });
+  host = document.createElement("div");
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(() => root.unmount());
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function openWindow() {
+  await act(async () => root.render(createElement(StoreProvider, null, createElement(Probe), createElement(Toasts))));
+  await act(() => store.open("a"));
+  await act(async () => store.dispatch({ type: "run", run: { name: "a", rev: 3, t: 1, step_ms: 1, overruns: 0, values: { x: 1 }, ports: {}, hardware: "off", stopped: null } }));
+  await act(async () => void [...host.querySelectorAll("button")].find((b) => b.textContent === "Open plots in a new window")!.click());
+}
+
+it("a blocked plot window shows a toast and brings the drawer back", async () => {
+  vi.spyOn(window, "open").mockReturnValue(null);
+  await openWindow();
+  expect(host.textContent).toContain("The browser blocked the plot window.");
+  expect(host.textContent).not.toContain("Plots are open in another window.");
+  expect(host.textContent).toContain("Open plots in a new window");
+});
+
+it("an open plot window shows no toast", async () => {
+  const doc = document.implementation.createHTMLDocument("");
+  vi.spyOn(window, "open").mockReturnValue(Object.assign(new EventTarget(), { document: doc, close: vi.fn() }) as never);
+  await openWindow();
+  expect(host.textContent).toContain("Plots are open in another window.");
+  expect(host.textContent).not.toContain("blocked");
+});

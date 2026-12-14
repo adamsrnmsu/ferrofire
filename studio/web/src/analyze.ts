@@ -24,10 +24,14 @@ export function fmtViolation(v: Pick<Violation, "kind" | "value" | "limit">): { 
   return { value: `${v.value.toFixed(d)} ${u}`, limit: `${v.limit.toFixed(d)} ${u}` };
 }
 
+/** The label of each violation kind. */
+export const KIND: Record<string, string> = { low_voltage: "low voltage", high_voltage: "high voltage", thermal: "thermal", q_limit: "Q limit" };
+
 /** Within a kind, elements in natural order (bus-2 before bus-10). Kinds keep the order of their first violation. */
 export const sortViolations = (vs: Violation[]): Violation[] => {
-  const rank = (k: string) => vs.findIndex((v) => v.kind === k);
-  return [...vs].sort((a, b) => rank(a.kind) - rank(b.kind) || a.element.localeCompare(b.element, "en", { numeric: true }));
+  const rank = new Map<string, number>();
+  for (const v of vs) if (!rank.has(v.kind)) rank.set(v.kind, rank.size);
+  return [...vs].sort((a, b) => rank.get(a.kind)! - rank.get(b.kind)! || a.element.localeCompare(b.element, "en", { numeric: true }));
 };
 
 /** An outage row is marked when it does not converge, kills a bus, splits the grid or opens a violation that the base case lacks. */

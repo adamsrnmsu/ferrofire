@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { KIND } from "../src/analyze";
 import { json, openEditor, pick, stopRun } from "./helpers";
 
 // 400 MW on bus 5 converges with low voltage and thermal violations (tests/studio_analyze.rs BUS5_LOAD)
@@ -27,6 +28,28 @@ test("Analyze shows the ieee9 report", async ({ page }) => {
   await expect(page.getByRole("tablist").getByRole("button", { name: "Analyze again" })).toHaveCount(0);
 });
 
+test("Left, Right, Home and End move between the Power views", async ({ page }) => {
+  await analyze(page);
+  const tab = (n: string) => page.getByRole("tab", { name: n });
+  await tab("Buses").focus();
+  await expect(tab("Buses")).toHaveAttribute("tabindex", "0");
+  await expect(tab("Branches")).toHaveAttribute("tabindex", "-1");
+  await page.keyboard.press("ArrowRight");
+  await expect(tab("Branches")).toBeFocused();
+  await expect(tab("Branches")).toHaveAttribute("aria-selected", "true");
+  await expect(tab("Branches")).toHaveAttribute("tabindex", "0");
+  await expect(tab("Buses")).toHaveAttribute("tabindex", "-1");
+  await page.keyboard.press("End");
+  await expect(tab("N-1")).toBeFocused();
+  await page.keyboard.press("ArrowRight"); // wraps to the first
+  await expect(tab("Buses")).toBeFocused();
+  await page.keyboard.press("ArrowLeft"); // wraps to the last
+  await expect(tab("N-1")).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(tab("Buses")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel", { name: "Buses" })).toBeVisible();
+});
+
 test("Analyze closes when the run stops", async ({ page, request }) => {
   await analyze(page);
   await stopRun(request, "ieee9");
@@ -53,7 +76,7 @@ test("A violation opens its tags in the plot", async ({ page, request }) => {
   await page.getByText("Tags (", { exact: false }).click();
   const picked = (await page.locator(".picker label:has(input:checked)").allTextContents()).map((t) => t.trim()).sort();
   const rep = await (await request.post("/api/diagrams/ieee9/analyze/power", { headers: json, data: {} })).json();
-  const v = rep.violations.find((x: { kind: string; element: string }) => x.element === element && x.kind === kind.toLowerCase().replace(" ", "_"));
+  const v = rep.violations.find((x: { kind: string; element: string }) => x.element === element && x.kind === Object.keys(KIND).find((k) => KIND[k] === kind));
   expect(v, `violation ${kind} ${element}`).toBeTruthy();
   expect(picked).toEqual([...v.tags].sort());
 });
