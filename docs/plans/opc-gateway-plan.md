@@ -24,7 +24,7 @@ Order (each task blocks the next one, except where noted):
 | 5 | ferrofire-z9mh.5 | `ferrofire opc` subcommand: `--config`, `--check`, `--strict`, `--control`, signals, logging. | 4 | `tests/cli.rs` |
 | 6 | ferrofire-z9mh.6 | `tests/opc_gateway.rs`: port the Python self-test scenarios (Modbus and DNP3) with fake RTUs in process. | 5 | the new file |
 | 7 | ferrofire-z9mh.7 | Dropped: security policy None only (spec section 13, decision 2). | | |
-| 8 | ferrofire-z9mh.8 | `make opc-e2e`: `asyncua==2.1.0` client container against the binary. | 6 | e2e script |
+| 8 | ferrofire-z9mh.8 | `make opc-e2e`: `asyncua==2.1.0` client container against the binary, security None only (decision 2). It checks that no `Basic256Sha256` endpoint exists. | 6 | e2e script |
 | 9 | ferrofire-z9mh.9 | `make opc-parity`: the pinned Python gateway against `ferrofire opc` on the waterway (DNP3) and pump-station (Modbus) files. | 6 | parity report in `docs/` |
 | 10 | ferrofire-z9mh.10 | Docs (`protocols.md`, README row), final `crap` and `dry` fixes, mutation to 0 survivors on all added lines. | 8, 9, 12, 13, 14 | all gates |
 | 12 | ferrofire-z9mh.12 | `ferrofire opc read`, `ls` and `write` client tools (crate client feature), replace `uaread`, `uals`, `uawrite`. | 5 | `tests/cli.rs` against an in-process server |

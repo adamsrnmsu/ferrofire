@@ -83,7 +83,7 @@ Each point:
 Differences from Python, all stricter or additive:
 
 - A wrong `type` for the protocol is a start-up error that names the key. Python accepts any write type that is not `coil` as a holding register.
-- New optional keys, ignored by the Python gateway: `namespace_uri` (default `urn:waterway:opc`), `security` (default `["None"]`), `pki_dir`, `trust_client_certs`. See section 8.
+- New optional keys, ignored by the Python gateway: `namespace_uri` (default `urn:waterway:opc`) and `security`, which accepts only `["None"]`. See section 8.
 - Unknown keys are a WARN. They are an error under `--strict`.
 - `ferrofire opc --check` parses the file, prints the generated FD XML and exits.
 - Usage (task 5): `ferrofire opc [--config FILE] [--check] [--strict] [--control [ENDPOINT]]`. `--check` prints the FD XML on stdout and the warnings on stderr, and exits 0 when the FD loads, else 1. `--strict` makes every warning an error, exit 1. `--control` serves the FD control port, as `ferrofire field-device --control`. A server that cannot bind (the port is taken) stops the gateway with exit 1, so that `Restart=always` restarts it. SIGINT and SIGTERM stop the gateway with exit 0. The log goes to stderr, and `ferrofire log --name opc` controls it.
@@ -171,16 +171,15 @@ What other clients need (UNVERIFIED on the range, from vendor documentation and 
 - Ignition: the OPC UA client can use None. A secured policy needs the gateway certificate to move from the Ignition quarantine list to the trusted list (Gateway, Security, Certificates, Client tab). Forum reports show that a self-signed certificate with a short chain can still fail. See [Ignition OPC UA security](https://docs.inductiveautomation.com/docs/8.1/ignition-modules/opc-ua/opc-ua-security).
 - UaExpert: connects with None. For `Basic256Sha256` it shows a certificate dialog to trust the server certificate. Not tested by us.
 
-What we tested: the crate served None and `Basic256Sha256` with `SignAndEncrypt` to an `asyncua` 2.2.0 client (latest from pip on 2026-12-10, the range pins 2.1.0), with anonymous login and `trust_client_certs(true)`. Browse, subscribe, write and read-only denial all worked on both (section 10).
+What we tested: the crate served None and `Basic256Sha256` with `SignAndEncrypt` to an `asyncua` 2.2.0 client (latest from pip on 2026-12-10, the range pins 2.1.0). Browse, subscribe, write and read-only denial worked on both (section 10). The gateway does not use the secure mode, because of decision 2 in section 13.
 
-Decision:
+Decision (section 13, decision 2):
 
-- Default: one endpoint, None, anonymous. This is parity with Python.
-- The `security` key lists more policies. The crate supports `Basic128Rsa15`, `Basic256`, `Basic256Sha256`, `Aes128Sha256RsaOaep` and `Aes256Sha256RsaPss`. We will only document `None` and `Basic256Sha256`.
-- The server creates its certificate in `pki_dir` (default `/var/lib/ferrofire/opc/pki`) on first start, only if a secure policy is on. With the default config, no private key exists and the RSA code is not run.
+- The server offers one endpoint: security None, anonymous. This is parity with Python.
+- The `security` key accepts only `["None"]`. Any other value is a start-up error.
+- The server makes no certificate and no private key, and has no `pki_dir` or `trust_client_certs` key.
 - Measured in task 4: the crate always creates a PKI directory, also with None only. The module sets it to `$TMPDIR/ferrofire-opcua-pki` (`/tmp/ferrofire-opcua-pki`), so that the crate does not write `./pki` in the working directory. The directory holds no key. The crate logs its missing certificate as errors on each connection, so the log turns off the targets `opcua_crypto` and `opcua_core::comms::secure_channel`.
-- `trust_client_certs` defaults to true. The range has no certificate administrator. A user can set it to false and copy client certificates into `pki_dir/trusted`.
-- The `rsa` crate has the open advisory RUSTSEC-2023-0071 (timing side channel, no fixed release). It matters only if a secured endpoint is on and an attacker can time the RSA operations. We accept it for a training range and write the reason next to the ignore in `deny.toml`.
+- A range that needs a secured endpoint must reverse decision 2 first.
 
 ## 9. Crate choice
 
@@ -237,7 +236,7 @@ The throwaway project was at `/private/tmp/claude-501/s/292028650345/scratchpad/
 - Unit: JSON parser (every key, every default, every error), translator (golden XML with `insta`), address space builder, quality mapping, pre-rounding.
 - Integration (`tests/opc_gateway.rs`): the self-test scenarios of the Python gateway, with the ferrofire Modbus server and DNP3 outstation as fake RTUs in the same process. Scenarios: read-through (250 and 500 over `[0, 1000]`), write-through (1000.0 gives register 65535), no echo (a register that a test wrote stays), outage gives Bad, recovery gives Good, `runs` contiguity (`[30000, 30001, 30002, 30005, 30006]` gives two reads), DNP3 unscaled values, DNP3 g41v3 bytes (qualifier `0x28`, count `1` and index as 2-byte little-endian values, then f32 LE and status `0`; this is the stock form that `master.rs` sends, where the Python gateway used 1-byte count and index), namespace index 2.
 - Client in tests: `async-opcua` with feature `client`, as a dev-dependency only.
-- e2e (`make opc-e2e`): `python:3.12-slim` with `asyncua==2.1.0` (the range pin) as client against `ferrofire opc` in a container. None and `Basic256Sha256`. Checks the section 10 list.
+- e2e (`make opc-e2e`): `python:3.12-slim` with `asyncua==2.1.0` (the range pin) as client against `ferrofire opc` in a container. Security None only. Checks that `GetEndpoints` lists no `Basic256Sha256`, then the section 10 list for None: connect, namespace index 2, browse, subscribe, write that reaches the RTU, read-only denial, Bad quality when the RTU stops.
 - Parity (`make opc-parity`): the pinned Python gateway and `ferrofire opc` on the same fake RTUs, using the real range files `topologies/waterway-arm64/injects/opc_gateway.json` (DNP3) and `topologies/pump-station-arm64/injects/opc_gateway.json` (Modbus, per-RTU scale). Compare every node for 60 seconds. Values must agree within 0.002 and quality must match, except the section 6 initial state. Then write each writable node in both and compare registers: they must be equal.
 - Gates: `make fmt-check lint dry deny test crap`, then `make mutate-changed BASE=origin/main TESTS="..."` with 0 survivors.
 - Not tested by us: Ignition and UaExpert (no licence or GUI in the loop). A manual checklist goes into the rollout task.

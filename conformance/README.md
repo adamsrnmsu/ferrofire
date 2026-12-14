@@ -553,3 +553,10 @@ finds in the capture the sets (`*ESE 36.0`, `*ESE 4.0`), the queries as `QUERY;*
 reads answered `0,"No error"` and no error answer at all; on VXI-11 the same sets, queries and answers as tshark-decoded `device_write` and
 `device_read` data on the core channel, and `create_link` answered without error; 0 malformed frames and no expert errors, and Zeek's `conn.log`
 rows for ports 5025 and 111. (The VXI-11 tags are `vese`/`vvolt` because a trailing digit is an SCPI numeric suffix: `ese2` would collide with `ese`.)
+
+## OPC UA gateway
+`make opc-e2e` runs `ferrofire opc` against a fake RTU (a ferrofire Modbus server) with an `asyncua==2.1.0` client in `python:3.12-slim`. It does not need the testpeers image.
+It starts three containers on the private network `ff-opc-net` and removes them at the end, also on failure.
+Each check prints one `PASS` or `FAIL` line, and the exit code is 1 if one failed. The gateway offers security None only (spec decision 2), so one check proves that `GetEndpoints` lists no `Basic256Sha256`.
+Checks: connect, namespace index 2, browse, subscribe to an RTU change, write that reaches the RTU, read-only write denied, nodes turn Bad when the RTU stops.
+Files: `conformance/opc/` (`e2e.sh`, `client.py`, `rtu.xml`, `gateway.json`). CI does not run any conformance target, so it does not run this one.
