@@ -896,7 +896,8 @@ The analysis always solves with Q limits on. If the run does not enforce them, t
 live tags that the plot button opens. In an N-1 row, `worst_vm` is the energized bus with the least margin to its voltage limits, min(vm - vmin, vmax - vm). A bus with
 no limit does not count. If no energized bus has a limit, it is the bus that is farthest from 1 pu. An N-1 row also has `islands`,
 the number of energized islands (1 for an intact grid), and `new_violations`, the violations that the base report does not have or
-has with a smaller excess. When `islands` is above 1, an island without the reference bus runs on a local reference, and this
+has with a smaller excess. A thermal violation is new when its flow in MVA is higher than in the base, because the base rates a branch on RATE_A
+and an outage rates it on RATE_C when it is set. A Q-limit violation is new when the generator sits on the other limit than in the base. When `islands` is above 1, an island without the reference bus runs on a local reference, and this
 ignores the generator PMAX. The `totals` hold `shunt_mw` and `shunt_mvar`, the bus shunts at their solved voltage, so generation
 minus load, loss and shunt is zero.
 

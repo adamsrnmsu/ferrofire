@@ -330,7 +330,7 @@ pub struct NMinus1 {
 /// Each solve warm-starts from the snapshot and always de-energizes, so a radial outage reports its dead buses.
 pub fn n_minus_1(s: &Snapshot, budget: Duration, threads: usize) -> NMinus1 {
     let deadline = Instant::now() + budget;
-    let base = report(s).violations;
+    let base = report(s);
     let ref_bus = |g: &GenRow| {
         s.case
             .bus
@@ -385,7 +385,7 @@ pub fn n_minus_1(s: &Snapshot, budget: Duration, threads: usize) -> NMinus1 {
     }
 }
 
-fn solve_outage(s: &Snapshot, base: &[Violation], kind: OutageKind, i: usize) -> OutageRow {
+fn solve_outage(s: &Snapshot, base: &Report, kind: OutageKind, i: usize) -> OutageRow {
     let mut case = s.case.clone();
     let element = match kind {
         OutageKind::Branch => {
@@ -431,7 +431,7 @@ fn solve_outage(s: &Snapshot, base: &[Violation], kind: OutageKind, i: usize) ->
         .max_by(|a, b| a.1.total_cmp(&b.1));
     let found = find_violations(s, &r.case, &r.island, &buses, &branches);
     row.violations = found.len();
-    row.new_violations = found.iter().filter(|v| is_new(v, base)).count();
+    row.new_violations = found.iter().filter(|v| is_new(v, base, &branches)).count();
     row
 }
 
@@ -454,14 +454,22 @@ fn worst_vm(buses: &[BusRes]) -> Option<(String, f64)> {
 }
 
 /// A violation is new when the base report has none for the same (kind, element), or the outage value is worse by more than the
-/// solver noise: lower for a low voltage, higher for the others.
-fn is_new(v: &Violation, base: &[Violation]) -> bool {
+/// solver noise: lower for a low voltage, higher for the others. A thermal violation compares the MVA flow, not the percent,
+/// because the base rates on RATE_A and an outage on RATE_C when set. A Q limit compares the limit hit: the other side is new.
+fn is_new(v: &Violation, base: &Report, branches: &[BranchRes]) -> bool {
     const NOISE: f64 = 1e-6;
-    let was = base
+    let Some(b) = base
+        .violations
         .iter()
-        .find(|b| (b.kind, &b.element) == (v.kind, &v.element));
-    was.is_none_or(|b| match v.kind {
+        .find(|b| (b.kind, &b.element) == (v.kind, &v.element))
+    else {
+        return true;
+    };
+    let mva = |bs: &[BranchRes]| bs.iter().find(|r| r.device == v.element).map(|r| r.mva);
+    match v.kind {
         ViolationKind::LowVoltage => v.value < b.value - NOISE,
-        _ => v.value > b.value + NOISE,
-    })
+        ViolationKind::Thermal => mva(branches) > mva(&base.branches).map(|m| m + NOISE),
+        ViolationKind::QLimit => (v.value - b.value).abs() > NOISE,
+        ViolationKind::HighVoltage => v.value > b.value + NOISE,
+    }
 }
