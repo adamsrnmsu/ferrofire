@@ -16,11 +16,19 @@ export const busLabel = (s: BusStatus): string => (s === "no_limit" ? "no limit"
 
 export const fmtNum = (x: number, d = 3): string => x.toFixed(d);
 
-/** Value and limit of a violation with their unit: pu (4 decimals, so 0.8996 does not read as 0.90), % or MVAr. */
+/** Value and limit of a violation with their unit. A near miss gets more decimals until value and limit differ (to 6). */
 export function fmtViolation(v: Pick<Violation, "kind" | "value" | "limit">): { value: string; limit: string } {
-  const [d, u] = v.kind === "thermal" ? [1, "%"] : v.kind === "q_limit" ? [2, "MVAr"] : [4, "pu"];
+  const [d0, u] = v.kind === "thermal" ? [1, "%"] : v.kind === "q_limit" ? [2, "MVAr"] : [4, "pu"];
+  let d = d0;
+  while (d < 6 && v.value.toFixed(d) === v.limit.toFixed(d) && v.value !== v.limit) d++;
   return { value: `${v.value.toFixed(d)} ${u}`, limit: `${v.limit.toFixed(d)} ${u}` };
 }
+
+/** Within a kind, elements in natural order (bus-2 before bus-10). Kinds keep the order of their first violation. */
+export const sortViolations = (vs: Violation[]): Violation[] => {
+  const rank = (k: string) => vs.findIndex((v) => v.kind === k);
+  return [...vs].sort((a, b) => rank(a.kind) - rank(b.kind) || a.element.localeCompare(b.element, "en", { numeric: true }));
+};
 
 /** An outage row is marked when it does not converge, kills a bus, splits the grid or opens a violation that the base case lacks. */
 export const outageBad = (r: OutageRow): boolean => !r.converged || r.dead_buses > 0 || r.islands > 1 || r.new_violations > 0;

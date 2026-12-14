@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { analyzePower, ApiError, type NMinus1, type PowerReport } from "./api";
-import { busLabel, failBanner, fmtLoading, fmtNum, fmtViolation, outageBad, worstFirst } from "./analyze";
+import { busLabel, failBanner, fmtLoading, fmtNum, fmtViolation, outageBad, sortViolations, worstFirst } from "./analyze";
 import { say, useStore } from "./store";
 
 const SUBS = ["Buses", "Branches", "Violations", "N-1"] as const;
@@ -14,11 +14,11 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
   const [rep, setRep] = useState<PowerReport>();
   const [n1, setN1] = useState<NMinus1>();
   const [err, setErr] = useState<string>();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"base" | "n1">();
   const seq = useRef(0);
   const go = async (withN1: boolean) => {
     const my = ++seq.current;
-    setBusy(true);
+    setBusy(withN1 ? "n1" : "base");
     try {
       const r = await analyzePower(name, withN1);
       if (my !== seq.current) return;
@@ -34,7 +34,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
       }
       setErr(say(e));
     } finally {
-      if (my === seq.current) setBusy(false);
+      if (my === seq.current) setBusy(undefined);
     }
   };
   useEffect(() => {
@@ -46,32 +46,35 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
     <aside className="analyze">
       <div className="head">
         <h3>Analyze</h3>
-        <button className="btn" onClick={onClose}>Close</button>
+        <span>
+          <button className="btn" disabled={busy !== undefined} onClick={() => void go(false)}>Analyze again</button>{" "}
+          <button className="btn" onClick={onClose}>Close</button>
+        </span>
       </div>
       <div className="tabs" role="tablist">
-        <button className="btn" role="tab" aria-selected="true">Power</button>
+        <button className="btn" role="tab" id="analyze-tab-power" aria-selected="true" aria-controls="analyze-power">Power</button>
       </div>
-      <div className="tabs" role="tablist" aria-label="Power views">
-        {SUBS.map((s) => (
-          <button key={s} className="btn" role="tab" aria-selected={sub === s} aria-pressed={sub === s} onClick={() => setSub(s)}>{s}</button>
-        ))}
-        <button className="btn" disabled={busy} onClick={() => void go(false)}>Analyze again</button>
-      </div>
-      {err !== undefined && <p className="err" role="alert">{err}</p>}
-      {rep !== undefined && (
-        <>
-          {!rep.converged && <p className="err" role="alert">{failBanner(rep.error)}</p>}
+      <div role="tabpanel" id="analyze-power" aria-labelledby="analyze-tab-power" className="scroll">
+        <div className="tabs" role="tablist" aria-label="Power views">
+          {SUBS.map((s) => (
+            <button key={s} className="btn" role="tab" id={`analyze-tab-${s}`} aria-selected={sub === s} aria-controls={sub === s ? `analyze-${s}` : undefined} onClick={() => setSub(s)}>{s}</button>
+          ))}
+        </div>
+        <p className="sub" role="status" aria-live="polite" style={busy ? undefined : { margin: 0 }}>{busy === "n1" ? "Running N-1..." : busy === "base" ? "Analyzing..." : ""}</p>
+        {err !== undefined && <p className="err" role="alert">{err}</p>}
+        {rep !== undefined && !rep.converged && <p className="err" role="alert">{failBanner(rep.error)}</p>}
+        {rep !== undefined && (
           <p className="sub">
             Generation {fmtNum(rep.totals.gen_mw, 1)} MW, load {fmtNum(rep.totals.load_mw, 1)} MW, loss {fmtNum(rep.totals.loss_mw, 2)} MW, shunt {fmtNum(rep.totals.shunt_mw, 2)} MW
           </p>
-          <div className="scroll">
-            {sub === "Buses" && <Buses rep={rep} />}
-            {sub === "Branches" && <Branches rep={rep} />}
-            {sub === "Violations" && <Violations rep={rep} plot={(tags) => dispatch({ type: "plotTags", tags })} />}
-            {sub === "N-1" && <Outages n1={n1} busy={busy} run={() => void go(true)} />}
-          </div>
-        </>
-      )}
+        )}
+        <div role="tabpanel" id={`analyze-${sub}`} aria-labelledby={`analyze-tab-${sub}`} className={rep !== undefined && !rep.converged ? "dim" : ""}>
+          {rep !== undefined && sub === "Buses" && <Buses rep={rep} />}
+          {rep !== undefined && sub === "Branches" && <Branches rep={rep} />}
+          {rep !== undefined && sub === "Violations" && <Violations rep={rep} plot={(tags) => dispatch({ type: "plotTags", tags })} />}
+          {rep !== undefined && sub === "N-1" && <Outages n1={n1} busy={busy !== undefined} run={() => void go(true)} />}
+        </div>
+      </div>
     </aside>
   );
 }
@@ -79,7 +82,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
 function Buses({ rep }: { rep: PowerReport }) {
   return (
     <table aria-label="Buses">
-      <thead><tr><th>Bus</th><th>Vm (pu)</th><th>Va (deg)</th><th>Status</th></tr></thead>
+      <thead><tr><th>Bus</th><th>V (pu)</th><th>Angle (deg)</th><th>Status</th></tr></thead>
       <tbody>
         {rep.buses.map((b) => (
           <tr key={b.bus} className={b.status === "ok" || b.status === "no_limit" ? "" : "bad"}>
@@ -94,7 +97,7 @@ function Buses({ rep }: { rep: PowerReport }) {
 function Branches({ rep }: { rep: PowerReport }) {
   return (
     <table aria-label="Branches">
-      <thead><tr><th>Branch</th><th>MVA</th><th>Loading</th><th>Loss (MW)</th></tr></thead>
+      <thead><tr><th>Branch</th><th>Flow (MVA)</th><th>Loading (%)</th><th>Loss (MW)</th></tr></thead>
       <tbody>
         {worstFirst(rep.branches).map((b) => (
           <tr key={b.device}>
@@ -110,9 +113,9 @@ function Violations({ rep, plot }: { rep: PowerReport; plot(tags: string[]): voi
   if (rep.violations.length === 0) return <p className="sub">No violations</p>;
   return (
     <table aria-label="Violations">
-      <thead><tr><th>Kind</th><th>Element</th><th>Value</th><th>Limit</th><th /></tr></thead>
+      <thead><tr><th>Kind</th><th>Element</th><th>Value</th><th>Limit</th><th><span className="sr-only">Plot</span></th></tr></thead>
       <tbody>
-        {rep.violations.map((v, i) => (
+        {sortViolations(rep.violations).map((v, i) => (
           <tr key={i} className="bad">
             <td>{KIND[v.kind] ?? v.kind}</td><td>{v.element}</td><td>{fmtViolation(v).value}</td><td>{fmtViolation(v).limit}</td>
             <td><button className="btn" onClick={() => plot(v.tags)}>plot</button></td>
@@ -130,9 +133,10 @@ function Outages({ n1, busy, run }: { n1: NMinus1 | undefined; busy: boolean; ru
       {n1 !== undefined && (
         <>
           {n1.not_run > 0 && <p className="sub">{n1.not_run} outages did not run: the time budget ended.</p>}
+          {n1.rows.some((r) => r.islands > 1) && <p className="sub">Islands above 1: an island without the reference bus uses a local reference and ignores PMAX.</p>}
           {n1.skipped.length > 0 && <p className="sub">Skipped: {n1.skipped.join(", ")}</p>}
           <table aria-label="Outages">
-            <thead><tr><th>Outage</th><th>Dead buses</th><th>Islands</th><th>Worst Vm</th><th>Worst loading</th><th>Violations</th><th>New</th></tr></thead>
+            <thead><tr><th>Outage</th><th>Dead buses</th><th>Islands</th><th>Worst V (pu)</th><th>Worst loading (%)</th><th>Violations</th><th>New violations</th></tr></thead>
             <tbody>
               {n1.rows.map((r) => (
                 <tr key={`${r.kind}-${r.element}`} className={outageBad(r) ? "bad" : ""}>
