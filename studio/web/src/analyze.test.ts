@@ -1,10 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { busLabel, failBanner, fmtLoading, fmtViolation, worstFirst } from "./analyze";
-import type { BranchRes } from "./api";
+import { busLabel, failBanner, fmtLoading, fmtViolation, outageBad, worstFirst } from "./analyze";
+import type { BranchRes, OutageRow } from "./api";
 
 const br = (device: string, loading: number | null): BranchRes => ({ device, from: 1, to: 2, on: true, mva: 0, rate_a: null, rate_c: null, loading, loss_mw: 0, loss_mvar: 0 });
 
+const row = (o: Partial<OutageRow>): OutageRow => ({ element: "e", kind: "branch", converged: true, dead_buses: 0, worst_vm: null, worst_loading: null, islands: 1, violations: 0, new_violations: 0, ...o });
+
 describe("analyze helpers", () => {
+  it("outageBad marks a row by new violations, dead buses, a split or no convergence, not by the base violations", () => {
+    expect(outageBad(row({ violations: 5 }))).toBe(false);
+    expect(outageBad(row({ violations: 5, new_violations: 1 }))).toBe(true);
+    expect(outageBad(row({ dead_buses: 1 }))).toBe(true);
+    expect(outageBad(row({ islands: 2 }))).toBe(true);
+    expect(outageBad(row({ converged: false }))).toBe(true);
+  });
   it("worstFirst sorts by loading, null last, ties keep their order", () => {
     const out = worstFirst([br("a", null), br("b", 50), br("c", 90), br("d", 50), br("e", null)]);
     expect(out.map((x) => x.device)).toEqual(["c", "b", "d", "a", "e"]);

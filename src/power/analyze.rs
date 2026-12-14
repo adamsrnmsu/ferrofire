@@ -60,6 +60,9 @@ pub struct Totals {
     pub load_mvar: f64,
     pub loss_mw: f64,
     pub loss_mvar: f64,
+    /// Bus shunts of the energized buses at their solved voltage: MW taken by GS, MVAr taken by BS (negative for a capacitor).
+    pub shunt_mw: f64,
+    pub shunt_mvar: f64,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -179,13 +182,15 @@ fn branch_results(s: &Snapshot, case: &Case, emergency: bool) -> Vec<BranchRes> 
         .collect()
 }
 
-/// In-service generators and the loads of the energized buses; losses over the branches.
+/// In-service generators, the loads and shunts of the energized buses; losses over the branches.
 fn totals(case: &Case, island: &[usize], branches: &[BranchRes]) -> Totals {
     let row = |bus: f64| case.bus.iter().position(|b| b[BUS_I] == bus);
     let mut t = Totals::default();
     for (b, _) in case.bus.iter().zip(island).filter(|(_, &k)| k > 0) {
         t.load_mw += b[PD];
         t.load_mvar += b[QD];
+        t.shunt_mw += b[GS] * b[VM] * b[VM];
+        t.shunt_mvar -= b[BS] * b[VM] * b[VM];
     }
     for g in case.gen.iter().filter(|g| g[GEN_STATUS] > 0.0) {
         if row(g[GEN_BUS]).is_some_and(|r| island[r] > 0) {
@@ -293,8 +298,12 @@ pub enum OutageKind {
     Generator,
 }
 
-/// One outage, re-solved. `worst_vm` is the energized bus farthest from 1 pu, `worst_loading` the most loaded branch in service
-/// (percent of RATE_C when set, else RATE_A). A solve that fails has `converged` false and nothing else.
+/// One outage, re-solved. `worst_vm` is the energized bus with the least margin to its voltage limits, min(vm - vmin, vmax - vm),
+/// buses with no limit left out; when no energized bus has a limit it is the bus farthest from 1 pu. `worst_loading` is the most
+/// loaded branch in service (percent of RATE_C when set, else RATE_A). `islands` is the number of energized islands: above 1 the
+/// grid split and an island without the reference bus is solved on a local reference, which ignores PMAX. `violations` counts all;
+/// `new_violations` only those the base report does not have, or has with a smaller excess.
+/// A solve that fails has `converged` false and nothing else.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct OutageRow {
     pub element: String,
@@ -303,7 +312,9 @@ pub struct OutageRow {
     pub dead_buses: usize,
     pub worst_vm: Option<(String, f64)>,
     pub worst_loading: Option<(String, f64)>,
+    pub islands: usize,
     pub violations: usize,
+    pub new_violations: usize,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -319,6 +330,7 @@ pub struct NMinus1 {
 /// Each solve warm-starts from the snapshot and always de-energizes, so a radial outage reports its dead buses.
 pub fn n_minus_1(s: &Snapshot, budget: Duration, threads: usize) -> NMinus1 {
     let deadline = Instant::now() + budget;
+    let base = report(s).violations;
     let ref_bus = |g: &GenRow| {
         s.case
             .bus
@@ -357,7 +369,7 @@ pub fn n_minus_1(s: &Snapshot, budget: Duration, threads: usize) -> NMinus1 {
             let Some(&(kind, i)) = outages.get(at) else {
                 break;
             };
-            done.push((at, solve_outage(s, kind, i)));
+            done.push((at, solve_outage(s, &base, kind, i)));
         }
         done
     };
@@ -373,7 +385,7 @@ pub fn n_minus_1(s: &Snapshot, budget: Duration, threads: usize) -> NMinus1 {
     }
 }
 
-fn solve_outage(s: &Snapshot, kind: OutageKind, i: usize) -> OutageRow {
+fn solve_outage(s: &Snapshot, base: &[Violation], kind: OutageKind, i: usize) -> OutageRow {
     let mut case = s.case.clone();
     let element = match kind {
         OutageKind::Branch => {
@@ -392,7 +404,9 @@ fn solve_outage(s: &Snapshot, kind: OutageKind, i: usize) -> OutageRow {
         dead_buses: 0,
         worst_vm: None,
         worst_loading: None,
+        islands: 0,
         violations: 0,
+        new_violations: 0,
     };
     let o = pf::Opts {
         deenergize: true,
@@ -408,16 +422,46 @@ fn solve_outage(s: &Snapshot, kind: OutageKind, i: usize) -> OutageRow {
     );
     row.converged = true;
     row.dead_buses = r.island.iter().filter(|&&k| k == 0).count();
-    row.worst_vm = buses
-        .iter()
-        .filter(|b| b.status != BusStatus::Dead)
-        .max_by(|a, b| (a.vm - 1.0).abs().total_cmp(&(b.vm - 1.0).abs()))
-        .map(|b| (format!("bus-{}", b.bus), b.vm));
+    row.islands = r.island.iter().copied().max().unwrap_or(0);
+    row.worst_vm = worst_vm(&buses);
     row.worst_loading = branches
         .iter()
         .filter(|b| b.on)
         .filter_map(|b| Some((b.device.clone(), b.loading?)))
         .max_by(|a, b| a.1.total_cmp(&b.1));
-    row.violations = find_violations(s, &r.case, &r.island, &buses, &branches).len();
+    let found = find_violations(s, &r.case, &r.island, &buses, &branches);
+    row.violations = found.len();
+    row.new_violations = found.iter().filter(|v| is_new(v, base)).count();
     row
+}
+
+/// The energized bus with the least margin to its limits; with no limit on any of them, the one farthest from 1 pu. The first of equals.
+fn worst_vm(buses: &[BusRes]) -> Option<(String, f64)> {
+    let live = || buses.iter().filter(|b| b.status != BusStatus::Dead);
+    let margin = |b: &BusRes| Some((b.vm - b.vmin?).min(b.vmax? - b.vm));
+    let limited = live().any(|b| b.vmin.is_some());
+    let score = |b: &BusRes| {
+        if limited {
+            margin(b)
+        } else {
+            Some(-(b.vm - 1.0).abs())
+        }
+    };
+    live()
+        .filter_map(|b| Some((b, score(b)?)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(b, _)| (format!("bus-{}", b.bus), b.vm))
+}
+
+/// A violation is new when the base report has none for the same (kind, element), or the outage value is worse by more than the
+/// solver noise: lower for a low voltage, higher for the others.
+fn is_new(v: &Violation, base: &[Violation]) -> bool {
+    const NOISE: f64 = 1e-6;
+    let was = base
+        .iter()
+        .find(|b| (b.kind, &b.element) == (v.kind, &v.element));
+    was.is_none_or(|b| match v.kind {
+        ViolationKind::LowVoltage => v.value < b.value - NOISE,
+        _ => v.value > b.value + NOISE,
+    })
 }

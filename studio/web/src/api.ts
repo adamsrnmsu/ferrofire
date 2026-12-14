@@ -207,11 +207,11 @@ export interface BranchRes {
   device: string; from: number; to: number; on: boolean; mva: number;
   rate_a: number | null; rate_c: number | null; loading: number | null; loss_mw: number; loss_mvar: number;
 }
-export interface PowerTotals { gen_mw: number; gen_mvar: number; load_mw: number; load_mvar: number; loss_mw: number; loss_mvar: number }
+export interface PowerTotals { gen_mw: number; gen_mvar: number; load_mw: number; load_mvar: number; loss_mw: number; loss_mvar: number; shunt_mw: number; shunt_mvar: number }
 export interface Violation { kind: ViolationKind; element: string; value: number; limit: number; tags: string[] }
 export interface OutageRow {
   element: string; kind: OutageKind; converged: boolean; dead_buses: number;
-  worst_vm: [string, number] | null; worst_loading: [string, number] | null; violations: number;
+  worst_vm: [string, number] | null; worst_loading: [string, number] | null; islands: number; violations: number; new_violations: number;
 }
 export interface NMinus1 { rows: OutageRow[]; not_run: number; skipped: string[] }
 export interface PowerReport {

@@ -47,6 +47,7 @@ test("N-1 lists the outages", async ({ page }) => {
   await page.getByRole("button", { name: "Run N-1" }).click();
   // 9 branches and the 2 generators that are not on the reference bus
   await expect(page.getByRole("table", { name: "Outages" }).locator("tbody tr")).toHaveCount(11);
+  await expect(page.getByRole("table", { name: "Outages" }).locator("thead th")).toContainText(["Islands", "New"]);
 });
 
 test("A diagram with no power model shows the server's reason", async ({ page }) => {

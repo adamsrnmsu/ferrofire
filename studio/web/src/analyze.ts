@@ -1,4 +1,4 @@
-import type { BranchRes, BusStatus, Violation } from "./api";
+import type { BranchRes, BusStatus, OutageRow, Violation } from "./api";
 
 /** Most loaded first; a branch with no limit goes last. Equal loadings keep their order. */
 export const worstFirst = (b: BranchRes[]): BranchRes[] =>
@@ -21,3 +21,6 @@ export function fmtViolation(v: Pick<Violation, "kind" | "value" | "limit">): { 
   const [d, u] = v.kind === "thermal" ? [1, "%"] : v.kind === "q_limit" ? [2, "MVAr"] : [4, "pu"];
   return { value: `${v.value.toFixed(d)} ${u}`, limit: `${v.limit.toFixed(d)} ${u}` };
 }
+
+/** An outage row is marked when it does not converge, kills a bus, splits the grid or opens a violation that the base case lacks. */
+export const outageBad = (r: OutageRow): boolean => !r.converged || r.dead_buses > 0 || r.islands > 1 || r.new_violations > 0;
