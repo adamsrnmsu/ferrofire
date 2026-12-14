@@ -431,9 +431,15 @@ fn the_engine_runs_a_config_federate_in_process() {
     let mut model = Model::load(&std::fs::read_to_string(dir.model()).unwrap()).unwrap();
     let sh = std::sync::Mutex::new(Shared::default());
     let peer = std::thread::spawn(move || {
-        let level = commander(&lib, &ctl, &["valve.open:1.0"], 12);
-        STOP.store(true, Ordering::SeqCst);
-        level
+        // set on a panic of the peer too: the engine only ends on STOP, so a failed peer left the test to hang until the runner's 300 s kill
+        struct Stop;
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                STOP.store(true, Ordering::SeqCst);
+            }
+        }
+        let _stop = Stop;
+        commander(&lib, &ctl, &["valve.open:1.0"], 12)
     });
     let ran = run_engine(&Cli::default(), Some(&dir.model()), &mut model, &sh, &[], 1);
     let level = peer.join().unwrap();

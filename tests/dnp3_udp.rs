@@ -96,11 +96,16 @@ async fn a_broken_datagram_starts_a_fresh_session_and_the_next_is_answered() {
     let _server = modules(&server_xml(port));
     let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     first_reply(&sock, port, &unhex(CLASS0)).await;
+    let mut buf = [0u8; 2048];
+    // first_reply resends every 100 ms, and a slow (coverage) build answers late: drain the replies to those resends, or one lands in the silent window below
+    while tokio::time::timeout(Duration::from_millis(300), sock.recv(&mut buf))
+        .await
+        .is_ok()
+    {}
     // the class 0 read with its data CRC broken: dropped, no reply
     let mut bad = unhex(CLASS0);
     *bad.last_mut().unwrap() ^= 0xff;
     sock.send_to(&bad, ("127.0.0.1", port)).await.unwrap();
-    let mut buf = [0u8; 2048];
     let silent = tokio::time::timeout(Duration::from_millis(300), sock.recv(&mut buf)).await;
     assert!(silent.is_err(), "a datagram with a bad CRC is not answered");
     assert_eq!(
