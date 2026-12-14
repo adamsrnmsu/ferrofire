@@ -132,11 +132,29 @@ async def run(cfg, out_path):
                 continue
             sent[n] = float(1 - round(v["init"])) if w["type"] == "coil" else (40.0 + v["index"] * 0.5 if v["dnp3"] else round(v["lo"] + 0.7 * (v["hi"] - v["lo"]), 3))
             expect[n] = sent[n] if v["dnp3"] else (int(sent[n]) if w["type"] == "coil" else to_raw(sent[n], v["lo"], v["hi"]))
-            await nodes[n].write_value(ua.DataValue(ua.Variant(sent[n], ua.VariantType.Double)))
+
+        async def send(names):
+            for n in names:
+                await nodes[n].write_value(ua.DataValue(ua.Variant(sent[n], ua.VariantType.Double)))
+
+        def missed():
+            return [n for n in sent if abs(rtu_state(n, P[n]) - expect[n]) > 1]
 
         async def landed():
-            return all(abs(rtu_state(n, P[n]) - expect[n]) <= 1 for n in sent)
-        await until(landed, 20)
+            return not missed()
+        # The Python gateway can echo a stale poll value over a write (docs/opc-gateway-parity.md, ferrofire-wu4f), also a moment after the
+        # first read-back is right. So a write must stay right for 1 s; a node that is wrong is written again, and each resend is counted.
+        await send(sent)
+        res["resends"] = {}
+        for attempt in range(4):
+            await until(landed, 5)
+            await asyncio.sleep(1)
+            bad = missed()
+            if not bad:
+                break
+            for n in bad:
+                res["resends"][n] = res["resends"].get(n, 0) + 1
+            await send(bad)
         res["writes"] = {n: dict(sent=sent[n], expect=expect[n], rtu=rtu_state(n, P[n])) for n in sent}
 
         def eng(n):  # what the node must show once a poll has read the RTU register back
@@ -209,6 +227,12 @@ def compare(cfg, a, b):
     unit = "value" if any(v["dnp3"] for v in P.values()) else "counts"
     err = [max(abs(g["writes"][n]["rtu"] - g["writes"][n]["expect"]) for n in wr) for _, g in both]
     print(f"writes {len(wr)} nodes; RTU minus expected: python {err[0]:.4f}, ferrofire {err[1]:.4f}; python minus ferrofire {max(abs(py['writes'][n]['rtu'] - ff['writes'][n]['rtu']) for n in wr):.4f} ({unit})")
+    for nm, g in both:
+        rs = g.get("resends", {})
+        if nm == "ferrofire":
+            check("ferrofire: every write lands on the first send", not rs, rs)
+        elif rs:  # a known Python gateway bug, not hidden: the final RTU value must still be right (checked above)
+            print(f"NOTE python gateway bug (ferrofire-wu4f): {len(rs)} of {len(wr)} writes left a stale poll value on the RTU and were sent again: {rs}")
     ad = max((abs(py["after"][n][0] - ff["after"][n][0]) for n in wr), default=0)
     print(f"nodes read back after the writes: python {py['readback_s']} s, ferrofire {ff['readback_s']} s; max diff of the two nodes {ad:.4f} (one count is {(max(v["hi"] - v["lo"] for v in P.values()) / 65535):.4f} at the widest range)")
     check(f"read-back: after a poll each written node shows its own RTU's value (within {VAL_TOL})", py["readback_s"] is not None and ff["readback_s"] is not None)
