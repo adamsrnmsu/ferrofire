@@ -54,6 +54,7 @@ exclude_docs: |
   bench/results/
   plans/
   opc-gateway-spec.md
+  opc-gateway-parity.md
   field-device-spec.md
   field-device-protocols-plan.md
   profiling.md

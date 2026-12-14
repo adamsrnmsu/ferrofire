@@ -6,13 +6,13 @@
 #      CLIENT_IMAGE (default python:3.12-slim)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-FF_BIN=${FF_BIN:-$here/../../target-linux/debug/ferrofire}
+. "$here/lib.sh"
 IMG=${RTU_IMAGE:-ubuntu:22.04}; CLI=${CLIENT_IMAGE:-python:3.12-slim}
 tmp=$(mktemp -d)
 cleanup() { docker rm -f ff-opc-rtu ff-opc-dut ff-opc-client >/dev/null 2>&1; docker network rm ff-opc-net >/dev/null 2>&1 || true; }
 cleanup; trap 'cleanup; rm -rf "$tmp"' EXIT
 docker network create ff-opc-net >/dev/null
-for c in rtu dut; do docker run -d --name ff-opc-$c --network ff-opc-net "$IMG" sleep 900 >/dev/null; docker cp "$FF_BIN" ff-opc-$c:/usr/local/bin/ferrofire; done
+for c in rtu dut; do opc_box ff-opc-$c "$IMG" --network ff-opc-net; done
 docker run -d --name ff-opc-client --network ff-opc-net "$CLI" sleep 900 >/dev/null
 docker cp "$here/rtu.xml" ff-opc-rtu:/tmp/rtu.xml
 # the modbus client wants an address, not a name: RTU_IP in gateway.json becomes the RTU's
@@ -21,7 +21,7 @@ sed "s/RTU_IP/$rtu_ip/" "$here/gateway.json" > "$tmp/gateway.json"
 docker cp "$tmp/gateway.json" ff-opc-dut:/tmp/gateway.json
 docker exec -d ff-opc-rtu sh -c 'ferrofire field-device --file /tmp/rtu.xml > /tmp/rtu.out 2>&1'
 docker exec -d ff-opc-dut sh -c 'ferrofire opc --config /tmp/gateway.json > /tmp/opc.out 2>&1'
-docker exec ff-opc-client pip install -q --no-cache-dir --disable-pip-version-check asyncua==2.1.0 >/dev/null
+opc_pip ff-opc-client asyncua==2.1.0
 docker cp "$here/client.py" ff-opc-client:/tmp/client.py
 docker cp "$tmp/gateway.json" ff-opc-client:/tmp/gateway.json
 rc=0

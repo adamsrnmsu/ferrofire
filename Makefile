@@ -184,6 +184,9 @@ opc-e2e: dut   # ferrofire opc against a fake RTU, driven by asyncua 2.1.0 in py
 	conformance/opc/e2e.sh
 conformance-selftest:   # prove the harness fails on a damaged and on an empty capture (negative control)
 	$(TP) SELFTEST=1 conformance/run.sh dnp3
+.PHONY: opc-parity
+opc-parity: dut   # the pinned Python OPC UA gateway and ferrofire opc on the same fake RTUs, both real range configs; PY_GATEWAY=<file> or RANGE=<range checkout> (conformance/opc/parity.sh)
+	conformance/opc/parity.sh
 
 differential: dut   # one differential probe against the stock oracle or our binary: make differential PROTO=dnp3 WHO=stock|rust SET=diff|big|out|grp|cfg|ovf|nack|nopv
 	@test -n "$(PROTO)" -a -n "$(WHO)" || { echo "usage: make differential PROTO=dnp3 WHO=stock|rust [SET=diff|big|out|grp|cfg|ovf|nack|nopv]"; exit 2; }
