@@ -12,7 +12,7 @@ loading, loss_mw and violations are the analysis rules of docs (Studio Analyze) 
   loading = 100 max(|S_from|, |S_to|) / RATE_A, null when RATE_A is 0; loss_mw = PF + PT;
   violations: low_voltage / high_voltage (VMAX > VMIN and VM outside), thermal (branch in service, loading > 100),
   q_limit (generator in service, QMAX > QMIN, QG within 1e-6 of a limit). Elements: bus-N, branch-C_F-T, generator-N_bus-B.
-  n1 (pandapower only): one entry per in-service branch, that line or transformer set out of service, runpp(enforce_q_lims=True):
+  n1 (pandapower only, only for N1_CASES): one entry per in-service branch, that line or transformer set out of service, runpp(enforce_q_lims=True):
   {branch: row, converged, dead_buses: buses with no result, worst_vm: [bus number, vm] of the live bus with the least margin min(vm - VMIN, VMAX - vm) among those with a limit
   (VMAX > VMIN), else the live bus farthest from 1 pu,
   worst_loading: [branch row, percent] of the most loaded other branch, against RATE_C when above 0 else RATE_A}.
@@ -23,6 +23,9 @@ mode, out, cases = sys.argv[1], sys.argv[2], sys.argv[3:]
 VM, VA, PG, QG, PF, QF, PT, QT = 7, 8, 1, 2, 13, 14, 15, 16
 QMAX, QMIN, GEN_STATUS = 3, 4, 7
 RATE_A, RATE_C, BR_STATUS, VMAX, VMIN = 5, 7, 10, 11, 12
+# Cases whose n1 section is written: the ones tests/verify_analyze.rs reads (COMMITTED plus case30 in branch_outages_match_pandapower).
+# Keep the two lists the same; the other cases get no n1 (about 600 outage solves saved).
+N1_CASES = ("case9", "case14", "case30")
 COLS = ("VM", "VA", "PG", "QG", "PF", "QF", "PT", "QT")
 
 def path(name):
@@ -137,6 +140,7 @@ else:
         g = json.load(open(path(name)))
         g["tools"]["pandapower"] = gp.TOOL
         g["pandapower"] = {k: [float(x) for x in v] for k, v in gp.collect(ppc, net, flipped).items()}
-        g["n1"] = n1(ppc, net, flipped)
+        if name in N1_CASES:
+            g["n1"] = n1(ppc, net, flipped)
         json.dump(g, open(path(name), "w"))
     print("analyze goldens (pandapower) written to", out)

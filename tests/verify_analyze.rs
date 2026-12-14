@@ -281,7 +281,9 @@ fn check_n1(committed: bool, c: &str) -> Vec<String> {
     let g = golden(committed, c);
     let s = snapshot_of(&case_of(committed, c));
     let n = analyze::n_minus_1(&s, Duration::from_secs(600), 2);
-    let want = g["n1"].as_array().unwrap();
+    let want = g["n1"]
+        .as_array()
+        .expect("n1 missing: add the case to N1_CASES in tests/golden/gen_analyze.py");
     let branch_rows: Vec<_> = n
         .rows
         .iter()
@@ -357,6 +359,7 @@ fn check_n1(committed: bool, c: &str) -> Vec<String> {
     bad
 }
 
+// The n1 goldens exist only for the cases in N1_CASES of tests/golden/gen_analyze.py: COMMITTED plus case30. Keep them the same.
 #[test]
 fn branch_outages_match_pandapower() {
     let bad: Vec<_> = COMMITTED

@@ -478,18 +478,90 @@ fn new_violations_leave_out_what_the_base_case_already_has() {
     assert_eq!((r.dead_buses, r.violations, r.new_violations), (1, 1, 0));
 }
 
+/// Two buses, bus 1 slack, a `load` MW at bus 2 and two parallel branches (`x1`, `x2`) that both have RATE_A `ra` and RATE_C `rc`.
+fn parallel(load: f64, x1: f64, x2: f64, ra: f64, rc: f64) -> String {
+    format!(
+        "mpc.baseMVA = 100;\n\
+         mpc.bus = [\n 1 3 0 0 0 0 1 1 0 13.8 1 1.1 0;\n 2 1 {load} 0 0 0 1 1 0 13.8 1 1.1 0;\n];\n\
+         mpc.gen = [\n 1 0 0 1000 -1000 1 100 1 1000 0 0 0 0 0 0 0 0 0 0 0 0;\n];\n\
+         mpc.branch = [\n 1 2 0 {x1} 0 {ra} 0 {rc} 0 0 1 -360 360;\n 1 2 0 {x2} 0 {ra} 0 {rc} 0 0 1 -360 360;\n];\n"
+    )
+}
+
 #[test]
-fn a_violation_the_outage_removes_or_a_bus_not_in_the_base_is_counted_right() {
-    // base case is clean; an outage that opens a violation counts it as new
-    let two = two_bus(10.0, 0.95, 0.0, "", 1);
-    let clean = analyze::n_minus_1(&grid(&two, Islands::Fail).snapshot(), MINUTE, 1);
-    assert!(clean.rows.iter().all(|r| r.new_violations <= r.violations));
+fn an_outage_that_makes_a_violation_in_a_clean_base_counts_it_as_new() {
+    // each branch carries 75 MW of a 150 MW load: no violation; with one out, the other carries all of it
+    let s = grid(&parallel(150.0, 0.1, 0.1, 100.0, 0.0), Islands::Fail).snapshot();
+    assert!(analyze::report(&s).violations.is_empty());
+    let n = analyze::n_minus_1(&s, MINUTE, 1);
+    assert_eq!(n.rows.len(), 2);
+    for r in &n.rows {
+        assert!(r.violations > 0, "{r:?}");
+        assert_eq!(r.new_violations, r.violations, "{r:?}");
+    }
+}
+
+#[test]
+fn a_base_violation_that_an_outage_carries_over_is_not_new_and_a_bus_not_in_the_base_is_counted() {
     let n = analyze::n_minus_1(&committed("case14").snapshot(), MINUTE, 1);
     assert!(n.rows.iter().all(|r| r.new_violations <= r.violations));
     assert!(
         n.rows.iter().any(|r| r.violations > r.new_violations),
         "case14 has base violations that carry into its rows"
     );
+}
+
+#[test]
+fn a_thermal_violation_compares_the_flow_in_mva_when_the_ratings_differ() {
+    // branch 2 carries about 140 MVA in the base (140 % of RATE_A 100) and about 200 MVA with branch 1 out (133 % of RATE_C 150):
+    // the percent is lower, the flow is higher, so it is new
+    let s = grid(&parallel(200.0, 0.07, 0.03, 100.0, 150.0), Islands::Fail).snapshot();
+    let base = analyze::report(&s);
+    let (was, now) = (base.branches[1].loading.unwrap(), 100.0 * 200.0 / 150.0);
+    assert!(was > now, "{was} {now}");
+    assert!(base
+        .violations
+        .iter()
+        .any(|v| v.element == base.branches[1].device));
+    let n = analyze::n_minus_1(&s, MINUTE, 1);
+    assert_eq!(
+        (n.rows[0].violations, n.rows[0].new_violations),
+        (1, 1),
+        "{n:?}"
+    );
+    // branch 2 out: branch 1 goes from about 60 MVA to 200: also new
+    assert_eq!(n.rows[1].new_violations, 1, "{n:?}");
+}
+
+/// Bus 1 slack at `v1`, gen 2 on bus 2 (Vg 1, Q -5..5) behind a strong branch to bus 1 and a weak one to bus 3, bus 3 a strong
+/// source at `v3`. In the base gen 2 sits at the Q limit that the strong branch pulls it to; with that branch out it hits the other.
+fn q_pair(v1: f64, v3: f64) -> String {
+    format!(
+        "mpc.baseMVA = 100;\n\
+         mpc.bus = [\n 1 3 0 0 0 0 1 {v1} 0 13.8 1 1.2 0.8;\n 2 2 0 0 0 0 1 1 0 13.8 1 1.2 0.8;\n 3 2 0 0 0 0 1 {v3} 0 13.8 1 1.2 0.8;\n];\n\
+         mpc.gen = [\n 1 0 0 1000 -1000 {v1} 100 1 1000 0 0 0 0 0 0 0 0 0 0 0 0;\n 2 0 0 5 -5 1 100 1 1000 0 0 0 0 0 0 0 0 0 0 0 0;\n 3 0 0 1000 -1000 {v3} 100 1 1000 0 0 0 0 0 0 0 0 0 0 0 0;\n];\n\
+         mpc.branch = [\n 1 2 0 0.02 0 0 0 0 0 0 1 -360 360;\n 2 3 0 0.1 0 0 0 0 0 0 1 -360 360;\n];\n"
+    )
+}
+
+#[test]
+fn a_q_limit_on_the_other_side_is_new_and_on_the_same_side_is_not() {
+    for (v1, v3, base_at) in [(1.1, 0.9, -5.0), (0.9, 1.1, 5.0)] {
+        let s = grid(&q_pair(v1, v3), Islands::Fail).snapshot();
+        let base = analyze::report(&s);
+        let q = |vs: &[analyze::Violation]| {
+            vs.iter()
+                .find(|v| v.kind == ViolationKind::QLimit && v.element.contains("2"))
+                .map(|v| v.value)
+        };
+        assert_eq!(q(&base.violations), Some(base_at), "{v1} {v3}");
+        let n = analyze::n_minus_1(&s, MINUTE, 1);
+        // branch 1-2 out: gen 2 is pulled the other way, to the other limit: new
+        assert_eq!(n.rows[0].new_violations, 1, "{v1} {v3} {n:?}");
+        // branch 2-3 out: gen 2 stays at the same limit as in the base: not new
+        assert_eq!(n.rows[1].violations, 1, "{v1} {v3} {n:?}");
+        assert_eq!(n.rows[1].new_violations, 0, "{v1} {v3} {n:?}");
+    }
 }
 
 /// Bus 1 slack at 1 pu, bus 2 a 20 MW load, bus 3 a 40 MW load at the end of a long branch. `lim` is the VMIN of bus 1 and 2
