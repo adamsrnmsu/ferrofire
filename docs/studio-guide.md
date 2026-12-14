@@ -35,6 +35,8 @@ number box for every writable tag, and plots fill in below. Closing the browser 
 
 On a model with many tags, open **Tags** under a plot and type in the filter: `bus 7 v` finds `bus7.v_pu`. **Select shown** plots the matches (at most 24 per chart), **Clear** unchecks everything and **Picked only** lists just what you ticked.
 
+**Normalize**, next to **Tags**, puts the analog lines on one scale. **Percent of rating** shows each tag as a percent of the rating of its block (`mva_max`, or `mw_max` for a generator). A tag with no rating is not shown, and a note under the plot names it. **Change from start of plot** starts every line at 0. **Scale 0 to 1** stretches each line between its own lowest and highest value. **Absolute value** removes the sign, so a line flow that grows in either direction goes up. The binary plot does not change.
+
 Double-click a block to go straight to its parameters: the inspector opens on that block with the first field ready to type in. A block with a long list (a sensor has 11) has a **Filter parameters** box above the table. While a model is running, parameters cannot be edited: stop the run first. Right-click a block for a menu of Edit parameters, Duplicate, Copy id and Delete (and Edit ladder on a `plc`).
 
 ![The lock and dam model running, with live controls](img/studio/lock-and-dam-live.png)

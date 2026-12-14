@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { say, useStore } from "./store";
 import { blockLabel, controls, faultBadge, sig, useTags, writeTags, type Control } from "./live";
 import { Ladder } from "./LadderDialog";
-import { defaultTags, Plot, PlotTagPicker } from "./PlotChart";
+import { normalize, NORMALIZE_UNIT, ratingTag, type Normalize } from "./normalize";
+import { defaultTags, NormalizeSelect, Plot, PlotTagPicker } from "./PlotChart";
 import { PlotWindow } from "./PlotWindow";
 import { tagGroups } from "./tagGroups";
 
@@ -145,15 +146,24 @@ export function LivePlots() {
   const chosen = picked ?? defaultTags(tags.filter((t) => t.tag in run.values));
   const range: [number, number] = [Math.max(0, run.t - 120), Math.max(0, run.t - 120) + 120];
   const t = hist.map((s) => s.t);
-  const plots = (["analog", "binary"] as const).flatMap((kind) => {
-    const names = chosen.filter((n) => (tags.find((x) => x.tag === n)?.kind ?? "analog") === kind);
-    return names.length ? [{ kind, lines: names.map((n) => ({ name: n, y: hist.map((s) => s.v[n] ?? NaN) })) }] : [];
-  });
+  const [norm, setNorm] = useState<Normalize>("none");
+  const lines = (kind: "analog" | "binary") =>
+    chosen.filter((n) => (tags.find((x) => x.tag === n)?.kind ?? "analog") === kind).map((n) => ({ name: n, y: hist.map((s) => s.v[n] ?? NaN) }));
+  const rating = (n: string) => {
+    const r = ratingTag(n, (x) => x in run.values);
+    return r ? hist.map((s) => s.v[r] ?? NaN) : undefined;
+  };
+  const analog = normalize(lines("analog"), norm, rating);
+  const plots = [
+    { kind: "analog", lines: analog.lines },
+    { kind: "binary", lines: lines("binary") },
+  ].filter((p) => p.lines.length);
   const content = (
     <div className={view === "drawer" ? "plots" : "plots fill"}>
       <div className="bar">
         <b>Live</b>
         <PlotTagPicker tags={live} picked={chosen} groups={groups} onChange={(tags) => dispatch({ type: "plotTags", tags })} />
+        <NormalizeSelect value={norm} onChange={setNorm} />
         {view !== "window" && (
           <>
             <button className="btn" onClick={() => setView(view === "full" ? "drawer" : "full")}>
@@ -168,9 +178,18 @@ export function LivePlots() {
       <div className="plotrow">
         {plots.length === 0 && <p className="sub">Pick a tag to plot.</p>}
         {plots.map((p) => (
-          <Plot key={p.kind} title={p.kind === "analog" ? "Analog tags" : "Binary tags"} t={t} lines={p.lines} range={range} fill={view !== "drawer"} />
+          <Plot
+            key={p.kind}
+            title={p.kind === "analog" ? "Analog tags" : "Binary tags"}
+            unit={p.kind === "analog" ? NORMALIZE_UNIT[norm] : ""}
+            t={t}
+            lines={p.lines}
+            range={range}
+            fill={view !== "drawer"}
+          />
         ))}
       </div>
+      {analog.skipped.length > 0 && <p className="sub">No rating, so not shown: {analog.skipped.join(", ")}</p>}
     </div>
   );
   return (
