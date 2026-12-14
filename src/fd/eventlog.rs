@@ -19,6 +19,9 @@ struct Shared {
     pending: Mutex<Pending>,
     sink: Mutex<Box<dyn Write + Send>>,
     ready: Condvar,
+    /// Writer wake-ups, for the test that an idle log never wakes it.
+    #[cfg(test)]
+    laps: std::sync::atomic::AtomicU64,
 }
 
 #[derive(Default)]
@@ -93,19 +96,25 @@ impl EventLog {
             pending: Mutex::default(),
             sink: Mutex::new(sink),
             ready: Condvar::new(),
+            #[cfg(test)]
+            laps: Default::default(),
         });
         let sh = shared.clone();
         let writer = std::thread::spawn(move || loop {
             {
-                let mut p = lock(&sh.pending);
-                if !p.closed {
-                    // no wake-up per line: a request never signals the writer, which looks every 20 ms
-                    p = sh
-                        .ready
-                        .wait_timeout(p, std::time::Duration::from_millis(20))
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0;
-                }
+                // park while the queue is empty: an idle log never wakes this thread
+                let p = lock(&sh.pending);
+                let p = sh
+                    .ready
+                    .wait_while(p, |p| p.lines.is_empty() && !p.closed)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                #[cfg(test)]
+                sh.laps.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                // the first line woke us: let a batch build for 20 ms, as before, unless the log closes
+                let _ = sh
+                    .ready
+                    .wait_timeout_while(p, std::time::Duration::from_millis(20), |p| !p.closed)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
             sh.flush();
             if lock(&sh.pending).closed {
@@ -121,7 +130,7 @@ impl EventLog {
         }
     }
 
-    /// Write the queued lines now. The writer thread does it every 20 ms; a caller that must see the lines at once (a test) calls this.
+    /// Write the queued lines now. The writer thread does it within 20 ms of the first queued line; a caller that must see the lines at once (a test) calls this.
     pub fn flush(&self) {
         self.shared.flush();
     }
@@ -136,6 +145,7 @@ impl EventLog {
         if p.at.is_empty() || p.sec != now {
             (p.sec, p.at) = (now, stamp(now + crate::sys::utc_offset(now)));
         }
+        let first = p.lines.is_empty();
         let (seq, at) = (p.seq, std::mem::take(&mut p.at));
         let _ = write!(
             Clean(&mut p.lines),
@@ -147,6 +157,9 @@ impl EventLog {
         p.seq += 1;
         let full = p.lines.len() > MAX_QUEUED;
         drop(p);
+        if first {
+            self.shared.ready.notify_one(); // the parked writer; later lines join its batch
+        }
         if full {
             self.shared.flush();
         }
@@ -351,6 +364,31 @@ mod tests {
         let text = String::from_utf8(lock(&buf.0).clone()).unwrap();
         let events: Vec<&str> = text.lines().map(|l| l.split(',').nth(4).unwrap()).collect();
         assert_eq!(events, ["first", "second"]);
+    }
+
+    #[test]
+    fn an_idle_writer_sleeps_until_the_first_line() {
+        let buf = Buf::default();
+        let log = EventLog::to("m", Box::new(buf.clone()));
+        std::thread::sleep(std::time::Duration::from_millis(300)); // a 20 ms poll would lap about 15 times
+        let laps = |l: &EventLog| l.shared.laps.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(laps(&log) <= 1, "idle writer woke {} times", laps(&log));
+        log.log("info", "e", "");
+        let t = std::time::Instant::now();
+        while lock(&buf.0).is_empty() {
+            assert!(t.elapsed().as_secs() < 5, "first line never written");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let t = std::time::Instant::now();
+        drop(log); // the parked writer must wake on close
+        assert!(t.elapsed().as_secs() < 5, "close did not end the writer");
+    }
+
+    #[test]
+    fn dropping_an_idle_log_ends_the_writer() {
+        let t = std::time::Instant::now();
+        drop(EventLog::to("m", Box::new(std::io::sink())));
+        assert!(t.elapsed().as_secs() < 5);
     }
 
     #[test]
