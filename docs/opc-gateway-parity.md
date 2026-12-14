@@ -32,7 +32,7 @@ Run `make opc-parity RANGE=<phenix-waterway-range checkout>` or `PY_GATEWAY=<opc
    - Browse `ns=2`. Compare the node list, the data type and the write flag.
    - Wait until every node is Good with the RTU value.
    - Read every node once each second for 60 seconds.
-   - Write every writable node. Read the RTU register (Modbus), or the RTU tag over its control port (DNP3). Read the nodes again after a poll.
+   - Write every writable node. Read the RTU register (Modbus), or the RTU tag over its control port (DNP3). A write must stay right for 1 second. If an RTU value is wrong, the client writes that node again (4 times at most) and counts each resend. Read the nodes again after a poll.
    - Stop `rtu-1`. Nodes of `rtu-1` must turn Bad. Nodes of `rtu-2` must stay Good. Start `rtu-1`. The nodes must turn Good again.
 6. The host compares the two result files and prints one PASS or FAIL line for each check.
 
@@ -41,7 +41,8 @@ Run the target twice: both runs passed on both configs.
 ## Findings
 
 1. Tie rounding (fixed). A write of 700.0 on the range 0 to 1000 is count 45874.5. Python `round()` rounds half to even and writes 45874. ferrofire rounded half away from zero and wrote 45875, for 3 of the 13 pump-station writes. ferrofire now uses `round_ties_even` in `src/fd/proto/opcua/mod.rs` (ferrofire-ftd8), and both gateways write the same register.
-2. Bad status code. Both gateways use `BadCommunicationError` (0x80050000) for a lost RTU.
+2. Python gateway bug: stale poll echo (open, ferrofire-wu4f). In 1 of 3 runs, 3 of 13 Python writes left the RTU at the initial value of the node (counts 51772, 55049 and 44563) instead of 45874. The gateway compares each datachange value with a cache when the notification is delivered, not when the value is set. If a poll read the RTU before the client write and sets the node after it, the delivered stale poll value looks like a client write. The gateway then writes it to the RTU. A local run of the pinned gateway with a poll interval of 0.05 s reproduced it: the wrong RTU values were the initial values of the nodes. ferrofire does not do this, and the check fails if a ferrofire write needs a resend. The harness sends a Python write again and prints a `NOTE python gateway bug` line. The final RTU value must still be within 1 count.
+3. Bad status code. Both gateways use `BadCommunicationError` (0x80050000) for a lost RTU.
 
 ## Limits of this test
 
