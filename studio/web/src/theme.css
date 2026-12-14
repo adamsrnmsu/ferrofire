@@ -150,10 +150,16 @@ header .btn[aria-pressed="true"] { border-color: #93c5fd; }
 .drop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 5; display: flex; flex-direction: column; gap: 4px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 6px; }
 
 .bottom:not(.react-flow__panel) { height: 290px; flex-shrink: 0; background: var(--panel); border-top: 1px solid var(--border); display: flex; min-height: 0; }
+.bottom.full:not(.react-flow__panel) { height: 70vh; }
 .simin { width: 330px; flex-shrink: 0; padding: 10px 14px; overflow-y: auto; border-right: 1px solid var(--border); }
 .plots { flex: 1; min-width: 0; padding: 8px 14px; overflow-y: auto; }
 .plotrow { display: flex; gap: 14px; }
 .plot { flex: 1; min-width: 0; }
+.plots.fill { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; }
+.plots.fill .plotrow { flex: 1; min-height: 0; }
+.plot.fill { display: flex; flex-direction: column; }
+.plot.fill .pbox { flex: 1; min-height: 0; overflow: hidden; }
+.pbox svg { display: block; }
 .plot .pt { font-weight: 700; margin-bottom: 2px; }
 .legend span { margin-right: 10px; }
 .bar { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }

@@ -2,25 +2,31 @@ import { useEffect, useRef, useState } from "react";
 import type { TagInfo } from "./api";
 import { sig } from "./live";
 import { MARGIN, path, scale } from "./plot";
+import type { TagGroup } from "./tagGroups";
 
 export interface Line { name: string; y: number[] }
 /** One colour per series, from the theme variables --s0 .. --s5. */
 export const seriesColor = (i: number) => `var(--s${i % 6})`;
 
-/** A responsive SVG line plot of `lines` against `t`. `range` fixes the time axis. */
-export function Plot({ title, t, lines, range, height = 190 }: { title: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number }) {
+/** A responsive SVG line plot of `lines` against `t`. `range` fixes the time axis. With `fill`, the plot is as tall as its box
+ * (never under `height`), for the expanded drawer and the plot window. */
+export function Plot({ title, t, lines, range, height = 190, fill = false }: { title: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [w, setW] = useState(480);
+  const [size, setSize] = useState({ w: 480, h: 0 });
   useEffect(() => {
     const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(([e]) => e && setW(Math.max(200, Math.floor(e.contentRect.width))));
+    // the observer of the element's own window: in the plot window, one from the opener does not see it resize
+    const RO = el?.ownerDocument.defaultView?.ResizeObserver;
+    if (!el || !RO) return;
+    const ro = new RO(([e]) => e && setSize({ w: Math.max(200, Math.floor(e.contentRect.width)), h: Math.floor(e.contentRect.height) }));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const s = scale(t, lines.map((l) => l.y), w, height, range);
+  const w = size.w;
+  const h = fill ? Math.max(height, size.h) : height;
+  const s = scale(t, lines.map((l) => l.y), w, h, range);
   return (
-    <div className="plot" ref={ref}>
+    <div className={fill ? "plot fill" : "plot"}>
       <div className="pt">
         {title} <span className="sub">vs time (s)</span>
       </div>
@@ -31,7 +37,8 @@ export function Plot({ title, t, lines, range, height = 190 }: { title: string; 
           </span>
         ))}
       </div>
-      <svg width={w} height={height} role="img" aria-label={title}>
+      <div className="pbox" ref={ref}>
+      <svg width={w} height={h} role="img" aria-label={title}>
         {s.ticks.y.map((v) => (
           <g key={v}>
             <line x1={MARGIN.l} x2={w - MARGIN.r} y1={s.y(v)} y2={s.y(v)} className="grid" />
@@ -41,7 +48,7 @@ export function Plot({ title, t, lines, range, height = 190 }: { title: string; 
           </g>
         ))}
         {s.ticks.t.map((v) => (
-          <text key={v} x={s.x(v)} y={height - 8} textAnchor="middle" className="axis">
+          <text key={v} x={s.x(v)} y={h - 8} textAnchor="middle" className="axis">
             {v}
           </text>
         ))}
@@ -49,6 +56,7 @@ export function Plot({ title, t, lines, range, height = 190 }: { title: string; 
           <path key={l.name} d={path(t, l.y, s.x, s.y)} fill="none" stroke={seriesColor(i)} strokeWidth={2} />
         ))}
       </svg>
+      </div>
     </div>
   );
 }
@@ -68,12 +76,14 @@ export const MAX_SELECT_SHOWN = 24;
 export const MAX_ROWS = 200;
 
 /** A filterable checklist of the tags to plot. Picks survive filter changes. */
-export function PlotTagPicker({ tags, picked, onChange }: { tags: TagInfo[]; picked: string[]; onChange(next: string[]): void }) {
+export function PlotTagPicker({ tags, picked, groups, onChange }: { tags: TagInfo[]; picked: string[]; groups?: TagGroup[]; onChange(next: string[]): void }) {
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState(false);
   const [note, setNote] = useState("");
+  const [group, setGroup] = useState("");
+  const inGroup = new Set(groups?.find((g) => g.label === group)?.tags);
   const box = useRef<HTMLDetailsElement>(null);
-  const shown = tags.filter((t) => matches(t.tag, query) && (!only || picked.includes(t.tag)));
+  const shown = tags.filter((t) => (!group || inGroup.has(t.tag)) && matches(t.tag, query) && (!only || picked.includes(t.tag)));
   const rows = shown.slice(0, MAX_ROWS);
   const selectShown = () => {
     const add = shown.map((t) => t.tag).filter((x) => !picked.includes(x));
@@ -100,6 +110,12 @@ export function PlotTagPicker({ tags, picked, onChange }: { tags: TagInfo[]; pic
     >
       <summary>Tags ({picked.length})</summary>
       <input type="search" className="in" aria-label="Filter plot tags" placeholder="Filter tags..." value={query} onChange={(e) => { setQuery(e.target.value); setNote(""); }} />{" "}
+      {groups && groups.length > 0 && (
+        <select aria-label="Tag group" value={group} onChange={(e) => { setGroup(e.target.value); setNote(""); }}>
+          <option value="">All tags</option>
+          {groups.map((g) => <option key={g.label} value={g.label}>{g.label} ({g.tags.length})</option>)}
+        </select>
+      )}{" "}
       <span className="sub" aria-live="polite">
         {shown.length} of {tags.length}
       </span>

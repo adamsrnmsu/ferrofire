@@ -2,6 +2,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import type { TagInfo } from "./api";
+import type { TagGroup } from "./tagGroups";
 import { matches, MAX_SELECT_SHOWN, PlotTagPicker } from "./PlotChart";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -27,12 +28,12 @@ describe("matches", () => {
   });
 });
 
-function mount(tags: TagInfo[], start: string[] = []) {
+function mount(tags: TagInfo[], start: string[] = [], groups?: TagGroup[]) {
   const host = document.createElement("div");
   document.body.append(host);
   let picked = start;
   const root = createRoot(host);
-  const draw = () => root.render(createElement(PlotTagPicker, { tags, picked, onChange: (n: string[]) => { picked = n; act(draw); } }));
+  const draw = () => root.render(createElement(PlotTagPicker, { tags, picked, groups, onChange: (n: string[]) => { picked = n; act(draw); } }));
   act(draw);
   const btn = (name: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === name)!;
   const type = (v: string) => {
@@ -42,8 +43,15 @@ function mount(tags: TagInfo[], start: string[] = []) {
       el.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
+  const group = (label: string) => {
+    const el = host.querySelector<HTMLSelectElement>('[aria-label="Tag group"]')!;
+    act(() => {
+      el.value = [...el.options].find((o) => o.text.startsWith(label))!.value;
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
   const rows = () => [...host.querySelectorAll(".chips input")].length;
-  return { host, btn, type, rows, picked: () => picked, count: () => host.querySelector("[aria-live]")!.textContent };
+  return { host, btn, type, group, rows, picked: () => picked, count: () => host.querySelector("[aria-live]")!.textContent };
 }
 
 describe("PlotTagPicker", () => {
@@ -102,5 +110,33 @@ describe("PlotTagPicker", () => {
     act(() => { b.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(d.open).toBe(false);
     expect(document.activeElement).toBe(d.querySelector("summary"));
+  });
+  const abc = ["a.x", "b.x", "c.x"].map(tg);
+  const ab = [{ label: "ab", tags: ["a.x", "b.x"] }];
+  it("a group narrows the shown tags and Select shown picks them", () => {
+    const m = mount(abc, [], ab);
+    m.group("ab");
+    act(() => m.btn("Select shown").click());
+    expect(m.picked()).toEqual(["a.x", "b.x"]);
+  });
+  it("the group and the text filter both apply", () => {
+    const m = mount(abc, [], ab);
+    m.group("ab");
+    m.type("b");
+    expect(m.count()).toBe("1 of 3");
+  });
+  it("a group bigger than the cap picks 24 and says how many were left out", () => {
+    const t = Array.from({ length: 30 }, (_, i) => tg(`t${i}.x`));
+    const m = mount(t, [], [{ label: "big", tags: t.map((x) => x.tag) }]);
+    m.group("big");
+    act(() => m.btn("Select shown").click());
+    expect(m.picked().length).toBe(MAX_SELECT_SHOWN);
+    expect(m.host.textContent).toContain("Plotting is capped at 24 tags; 6 shown tags were not added.");
+    m.group("All tags");
+    expect(m.host.textContent).not.toContain("capped at 24");
+  });
+  it("draws no group select without groups", () => {
+    expect(mount(abc).host.querySelector('[aria-label="Tag group"]')).toBeNull();
+    expect(mount(abc, [], []).host.querySelector('[aria-label="Tag group"]')).toBeNull();
   });
 });

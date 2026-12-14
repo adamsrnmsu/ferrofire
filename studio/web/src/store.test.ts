@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Diagram, WsEvent } from "./api";
+import type { Diagram, RunEvent, WsEvent } from "./api";
 import { initial, reducer, restoreDiagram, type Open, type State } from "./store";
 
 const dg = (n: number): Diagram => ({
@@ -147,5 +147,38 @@ describe("lesson undo", () => {
     const m = reducer(st(), { type: "marks", marks: { b0: "ok" } });
     expect(reducer(m, { type: "loaded", open: { ...open(1), name: "other" } }).marks).toEqual({});
     expect(reducer(m, { type: "loaded", open: open(5) }).marks).toEqual({ b0: "ok" });
+  });
+
+  describe("plot", () => {
+    const r = (t: number, name = "a"): RunEvent => ({ name, rev: 4, t, step_ms: 10, overruns: 0, values: { x: t }, ports: {}, hardware: "off", stopped: null });
+    const times = (s: State) => s.plot.hist.map((x) => x.t);
+    it("run events build the plot history", () => {
+      const s = [r(1), r(2)].reduce((acc, run) => reducer(acc, { type: "run", run }), st());
+      expect(times(s)).toEqual([1, 2]);
+    });
+    it("a run that starts over starts the history over", () => {
+      const s = [r(5), r(1)].reduce((acc, run) => reducer(acc, { type: "run", run }), st());
+      expect(times(s)).toEqual([1]);
+    });
+    it("plotTags sets the pick and undefined restores the default", () => {
+      let s = reducer(reducer(st(), { type: "run", run: r(1) }), { type: "plotTags", tags: ["x"] });
+      expect(s.plot.picked).toEqual(["x"]);
+      s = reducer(s, { type: "plotTags", tags: undefined });
+      expect(s.plot.picked).toBeUndefined();
+    });
+    it("a stopped run keeps the plot", () => {
+      let s = reducer(st(), { type: "run", run: r(1) });
+      s = reducer(s, { type: "run", run: { ...r(2), stopped: "done" } });
+      expect(times(s)).toEqual([1]);
+    });
+    it("opening another diagram drops its history and pick", () => {
+      let s = reducer(reducer(st(), { type: "run", run: r(1) }), { type: "plotTags", tags: ["x"] });
+      s = reducer(s, { type: "loaded", open: { ...open(1), name: "b" } });
+      expect(s.plot).toEqual({ name: "b", hist: [] });
+    });
+    it("a run of another diagram does not touch the plot", () => {
+      const s = reducer(reducer(st(), { type: "run", run: r(1) }), { type: "run", run: r(2, "z") });
+      expect(times(s)).toEqual([1]);
+    });
   });
 });

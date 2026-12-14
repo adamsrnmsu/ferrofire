@@ -1,6 +1,7 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useReducer, useRef, type Dispatch, type ReactNode } from "react";
 import { api, ApiError, type ArrangeReq, type BlockType, type Diagram, type Issue, type Kind, type Moved, type Op, type Ports, type Program, type RunEvent, type Summary, type WsEvent } from "./api";
 import { connect } from "./events";
+import { push, type Sample } from "./live";
 import { undoOps } from "./graph";
 import { emitRange } from "./rangeStore";
 import { lessonDiagram, pushUndo } from "./lessons";
@@ -26,11 +27,14 @@ export interface State {
   undoStack: { name: string; stack: Diagram[] };
   /** bumped after an arrange, so the canvas fits the new layout */
   fit: number;
+  /** the live plot's history and picked tags; `picked` undefined means the default pick */
+  plot: { name: string; hist: Sample[]; picked?: string[] };
 }
 export type Action =
   | { type: "loaded"; registry?: BlockType[]; diagrams?: Summary[]; open?: Open | null }
   | { type: "event"; event: WsEvent }
   | { type: "run"; run: RunEvent | undefined }
+  | { type: "plotTags"; tags: string[] | undefined }
   | { type: "issues"; name: string; issues: Issue[] }
   | { type: "conflictReloaded"; open: Open }
   | { type: "toast"; text: string }
@@ -42,7 +46,7 @@ export type Action =
   | { type: "popUndo"; name: string }
   | { type: "theme"; theme: Theme };
 
-export const initial: State = { registry: [], diagrams: [], toasts: [], theme: "light", marks: {}, undoStack: { name: "", stack: [] }, fit: 0 };
+export const initial: State = { registry: [], diagrams: [], toasts: [], theme: "light", marks: {}, undoStack: { name: "", stack: [] }, fit: 0, plot: { name: "", hist: [] } };
 
 let nextToast = 1;
 const withToast = (s: State, text: string): State => ({ ...s, toasts: [...s.toasts, { id: nextToast++, text }] });
@@ -96,6 +100,7 @@ function step(s: State, a: Action): State {
         open: a.open === undefined ? s.open : (a.open ?? undefined),
         // a run belongs to the open diagram
         run: a.open === undefined || s.run?.name === a.open?.name ? s.run : undefined,
+        plot: a.open && a.open.name !== s.open?.name ? { name: a.open.name, hist: [] } : s.plot,
       };
     case "event":
       return onEvent(s, a.event);
@@ -104,8 +109,11 @@ function step(s: State, a: Action): State {
       if (a.run !== undefined && a.run.name !== s.open?.name) return s;
       // the last event of a run ends the live view, and says why
       if (a.run?.stopped) return withToast({ ...s, run: undefined }, `Run stopped: ${a.run.stopped}`);
-      return { ...s, run: a.run };
+      const base = a.run && s.plot.name !== a.run.name ? { name: a.run.name, hist: [] } : s.plot;
+      return { ...s, run: a.run, plot: a.run ? { ...base, hist: push(base.hist, a.run) } : s.plot };
     }
+    case "plotTags":
+      return { ...s, plot: { ...s.plot, picked: a.tags } };
     case "issues":
       // a validation of a diagram that is no longer the open one is dropped
       return s.open?.name === a.name ? { ...s, open: { ...s.open, issues: a.issues } } : s;

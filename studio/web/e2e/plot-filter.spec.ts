@@ -22,3 +22,19 @@ test("typing bus narrows the plot tags, Select shown plots them all", async ({ p
   await page.getByLabel("Filter plot tags").press("Escape");
   await expect(page.getByLabel("Filter plot tags")).toBeHidden();
 });
+
+test("picking the bus group plots only bus tags", async ({ page }) => {
+  await openEditor(page);
+  await pick(page, "ieee9");
+  await page.getByRole("button", { name: "Simulate" }).click();
+  await page.getByText("Tags (", { exact: false }).click();
+  const group = page.getByLabel("Tag group");
+  await group.selectOption({ label: (await group.locator("option", { hasText: /^bus \(/ }).textContent())! });
+  await page.getByRole("button", { name: "Clear" }).click();
+  await page.getByRole("button", { name: "Select shown" }).click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".bottom svg path[stroke]").first()).toBeAttached();
+  const names = await page.locator(".bottom .legend > span").allTextContents();
+  expect(names.length).toBeGreaterThan(0);
+  for (const n of names) expect(n.replace("━", "").trim()).toMatch(/^bus-/);
+});
