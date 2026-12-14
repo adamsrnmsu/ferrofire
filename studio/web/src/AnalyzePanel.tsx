@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { analyzePower, type NMinus1, type PowerReport } from "./api";
+import { analyzePower, ApiError, type NMinus1, type PowerReport } from "./api";
 import { busLabel, failBanner, fmtLoading, fmtNum, fmtViolation, outageBad, worstFirst } from "./analyze";
 import { say, useStore } from "./store";
 
@@ -27,8 +27,11 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
       setErr(undefined);
     } catch (e) {
       if (my !== seq.current) return;
-      setRep(undefined);
-      setN1(undefined);
+      // A 409 means another N-1 runs: keep the report on screen and show the error above it.
+      if (!(e instanceof ApiError && e.status === 409)) {
+        setRep(undefined);
+        setN1(undefined);
+      }
       setErr(say(e));
     } finally {
       if (my === seq.current) setBusy(false);

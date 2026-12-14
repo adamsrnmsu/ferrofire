@@ -81,15 +81,21 @@ fn a_model_without_power_has_no_snapshot() {
 
 /// A router over a workspace folder that holds `files` (name, text) as they are.
 fn app(tag: &str, files: &[(&str, String)]) -> Router {
+    app_runs(tag, files).0
+}
+
+/// The same, with a handle on the server's `Runs`.
+fn app_runs(tag: &str, files: &[(&str, String)]) -> (Router, Arc<Runs>) {
     let d = std::env::temp_dir().join(format!("ff-analyze-{}-{tag}", std::process::id()));
     std::fs::remove_dir_all(&d).ok();
     std::fs::create_dir_all(&d).unwrap();
     for (n, t) in files {
         std::fs::write(d.join(format!("{n}.yaml")), t).unwrap();
     }
-    router(AppState {
+    let runs = Arc::new(Runs::new(broadcast::channel(4096).0));
+    let router = router(AppState {
         ws: Arc::new(Mutex::new(Workspace::open(&d).unwrap())),
-        runs: Arc::new(Runs::new(broadcast::channel(4096).0)),
+        runs: runs.clone(),
         cfg: Arc::new(Config {
             dir: d.clone(),
             token: None,
@@ -102,7 +108,8 @@ fn app(tag: &str, files: &[(&str, String)]) -> Router {
         range: Default::default(),
         #[cfg(feature = "elastic")]
         tutor: Arc::new(ferrofire::studio::tutor::Tutor::new(true, None, None)),
-    })
+    });
+    (router, runs)
 }
 
 async fn call(app: &Router, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
@@ -226,13 +233,14 @@ async fn every_violation_tag_is_a_tag_of_the_run() {
     call(&app, "DELETE", "/api/diagrams/g/run", json!(null)).await;
 }
 
-/// A ring of 300 buses with a generator every 30 buses and a load on every bus.
-fn ring300() -> String {
-    let buses: Vec<String> = (1..=300)
+/// A ring of `n` buses (a multiple of 10) with a generator every n/10 buses and a load on every bus.
+fn ring(n: usize) -> String {
+    let step = n / 10;
+    let buses: Vec<String> = (1..=n)
         .map(|i| {
             let ty = if i == 1 {
                 "slack"
-            } else if (i - 1) % 30 == 0 {
+            } else if (i - 1) % step == 0 {
                 "pv"
             } else {
                 "pq"
@@ -240,23 +248,28 @@ fn ring300() -> String {
             format!("{{id: {i}, type: {ty}, pd: 1, qd: 0.3}}")
         })
         .collect();
-    let branches: Vec<String> = (1..=300)
-        .map(|i| format!("{{from: {i}, to: {}, r: 0.01, x: 0.05}}", i % 300 + 1))
+    let branches: Vec<String> = (1..=n)
+        .map(|i| format!("{{from: {i}, to: {}, r: 0.01, x: 0.05}}", i % n + 1))
         .collect();
     let gens: Vec<String> = (0..10)
         .map(|k| {
             format!(
-                "{{bus: {}, pg: 25, qmax: 100, qmin: -100, pmax: 200}}",
-                k * 30 + 1
+                "{{bus: {}, pg: {}, qmax: 100, qmin: -100, pmax: 200}}",
+                k * step + 1,
+                step * 5 / 6
             )
         })
         .collect();
     format!(
-        "version: 1\ndt: 0.1\npower:\n  inline:\n    buses: [{}]\n    branches: [{}]\n    gens: [{}]\n",
+        "version: 1\ndt: 0.1\npower:\n  max_interval: 0.1\n  inline:\n    buses: [{}]\n    branches: [{}]\n    gens: [{}]\n",
         buses.join(", "),
         branches.join(", "),
         gens.join(", ")
     )
+}
+
+fn ring300() -> String {
+    ring(300)
 }
 
 #[tokio::test]
@@ -264,7 +277,6 @@ async fn the_run_keeps_its_budget_while_n1_runs() {
     let app = app("budget", &[("g", ring300())]);
     let (s, v) = call(&app, "POST", "/api/diagrams/g/run", json!({})).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    tokio::time::sleep(Duration::from_secs(2)).await;
     let overruns = |app: &Router| {
         let app = app.clone();
         async move {
@@ -274,6 +286,19 @@ async fn the_run_keeps_its_budget_while_n1_runs() {
                 .clone()
         }
     };
+    // Let the run take 20 steps (2 s of model time) before the first count.
+    let t0 = Instant::now();
+    loop {
+        let (_, v) = call(&app, "GET", "/api/diagrams/g/run", json!(null)).await;
+        if v["t"].as_f64().unwrap_or(0.0) >= 2.0 {
+            break;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(60),
+            "the run did not reach t=2: {v}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let before = overruns(&app).await;
     // Under llvm-cov on a busy CI runner one overrun can happen by chance. If N-1 starved the run for the whole
     // 5 s window, the run would miss about 50 steps (dt 0.1 s), so a growth above 1 still fails.
@@ -284,6 +309,70 @@ async fn the_run_keeps_its_budget_while_n1_runs() {
         before.as_u64().unwrap(),
         overruns(&app).await.as_u64().unwrap(),
     );
+    eprintln!("overruns {b} -> {a}");
     assert!(a <= b + 1, "overruns grew from {b} to {a}");
+    call(&app, "DELETE", "/api/diagrams/g/run", json!(null)).await;
+}
+
+#[tokio::test]
+async fn a_second_n1_is_409_while_one_runs_and_the_base_report_is_not() {
+    let (app, runs) = app_runs("one-n1", &[("g", ieee9_text())]);
+    live_ieee9(&app, None).await;
+    // Hold the slot as a running N-1 does.
+    let held = runs.n1_slot().unwrap();
+    let (s, v) = call(&app, "POST", ANALYZE, json!({"n1": true, "budget_s": 1})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(
+        v["error"],
+        "An N-1 is already running. Try again when it ends."
+    );
+    let (s, v) = call(&app, "POST", ANALYZE, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    drop(held);
+    let (s, v) = call(&app, "POST", ANALYZE, json!({"n1": true, "budget_s": 1})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["n1"]["rows"].is_array());
+    // The request frees the slot when it ends.
+    assert!(runs.n1_slot().is_some());
+    call(&app, "DELETE", "/api/diagrams/g/run", json!(null)).await;
+}
+
+#[test]
+fn a_panic_while_the_slot_is_held_opens_it_again() {
+    let runs = Runs::new(broadcast::channel(4).0);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _slot = runs.n1_slot().unwrap();
+        assert!(runs.n1_slot().is_none());
+        panic!("analysis failed");
+    }));
+    assert!(r.is_err());
+    assert!(runs.n1_slot().is_some());
+}
+
+#[tokio::test]
+async fn a_feeder_model_is_422_with_the_feeder_text() {
+    let fx = models()
+        .parent()
+        .unwrap()
+        .join("tests/fixtures/feeder/ieee13.feeder.json");
+    let y = format!("version: 1\ndt: 0.05\npower:\n  feeder: {}\n", fx.display());
+    let app = app("feeder", &[("g", y)]);
+    let (s, v) = call(&app, "POST", "/api/diagrams/g/run", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = call(&app, "POST", ANALYZE, json!({})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(v["error"], ferrofire::power::analyze::FEEDER);
+    call(&app, "DELETE", "/api/diagrams/g/run", json!(null)).await;
+}
+
+#[tokio::test]
+async fn a_budget_outside_1_to_120_is_clamped_not_refused() {
+    let app = app("clamp", &[("g", ieee9_text())]);
+    live_ieee9(&app, None).await;
+    for b in [json!(-5), json!(1e9)] {
+        let (s, v) = call(&app, "POST", ANALYZE, json!({"n1": true, "budget_s": b})).await;
+        assert_eq!(s, StatusCode::OK, "{b} {v}");
+        assert!(v["n1"]["rows"].is_array(), "{b} {v}");
+    }
     call(&app, "DELETE", "/api/diagrams/g/run", json!(null)).await;
 }

@@ -3,7 +3,7 @@
 
 use super::actions::{self, Bases, CaseFormat, LessonError, SimError, SimRequest};
 use super::assets::{self, Table};
-use super::run::{self, publish_interval, RunError, RunEvent, Runs};
+use super::run::{self, publish_interval, N1Slot, RunError, RunEvent, Runs};
 use super::workspace::{
     edit_shared, name_ok, Created, Edited, Event, EventKind, Op, Shared, Workspace, WsError,
 };
@@ -571,13 +571,27 @@ struct AnalyzePower {
     budget_s: Option<f64>,
 }
 
+/// The N-1 slot when `n1` is true (409 when taken), else none.
+fn n1_slot(runs: &Runs, n1: bool) -> Result<Option<N1Slot>, ApiErr> {
+    let busy = || {
+        refuse(
+            StatusCode::CONFLICT,
+            "An N-1 is already running. Try again when it ends.",
+        )
+    };
+    n1.then(|| runs.n1_slot().ok_or_else(busy)).transpose()
+}
+
 /// Report on the live power case of a run, and the N-1 table when asked. The snapshot is taken between two run ticks, and the
 /// analysis then runs on a blocking thread with one core left free for the run (a panic there is a 500, see `blocking`).
 async fn analyze_power(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
     let r: AnalyzePower = body(&b)?;
     let budget = Duration::from_secs_f64(r.budget_s.unwrap_or(30.0).clamp(1.0, 120.0));
     let runs = st.runs.clone();
+    // The slot moves into the blocking task, so it opens again when the task ends, even if the client leaves or the task panics.
+    let slot = n1_slot(&runs, r.n1)?;
     let v = blocking(move || {
+        let _slot = slot;
         let s = runs
             .power_snapshot(&name)?
             .map_err(|m| refuse(StatusCode::UNPROCESSABLE_ENTITY, m))?;

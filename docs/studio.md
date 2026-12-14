@@ -905,15 +905,17 @@ violation has a plot button that opens its tags. In N-1, press Run N-1 to start 
 new copy of the case.
 
 The run thread gives the server a copy of the case between two steps. The analysis then runs on other threads, and one
-core stays free for the run. For one request, N-1 does not make the run miss its steps. Nothing limits the number of
-N-1 calls at the same time, and up to 4 runs can go at once. On a host with one core, N-1 uses one thread. In these cases
-a run can miss steps. A panic in the analysis is a 500. It does not stop
+core stays free for the run. For one request, N-1 does not make the run miss its steps. The server runs one N-1 at a
+time. A second request with `n1` true gets 409 until the first ends. Closing the page does not stop an N-1, so it
+holds the slot until it ends or its budget runs out. The base report is never refused. Up to 4 runs can go at once. On a
+host with one core, N-1 uses one thread. In these cases a run can miss steps. A panic in the analysis is a 500. It does not stop
 the server or the run.
 
 Errors:
 
 - 404: the diagram has no live run.
 - 422: the diagram has no power model, or it is a feeder.
+- 409: `n1` is true and another N-1 is running. The text says to try again when it ends.
 - 400: the body is not valid JSON.
 
 ## Security

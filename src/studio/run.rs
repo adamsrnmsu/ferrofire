@@ -169,6 +169,17 @@ type Table = Arc<Mutex<HashMap<String, Arc<Run>>>>;
 pub struct Runs {
     tx: broadcast::Sender<RunEvent>,
     table: Table,
+    /// Set while an N-1 analysis runs: only one at a time.
+    n1_busy: Arc<AtomicBool>,
+}
+
+/// Holds the one N-1 slot. The slot opens again when this drops, also on a panic.
+pub struct N1Slot(Arc<AtomicBool>);
+
+impl Drop for N1Slot {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// What an event is made of.
@@ -276,7 +287,14 @@ impl Runs {
         Runs {
             tx,
             table: Table::default(),
+            n1_busy: Arc::default(),
         }
+    }
+
+    /// Take the N-1 slot, or None when an N-1 already runs.
+    pub fn n1_slot(&self) -> Option<N1Slot> {
+        let taken = self.n1_busy.swap(true, Ordering::SeqCst);
+        (!taken).then(|| N1Slot(self.n1_busy.clone()))
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<RunEvent> {
