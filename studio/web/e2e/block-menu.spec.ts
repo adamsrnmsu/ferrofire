@@ -52,6 +52,9 @@ test("Shift+F10 opens it, ArrowDown and Enter pick Duplicate, Escape returns foc
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await stored(request)).blocks.map((b) => b.id)).toEqual(["c", "s1", "o", "s2"]);
   expect((await stored(request)).wires).toHaveLength(2);
+  // the copy, not the original, is the selected block
+  await expect(node(page, "s2")).toHaveClass(/selected/);
+  await expect(node(page, "s1")).not.toHaveClass(/selected/);
 });
 
 test("the menu opened at the bottom-right corner stays inside the viewport", async ({ page }) => {
