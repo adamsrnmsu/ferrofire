@@ -448,6 +448,10 @@ impl Inner {
         if let Some(i) = old.iter().position(|(_, fv)| same(fv, &v)) {
             let (seq, _) = old.remove(i);
             self.ledger.set_state(seq, state, why);
+            if old.is_empty() {
+                self.replaced.remove(tag);
+            }
+            return; // the answer belongs to that in-flight write: a queued write of the same value was not sent yet
         }
         if old.is_empty() {
             self.replaced.remove(tag);
@@ -762,6 +766,22 @@ mod tests {
         s.write_via("to", Value::Analog(4.0), "a", "tui").unwrap();
         s.no_reply(["to"]); // never answered: the replaced write never arrived
         assert_eq!(states(&s)[2].1, State::Rejected);
+    }
+
+    #[test]
+    fn an_answer_for_a_replaced_write_does_not_answer_an_equal_queued_write() {
+        let s = store();
+        s.write_via("to", Value::Analog(1.0), "a", "tui").unwrap();
+        s.pending(0); // A in flight
+        s.write_via("to", Value::Analog(1.0), "a", "tui").unwrap(); // B, same value, replaces A
+        s.ack("to", Value::Analog(1.0)); // the answer to A
+        let got = states(&s);
+        assert_eq!((got[0].1, got[1].1), (State::Acked, State::Queued));
+        assert!(s.is_queued("to"));
+        s.pending(0);
+        s.ack("to", Value::Analog(1.0)); // the answer to B
+        assert_eq!(states(&s)[1].1, State::Acked);
+        assert!(!s.is_queued("to"));
     }
 
     #[test]
