@@ -83,7 +83,7 @@ writes; that is the config author's job.
 4. Restart `ferrofire field-device`, or let `ferrofire watch` do it: it hashes the firmware, the config and the file the
    config's `<ladder><file>` names (a relative path resolves against the config's directory), and restarts the device
    when any of them has the same new hash on two consecutive polls, logging `watch: restart: ladder changed`. The device
-   restarts rather than hot-swapping, so timer and counter state is lost on a program change, and outputs are not re-sent: the first scan queues a `%Q` value only if it differs from the stored one, which starts at 0, so a provider keeps the old value of an output the new program leaves at 0 until it next changes. A deleted or half-written
+   restarts rather than hot-swapping, so timer and counter state is lost on a program change, and the first scan of the new program sends every `%Q` value once, even one that equals the stored value (0 at start), so the provider takes the new state of every output. A deleted or half-written
    ladder file hashes as absent; the restart waits for it to be stable, and a restart onto a missing file fails with
    the file name and backs off like any failed start.
 

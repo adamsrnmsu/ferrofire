@@ -30,6 +30,8 @@ pub struct Ladder {
     pub model: Model,
     pub bridge: Vec<Bind>,
     pub dt: f64,
+    /// No scan yet: the first one sends every `%Q` value, so a restart re-syncs the provider.
+    first: bool,
 }
 
 /// `programs:` or a bare map of name to program, as studio writes them.
@@ -108,11 +110,16 @@ impl Ladder {
         let dt = cycle_ms as f64 / 1000.0;
         let model = solo_model(&p, dt).map_err(|e| named(e, &path))?;
         let bridge = bind(&p, spec, tags, backing, logic_targets)?;
-        Ok(Ladder { model, bridge, dt })
+        Ok(Ladder {
+            model,
+            bridge,
+            dt,
+            first: true,
+        })
     }
 
     /// One scan: copy each mapped tag into its `%I` variable, step the model once, queue every `%Q` value that differs from what
-    /// the tag holds (or has queued). Reads see the store as the cycle began: `<logic>`'s same-cycle writes sit in the queue
+    /// the tag holds (or has queued); the first scan queues them all. Reads see the store as the cycle began: `<logic>`'s same-cycle writes sit in the queue
     /// until the end of the cycle, so neither engine sees the other's result.
     pub fn scan(&mut self, store: &Store) {
         let reads: Vec<(String, Value)> = self
@@ -123,13 +130,14 @@ impl Ladder {
             .collect();
         self.model.apply_writes(&reads);
         self.model.step(self.dt);
+        let first = std::mem::take(&mut self.first);
         for b in self.bridge.iter().filter(|b| b.dir == Dir::Out) {
             let Some(new) = self.model.get(&b.var) else {
                 continue;
             };
             let seen = store.queued(&b.tag);
             let now = seen.or_else(|| store.get(&b.tag));
-            if !now.is_some_and(|c| same(&c, &new)) {
+            if first || !now.is_some_and(|c| same(&c, &new)) {
                 // The ladder wins over a queued write (Modbus, protocol, a stale one) of a different value, unlike `<logic>`, which
                 // skips a queued tag. `write_if_queued` makes the replace atomic: a write landing since `queued()` is not lost
                 // mid-scan, and the ladder overrides it on the next scan. Kind matches by construction.
@@ -819,6 +827,13 @@ wires:
     fn unchanged_output_is_not_requeued_and_a_queued_value_is_compared() {
         let (mut l, s) = tank_ladder(3000, 500, "requeue");
         l.scan(&s);
+        assert_eq!(
+            s.queued("motor"),
+            Some(b(false)),
+            "the first scan sends all"
+        );
+        s.apply_internal();
+        l.scan(&s);
         assert!(!s.is_queued("motor"), "motor is already false");
         put(&s, "start", b(true));
         l.scan(&s);
@@ -843,6 +858,7 @@ wires:
     #[test]
     fn ladder_reads_the_store_not_logic_writes_of_the_same_cycle() {
         let (mut l, s) = tank_ladder(3000, 500, "snapshot");
+        scan(&mut l, &s); // the first scan sends every %Q: get it out of the way
         s.write("start", b(true)).unwrap(); // what <logic> queued this cycle
         l.scan(&s);
         assert!(!s.is_queued("motor"), "the ladder still sees start = false");
