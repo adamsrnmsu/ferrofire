@@ -5,6 +5,7 @@ use crate::fd::config::ConfigError;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
+use std::net::ToSocketAddrs;
 
 type Extra = Map<String, Value>;
 
@@ -84,7 +85,7 @@ pub struct Rtu {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// Listen address: only the host and port of `opc_endpoint` are used.
+    /// Listen address: the host (resolved to an IPv4 address) and port of `opc_endpoint`.
     pub host: String,
     pub port: u16,
     pub namespace_uri: String,
@@ -227,10 +228,16 @@ fn endpoint(url: &str) -> Result<(String, u16), ConfigError> {
         ),
         None => (authority, 4840),
     };
-    match host.is_empty() {
-        true => Err(bad("has no host")),
-        false => Ok((host.to_string(), port)),
+    if host.is_empty() {
+        return Err(bad("has no host"));
     }
+    // The server takes an `ip:port` only, so a host name is looked up here (an IP address needs no lookup).
+    let ip = (host, port)
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut a| a.find(|a| a.is_ipv4()))
+        .ok_or_else(|| bad("has a host that does not resolve to an IPv4 address"))?;
+    Ok((ip.ip().to_string(), port))
 }
 
 /// A whole number that fits `T`, `default` when absent. Names the key, which serde's own range error does not.
@@ -496,8 +503,13 @@ mod tests {
                 r#"{{"opc_endpoint":"{e}","rtus":[{{"name":"r","host":"h","points":[{MODBUS_POINT}]}}]}}"#
             ))
         };
-        let c = parse("opc.tcp://myhost").unwrap();
-        assert_eq!((c.host.as_str(), c.port), ("myhost", 4840));
+        let c = parse("opc.tcp://localhost").unwrap();
+        assert_eq!((c.host.as_str(), c.port), ("127.0.0.1", 4840));
+        let e = parse("opc.tcp://no-such-host.invalid:4840").unwrap_err().0;
+        assert!(
+            e.contains("opc.tcp://no-such-host.invalid:4840") && e.contains("does not resolve"),
+            "{e}"
+        );
         assert!(parse("http://h:1")
             .unwrap_err()
             .0
