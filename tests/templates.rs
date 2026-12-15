@@ -2,7 +2,7 @@
 //! The ieee9 comparison needs target/golden/case9.json from `make golden`.
 use ferrofire::model::{diagram, Model, Value};
 use ferrofire::templates::{
-    all, find, hint_for, instantiate, missing_data, write_to, Category, Form, Template,
+    all, find, hint_for, instantiate, load_error, missing_data, write_to, Category, Form, Template,
 };
 use std::path::{Path, PathBuf};
 
@@ -1013,4 +1013,20 @@ fn try_first_names_only_published_tags() {
             }
         }
     }
+}
+
+#[test]
+fn load_error_adds_the_hint_only_for_a_template_with_missing_data() {
+    let dir = scratch("load-error");
+    write_to(&find("ieee13").unwrap(), "feed", &dir).unwrap();
+    let path = dir.join("feed.yaml");
+    let yaml = std::fs::read_to_string(&path).unwrap();
+    let p = path.to_str().unwrap();
+    let e = load_error("boom".into(), &yaml, p);
+    assert!(e.starts_with(&format!("{p}: boom\n")), "{e}");
+    assert!(e.contains("`make ieee13-export`"), "{e}");
+    assert_eq!(
+        load_error("boom".into(), "version: 1\n", p),
+        format!("{p}: boom")
+    );
 }

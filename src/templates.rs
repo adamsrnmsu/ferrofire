@@ -326,6 +326,17 @@ pub fn hint_for(model_yaml: &str, dir: &Path, name: &str) -> Option<String> {
     missing_data(&t, dir, name)
 }
 
+/// A load error for the model file `path` (whose text is `yaml`), plus the missing-data hint when there is one.
+pub fn load_error(e: String, yaml: &str, path: &str) -> String {
+    let p = Path::new(path);
+    let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let dir = p.parent().unwrap_or(Path::new(""));
+    match hint_for(yaml, dir, name) {
+        Some(h) => format!("{path}: {e}\n{h}"),
+        None => format!("{path}: {e}"),
+    }
+}
+
 #[derive(Args)]
 pub struct Cli {
     #[command(subcommand)]
