@@ -307,6 +307,19 @@ fn a_base_mva_other_than_100_is_rescaled_exactly() {
     }
     assert_import_solves_like(&c, &c, (1e-6, 1e-4));
     assert_import_solves_like(&c, &c9, (1e-6, 1e-4));
+    // and the imported diagram matches the committed PYPOWER result for case9, not only our own solver
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/committed/case9.json");
+    let g: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root).unwrap()).unwrap();
+    let m = Model::load(&to_yaml(&import_case(&c))).unwrap();
+    for i in 1..=9 {
+        for (f, key, tol) in [("voltage", "VM", 1e-4), ("angle", "VA", 1e-3)] {
+            let tag = format!("bus-{i}.{f}");
+            let want = g[key][i - 1].as_f64().unwrap();
+            assert!((analog(&m, &tag) - want).abs() < tol, "{tag}");
+        }
+    }
     let d = import_case(&c);
     let l = d.blocks.iter().find(|b| b.id == "line_4_5").unwrap();
     let r = match l.params["r"] {
