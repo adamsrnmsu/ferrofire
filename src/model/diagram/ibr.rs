@@ -82,10 +82,26 @@ fn ramp_rates(b: &Block) -> Result<(), String> {
     })
 }
 
+/// A lower limit must not exceed the upper one (each with its default when absent or an expression).
+fn ordered(b: &Block, (lo, dlo): (&str, f64), (hi, dhi): (&str, f64)) -> Result<(), String> {
+    match num(b, lo).unwrap_or(dlo) > num(b, hi).unwrap_or(dhi) {
+        true => bad(b, lo, &format!("must not be above `{hi}`")),
+        false => Ok(()),
+    }
+}
+
+/// `tg` above 0, and each of the P and Q limit pairs in order.
+fn limits(b: &Block) -> Result<(), String> {
+    must(b, "tg", |v| v > 0.0, "must be greater than 0")?;
+    ordered(b, ("pmin", -1.0), ("pmax", 1.0))?;
+    ordered(b, ("qmin", -1.0), ("qmax", 1.0))
+}
+
 fn inverter(b: &Block) -> Result<(), String> {
     must(b, "mbase", |v| v > 0.0, "must be greater than 0")?;
     must(b, "fw_k", |v| v > 0.0, "must be greater than 0")?;
     must(b, "fw_db_hz", |v| v >= 0.0, "must not be negative")?;
+    limits(b)?;
     ramp_rates(b)?;
     match text(b, "priority") {
         Some(p) if !matches!(p, "p" | "q") => {
