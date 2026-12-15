@@ -137,6 +137,22 @@ fn a_dead_host_says_so_once_when_only_the_error_text_changes() {
 }
 
 #[test]
+fn a_new_session_says_the_state_again() {
+    let (h, f) = hub();
+    f.on("tcp://a:1340", |_| Ok(OK.into()));
+    let r = range(vec![ctl("a", &[])]);
+    let _c = h.client();
+    let mut rx = h.subscribe();
+    h.connect(|| None);
+    h.tick(&r, 0);
+    assert_eq!(statuses(&mut rx).len(), 1);
+    h.disconnect();
+    h.connect(|| None);
+    h.tick(&r, 500);
+    assert_eq!(statuses(&mut rx).len(), 1, "the new page needs the state");
+}
+
+#[test]
 fn health_map_covers_every_host() {
     let (h, f) = hub();
     f.on("tcp://a:1340", |_| Ok(OK.into()));
