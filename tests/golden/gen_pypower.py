@@ -95,10 +95,12 @@ for name, (cname, lim) in QLIM.items():
 # Phase shifters and off-nominal ratios (no stock golden has a nonzero shift). The patch [[branch_row, RATIO, SHIFT_deg], ...] goes into
 # the JSON so the Rust side and gen_pandapower.py apply the very same one to the same base case. Rows are chosen by (from, to).
 # 8-2, not 9-4: 9-4 has line charging (b 0.176) and a pandapower transformer cannot carry positive b; 8-2 has b = 0
+# case9_shift_b shifts 9-4 anyway: PYPOWER only (no .pp golden), checked by shifter_with_line_charging_matches_pypower
 RATIO, SHIFT = 8, 9
 SHIFTERS = {  # name -> (case, {(from, to): (ratio, shift deg)}, dc)
     "case9_shift": ("case9", {(3, 6): (1.0, 5.0), (8, 2): (0.98, -7.0)}, False),
     "case9_shift_dc": ("case9", {(3, 6): (1.0, 5.0), (8, 2): (0.98, -7.0)}, True),
+    "case9_shift_b": ("case9", {(3, 6): (1.0, 5.0), (9, 4): (0.98, -7.0)}, False),
     "case14_shift": ("case14", {(4, 7): (0.978, 3.0)}, False),  # the stock 4-7 transformer ratio, plus a 3 degree shift
 }
 for name, (cname, shifts, dc) in SHIFTERS.items():

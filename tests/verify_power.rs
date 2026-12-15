@@ -371,6 +371,20 @@ fn shifter_cases_match_pypower_and_pandapower() {
     }
 }
 
+#[test]
+fn shifter_with_line_charging_matches_pypower() {
+    // pandapower from_ppc cannot carry positive b on a transformer, so only PYPOWER checks a shifter on a branch with charging (9-4).
+    let py = golden("case9_shift_b.tight");
+    let c = patched(&py);
+    let row = py["patch"][1][0].as_u64().unwrap() as usize;
+    assert!(c.branch[row][BR_B] > 0.0 && c.branch[row][SHIFT] != 0.0);
+    let ff = cols(&solved(&c));
+    for (k, gate) in GATES {
+        let v = spread(&ff, &py, k);
+        assert!(v < gate, "case9_shift_b {k}: {v:e} >= {gate:e}");
+    }
+}
+
 // ---- closed forms and metamorphic properties (Task 5) ---------------------------------------------------------
 // Bounds follow the spec's rule (about 10x the measured spread, solver stop 1e-12, ff-rust arm64). Measured maximum residuals:
 // closed forms (angle in deg, VM, QG) 7.1e-15 (2-bus angle), 4.4e-16 (quadratic VM), 0 (Q-limit QG and VM): bound 1e-13;
