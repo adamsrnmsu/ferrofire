@@ -5,7 +5,7 @@
 //! A missing golden is a failure, not a skip.
 //! The brute-force comparison solves each island with the same Newton solver as the code under test (measured spread 0), so
 //! it checks island numbering, reference-bus choice and the dead-bus convention, not solver accuracy; the PYPOWER test covers
-//! the solved values. Single-bus islands have no PYPOWER reference (runpf raises on them).
+//! the solved values. Single-bus islands have no PYPOWER reference (runpf raises on them), so a closed-form test covers them.
 use ferrofire::power::case::*;
 use ferrofire::power::pf::{self, Opts};
 use std::collections::VecDeque;
@@ -467,6 +467,49 @@ fn each_island_matches_pypower_solving_it_alone() {
                     "{name}: dead bus {b}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn a_single_bus_island_matches_the_closed_form() {
+    // case14 bus 8 (row 7) holds the only gen on it; cut its branches so it stands alone, then give it a load and a shunt.
+    // Alone, the gen holds its setpoint: VM = Vg, and the gen covers the load plus the shunt, with no branch flow:
+    // PG = Pd + Gs VM^2, QG = Qd - Bs VM^2 (the shunt at VM draws Gs VM^2 MW and injects Bs VM^2 MVAr).
+    let mut case = case_of("case14");
+    let bus = 7;
+    let num = case.bus[bus][BUS_I];
+    let mut cut = 0;
+    for b in case.branch.iter_mut() {
+        if b[F_BUS] == num || b[T_BUS] == num {
+            b[BR_STATUS] = 0.0;
+            cut += 1;
+        }
+    }
+    assert!(cut > 0);
+    let (pd, qd, gs, bs) = (7.0, 3.0, 2.0, 5.0);
+    case.bus[bus][PD] = pd;
+    case.bus[bus][QD] = qd;
+    case.bus[bus][GS] = gs;
+    case.bus[bus][BS] = bs;
+    let g = case
+        .gen
+        .iter()
+        .position(|g| g[GEN_BUS] == num && g[GEN_STATUS] > 0.0)
+        .unwrap();
+    let vg = case.gen[g][VG];
+    let s = pf::runpf(&case, &opts(None)).unwrap();
+    assert!(s.success);
+    assert_ne!(s.island[bus], 0, "the unit keeps the bus energized");
+    assert_eq!(s.island.iter().filter(|&&i| i == s.island[bus]).count(), 1);
+    let v2 = vg * vg;
+    let near = |a: f64, b: f64, what: &str| assert!((a - b).abs() < 1e-9, "{what}: {a} vs {b}");
+    near(s.case.bus[bus][VM], vg, "VM");
+    near(s.case.gen[g][PG], pd + gs * v2, "PG");
+    near(s.case.gen[g][QG], qd - bs * v2, "QG");
+    for b in &s.case.branch {
+        if b[F_BUS] == num || b[T_BUS] == num {
+            assert_eq!([b[PF], b[QF], b[PT], b[QT]], [0.0; 4]);
         }
     }
 }
