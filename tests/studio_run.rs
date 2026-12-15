@@ -435,6 +435,8 @@ fn change(name: &str, kind: EventKind) -> Event {
         diagram: None,
         ports: None,
         error: None,
+        text: None,
+        dt: None,
     }
 }
 

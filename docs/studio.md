@@ -53,7 +53,7 @@ DELETE need `Content-Type: application/json`.
 | `GET /api/blocks` | | the block registry: type, `group` (`signal`, `control`, `power`, `frequency`, `ibr`, `water`, `industrial`, `hardware`), one-sentence `doc`, ports, params, and for `bus` a drawing hint `shape: "bar"` (absent on every other block) |
 | `GET /api/diagrams` | | `[{name, rev, blocks, kind}]`; `kind` is `diagram` or `model` (a run-only model, `blocks` 0) |
 | `POST /api/diagrams` | `{name, diagram?}` | `{rev}` |
-| `GET /api/diagrams/{name}` | | `{kind: "diagram", diagram, rev, ports}`, or `{kind: "model", text, rev}` for a run-only model; `ports` maps each block id to its ports (variadic inputs expanded) as `{name, dir, kind, optional}` (`kind` is `Signal`, `Electrical` or `Fluid`) |
+| `GET /api/diagrams/{name}` | | `{kind: "diagram", diagram, rev, ports}`, or `{kind: "model", text, rev, dt}` for a run-only model (`dt` is null when the text has none); `ports` maps each block id to its ports (variadic inputs expanded) as `{name, dir, kind, optional}` (`kind` is `Signal`, `Electrical` or `Fluid`) |
 | `PUT /api/diagrams/{name}` | `{diagram, base_rev?}` | `{rev}` |
 | `DELETE /api/diagrams/{name}` | | `{}` |
 | `POST /api/diagrams/{name}/ops` | `{ops, base_rev?}` | `{rev}` |
@@ -144,9 +144,9 @@ A malformed field (`"direction": "up"`) is a 400 as for any op. A stale `base_re
 ### Events
 
 `GET /api/events` sends `change`, `deleted` and `error` events, each with the `Event` JSON as data (`name`, `rev`,
-`kind`, `diagram`, `ports`, `error`), and `resync` (no data) when a slow reader fell behind and should reload everything.
+`kind`, `form`, `diagram`, `ports`, `error`, `text`, `dt`), and `resync` (no data) when a slow reader fell behind and should reload everything.
 
-The same stream carries `range` events when a range is connected (see [Range](#range)).
+The `text` and `dt` fields are set only for a run-only model. The same stream carries `range` events when a range is connected (see [Range](#range)).
 
 ### Live run
 

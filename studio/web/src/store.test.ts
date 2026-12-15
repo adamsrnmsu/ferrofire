@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Diagram, RunEvent, WsEvent } from "./api";
-import { initial, reducer, restoreDiagram, type Open, type State } from "./store";
+import { initial, loadOpen, reducer, restoreDiagram, type Open, type State } from "./store";
 
 const dg = (n: number): Diagram => ({
   version: 2,
@@ -18,6 +18,8 @@ const ev = (over: Partial<WsEvent>): WsEvent => ({
   diagram: dg(2),
   ports: { b0: [] },
   error: null,
+  text: null,
+  dt: null,
   ...over,
 });
 const st = (over: Partial<State> = {}): State => ({ ...initial, open: open(4), diagrams: [{ name: "a", rev: 4, blocks: 1, kind: "diagram" }], ...over });
@@ -25,6 +27,14 @@ const st = (over: Partial<State> = {}): State => ({ ...initial, open: open(4), d
 it("a model's change event keeps it a model with no blocks", () => {
   const s = reducer(initial, { type: "event", event: ev({ name: "m", form: "model", diagram: null, ports: null }) });
   expect(s.diagrams).toEqual([{ name: "m", rev: 5, blocks: 0, kind: "model" }]);
+});
+
+it("a model's change event refreshes the open model's text and dt", () => {
+  const m: Open = { name: "m", rev: 2, diagram: { version: 1, dt: 0.1, blocks: [], wires: [] }, ports: {}, issues: [], model: "old" };
+  const e = ev({ name: "m", rev: 3, form: "model", diagram: null, ports: null, text: "new", dt: 0.25 });
+  const s = reducer(st({ open: m }), { type: "event", event: e });
+  expect(s.open).toMatchObject({ rev: 3, model: "new", diagram: { dt: 0.25 } });
+  expect(reducer(st({ open: m }), { type: "event", event: { ...e, rev: 2 } }).open).toBe(m);
 });
 
 describe("store", () => {
@@ -135,6 +145,11 @@ describe("lesson undo", () => {
     expect(await restoreDiagram("lesson-x", dg(1), 8)).toBe("stale");
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
     await expect(restoreDiagram("lesson-x", dg(1), 8)).rejects.toThrow();
+  });
+
+  it("loadOpen gives a model the dt the server sent", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ kind: "model", rev: 2, text: "t", dt: 0.25 }), { status: 200 })));
+    expect((await loadOpen("m")).diagram.dt).toBe(0.25);
   });
 
   it("the undo stack is per diagram, popped from the top, and marks reset when another diagram opens", () => {
