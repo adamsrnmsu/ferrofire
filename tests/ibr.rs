@@ -272,6 +272,26 @@ fn inverter_checks() {
     passes(&inv(", fw_k: 0.05, fw_db_hz: 0.036", &["p_set"]));
     fails(&inv(", fw_db_hz: -0.01", &["p_set"]), &["fw_db_hz"]);
     passes(&inv(", fw_db_hz: 0", &["p_set"]));
+    // limits and lag
+    fails(&inv(", pmin: 2", &["p_set"]), &["pmin", "pmax"]);
+    fails(&inv(", pmax: -2", &["p_set"]), &["pmin", "pmax"]);
+    fails(
+        &inv(", pmax: 0.2, pmin: 0.3", &["p_set"]),
+        &["pmin", "pmax"],
+    );
+    fails(&inv(", qmin: 2", &["p_set"]), &["qmin", "qmax"]);
+    fails(&inv(", qmax: -2", &["p_set"]), &["qmin", "qmax"]);
+    passes(&inv(
+        ", pmax: 0.5, pmin: -0.2, qmax: 0.3, qmin: -0.3",
+        &["p_set"],
+    ));
+    passes(&inv(", pmax: 0, pmin: 0, qmax: 0, qmin: 0", &["p_set"]));
+    // each limit alone is checked against the other's default
+    passes(&inv(", pmax: 0.5, qmax: 0.5", &["p_set"]));
+    passes(&inv(", pmin: -0.5, qmin: -0.5", &["p_set"]));
+    fails(&inv(", tg: 0", &["p_set"]), &["tg"]);
+    fails(&inv(", tg: -1", &["p_set"]), &["tg"]);
+    passes(&inv(", tg: 0.001", &["p_set"]));
     // ramp rates
     fails(&inv(", rrpwr: 0", &["p_set"]), &["rrpwr"]);
     fails(&inv(", rrpwr: -1", &["p_set"]), &["rrpwr"]);
