@@ -32,7 +32,7 @@ const viewport = (page: import("@playwright/test").Page) => page.locator(".react
 
 test("double-click on a sensor focuses its first visible parameter; the canvas does not zoom; a plain click does not take focus", async ({ page }) => {
   await node(page, "s1").click();
-  await expect(page.locator(".insp h3")).toHaveText("s1");
+  await expect(page.locator(".insp h2")).toHaveText("s1");
   await expect(page.locator(".insp table input").first()).not.toBeFocused();
   const before = await viewport(page);
   await node(page, "s1").dblclick();
@@ -56,7 +56,7 @@ test("with Lessons open a double-click shows the inspector", async ({ page }) =>
   await expect(page.getByLabel("Lessons", { exact: true })).toBeVisible();
   await node(page, "s1").dblclick();
   await expect(page.getByLabel("Lessons", { exact: true })).toHaveCount(0);
-  await expect(page.locator(".insp h3")).toHaveText("s1");
+  await expect(page.locator(".insp h2")).toHaveText("s1");
   await expect(page.locator(".insp table input").first()).toBeFocused();
 });
 

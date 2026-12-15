@@ -47,7 +47,7 @@ function Endpoints({ hops }: { hops: TestHop[] }) {
 function StepCard({ s, onSync }: { s: TestStep; onSync(): void }) {
   return (
     <Card label={s.title}>
-      <h4>{s.title}</h4>
+      <h3>{s.title}</h3>
       <p>
         <StatusMark mark={MARK[s.status]} />
         {s.status !== "not_run" && <span className="sub"> · {s.ms} ms</span>}
@@ -81,7 +81,7 @@ export function TestTab({ host, connected, runs, run, onSync }: { host: string; 
   const steps = r && r !== "running" && "result" in r ? r.result.steps : [];
   return (
     <>
-      <h3>Test</h3>
+      <h2>Test</h2>
       <p className="sub">Read-only: connect, query, read every tag and ask the device for its status. Nothing is written.</p>
       {!connected && <p className="sub">Connect first: Studio opens no socket before that.</p>}
       <p>

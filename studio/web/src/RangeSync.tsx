@@ -45,9 +45,9 @@ function KindCard({ k }: { k: Kind }) {
   const rows: Row[] = k.items.map((i) => ({ tag: i.tag, note: one && i.tag ? undefined : said(i) }));
   return (
     <Card label={h.title}>
-      <h4>
+      <h3>
         {h.title} ({k.items.length})
-      </h4>
+      </h3>
       <p>
         <StatusMark mark={k.severity as Mark} />
       </p>
@@ -67,7 +67,7 @@ export function SyncTab({ host, sync }: { host: string; sync: SyncState }) {
   const kinds = r ? kindsOf(r, host) : [];
   return (
     <>
-      <h3>Sync</h3>
+      <h2>Sync</h2>
       {sync.error && <p className="sub">The sync check failed: {sync.error}</p>}
       {r?.provider_error && <p className="sub">The provider did not answer: {r.provider_error}</p>}
       {r && !r.live && <p className="sub">Connect to compare tags with the provider. Only the endpoints are checked now.</p>}

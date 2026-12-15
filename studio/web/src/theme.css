@@ -115,8 +115,8 @@ aside.pal { width: 210px; flex-shrink: 0; background: var(--panel); border-right
 .react-flow__handle.bad { background: #dc2626; }
 
 aside.insp { width: 340px; flex-shrink: 0; background: var(--panel); border-left: 1px solid var(--border); padding: 14px; overflow-y: auto; }
-aside.insp h3 { margin: 0 0 2px; font-size: 15px; }
-aside.insp h4 { margin: 16px 0 6px; font-size: 11px; text-transform: uppercase; color: var(--sub); }
+aside.insp h2 { margin: 0 0 2px; font-size: 15px; }
+aside.insp h3 { margin: 16px 0 6px; font-size: 11px; text-transform: uppercase; color: var(--sub); }
 aside.insp table { width: 100%; border-collapse: collapse; }
 aside.insp td { padding: 4px 0; border-bottom: 1px solid var(--border); }
 aside.insp td:last-child { text-align: right; }
@@ -136,7 +136,7 @@ aside.insp td:last-child { text-align: right; }
   box-shadow: 0 6px 20px #0003;
   font-size: 12px;
 }
-.explain ~ .btn, h4 + .btn { margin: 0 4px 4px 0; }
+.explain ~ .btn, h3 + .btn { margin: 0 4px 4px 0; }
 
 .btn.pri { background: #2563eb; border-color: #2563eb; color: #fff; }
 .btn.red { background: #dc2626; border-color: #dc2626; color: #fff; }
@@ -189,7 +189,7 @@ header .btn[aria-pressed="true"] { border-color: #93c5fd; }
 
 .scrim { position: fixed; inset: 0; background: #0006; display: flex; align-items: center; justify-content: center; z-index: 10; }
 .dialog { color: var(--ink); width: 460px; max-width: 94vw; background: var(--panel); border: 1px solid var(--border2); border-radius: 10px; padding: 16px; box-shadow: 0 10px 30px #0005; }
-.dialog h3 { margin: 0 0 8px; }
+.dialog h2 { margin: 0 0 8px; }
 .in.wide { width: 260px; text-align: left; }
 .paste { width: 100%; height: 150px; margin: 8px 0; background: var(--canvas); color: var(--ink); border: 1px solid var(--border2); border-radius: 6px; font: 11.5px ui-monospace, Menlo, monospace; padding: 6px; }
 .acts { display: flex; justify-content: flex-end; gap: 8px; }
@@ -211,7 +211,7 @@ header .btn[aria-pressed="true"] { border-color: #93c5fd; }
 .hwbar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; font-weight: 700; background: #dc2626; color: #fff; }
 .hwbar.off { background: var(--panel); color: var(--ink); border-bottom: 1px solid var(--border2); font-weight: 400; }
 aside.lessons { width: 340px; flex-shrink: 0; background: var(--panel); border-left: 1px solid var(--border); padding: 14px; overflow-y: auto; }
-aside.lessons h3 { margin: 0 0 2px; font-size: 15px; }
+aside.lessons h2 { margin: 0 0 2px; font-size: 15px; }
 aside.lessons ol { padding-left: 18px; }
 aside.lessons .row { display: flex; gap: 6px; align-items: baseline; padding: 3px 0; }
 aside.lessons .row.ok { color: #16a34a; }
@@ -283,13 +283,14 @@ aside.insp > input.in { text-align: left; width: 100%; box-sizing: border-box; m
 .canvas .empty code { background: var(--tag); padding: 1px 5px; border-radius: 4px; }
 .tabs { display: flex; gap: 4px; margin-bottom: 10px; }
 .tabs .btn[aria-selected="true"] { background: #2563eb; border-color: #2563eb; color: #fff; }
-aside.insp section h4 { text-transform: uppercase; }
+aside.insp section h3 { text-transform: uppercase; }
 .hnode .writing { font-weight: 600; color: light-dark(#1d4ed8, #93c5fd); }
 @media (prefers-reduced-motion: no-preference) { .hnode.pulse { animation: wpulse 1s ease-in-out infinite; } }
 @keyframes wpulse { 50% { box-shadow: 0 0 0 4px #2563eb55; } }
 .react-flow__edge.writing path { stroke: #2563eb; stroke-width: 2.5; }
 @media (prefers-reduced-motion: no-preference) { .react-flow__edge.writing path { stroke-dasharray: 6 4; animation: wdash 0.6s linear infinite; } }
 @keyframes wdash { to { stroke-dashoffset: -10; } }
+.wfeed h2, .simin h2 { margin: 0 0 4px; font-size: 13px; }
 .wfeed { max-height: min(260px, 28vh); overflow: auto; padding: 4px 12px; border-top: 1px solid var(--border2); }
 .wfeed ul { list-style: none; margin: 0; padding: 0; }
 .wfeed li { padding: 3px 0; font-size: 12px; }
@@ -330,7 +331,7 @@ aside.insp.rpanel.collapsed .btn { writing-mode: vertical-rl; padding: 10px 6px;
 
 /* cards shared by the Sync and Test tabs */
 .card { border: 1px solid var(--border2); border-radius: 8px; padding: 10px 12px; margin: 10px 0; background: var(--chip); }
-aside.insp .card h4 { margin: 0 0 4px; text-transform: none; font-size: 14px; color: var(--ink); }
+aside.insp .card h3 { margin: 0 0 4px; text-transform: none; font-size: 14px; color: var(--ink); }
 .card p { margin: 4px 0; }
 .mark { font-weight: 700; }
 .mark.pass { color: light-dark(#15803d, #4ade80); }
@@ -355,7 +356,7 @@ aside.insp .card h4 { margin: 0 0 4px; text-transform: none; font-size: 14px; co
 
 aside.analyze { width: 520px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border); padding: 14px; box-sizing: border-box; min-height: 0; }
 aside.analyze .head { display: flex; justify-content: space-between; align-items: center; }
-aside.analyze h3 { margin: 0; font-size: 15px; }
+aside.analyze h2 { margin: 0; font-size: 15px; }
 aside.analyze .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
 aside.analyze .tabs .btn[aria-selected="true"] { background: var(--tag); border-color: var(--sub); }
 aside.analyze .scroll { overflow: auto; min-height: 0; flex: 1; }

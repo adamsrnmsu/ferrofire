@@ -166,7 +166,7 @@ export function LessonsPanel({ onClose }: { onClose(): void }) {
       )}
       {lesson && (
         <>
-          <h3>{lesson.title}</h3>
+          <h2>{lesson.title}</h2>
           <p>{lesson.goal}</p>
           <button className="btn" onClick={() => setLesson(undefined)}>
             All lessons
@@ -179,9 +179,9 @@ export function LessonsPanel({ onClose }: { onClose(): void }) {
           )}
           {here && s && (
             <>
-              <h4>
+              <h3>
                 Step {step + 1} of {lesson.steps.length}: {s.title}
-              </h4>
+              </h3>
               <p>{s.say}</p>
               {(results ?? s.checks.map((c) => ({ id: c.text, text: c.text, ok: null, detail: "", unverified: c.source ? !!lesson.sources[c.source]?.unverified : false }))).map((r, i) => (
                 <div key={i} className={`row ${r.ok === null ? "" : r.ok ? "ok" : "fail"}`}>

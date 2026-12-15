@@ -34,7 +34,7 @@ export function HardwareDialog({ name, onConfirm, onCancel, check = checkHardwar
   return (
     <div className="scrim">
       <div className="dialog" role="dialog" aria-label="Hardware mode">
-        <h3>Hardware mode</h3>
+        <h2>Hardware mode</h2>
         <ol className="steps" aria-label="Steps">
           {STEPS.map((s, i) => (
             <li key={s} aria-current={i === step ? "step" : undefined} className={i === step ? "on" : ""}>
@@ -42,7 +42,7 @@ export function HardwareDialog({ name, onConfirm, onCancel, check = checkHardwar
             </li>
           ))}
         </ol>
-        <h4>{STEPS[step]}</h4>
+        <h3>{STEPS[step]}</h3>
         {step === 0 && (
           <p className="err">
             Hardware mode makes this run write to real equipment. Outputs move, motors turn, relays close. Check the wiring and

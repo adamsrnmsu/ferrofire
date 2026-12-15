@@ -23,8 +23,7 @@ test.afterAll(async ({ playwright }) => { // codespell:ignore afterall
   await api.dispose();
 });
 
-// Axe, default rule set, on every main view in both themes. One rule is excluded by id: heading-order, bead ferrofire-5ph
-// (panels use h3/h4 straight after the header h1; fixing it renumbers headings in 8 files).
+// Axe, default rule set, on every main view in both themes. Every rule is on, heading-order included.
 for (const view of views) {
   for (const theme of ["dark", "light"] as const) {
     test(`axe on ${view.name} (${theme})`, async ({ page }) => {
@@ -36,7 +35,7 @@ for (const view of views) {
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
         await view.open(page);
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-        const results = await new AxeBuilder({ page }).disableRules(["heading-order"]).analyze();
+        const results = await new AxeBuilder({ page }).analyze();
         expect(results.violations.map((v) => ({ id: v.id, impact: v.impact, targets: v.nodes.map((n) => n.target.join(" ")) }))).toEqual([]);
       } finally {
         await cleanup(page);

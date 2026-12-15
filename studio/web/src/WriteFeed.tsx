@@ -23,7 +23,7 @@ export function movedRows(m: Moved[]): Row[] {
 export function WriteFeed({ writes, onFocus, focused }: { writes: WriteRow[]; onFocus(w: WriteRow): void; focused?: WriteRow }) {
   return (
     <section className="wfeed" aria-label="Write feed">
-      <h4>Writes</h4>
+      <h2>Writes</h2>
       {writes.length === 0 && <p className="sub">No writes seen yet.</p>}
       <ul aria-live="polite" aria-relevant="additions">
         {writes.map((w) => {
