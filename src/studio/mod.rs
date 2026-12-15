@@ -179,6 +179,11 @@ pub fn run(args: StudioArgs) -> Result<(), String> {
             () = stop_signal() => Ok(()),
         };
         st.range.stop();
+        // stopping waits on devices: a second signal ends the wait
+        tokio::spawn(async {
+            stop_signal().await;
+            std::process::exit(130)
+        });
         stop_runs(&st.runs);
         r
     })
@@ -196,9 +201,9 @@ async fn stop_signal() {
     tokio::select! { _ = term.recv() => {}, _ = int.recv() => {} }
 }
 
-/// End every run and wait: dropping a run's model writes `safe` to its devices.
+/// End every run and wait: dropping a run's model writes `safe` to its devices. A run armed meanwhile is stopped too.
 pub(crate) fn stop_runs(runs: &Runs) {
-    for name in runs.list() {
+    while let Some(name) = runs.list().into_iter().next() {
         let _ = runs.stop(&name, "studio stopped");
     }
 }
@@ -216,4 +221,24 @@ fn rescan(st: &AppState) {
                 .ok();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_runs_ends_every_run() {
+        let runs = Runs::new(tokio::sync::broadcast::channel(8).0);
+        let y = "version: 2\ndt: 5\nblocks:\n  - {id: c, type: constant, params: {value: 1}}\n";
+        let d = crate::model::diagram::parse(y).unwrap();
+        let dir = std::env::temp_dir();
+        for n in ["a", "b"] {
+            let t = Duration::from_millis(50);
+            runs.start(n, &d, 1, &dir, t, false, || true).unwrap();
+        }
+        assert_eq!(runs.list().len(), 2);
+        stop_runs(&runs);
+        assert!(runs.list().is_empty());
+    }
 }

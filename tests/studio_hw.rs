@@ -425,3 +425,46 @@ fn a_stop_signal_to_the_studio_sets_safe_values() {
         );
     }
 }
+
+/// A second signal while the studio waits for a silent device ends it at once, with 130.
+#[test]
+fn a_second_signal_ends_a_studio_that_waits_for_a_silent_device() {
+    let fake = FakeT4::start();
+    let d = dir("sig2");
+    std::fs::write(d.join("a.yaml"), t4(fake.port())).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_ferrofire"))
+        .args(["studio", "--dir"])
+        .arg(&d)
+        .args(["--listen", &format!("127.0.0.1:{port}")])
+        .spawn()
+        .unwrap();
+    wait("the studio", || {
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+    });
+    let line = post(port, "/api/diagrams/a/run", r#"{"hardware": true}"#);
+    assert!(line.contains("200"), "{line}");
+    wait("DAC0 at 2.5", || fake.dac(0) == 2.5);
+    fake.silent(true);
+    unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
+    // the silent device holds the stop for its 200 ms timeout: a short wait, so a slow runner cannot outlast it
+    std::thread::sleep(MS(30));
+    assert!(child.try_wait().unwrap().is_none(), "still waiting");
+    unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
+    let end = Instant::now() + Duration::from_secs(2);
+    let code = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s.code();
+        }
+        assert!(
+            Instant::now() < end,
+            "a second signal did not end the studio"
+        );
+        std::thread::sleep(MS(10));
+    };
+    assert_eq!(code, Some(130));
+}

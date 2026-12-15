@@ -251,12 +251,12 @@ async fn a_dead_t4_leaves_the_model_alone() {
     let _fd = device(&xml);
     tokio::time::sleep(Duration::from_secs(2)).await;
     for (tag, want) in [
-        ("generator-1_bus-243.mw", "ACK=50"),
-        ("branch-1_243-244.active", "ACK=1"),
+        ("generator-1_bus-243.mw", &["ACK=50"][..]),
+        ("branch-1_243-244.active", &["ACK=1", "ACK=true"]),
     ] {
         let got = String::from_utf8(command(rep, &format!("READ={tag}")).await).unwrap();
         assert!(
-            got.starts_with(want) || got.starts_with("ACK=true"),
+            want.iter().any(|w| got.starts_with(w)),
             "{tag} moved to {got} with the T4 down"
         );
     }
