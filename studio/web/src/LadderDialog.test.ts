@@ -12,11 +12,14 @@ const h = vi.hoisted(() => ({
   sent: [] as unknown[][],
   refuse: undefined as string | undefined,
 }));
-const w = vi.hoisted(() => ({ writes: [] as unknown[], downloads: [] as string[][], refused: [] as { tag: string; reason: string }[] }));
+const w = vi.hoisted(() => ({ writes: [] as unknown[], downloads: [] as string[][], refused: [] as { tag: string; reason: string }[], fail: undefined as string | undefined }));
 vi.mock("./live", () => ({
   writeTags: async (_n: string, ws: unknown[]) => (w.writes.push(ws), { refused: w.refused }),
 }));
-vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), download: async (u: string, f: string) => void w.downloads.push([u, f]) }));
+vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), download: async (u: string, f: string) => {
+    if (w.fail !== undefined) throw new Error(w.fail);
+    w.downloads.push([u, f]);
+  } }));
 vi.mock("./store", () => ({
   say: (e: unknown) => (e instanceof Error ? e.message : String(e)),
   useStore: () => ({
@@ -71,6 +74,7 @@ beforeEach(async () => {
   w.writes = [];
   w.downloads = [];
   w.refused = [];
+  w.fail = undefined;
   h.refuse = undefined;
   set(structuredClone(base));
   host = document.createElement("div");
@@ -407,6 +411,12 @@ describe("ladder dialog", () => {
     it("Export downloads <program>.xml", async () => {
       await click(button("Export"));
       expect(w.downloads).toEqual([["/api/diagrams/d/programs/p/tc6", "p.xml"]]);
+    });
+    it("a failed export shows the reason", async () => {
+      w.fail = "Not Found";
+      await click(button("Export"));
+      expect(host.querySelector(".err")!.textContent).toBe("Not Found");
+      expect(w.downloads).toEqual([]);
     });
   });
 });
