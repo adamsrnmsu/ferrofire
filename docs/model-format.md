@@ -110,6 +110,7 @@ Point keys:
 | `dir` | `in` | `in`: device to model. `out`: model to device. |
 | `initial` | 0 | An `in` point's value before the first answered poll |
 | `safe` | 0 | An `out` point's value on a clean stop and on disarm |
+| `min`, `max` | none | An `out` point is held to this range before it is written. One side can be left out. `min` above `max` is an error. The first time a value is held, a warning names the point. |
 | `expr` | none | For an `out` point, the expression to write |
 
 `device.ok` (1 while the last poll was answered) and `device.age_ms` are model symbols too, so an expression or an output can use them.

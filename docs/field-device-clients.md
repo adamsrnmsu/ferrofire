@@ -79,14 +79,15 @@ and these ferrofire-only keys:
 | `<mode>` | `<modbus-client>`, `<dnp3-client>`, `<iec60870-5-104-client>` | `bennu` | `bennu` or `fep`; anything else is a config error naming it |
 | `<scan-rate>` | `<modbus-connection>`, `<iec60870-5-104-connection>` | 1 | `fep` only: seconds between polls (104: between GIs; decimals allowed, 0.01 at least: a smaller one is a config error). Polls and writes run on the `<cycle-time>` tick, so a scan under the cycle-time is the cycle-time. In `bennu` mode a WARN, an error under `--strict`: stock has none |
 | `<status-tag>` | `<modbus-connection>`, `<dnp3-connection>`, `<iec60870-5-104-connection>` | none | `fep` only: a binary tag, true while that connection has a session and its last poll was answered (104: a STARTDT session whose last GI got its ACT_TERM) |
-| `<type>` | a Modbus register | `analog` | `fep` only: `binary` makes the tag binary: non-zero reads true, true writes 1. `f32`, `u32` or `i32` make a 32-bit point: two registers from `<address>`, one analog tag holding the number itself (no `<min-value>`/`<max-value>` scaling), one read of both and, for a holding register, one FC16 of both. A value the type cannot hold (NaN, infinity, past its range) is not sent: a WARN names the tag |
+| `<type>` | a Modbus register | `analog` | `fep` only: `binary` makes the tag binary: non-zero reads true, true writes 1. `f32`, `u32` or `i32` make a 32-bit point: two registers from `<address>`, one analog tag holding the number itself (`<min-value>` and `<max-value>` clamp it and do not scale it), one read of both and, for a holding register, one FC16 of both. A value the type cannot hold (NaN, infinity, past its range) is not sent: a WARN names the tag |
 | `<word-order>` | a 32-bit register | `big` | `fep` only: `big` has the high word first (LabJack's order), `little` the low word first; anything else is a config error naming it |
+| `<min-value>`, `<max-value>` | a 32-bit register | none | `fep` only: a 32-bit output is held to this range before it is sent, and a WARN names the tag the first time that changes a value. One side can be left out. `<min-value>` above `<max-value>` is a config error naming the tag |
 | `<event-logging>` | `<modbus-client>` | none | a file for one line per request (stock's client keeps no log, so there is no default file) |
 
 **Tags.** Every point's `<tag>` is declared as a device-local tag of the point's kind, starting at 0 or false, so a client config needs no
 `<tags>` block and `<logic>` (read after `<comms>`) can use the points. A server on the same device can map them when the client comes
 first in `<comms>`. A tag that exists already (another connection's, a `<tags>` entry) keeps its first declaration; the later mapping is
-left out with a WARN (an error under `--strict`). In `fep` mode `<min-value>` equal to `<max-value>` is a config error.
+left out with a WARN (an error under `--strict`). In `fep` mode `<min-value>` equal to `<max-value>` is a config error on a 16-bit register. On a 32-bit point the two keys clamp the value and do not scale it, so equal values are allowed and pin the output.
 
 ## `bennu` mode
 

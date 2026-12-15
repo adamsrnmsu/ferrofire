@@ -256,6 +256,9 @@ struct PointDef {
     initial: f64,
     #[serde(default)]
     safe: f64,
+    /// An `out` point is held to `min..max` before it is written (one side may be left out).
+    min: Option<f64>,
+    max: Option<f64>,
     /// An `out` point's value, evaluated every step.
     expr: Option<Src>,
 }
@@ -641,6 +644,7 @@ fn hw_point(dev: &str, name: &str, p: &PointDef) -> Result<(hw::Point, Option<St
         dir,
         initial: p.initial,
         safe: p.safe,
+        limit: hw::limit_of(p.min, p.max).map_err(|e| format!("{at}: {e}"))?,
     };
     Ok((point, p.expr.as_ref().map(Src::text)))
 }
