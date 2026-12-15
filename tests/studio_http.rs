@@ -1084,6 +1084,18 @@ fn public_listen_needs_token() {
 }
 
 #[test]
+fn mcp_stdio_skips_the_listen_check_and_refuses_a_token() {
+    let d = dir("stdio-args");
+    let d = d.to_str().unwrap();
+    // no listener, so a public --listen needs no token
+    let a = args(&["--mcp-stdio", "--listen", "0.0.0.0:0", "--dir", d]);
+    assert!(state(&a).is_ok());
+    // a token guards nothing there
+    let a = args(&["--mcp-stdio", "--token", "t", "--dir", d]);
+    assert!(state(&a).err().unwrap().contains("--mcp-stdio"));
+}
+
+#[test]
 fn args_defaults_and_flags() {
     let a = args(&[]);
     assert_eq!(a.dir, PathBuf::from("."));

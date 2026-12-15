@@ -37,7 +37,12 @@ fn by_block(msg: &str, ids: &[&str]) -> Attr {
         .chars()
         .take_while(|c| is_id_char(*c))
         .collect();
-    ids.contains(&id.as_str()).then_some((id, None))
+    // "has no port `p`" names the missing port itself, which `attribute` keeps although no port of the block has it
+    let port = rest
+        .split_once(" has no port `")
+        .and_then(|(_, p)| p.split_once('`'))
+        .map(|(p, _)| p.to_string());
+    ids.contains(&id.as_str()).then_some((id, port))
 }
 
 /// `wire <from> -> <to>`: the `to` end.
@@ -72,8 +77,10 @@ fn attribute(d: &Diagram, msg: &str) -> (Option<String>, Option<String>) {
             // a token like `plc1.start_stop.rung` is a program name, not a port: keep the block only
             let real = |p: &str| {
                 let blk = d.blocks.iter().find(|x| x.id == b);
-                blk.and_then(|x| block_ports(d, x).ok())
-                    .is_some_and(|ps| ps.iter().any(|(n, _)| n == p))
+                msg.contains(&format!("has no port `{p}`"))
+                    || blk
+                        .and_then(|x| block_ports(d, x).ok())
+                        .is_some_and(|ps| ps.iter().any(|(n, _)| n == p))
             };
             let p = p.filter(|p| real(p));
             (Some(b), p)
@@ -707,9 +714,15 @@ impl Bases {
     }
 }
 
-/// Bundle `DIR/<name>.yaml` into `DIR/bundles/<name>-<arch>`. Errors name no path outside DIR: the server paths
+/// Bundle the diagram `d`, the in-memory copy of `DIR/<name>.yaml`, into `DIR/bundles/<name>-<arch>`. Errors name no path outside DIR: the server paths
 /// are replaced and the full text goes to stderr.
-pub fn bundle(name: &str, dir: &Path, arch: Arch, bases: &Bases) -> Result<PathBuf, String> {
+pub fn bundle(
+    name: &str,
+    d: &Diagram,
+    dir: &Path,
+    arch: Arch,
+    bases: &Bases,
+) -> Result<PathBuf, String> {
     if !super::workspace::name_ok(name) {
         return Err(format!("`{name}` is not a valid diagram name"));
     }
@@ -720,7 +733,7 @@ pub fn bundle(name: &str, dir: &Path, arch: Arch, bases: &Bases) -> Result<PathB
     let base = base
         .as_ref()
         .ok_or_else(|| format!("no base executable for {arch}: pass {flag}"))?;
-    bundle_to(name, dir, arch, base).map_err(|e| {
+    bundle_to(name, d, dir, arch, base).map_err(|e| {
         eprintln!("bundle {name}-{arch}: {e}");
         let out_dir = dir.join("bundles");
         // longest paths first, so a path inside DIR is not half-replaced
@@ -740,7 +753,7 @@ pub fn bundle(name: &str, dir: &Path, arch: Arch, bases: &Bases) -> Result<PathB
     Ok(dir.join("bundles").join(format!("{name}-{arch}")))
 }
 
-fn bundle_to(name: &str, dir: &Path, arch: Arch, base: &Path) -> Result<(), String> {
+fn bundle_to(name: &str, d: &Diagram, dir: &Path, arch: Arch, base: &Path) -> Result<(), String> {
     let out_dir = dir.join("bundles");
     std::fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let out = out_dir.join(format!("{name}-{arch}"));
@@ -750,8 +763,15 @@ fn bundle_to(name: &str, dir: &Path, arch: Arch, base: &Path) -> Result<(), Stri
         std::process::id(),
         std::thread::current().id()
     ));
-    let done = bundle::write(base, &dir.join(format!("{name}.yaml")), arch, &tmp)
-        .and_then(|()| std::fs::rename(&tmp, &out).map_err(|e| format!("{}: {e}", out.display())));
+    let done = bundle::write_text(
+        base,
+        &dir.join(format!("{name}.yaml")),
+        &to_yaml(d),
+        arch,
+        &tmp,
+        None,
+    )
+    .and_then(|()| std::fs::rename(&tmp, &out).map_err(|e| format!("{}: {e}", out.display())));
     if done.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }

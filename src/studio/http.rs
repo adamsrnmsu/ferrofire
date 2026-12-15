@@ -682,9 +682,9 @@ fn arch(s: &str) -> Result<Arch, ApiErr> {
 
 async fn bundle(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
     let arch = arch(&body::<BundleReq>(&b)?.arch)?;
-    snapshot(&st, &name)?; // 400 for a bad name, 404 for a diagram we do not hold
+    let d = snapshot(&st, &name)?; // 400 for a bad name, 404 for a diagram we do not hold
     let (dir, bases) = (st.cfg.dir.clone(), st.cfg.bases.clone());
-    let out = blocking(move || actions::bundle(&name, &dir, arch, &bases))
+    let out = blocking(move || actions::bundle(&name, &d, &dir, arch, &bases))
         .await?
         .map_err(|e| refuse(StatusCode::BAD_REQUEST, &e))?;
     let file = out.file_name().unwrap_or_default().to_string_lossy();

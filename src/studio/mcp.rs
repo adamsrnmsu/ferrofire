@@ -593,13 +593,13 @@ impl StudioMcp {
             "aarch64" => Arch::Aarch64,
             _ => return Err("arch is x86_64 or aarch64".into()),
         };
-        self.snapshot(&a.name)?;
+        let d = self.snapshot(&a.name)?;
         let (dir, bases, name) = (
             self.state.cfg.dir.clone(),
             self.state.cfg.bases.clone(),
             a.name,
         );
-        let out = blocking(move || actions::bundle(&name, &dir, arch, &bases)).await??;
+        let out = blocking(move || actions::bundle(&name, &d, &dir, arch, &bases)).await??;
         let file = out.file_name().unwrap_or_default().to_string_lossy();
         text(json!({ "path": format!("bundles/{file}"), "url": format!("/api/bundles/{file}") }))
     }
