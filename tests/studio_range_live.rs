@@ -639,7 +639,8 @@ async fn connect_then_sse_carries_range_events() {
             .unwrap()
             .unwrap();
         let t = String::from_utf8_lossy(&chunk).to_string();
-        if t.contains("event: range") {
+        // the hosts are polled at once, so rtu-1 is not always the first to report
+        if t.contains("event: range") && t.contains(r#""host":"rtu-1""#) {
             break t;
         }
     };
@@ -654,7 +655,7 @@ async fn connect_then_sse_carries_range_events() {
     );
     let (s, v) = go(&app, "GET", "/api/range/events?since=0").await;
     assert_eq!(s, 200);
-    assert_eq!(v["events"][0]["host"], "rtu-1");
+    assert!(v["events"].to_string().contains(r#""host":"rtu-1""#), "{v}");
     assert!(v["last"].as_u64().unwrap() >= 1);
     assert_eq!(
         go(&app, "GET", "/api/range/events?since=999").await.1["events"],

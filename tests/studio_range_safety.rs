@@ -474,6 +474,9 @@ async fn a_write_in_the_ledger_a_moment_ago_refuses_the_test() {
         }
     });
     let (hub, r) = (st.range.hub.clone(), st.range.get().unwrap());
+    // the poll thread of the connect would read the ledger on the real clock: the ticks below are the only polls
+    hub.disconnect();
+    hub.connect(|| None);
     let _c = hub.client();
     hub.tick(&r, 0); // the first read of a ledger is history
     let entry = json!([{"seq": 1, "t_ms": 5, "by": "ryan", "via": "tui", "tag": p.tag, "value": 1, "state": "acked"}]);
