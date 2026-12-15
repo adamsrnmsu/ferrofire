@@ -364,3 +364,59 @@ fn start_angles_are_left_alone_without_shifts_or_with_the_cases_own_angles() {
     c.bus[4][case::VA] = 0.0;
     assert_eq!(start_va(&c, 4), None);
 }
+
+/// The diagram's branch p_from and q_from against the power-flow solver's own branch flows (PF, QF) on case 9 with taps,
+/// shifts and charging, so a second copy of the pi-model equations cannot drift from the solver.
+#[test]
+fn branch_flow_ports_match_the_solver_with_taps_shifts_and_charging() {
+    use ferrofire::model::diagram::{Block, Param, Wire};
+    let mut c = case9();
+    for (r, tap, shift, b) in [
+        (0, 1.04, 5.0, 0.0),
+        (3, 0.97, -7.0, 0.1),
+        (5, 1.0, 0.0, 0.2),
+    ] {
+        c.branch[r][case::TAP] = tap;
+        c.branch[r][case::SHIFT] = shift;
+        c.branch[r][case::BR_B] = b;
+    }
+    let want = ferrofire::power::pf::runpf(&c, &Default::default())
+        .unwrap()
+        .case;
+    let mut d = import_case(&c);
+    let br: Vec<String> = d
+        .blocks
+        .iter()
+        .filter(|b| b.ty == "line" || b.ty == "transformer")
+        .map(|b| b.id.clone())
+        .collect();
+    assert_eq!(br.len(), 9);
+    for id in &br {
+        for port in ["p_from", "q_from"] {
+            let out = format!("out_{id}_{port}");
+            d.blocks.push(Block {
+                id: out.clone(),
+                ty: "output".into(),
+                params: [("tag".to_string(), Param::Text(format!("{port}.{id}")))].into(),
+                at: None,
+            });
+            d.wires.push(Wire {
+                from: format!("{id}.{port}"),
+                to: format!("{out}.in"),
+            });
+        }
+    }
+    let m = Model::load(&to_yaml(&d)).unwrap();
+    for (r, br) in want.branch.iter().enumerate() {
+        let (f, t) = (br[0] as i64, br[1] as i64);
+        let id = if c.branch[r][case::TAP] != 0.0 {
+            "transformer"
+        } else {
+            "line"
+        };
+        for (port, col) in [("p_from", case::PF), ("q_from", case::QF)] {
+            let tag = format!("{port}.{id}_{f}_{t}");
+            assert!((analog(&m, &tag) - br[col]).abs() < 1e-4, "{tag}");
+        }
+    }
+}
