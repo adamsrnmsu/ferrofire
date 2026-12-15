@@ -992,6 +992,20 @@ fn import_tc6_into_names_the_one_program() {
     let two = xml.replace("</pous>", "<pou name=\"b\"><body><LD/></body></pou></pous>");
     let e = ws.edit("a", None, &[into(&two, "p")]).unwrap_err();
     assert!(e.to_string().contains("2 LD pous"), "{e}");
+    // the pou's own name need not be valid: `into` renames it
+    let odd = xml.replace("name=\"start_stop_ton\"", "name=\"My Pou 1\"");
+    assert_ne!(odd, xml);
+    ws.edit(
+        "a",
+        None,
+        &[Op::ImportTc6 {
+            xml: odd.clone(),
+            into: None,
+        }],
+    )
+    .unwrap_err();
+    ws.edit("a", None, &[into(&odd, "p")]).unwrap();
+    assert_eq!(ws.get("a").unwrap().0.programs["p"].vars.len(), 6);
     // a bad target name is refused with the name
     let e = ws.edit("a", None, &[into(&xml, "Bad Name")]).unwrap_err();
     assert!(e.to_string().contains("Bad Name"), "{e}");

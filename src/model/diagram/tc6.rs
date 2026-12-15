@@ -202,6 +202,12 @@ fn text_of<'a>(n: N<'a>, name: &str) -> Option<&'a str> {
 
 /// One program per `pou` that has an LD body, in document order. Pous with another body (ST, FBD, ...) are skipped.
 pub fn import(xml: &str) -> R<Vec<(String, Program)>> {
+    import_as(xml, None)
+}
+
+/// `import`, but with `into` the file must hold exactly one such pou and its program takes that name, whatever the
+/// pou is called (the caller checks that name).
+pub fn import_as(xml: &str, into: Option<&str>) -> R<Vec<(String, Program)>> {
     let doc = Document::parse(xml).map_err(|e| format!("TC6 XML: {e}"))?;
     let root = doc.root_element();
     check_root(root)?;
@@ -213,8 +219,16 @@ pub fn import(xml: &str) -> R<Vec<(String, Program)>> {
     if pous.is_empty() {
         return Err("the project has no program pou with an LD body (function and functionBlock pous are skipped)".to_string());
     }
+    if let Some(n) = into.filter(|_| pous.len() != 1) {
+        return Err(format!(
+            "the file has {} LD pous; importing into `{n}` needs exactly one",
+            pous.len()
+        ));
+    }
     collision(pous.iter().filter_map(|(p, _)| p.attribute("name")), "pous")?;
-    pous.into_iter().map(|(p, ld)| pou_program(p, ld)).collect()
+    pous.into_iter()
+        .map(|(p, ld)| pou_program(p, ld, into))
+        .collect()
 }
 
 fn check_root(root: N) -> R<()> {
@@ -233,12 +247,16 @@ fn check_root(root: N) -> R<()> {
     }
 }
 
-fn pou_program(pou: N, ld: N) -> R<(String, Program)> {
+fn pou_program(pou: N, ld: N, into: Option<&str>) -> R<(String, Program)> {
     let name = pou.attribute("name").filter(|n| !n.is_empty());
     let name = name.ok_or("a pou has no name")?;
     let wrap = |e: String| format!("pou \"{name}\": {e}");
-    let program =
-        fold(name).ok_or_else(|| wrap(format!("`{name}` is not a valid program name{RULE}")))?;
+    let program = match into {
+        Some(n) => n.to_string(),
+        None => {
+            fold(name).ok_or_else(|| wrap(format!("`{name}` is not a valid program name{RULE}")))?
+        }
+    };
     check_collisions(pou).map_err(wrap)?;
     let vars = read_vars(pou).map_err(wrap)?;
     let rungs = read_rungs(ld).map_err(wrap)?;

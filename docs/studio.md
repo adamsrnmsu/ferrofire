@@ -91,7 +91,7 @@ removes a param), `move {id, at: [x, y]}`, `connect {from: "block.port", to: "bl
 `arrange {layout, ids?, direction?, coords?}` (below), `set_program {name, program: {vars, rungs}}` (creates or
 replaces the ladder program `name`, which must be a valid id: lowercase letters, digits and `_`, so a TC6 `pou` named
 `Main`, or a variable or instance named `TON0`, fails `set_program` (`set_program` never renames); `import_tc6` folds TC6 names to lowercase first, so those load as `main` and `ton0`; never deletes one: to drop an abandoned program, `replace_diagram` without it). Program contents are not checked at edit time, only by `validate` and `import_tc6 {xml, into?}` (each `pou` with an LD body
-becomes a program, as `set_program` would, its name and every name in it folded to lowercase because IEC identifiers ignore case; two names that differ only in case are refused; `into` names the program to set when the file has exactly one LD pou, and fails otherwise; a bad file fails the whole edit). `GET /api/diagrams/{name}` carries
+becomes a program, as `set_program` would, its name and every name in it folded to lowercase because IEC identifiers ignore case; two names that differ only in case are refused; `into` names the program to set when the file has exactly one LD pou, and fails otherwise; with `into` the pou name is not checked, because the program takes the `into` name; a bad file fails the whole edit). `GET /api/diagrams/{name}` carries
 `programs`. `validate` reports a program no `plc` block names as an issue with `severity: "warning"` (no block); the
 model still loads. Errors have no `severity`.
 
