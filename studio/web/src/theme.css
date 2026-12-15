@@ -51,7 +51,7 @@ header {
 }
 header .logo { font-weight: 700; font-size: 16px; letter-spacing: 0.2px; margin: 0 8px 0 0; }
 header .logo b { color: #f59e0b; }
-header .sub { color: #94a3b8; }
+header > .sub { color: #94a3b8; }
 .sel {
   background: var(--panel);
   border: 1px solid var(--border2);
