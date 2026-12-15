@@ -3,6 +3,8 @@
 // ponytail: offline branches or generators and isolated buses are not carried over; `warnings` reports them. Bus
 // shunts (`gs`, `bs`) and a transformer's charging `b` are bus and transformer params; a baseMVA other than 100 is
 // rescaled (r, x times 100/base, b times base/100), which is exact: MW and Mvar values do not depend on the base.
+// The import emits no `system_frequency`, so no swing `base_mva` exists to tie to the case base; the first one a user adds
+// defaults to 100 and is theirs to set.
 
 use super::{Block, Diagram, Param, Wire};
 use crate::power::case::{self, Case};
