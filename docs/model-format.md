@@ -62,7 +62,7 @@ Optional `units: m3/s` on an input, state or output is documentation only; `ferr
 
 ## Power options
 
-`power:` takes `case`, `inline` or `feeder` (one of them), `islands: fail|deenergize`, `dc_fallback`, `drive` and `enforce_q_lims: true`.
+`power:` takes `case`, `inline` or `feeder` (one of them), `islands: fail|deenergize`, `dc_fallback`, `drive`, `vmin`, `vmax` and `enforce_q_lims: true`.
 
 `enforce_q_lims: true` behaves as PYPOWER's `ENFORCE_Q_LIMS = 1`:
 
@@ -121,6 +121,8 @@ Devices are driven only by `ferrofire run` (add `--no-hardware` to leave them al
 ## Feeder models
 
 `power: {feeder: PATH}` runs an unbalanced distribution feeder exported by `tools/dss-export` (OpenDSS, used at authoring time only) in pybennu's OpenDSS tag names. It is exclusive with `case` and `inline`, and none of `islands`, `dc_fallback`, `enforce_q_lims`, `ramp` or `tags` applies.
+
+`power.vmin` and `power.vmax` set the voltage limits in per unit for the feeder report in Studio. Each key is optional. The defaults are ANSI C84.1 Range A: `vmin` 0.95 and `vmax` 1.05. Both must be finite after the defaults fill in, and `0 < vmin < vmax`. A balanced case refuses both keys, because it uses the VMIN and VMAX of each bus.
 
 `models/ieee8500.yaml` is the IEEE 8500 feeder: dt 50 ms, slices every step, and the full set of 367,921 tags (pybennu's 367,792 numeric fields plus 129 switch `active_p*` tags) spread over 2 s. `ferrofire bundle` carries the feeder file like a case file. The 8500 data is fetched by `bench/ieee8500/fetch.sh` and never committed. To run the 8500 gate and its report, see [Development](development.md#the-ieee-8500-gate).
 

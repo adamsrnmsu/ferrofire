@@ -7,6 +7,7 @@ const BUS5_LOAD = 400;
 
 test.afterEach(async ({ request }) => {
   await stopRun(request, "ieee9");
+  await stopRun(request, "ieee13");
   await stopRun(request, "tank-start-stop");
 });
 
@@ -108,4 +109,52 @@ test("A diagram with no power model shows the server's reason", async ({ page })
   await page.getByRole("button", { name: "▶ Run live" }).click();
   await page.getByRole("button", { name: "Analyze", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText("No power model in this diagram");
+});
+
+// ieee13 with vmin 0.99 and vmax 1.0 (tests/fixtures/feeder/ieee13.e2e.yaml) has voltage violations; its fixture has 41 phase nodes
+async function analyzeFeeder(page: Page) {
+  await openEditor(page);
+  // a feeder model has no blocks, so there is no canvas to wait for
+  await page.getByLabel("Diagram", { exact: true }).selectOption("ieee13");
+  await page.getByRole("button", { name: "▶ Run live" }).click();
+  await page.getByRole("button", { name: "Analyze", exact: true }).click();
+  // the first report can come before the feeder has solved: ask again until it says so
+  const rows = page.getByRole("table", { name: "Nodes" }).locator("tbody tr");
+  await expect(async () => {
+    await page.getByRole("button", { name: "Analyze again" }).click();
+    await expect(page.getByText("The feeder is still solving")).toHaveCount(0, { timeout: 1000 });
+    await expect(rows).toHaveCount(41, { timeout: 1000 });
+  }).toPass();
+}
+
+test("Analyze shows the ieee13 feeder report", async ({ page }) => {
+  await analyzeFeeder(page);
+  const tabs = page.getByRole("tablist", { name: "Power views" }).getByRole("tab");
+  await expect(tabs).toHaveText(["Nodes", "Elements", "Violations"]);
+  await expect(page.getByText("0.990 to 1.000 pu")).toBeVisible();
+  await page.getByRole("tab", { name: "Elements" }).click();
+  await expect(page.getByRole("table", { name: "Elements" }).locator("tbody tr").first()).toBeVisible();
+  // the keys of the tab list work for the feeder views too: the last view is Violations, and it wraps
+  await page.getByRole("tab", { name: "Elements" }).focus();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("tab", { name: "Violations" })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "Nodes" })).toBeFocused();
+});
+
+test("A feeder violation opens its tags in the plot", async ({ page, request }) => {
+  await analyzeFeeder(page);
+  await page.getByRole("tab", { name: "Violations" }).click();
+  const first = page.getByRole("table", { name: "Violations" }).locator("tbody tr").first();
+  await expect(first).toBeVisible();
+  const [kind = "", element = ""] = await first.locator("td").allTextContents();
+  await first.getByRole("button", { name: "plot" }).click();
+  await page.getByText("Tags (", { exact: false }).click();
+  const picked = (await page.locator(".picker label:has(input:checked)").allTextContents()).map((t) => t.trim()).sort();
+  const rep = await (await request.post("/api/diagrams/ieee13/analyze/power", { headers: json, data: {} })).json();
+  const v = rep.violations.find((x: { kind: string; element: string }) => x.element === element && x.kind === Object.keys(KIND).find((k) => KIND[k] === kind));
+  expect(rep.converged).toBe(true);
+  expect(v, `violation ${kind} ${element}`).toBeTruthy();
+  expect(v.tags.length).toBeGreaterThan(0);
+  expect(picked).toEqual([...v.tags].sort());
 });

@@ -1,6 +1,6 @@
-//! The feeder file `tools/dss-export/export.py` writes (`"format": "ferrofire-feeder"`, `"version": 1`; fields in that
-//! directory's README), read and checked so nothing downstream indexes out of range, and the assembly of its elements into
-//! the admittance matrix OpenDSS built.
+//! The feeder file `tools/dss-export/export.py` writes (`"format": "ferrofire-feeder"`, `"version": 2`, and version 1
+//! still loads, without ratings; fields in that directory's README), read and checked so nothing downstream indexes
+//! out of range, and the assembly of its elements into the admittance matrix OpenDSS built.
 
 use num_complex::Complex64 as C;
 use serde::Deserialize;
@@ -9,7 +9,7 @@ use std::fmt::Display;
 use std::path::Path;
 
 pub const FORMAT: &str = "ferrofire-feeder";
-pub const VERSION: u64 = 1;
+pub const VERSION: u64 = 2;
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -34,6 +34,11 @@ pub struct Element {
     pub yprim: Vec<[f64; 2]>,
     #[serde(rename = "static")]
     pub static_fields: BTreeMap<String, f64>,
+    /// `NormAmps` and `EmergAmps` in amperes (0 is no rating): version 2, lines and transformers only.
+    #[serde(default)]
+    pub norm_amps: Option<f64>,
+    #[serde(default)]
+    pub emerg_amps: Option<f64>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -114,10 +119,10 @@ pub fn read(path: &Path) -> Result<FeederFile, String> {
     let err = |e: String| format!("feeder file {}: {e}", path.display());
     let bytes = std::fs::read(path).map_err(|e| err(e.to_string()))?;
     let head: Head = serde_json::from_slice(&bytes).map_err(|e| err(e.to_string()))?;
-    if head.format != FORMAT || head.version != VERSION {
+    if head.format != FORMAT || !(1..=VERSION).contains(&head.version) {
         let (f, v) = (head.format, head.version);
         return Err(err(format!(
-            "format {f} version {v}, expected {FORMAT} version {VERSION}"
+            "format {f} version {v}, expected {FORMAT} version 1 or 2"
         )));
     }
     let f: FeederFile = serde_json::from_slice(&bytes).map_err(|e| err(e.to_string()))?;
@@ -128,7 +133,9 @@ pub fn read(path: &Path) -> Result<FeederFile, String> {
 fn check(f: &FeederFile) -> Result<(), String> {
     let n = f.nodes.len();
     check_sizes(f, n)?;
-    f.elements.iter().try_for_each(|e| check_element(e, n))?;
+    f.elements
+        .iter()
+        .try_for_each(|e| check_element(e, n, f.version))?;
     f.loads.iter().try_for_each(|l| check_load(l, n))?;
     check_y(&f.y, n)?;
     f.buses.iter().try_for_each(|b| check_bus(b, n))?;
@@ -166,8 +173,15 @@ fn out_of_range(who: &str, i: impl Display, n: usize) -> String {
     format!("{who} node {i} out of range ({n} nodes)")
 }
 
-fn check_element(e: &Element, n: usize) -> Result<(), String> {
+fn check_element(e: &Element, n: usize, version: u64) -> Result<(), String> {
     let who = format!("element {}", e.name);
+    let rated = matches!(e.class, Class::Line | Class::Transformer);
+    let good = |a: Option<f64>| a.is_some_and(|a| a.is_finite() && a >= 0.0);
+    if version >= 2 && rated && !(good(e.norm_amps) && good(e.emerg_amps)) {
+        return Err(format!(
+            "{who}: version 2 needs norm_amps and emerg_amps, finite and 0 or more"
+        ));
+    }
     if let Some(i) = e.nodes.iter().find(|&&i| i < -1 || i >= n as isize) {
         return Err(out_of_range(&who, i, n));
     }

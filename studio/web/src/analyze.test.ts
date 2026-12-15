@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { busLabel, failBanner, fmtLoading, fmtViolation, outageBad, sortViolations, worstFirst } from "./analyze";
-import type { BranchRes, OutageRow, Violation } from "./api";
+import { busLabel, failBanner, feederNotes, fmtLoading, fmtNum, fmtRating, fmtViolation, outageBad, sortViolations, worstFirst } from "./analyze";
+import type { BranchRes, ElemRes, FeederReport, OutageRow, Violation } from "./api";
 
 const br = (device: string, loading: number | null): BranchRes => ({ device, from: 1, to: 2, on: true, mva: 0, rate_a: null, rate_c: null, loading, loss_mw: 0, loss_mvar: 0 });
+
+const el = (o: Partial<ElemRes>): ElemRes => ({ device: "branch_650632", role: "line", on: true, amps: 0, phase: 1, norm_amps: 400, emerg_amps: 600, loading: null, ...o });
+const feeder = (o: Partial<FeederReport>): FeederReport => ({ kind: "feeder", converged: true, error: null, vmin: 0.95, vmax: 1.05, ratings: true, nodes: [], elements: [], violations: [], ...o });
 
 const row = (o: Partial<OutageRow>): OutageRow => ({ element: "e", kind: "branch", converged: true, dead_buses: 0, worst_vm: null, worst_loading: null, islands: 1, violations: 0, new_violations: 0, ...o });
 
@@ -22,6 +25,33 @@ describe("analyze helpers", () => {
     const a = [br("a", 1), br("b", 2)];
     worstFirst(a);
     expect(a.map((x) => x.device)).toEqual(["a", "b"]);
+  });
+  it("worstFirst sorts element rows the same way", () => {
+    const out = worstFirst([el({ device: "a", loading: null }), el({ device: "b", loading: 10 }), el({ device: "c", loading: 99 }), el({ device: "d", loading: 10 })]);
+    expect(out.map((x) => x.device)).toEqual(["c", "b", "d", "a"]);
+  });
+  it("fmtRating gives the rating, or the reason there is none", () => {
+    expect(fmtRating(el({ role: "switch" }), true)).toBe("switch, not rated");
+    expect(fmtRating(el({ role: "regulator" }), false)).toBe("regulator, not rated");
+    expect(fmtRating(el({}), true)).toBe("400 A, emergency 600 A");
+    expect(fmtRating(el({}), false)).toBe("unknown");
+    expect(fmtRating(el({ emerg_amps: 0 }), true)).toBe("400 A");
+    expect(fmtRating(el({ norm_amps: 400, emerg_amps: null }), true)).toBe("400 A");
+    expect(fmtRating(el({ norm_amps: null }), true)).toBe("no rating");
+    expect(fmtRating(el({ norm_amps: 0 }), true)).toBe("no rating");
+    expect(fmtRating(el({ norm_amps: 399.6, emerg_amps: 0 }), true)).toBe("400 A");
+  });
+  it("feederNotes names the limits, and says when the ratings are unknown", () => {
+    expect(feederNotes(feeder({}))).toEqual(["Feeder report: voltage and current only. Limits 0.950 to 1.050 pu."]);
+    expect(feederNotes(feeder({ vmin: 0.99, vmax: 1, ratings: false }))).toEqual([
+      "Feeder report: voltage and current only. Limits 0.990 to 1.000 pu.",
+      "Ratings unknown: this feeder file has no NormAmps. Export it again with tools/dss-export.",
+    ]);
+  });
+  it("fmtNum shows a dash for null (JSON null stands for NaN)", () => {
+    expect(fmtNum(null)).toBe("-");
+    expect(fmtNum(1.23456)).toBe("1.235");
+    expect(fmtNum(1.23456, 1)).toBe("1.2");
   });
   it("fmtLoading", () => {
     expect(fmtLoading(null)).toBe("no limit");

@@ -215,9 +215,21 @@ export interface OutageRow {
 }
 export interface NMinus1 { rows: OutageRow[]; not_run: number; skipped: string[] }
 export interface PowerReport {
-  converged: boolean; error: string | null; buses: BusRes[]; branches: BranchRes[];
+  kind: "balanced"; converged: boolean; error: string | null; buses: BusRes[]; branches: BranchRes[];
   totals: PowerTotals; violations: Violation[]; n1?: NMinus1;
 }
-/** Solve the live run's power case now; `n1` adds the one-outage-at-a-time table. A 404 or 422 carries the reason in the error. */
-export const analyzePower = (name: string, n1: boolean): Promise<PowerReport> =>
+// feeder report: names mirror src/power/feeder/report.rs
+export type ElemRole = "line" | "switch" | "transformer" | "regulator";
+export interface NodeRes { node: string; tag: string | null; kv: number; vm: number | null; va: number | null; status: BusStatus }
+export interface ElemRes {
+  device: string; role: ElemRole; on: boolean; amps: number | null; phase: number;
+  norm_amps: number | null; emerg_amps: number | null; loading: number | null;
+}
+export interface FeederReport {
+  kind: "feeder"; converged: boolean; error: string | null; vmin: number; vmax: number; ratings: boolean;
+  nodes: NodeRes[]; elements: ElemRes[]; violations: Violation[];
+}
+export type AnalyzeReply = PowerReport | FeederReport;
+/** Solve the live run's power case now; `n1` adds the one-outage-at-a-time table (balanced models only). A 404 or 422 carries the reason in the error. */
+export const analyzePower = (name: string, n1: boolean): Promise<AnalyzeReply> =>
   api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/power`, n1 ? { n1: true } : {});

@@ -1,6 +1,9 @@
 //! The feeder file (tools/dss-export): read and validated, and its elements assemble into OpenDSS's own Y. The IEEE 13 and
 //! 123 fixtures are committed; the 8500 files are made by `make ieee8500-export` (the `#[ignore]` tests).
-use ferrofire::power::feeder::{assemble, read, FeederFile};
+use ferrofire::power::analyze::{BusStatus, Violation, ViolationKind};
+use ferrofire::power::feeder::report::{ElemRole, FeederReport, RANGE_A};
+use ferrofire::power::feeder::{assemble, read, report, Class, FeederFile, FEEDER_UNSOLVED};
+use ferrofire::power::Snap;
 use num_complex::Complex64 as C;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -96,12 +99,23 @@ fn a_disabled_element_is_left_out_of_the_assembly() {
     }
 }
 
-/// The fixture as JSON, changed by `edit`, written to a temp file; the error `read` gives for it.
-fn refused(tag: &str, edit: impl FnOnce(&mut Value)) -> (String, String) {
-    let mut v: Value = serde_json::from_slice(&std::fs::read(fixture("ieee13")).unwrap()).unwrap();
+/// A fixture's JSON as the exporter wrote it (also the raw `reference.report`, which `Reference` leaves out).
+fn raw(name: &str) -> Value {
+    serde_json::from_slice(&std::fs::read(fixture(name)).unwrap()).unwrap()
+}
+
+/// The ieee13 fixture as JSON, changed by `edit`, written to a temp file (the caller removes it).
+fn edited(tag: &str, edit: impl FnOnce(&mut Value)) -> PathBuf {
+    let mut v = raw("ieee13");
     edit(&mut v);
     let p = std::env::temp_dir().join(format!("ff-feeder-{}-{tag}.json", std::process::id()));
     std::fs::write(&p, serde_json::to_vec(&v).unwrap()).unwrap();
+    p
+}
+
+/// The error `read` gives for the fixture changed by `edit`, and the temp file's path.
+fn refused(tag: &str, edit: impl FnOnce(&mut Value)) -> (String, String) {
+    let p = edited(tag, edit);
     let e = read(&p).err().unwrap_or_else(|| panic!("{tag}: accepted"));
     std::fs::remove_file(&p).ok();
     (e, p.display().to_string())
@@ -120,12 +134,12 @@ fn assert_refused(tag: &str, want: &str, edit: impl FnOnce(&mut Value)) {
 fn rejects_bad_feeder_files() {
     assert_refused(
         "version",
-        "format ferrofire-feeder version 2, expected ferrofire-feeder version 1",
-        |v| v["version"] = json!(2),
+        "format ferrofire-feeder version 3, expected ferrofire-feeder version 1 or 2",
+        |v| v["version"] = json!(3),
     );
     assert_refused(
         "format",
-        "format opendss-dump version 1, expected ferrofire-feeder version 1",
+        "format opendss-dump version 2, expected ferrofire-feeder version 1 or 2",
         |v| v["format"] = json!("opendss-dump"),
     );
     let n = load("ieee13").nodes.len();
@@ -159,6 +173,89 @@ fn rejects_bad_feeder_files() {
         .err()
         .unwrap()
         .starts_with(&format!("feeder file {}: ", missing.display())));
+}
+
+#[test]
+fn fixtures_are_version_2_with_ratings() {
+    for name in ["ieee13", "ieee123"] {
+        let f = load(name);
+        assert_eq!(f.version, 2, "{name}");
+        let report = &raw(name)["reference"]["report"];
+        assert_eq!(
+            (report["vmin"].as_f64(), report["vmax"].as_f64()),
+            (Some(0.95), Some(1.05))
+        );
+        let (nodes, loading) = (
+            report["nodes"].as_object().unwrap(),
+            report["loading"].as_object().unwrap(),
+        );
+        assert!(
+            nodes.keys().all(|k| k.starts_with("bus_")) && nodes.values().all(|x| x.is_number())
+        );
+        assert!(loading
+            .keys()
+            .all(|k| k.starts_with("branch_") || k.starts_with("transformer_")));
+        assert!(loading
+            .values()
+            .all(|x| x.as_f64().is_some_and(|x| x >= 0.0)));
+        assert!(
+            !report["violations"].as_array().unwrap().is_empty(),
+            "{name}: the IEEE feeders have violations"
+        );
+        for e in &f.elements {
+            let rated = matches!(e.class, Class::Line | Class::Transformer);
+            for x in [e.norm_amps, e.emerg_amps] {
+                match (rated, x) {
+                    (true, Some(a)) => assert!(a >= 0.0, "{name} {}: {a}", e.name),
+                    (false, None) => {}
+                    _ => panic!("{name} {}: rating {x:?}, rated class {rated}", e.name),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_version_1_file_still_loads_without_ratings() {
+    let p = edited("v1", |v| {
+        v["version"] = json!(1);
+        for e in v["elements"].as_array_mut().unwrap() {
+            let e = e.as_object_mut().unwrap();
+            e.remove("norm_amps");
+            e.remove("emerg_amps");
+        }
+    });
+    let f = read(&p).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::remove_file(&p).ok();
+    assert_eq!(f.version, 1);
+    assert!(f
+        .elements
+        .iter()
+        .all(|e| e.norm_amps.is_none() && e.emerg_amps.is_none()));
+}
+
+#[test]
+fn a_version_2_element_without_ratings_is_refused() {
+    let want = "element 650632: version 2 needs norm_amps and emerg_amps, finite and 0 or more";
+    for key in ["norm_amps", "emerg_amps"] {
+        assert_refused(&format!("missing-{key}"), want, |v| {
+            v["elements"][0].as_object_mut().unwrap().remove(key);
+        });
+    }
+}
+
+#[test]
+fn a_bad_rating_is_refused() {
+    let want = "element 650632: version 2 needs norm_amps and emerg_amps, finite and 0 or more";
+    for key in ["norm_amps", "emerg_amps"] {
+        assert_refused(&format!("neg-{key}"), want, |v| {
+            v["elements"][0][key] = json!(-1)
+        });
+        // serde refuses a string before the element is known, so the text names the type and not the element
+        assert_refused(&format!("str-{key}"), "invalid type: string \"x\"", |v| {
+            v["elements"][0][key] = json!("x")
+        });
+    }
 }
 
 #[test]
@@ -1685,5 +1782,491 @@ fn ieee8500_model_scans_and_runs() {
     // the predicted worst tick, as `ferrofire check` prints it
     for l in ferrofire::bench::predict(&yaml, path.parent(), m.dt).unwrap() {
         println!("8500 {l}");
+    }
+}
+
+// The feeder report from a snapshot.
+
+fn reported(fd: &Feeder) -> FeederReport {
+    report(&fd.snapshot())
+}
+
+/// The ieee13 feeder with the section past the switch `branch_671692` open, settled.
+fn cut() -> Feeder {
+    let mut fd = solved(load("ieee13"));
+    fd.set(idx(&fd, "branch_671692.active"), 0.0);
+    settle(&mut fd);
+    fd
+}
+
+fn of_kind(r: &FeederReport, kinds: &[ViolationKind]) -> Vec<Violation> {
+    let mut v = r.violations.clone();
+    v.retain(|x| kinds.contains(&x.kind));
+    v
+}
+
+const VOLTAGE: [ViolationKind; 2] = [ViolationKind::LowVoltage, ViolationKind::HighVoltage];
+
+/// ieee13 with `edit` applied to the element `name` before the feeder is built.
+fn rated(name: &str, edit: impl FnOnce(&mut ferrofire::power::feeder::file::Element)) -> Feeder {
+    let mut f = load("ieee13");
+    let e = element(&f, name);
+    edit(&mut f.elements[e]);
+    solved(f)
+}
+
+#[test]
+fn every_phase_node_gets_one_row_named_bus_dot_node() {
+    let f = load("ieee13");
+    let want = f
+        .buses
+        .iter()
+        .flat_map(|b| &b.phases)
+        .filter(|p| (1..=3).contains(*p))
+        .count();
+    let r = reported(&solved(f.clone()));
+    assert_eq!(r.nodes.len(), want);
+    let b = f.buses.iter().find(|b| b.name == "645").unwrap();
+    let first = format!("bus_645.{}", b.phases[0]);
+    assert_eq!(r.nodes.iter().filter(|n| n.node == first).count(), 1);
+}
+
+#[test]
+fn node_rows_match_their_published_bus_tag() {
+    let f = load("ieee13");
+    let fd = solved(f.clone());
+    let r = reported(&fd);
+    let tagged: Vec<_> = r
+        .nodes
+        .iter()
+        .filter_map(|n| Some((n, n.tag.as_ref()?)))
+        .collect();
+    assert!(tagged.len() > 20);
+    for (n, t) in tagged {
+        assert!((fd.get(idx(&fd, t)) - n.vm).abs() < 1e-12, "{}", n.node);
+    }
+    // Decision 11: the tag follows the position in the bus, not the node number
+    let b = f.buses.iter().find(|b| b.name == "645").unwrap();
+    assert!(b.phases == [3, 2] || b.phases == [2, 3]);
+    let first = r
+        .nodes
+        .iter()
+        .find(|n| n.node == format!("bus_645.{}", b.phases[0]))
+        .unwrap();
+    assert_eq!(first.tag.as_deref(), Some("bus_645.voltage_mag_p1"));
+}
+
+#[test]
+fn limits_judge_every_live_node() {
+    let mut fd = solved(load("ieee13"));
+    fd.vlim = (0.5, 1.0);
+    let r = reported(&fd);
+    assert!(r.nodes.iter().all(|n| n.status != BusStatus::Low));
+    let high: Vec<_> = r
+        .nodes
+        .iter()
+        .filter(|n| n.status == BusStatus::High)
+        .collect();
+    assert!(!high.is_empty() && high.iter().all(|n| n.vm > 1.0));
+    assert_eq!(
+        r.nodes.iter().filter(|n| n.vm > 1.0).count(),
+        high.len(),
+        "every live node over the limit"
+    );
+    let want: Vec<_> = high
+        .iter()
+        .map(|n| {
+            (
+                n.node.clone(),
+                n.vm,
+                n.tag.iter().cloned().collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let mut got: Vec<_> = of_kind(&r, &VOLTAGE)
+        .into_iter()
+        .map(|v| {
+            assert_eq!((v.kind, v.limit), (ViolationKind::HighVoltage, 1.0));
+            (v.element, v.value, v.tags)
+        })
+        .collect();
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut want = want;
+    want.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(got, want);
+    fd.vlim = (0.5, 2.0);
+    assert!(of_kind(&reported(&fd), &VOLTAGE).is_empty());
+    fd.vlim = (1.0, 2.0);
+    let r = reported(&fd);
+    let low: Vec<_> = r
+        .nodes
+        .iter()
+        .filter(|n| n.status == BusStatus::Low)
+        .collect();
+    assert!(!low.is_empty() && low.iter().all(|n| n.vm < 1.0 && n.vm > 0.0));
+    let v = of_kind(&r, &VOLTAGE);
+    assert_eq!(v.len(), low.len());
+    assert!(v
+        .iter()
+        .all(|v| (v.kind, v.limit) == (ViolationKind::LowVoltage, 1.0)));
+}
+
+#[test]
+fn a_dead_section_is_dead_not_low_voltage() {
+    let r = reported(&cut());
+    for bus in ["bus_692.", "bus_675."] {
+        let rows: Vec<_> = r.nodes.iter().filter(|n| n.node.starts_with(bus)).collect();
+        assert!(!rows.is_empty(), "{bus}");
+        assert!(
+            rows.iter()
+                .all(|n| n.status == BusStatus::Dead && n.vm == 0.0),
+            "{bus}"
+        );
+        assert!(
+            r.violations.iter().all(|v| !v.element.starts_with(bus)),
+            "{bus}"
+        );
+    }
+    assert!(r.nodes.iter().any(|n| n.status == BusStatus::Ok));
+}
+
+/// The largest of the element's terminal 1 current tags: `prefix` is `branch_<line>.current_mag_src` or
+/// `transformer_<name>.current_mag_wdg1`.
+fn tag_amps(fd: &Feeder, prefix: &str) -> f64 {
+    (1..=3)
+        .filter_map(|n| fd.tag_index(&format!("{prefix}_p{n}")))
+        .map(|i| fd.get(i))
+        .fold(0.0, f64::max)
+}
+
+fn current_prefix(device: &str) -> String {
+    match device.starts_with("branch_") {
+        true => format!("{device}.current_mag_src"),
+        false => format!("{device}.current_mag_wdg1"),
+    }
+}
+
+#[test]
+fn loading_is_terminal_one_amps_over_norm_amps() {
+    let fd = solved(load("ieee13"));
+    let r = reported(&fd);
+    let rated: Vec<_> = r.elements.iter().filter(|e| e.loading.is_some()).collect();
+    assert!(rated.len() > 5);
+    for e in rated {
+        let amps = tag_amps(&fd, &current_prefix(&e.device));
+        assert!(amps > 0.0 && (e.amps - amps).abs() < 1e-9, "{}", e.device);
+        let want = 100.0 * amps / e.norm_amps.unwrap();
+        assert!((e.loading.unwrap() - want).abs() < 1e-9, "{}", e.device);
+    }
+}
+
+#[test]
+fn switches_and_regulators_are_not_rated() {
+    let r = reported(&solved(load("ieee13")));
+    let row = |d: &str| r.elements.iter().find(|e| e.device == d).unwrap();
+    let unrated = [
+        ("branch_671692", ElemRole::Switch),
+        ("transformer_reg1", ElemRole::Regulator),
+        ("transformer_reg2", ElemRole::Regulator),
+        ("transformer_reg3", ElemRole::Regulator),
+    ];
+    for (d, role) in unrated {
+        let e = row(d);
+        assert_eq!(e.role, role, "{d}");
+        assert_eq!(
+            (e.norm_amps, e.emerg_amps, e.loading),
+            (None, None, None),
+            "{d}"
+        );
+    }
+    assert_eq!(row("transformer_xfm1").role, ElemRole::Transformer);
+    assert_eq!(row("branch_650632").role, ElemRole::Line);
+}
+
+#[test]
+fn an_overload_is_a_thermal_violation_naming_its_current_tag() {
+    let mut f = load("ieee13");
+    for (name, amps) in [("650632", 1.0), ("632670", 0.0)] {
+        let e = element(&f, name);
+        f.elements[e].norm_amps = Some(amps);
+    }
+    let r = reported(&solved(f));
+    let row = |d: &str| r.elements.iter().find(|e| e.device == d).unwrap();
+    let hot = row("branch_650632");
+    assert!(hot.loading.unwrap() > 100.0 && hot.phase >= 1);
+    let v = r
+        .violations
+        .iter()
+        .find(|v| v.element == "branch_650632")
+        .unwrap();
+    assert_eq!(v.kind, ViolationKind::Thermal);
+    assert_eq!((v.value, v.limit), (hot.loading.unwrap(), 100.0));
+    assert_eq!(
+        v.tags,
+        [format!("branch_650632.current_mag_src_p{}", hot.phase)]
+    );
+    assert_eq!(row("branch_632670").loading, None);
+    assert!(r.violations.iter().all(|v| v.element != "branch_632670"));
+}
+
+#[test]
+fn a_loading_of_exactly_100_is_not_a_violation() {
+    let amps = reported(&solved(load("ieee13")))
+        .elements
+        .iter()
+        .find(|e| e.device == "branch_650632")
+        .unwrap()
+        .amps;
+    let r = reported(&rated("650632", |e| e.norm_amps = Some(amps)));
+    let e = r
+        .elements
+        .iter()
+        .find(|e| e.device == "branch_650632")
+        .unwrap();
+    assert_eq!(e.loading, Some(100.0));
+    assert!(r.violations.iter().all(|v| v.element != "branch_650632"));
+}
+
+#[test]
+fn a_version_1_file_reports_ratings_unknown() {
+    let mut f = load("ieee13");
+    f.version = 1;
+    f.elements
+        .iter_mut()
+        .for_each(|e| (e.norm_amps, e.emerg_amps) = (None, None));
+    let v1 = reported(&solved(f));
+    let v2 = reported(&solved(load("ieee13")));
+    assert!(!v1.ratings && v2.ratings);
+    assert!(v1.elements.iter().all(|e| e.loading.is_none()));
+    assert!(of_kind(&v1, &[ViolationKind::Thermal]).is_empty());
+    assert!(!of_kind(&v2, &[ViolationKind::Thermal]).is_empty());
+    assert_eq!(of_kind(&v1, &VOLTAGE), of_kind(&v2, &VOLTAGE));
+}
+
+#[test]
+fn a_disabled_element_keeps_its_rating_but_has_no_loading_and_no_violation() {
+    let mut fd = rated("632670", |e| e.enabled = false);
+    let find = |r: &FeederReport| {
+        r.elements
+            .iter()
+            .find(|e| e.device == "branch_632670")
+            .unwrap()
+            .clone()
+    };
+    let e = find(&reported(&fd));
+    assert_eq!((e.on, e.amps, e.phase), (false, 0.0, 0));
+    assert!(e.norm_amps.is_some() && e.emerg_amps.is_some());
+    assert_eq!(e.loading, None);
+    assert!(reported(&fd)
+        .violations
+        .iter()
+        .all(|v| v.element != "branch_632670"));
+    fd.set(idx(&fd, "branch_632670.active"), 1.0);
+    settle(&mut fd);
+    let e = find(&reported(&fd));
+    let amps = tag_amps(&fd, &current_prefix("branch_632670"));
+    assert!(e.on && amps > 0.0);
+    assert!((e.loading.unwrap() - 100.0 * amps / e.norm_amps.unwrap()).abs() < 1e-9);
+}
+
+#[test]
+fn nan_in_a_snapshot_serializes_as_null_and_gives_no_violation() {
+    let mut s = solved(load("ieee13")).snapshot();
+    s.converged = false;
+    s.vm[0] = f64::NAN;
+    s.va[0] = f64::NAN;
+    s.amps[0] = [f64::NAN; 3];
+    let v = serde_json::to_value(report(&s)).unwrap();
+    assert!(v["nodes"][0]["vm"].is_null() && v["nodes"][0]["va"].is_null());
+    assert!(v["elements"][0]["amps"].is_null());
+    assert_eq!(v["violations"], json!([]));
+}
+
+#[test]
+fn a_feeder_that_has_not_converged_reports_it_and_no_violations() {
+    let mut fd = solved(load("ieee13"));
+    assert!(!reported(&fd).violations.is_empty());
+    fd.set(idx(&fd, "branch_671692.active"), 0.0);
+    let r = reported(&fd);
+    assert!(!r.converged);
+    assert_eq!(r.error.as_deref(), Some(FEEDER_UNSOLVED));
+    assert!(r.violations.is_empty() && !r.nodes.is_empty());
+}
+
+#[test]
+fn the_feeder_report_serializes_without_nan() {
+    let v = serde_json::to_value(reported(&cut())).unwrap();
+    let rows = |k: &str, fields: &[&str]| {
+        let rows = v[k].as_array().unwrap();
+        assert!(!rows.is_empty());
+        for r in rows {
+            for f in fields {
+                assert!(r[*f].is_number(), "{k} {f}: {r}");
+            }
+        }
+    };
+    rows("nodes", &["vm", "va", "kv"]);
+    rows("elements", &["amps", "phase"]);
+}
+
+/// The reference's `(kind, element)` violations with the elements whose OpenDSS value is within one gate of its limit left out.
+fn reference_violations(raw: &Value, near: &[String]) -> Vec<(String, String)> {
+    let mut out: Vec<_> = raw["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            (
+                v[0].as_str().unwrap().to_string(),
+                v[1].as_str().unwrap().to_string(),
+            )
+        })
+        .filter(|(_, e)| !near.contains(e))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn report_matches_opendss_13_123() {
+    // 10x the measured worst spread (vm 1.0e-8 pu on ieee123, loading 1.6e-6 percent on ieee13); the first gates were
+    // 1e-3 pu and 0.1 percent
+    const VM_GATE: f64 = 1.1e-7;
+    const LOADING_GATE: f64 = 1.7e-5;
+    for name in ["ieee13", "ieee123"] {
+        let fixture = raw(name);
+        let want = &fixture["reference"]["report"];
+        let mut fd = solved(load(name));
+        fd.vlim = (
+            want["vmin"].as_f64().unwrap(),
+            want["vmax"].as_f64().unwrap(),
+        );
+        let r = reported(&fd);
+        let (mut dv, mut dl) = (0.0_f64, 0.0_f64);
+        let mut near = vec![];
+        let ref_nodes = want["nodes"].as_object().unwrap();
+        assert_eq!(r.nodes.len(), ref_nodes.len(), "{name}: node rows");
+        for n in &r.nodes {
+            let x = ref_nodes[&n.node]
+                .as_f64()
+                .unwrap_or_else(|| panic!("{} missing", n.node));
+            dv = dv.max((n.vm - x).abs());
+            assert!(
+                (n.vm - x).abs() < VM_GATE,
+                "{name} {} {} vs {x}",
+                n.node,
+                n.vm
+            );
+            if (x - fd.vlim.0).abs() < VM_GATE || (x - fd.vlim.1).abs() < VM_GATE {
+                near.push(n.node.clone());
+            }
+        }
+        let ref_load = want["loading"].as_object().unwrap();
+        let rows: Vec<_> = r.elements.iter().filter(|e| e.loading.is_some()).collect();
+        assert_eq!(rows.len(), ref_load.len(), "{name}: loading rows");
+        for e in rows {
+            let x = ref_load[&e.device]
+                .as_f64()
+                .unwrap_or_else(|| panic!("{} missing", e.device));
+            let got = e.loading.unwrap();
+            dl = dl.max((got - x).abs());
+            assert!(
+                (got - x).abs() < LOADING_GATE,
+                "{name} {} {got} vs {x}",
+                e.device
+            );
+            if (x - 100.0).abs() < LOADING_GATE {
+                near.push(e.device.clone());
+            }
+        }
+        let mut got: Vec<_> = r
+            .violations
+            .iter()
+            .map(|v| {
+                (
+                    serde_json::to_value(v.kind)
+                        .unwrap()
+                        .as_str()
+                        .unwrap()
+                        .to_string(),
+                    v.element.clone(),
+                )
+            })
+            .filter(|(_, e)| !near.contains(e))
+            .collect();
+        got.sort();
+        assert_eq!(got, reference_violations(want, &near), "{name}");
+        println!("{name}: worst vm spread {dv:.2e}, worst loading spread {dl:.2e}, dropped near the limit {near:?}");
+    }
+}
+
+#[test]
+#[ignore]
+fn snapshot_and_report_time_8500() {
+    let fd = solved(load8500());
+    let t = Instant::now();
+    for _ in 0..100 {
+        std::hint::black_box(fd.snapshot());
+    }
+    let snap = t.elapsed() / 100;
+    let s = fd.snapshot();
+    let t = Instant::now();
+    let r = report(&s);
+    let rep = t.elapsed();
+    println!(
+        "8500 snapshot (mean of 100): {snap:?}, report: {rep:?}, {} node rows",
+        r.nodes.len()
+    );
+    assert!(snap < std::time::Duration::from_millis(5), "{snap:?}");
+}
+
+// ---- the model's own voltage limits ----
+
+/// The limits (vmin, vmax) the ieee13 model puts in its snapshot, given the `power:` keys in `extra`.
+fn limits(extra: &str) -> (f64, f64) {
+    let m = Model::load(&fixture_model("ieee13", extra)).unwrap();
+    match m.power_snapshot().unwrap() {
+        Snap::Feeder(s) => (s.vmin, s.vmax),
+        Snap::Balanced(_) => panic!("a feeder gave a balanced snapshot"),
+    }
+}
+
+#[test]
+fn power_vmin_and_vmax_set_the_feeder_limits() {
+    assert_eq!(limits("  vmin: 0.9\n  vmax: 1.1\n"), (0.9, 1.1));
+    assert_eq!(limits(""), RANGE_A);
+    assert_eq!(limits("  vmax: 1.08\n"), (0.95, 1.08));
+    assert_eq!(limits("  vmin: 0.9\n"), (0.9, 1.05));
+}
+
+#[test]
+fn bad_power_vmin_or_vmax_is_refused() {
+    for (extra, text) in [
+        ("  vmin: 1.1\n", "power.vmin 1.1 and power.vmax 1.05"),
+        ("  vmin: 0\n", "power.vmin 0 and power.vmax 1.05"),
+        ("  vmax: .nan\n", "power.vmin 0.95 and power.vmax NaN"),
+        ("  vmax: .inf\n", "power.vmin 0.95 and power.vmax inf"),
+        ("  vmin: 1\n  vmax: 1\n", "power.vmin 1 and power.vmax 1"),
+    ] {
+        let e = Model::load(&fixture_model("ieee13", extra))
+            .err()
+            .unwrap_or_else(|| panic!("{extra:?} accepted"));
+        assert!(e.contains(text), "{extra:?}: {e}");
+        assert!(e.contains(": need 0 < vmin < vmax"), "{extra:?}: {e}");
+    }
+}
+
+#[test]
+fn power_vmin_on_a_balanced_case_is_refused() {
+    let inline = "  inline:\n    buses: [{id: 1, type: slack}]\n    branches: []\n    gens: []\n";
+    for key in ["vmin: 0.9", "vmax: 1.1"] {
+        let y = format!("version: 1\ndt: 0.05\npower:\n  {key}\n{inline}");
+        let e = Model::load(&y).err().unwrap();
+        assert!(
+            e.contains(
+                "power.vmin and power.vmax apply only to a feeder. A balanced case uses the VMIN and VMAX of each bus."
+            ),
+            "{key}: {e}"
+        );
     }
 }

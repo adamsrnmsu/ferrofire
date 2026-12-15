@@ -4,8 +4,9 @@ use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use axum::Router;
 use ferrofire::model::diagram::parse;
-use ferrofire::power::analyze::NO_POWER;
+use ferrofire::power::analyze::{FEEDER_N1, NO_POWER};
 use ferrofire::power::case::PD;
+use ferrofire::power::Snap;
 use ferrofire::studio::actions::Bases;
 use ferrofire::studio::http::{router, AppState, Config};
 use ferrofire::studio::run::{RunError, RunEvent, Runs};
@@ -50,7 +51,9 @@ fn a_snapshot_of_a_running_ieee9_is_its_effective_case() {
         }
     }
     assert!(seen, "the write never showed in an event");
-    let s = r.power_snapshot("g").unwrap().unwrap();
+    let Snap::Balanced(s) = r.power_snapshot("g").unwrap().unwrap() else {
+        panic!("ieee9 gave a feeder snapshot");
+    };
     assert_eq!(s.case.bus.len(), 9);
     assert_eq!(s.case.bus[4][PD], 200.0);
     r.stop("g", "stopped").unwrap();
@@ -130,16 +133,21 @@ fn ieee9_text() -> String {
     std::fs::read_to_string(models().join("ieee9.yaml")).unwrap()
 }
 
-/// Start the diagram `g`; with `load`, write bus-5 load_mw, then return the run tags.
-async fn live_ieee9(app: &Router, load: Option<f64>) -> Vec<String> {
+/// Start the diagram `g` and return its run tags.
+async fn run_tags(app: &Router) -> Vec<String> {
     let (s, v) = call(app, "POST", "/api/diagrams/g/run", json!({})).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    let tags = v["tags"]
+    v["tags"]
         .as_array()
         .unwrap()
         .iter()
         .map(|t| t["tag"].as_str().unwrap().to_string())
-        .collect();
+        .collect()
+}
+
+/// Start the diagram `g`; with `load`, write bus-5 load_mw, then return the run tags.
+async fn live_ieee9(app: &Router, load: Option<f64>) -> Vec<String> {
+    let tags = run_tags(app).await;
     if let Some(mw) = load {
         let w = json!({"writes": [{"tag": "bus-5.load_mw", "value": mw}]});
         let (s, v) = call(app, "POST", "/api/diagrams/g/run/writes", w).await;
@@ -170,6 +178,7 @@ async fn analyze_power_on_a_live_ieee9_returns_the_report() {
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["buses"].as_array().unwrap().len(), 9);
     assert_eq!(v["converged"], true);
+    assert_eq!(v["kind"], "balanced");
     assert!(v.get("n1").is_none());
     call(&app, "DELETE", "/api/diagrams/g/run", json!(null)).await;
 }
@@ -349,20 +358,90 @@ fn a_panic_while_the_slot_is_held_opens_it_again() {
     assert!(runs.n1_slot().is_some());
 }
 
+/// A feeder model over the fixture at `path`, with `extra` under `power:`.
+fn feeder_yaml(path: &std::path::Path, extra: &str) -> String {
+    format!(
+        "version: 1\ndt: 0.05\npower:\n  feeder: {}\n{extra}",
+        path.display()
+    )
+}
+
+fn ieee13_path() -> PathBuf {
+    models().join("../tests/fixtures/feeder/ieee13.feeder.json")
+}
+
+/// Press Analyze until the feeder has converged (5 s at most), and return the reply.
+async fn analyze_converged(app: &Router) -> Value {
+    let t0 = Instant::now();
+    loop {
+        let (s, v) = call(app, "POST", ANALYZE, json!({})).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        if v["converged"] == true {
+            return v;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "never converged: {v}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 #[tokio::test]
-async fn a_feeder_model_is_422_with_the_feeder_text() {
-    let fx = models()
-        .parent()
-        .unwrap()
-        .join("tests/fixtures/feeder/ieee13.feeder.json");
-    let y = format!("version: 1\ndt: 0.05\npower:\n  feeder: {}\n", fx.display());
-    let app = app("feeder", &[("g", y)]);
-    let (s, v) = call(&app, "POST", "/api/diagrams/g/run", json!({})).await;
-    assert_eq!(s, StatusCode::OK, "{v}");
-    let (s, v) = call(&app, "POST", ANALYZE, json!({})).await;
-    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
-    assert_eq!(v["error"], ferrofire::power::analyze::FEEDER);
+async fn analyze_power_on_a_live_ieee13_returns_the_feeder_report() {
+    let app = app("feeder", &[("g", feeder_yaml(&ieee13_path(), ""))]);
+    run_tags(&app).await;
+    let v = analyze_converged(&app).await;
+    assert_eq!(v["kind"], "feeder");
+    assert_eq!(v["ratings"], true);
+    assert!(!v["nodes"].as_array().unwrap().is_empty());
+    assert!(v.get("n1").is_none());
     call(&app, "DELETE", "/api/diagrams/g/run", json!(null)).await;
+}
+
+#[tokio::test]
+async fn n1_on_a_feeder_is_422() {
+    let app = app("feeder-n1", &[("g", feeder_yaml(&ieee13_path(), ""))]);
+    run_tags(&app).await;
+    let (s, v) = call(&app, "POST", ANALYZE, json!({"n1": true})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(v["error"], FEEDER_N1);
+    call(&app, "DELETE", "/api/diagrams/g/run", json!(null)).await;
+}
+
+#[tokio::test]
+async fn every_feeder_violation_tag_is_a_tag_of_the_run() {
+    // ieee13 with a 1 A rating on line 650632 and a 0.99 to 1.0 voltage band: both kinds of violation.
+    let mut f: Value = serde_json::from_slice(&std::fs::read(ieee13_path()).unwrap()).unwrap();
+    let el = f["elements"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|e| e["name"] == "650632")
+        .unwrap();
+    el["norm_amps"] = json!(1.0);
+    let dir = std::env::temp_dir().join(format!("ff-analyze-feeder-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ieee13.feeder.json");
+    std::fs::write(&path, serde_json::to_vec(&f).unwrap()).unwrap();
+    let y = feeder_yaml(&path, "  vmin: 0.99\n  vmax: 1.0\n");
+    let app = app("feeder-tags", &[("g", y)]);
+    let tags = run_tags(&app).await;
+    let v = analyze_converged(&app).await;
+    let viol = v["violations"].as_array().unwrap();
+    let kinds: Vec<&str> = viol.iter().map(|x| x["kind"].as_str().unwrap()).collect();
+    assert!(kinds.contains(&"thermal"), "{kinds:?}");
+    assert!(kinds.iter().any(|k| k.ends_with("_voltage")), "{kinds:?}");
+    assert!(viol
+        .iter()
+        .all(|x| !x["tags"].as_array().unwrap().is_empty()));
+    for x in viol {
+        for t in x["tags"].as_array().unwrap() {
+            assert!(tags.contains(&t.as_str().unwrap().to_string()), "{x}");
+        }
+    }
+    call(&app, "DELETE", "/api/diagrams/g/run", json!(null)).await;
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[tokio::test]

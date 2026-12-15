@@ -2,6 +2,7 @@
 //! Violation tags are the names the run's pybennu provider publishes, so a violation can be traced on the wire.
 
 use super::case::*;
+use super::feeder::FeederReport;
 use super::{pf, runpf_retry, Snapshot};
 use serde::Serialize;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -283,8 +284,17 @@ fn q_violations(s: &Snapshot, case: &Case, island: &[usize]) -> Vec<Violation> {
 
 /// Why a diagram has no power snapshot: it has no power block.
 pub const NO_POWER: &str = "No power model in this diagram";
-/// Why a diagram has no power snapshot: it is a feeder.
-pub const FEEDER: &str = "Power analysis covers balanced cases. A feeder report is not done yet.";
+/// What the analyze route replies: a balanced report or a feeder report, tagged with its `kind`.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AnyReport {
+    Balanced(Report),
+    Feeder(FeederReport),
+}
+
+/// Why a feeder run refuses `n1`.
+pub const FEEDER_N1: &str =
+    "N-1 covers balanced cases. A feeder report has voltage and current only.";
 
 /// One thread fewer than the machine has, at least one: the live run keeps a core.
 pub fn free_threads() -> usize {

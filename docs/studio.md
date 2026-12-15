@@ -888,7 +888,7 @@ queued writes apply. A changed load or a tripped breaker therefore shows after t
 The body is `{"n1": bool, "budget_s": number}`. Both fields are optional. `n1` is false by default. `budget_s` is the
 most time N-1 may take. It is 30 by default, and the server keeps it between 1 and 120.
 
-The reply is the report: `converged`, `error`, `buses`, `branches`, `totals` and `violations`. Each violation names its
+A balanced reply is the report: `converged`, `error`, `buses`, `branches`, `totals` and `violations`. Each violation names its
 element, a `value` and a `limit`, and its `tags`. Every tag is a tag of the run, so a page can plot it. When `n1` is
 true, the reply also has `n1`. It holds one row for each outage, the number of outages not run (`not_run`) and the
 elements it `skipped`. An outage is a branch or a generator, taken out one at a time.
@@ -905,7 +905,7 @@ island without the reference bus runs on a local reference, and this ignores the
 `shunt_mw` and `shunt_mvar`, the bus shunts at their solved voltage, so generation minus load, loss and shunt is zero.
 
 In the page, press Analyze while a run is going. The panel closes when the run stops. It has the sub-tabs Buses,
-Branches, Violations and N-1. Each violation has a plot button that opens its tags. In N-1, press Run N-1 to start the
+Branches, Violations and N-1 (a feeder: Nodes, Elements, Violations). Each violation has a plot button that opens its tags. In N-1, press Run N-1 to start the
 outages. Press Analyze again to take a new copy of the case.
 
 The run thread gives the server a copy of the case between two steps. The analysis then runs on other threads, and one
@@ -915,10 +915,22 @@ the slot until it ends or its budget runs out. The base report is never refused.
 with one core, N-1 uses one thread. In these cases a run can miss steps. A panic in the analysis is a 500. It does not
 stop the server or the run.
 
+The reply has a `kind` field. It is `balanced` for a balanced case and `feeder` for a feeder.
+
+A feeder reply is a different report. It has `converged`, `error`, `vmin`, `vmax`, `ratings`, `nodes`, `elements` and
+`violations`, and it has no N-1. The page shows it in three views: Nodes, Elements and Violations. Each phase node
+is checked line to ground against `power.vmin` and `power.vmax` (Range A, 0.95 to 1.05 pu, when the model sets none).
+A node in a dead section is `dead`, and it is not a low voltage violation. Loading is 100 times the largest terminal 1
+phase current over `norm_amps`. A value above 100 is a thermal violation. A switch, a regulator and an element with a
+`norm_amps` of 0 are not rated, so they have no loading. A feeder file of version 1 has no ratings. The report then
+says `ratings: false`, and it checks voltage only. If the feeder has not converged yet, the report says so and lists no
+violations. Press Analyze again. A feeder with `n1` true gets 422. If another N-1 is running, the same request gets 409
+first, because the server takes the N-1 slot before it asks the run.
+
 Errors:
 
 - 404: the diagram has no live run.
-- 422: the diagram has no power model, or it is a feeder.
+- 422: the diagram has no power model, or it is a feeder and `n1` is true.
 - 409: `n1` is true and another N-1 is running. The text says to try again when it ends.
 - 400: the body is not valid JSON.
 

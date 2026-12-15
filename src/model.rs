@@ -282,6 +282,9 @@ struct PowerDef {
     #[serde(default)]
     drive: Ordered<Src>,
     inline: Option<case::Inline>,
+    /// A feeder's voltage limits in per unit, Range A when absent.
+    vmin: Option<f64>,
+    vmax: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -823,6 +826,9 @@ fn check_power_options(pd: &PowerDef) -> Result<(), String> {
     if pd.resolve.as_deref().is_some_and(|t| t != "on_change") {
         return Err("power.resolve: only `on_change` is supported".into());
     }
+    if pd.vmin.is_some() || pd.vmax.is_some() {
+        return Err("power.vmin and power.vmax apply only to a feeder. A balanced case uses the VMIN and VMAX of each bus.".into());
+    }
     Ok(())
 }
 
@@ -857,6 +863,21 @@ fn feeder_refuses(pd: &PowerDef) -> Result<(), String> {
     }
 }
 
+/// The feeder's voltage limits: `power.vmin` and `power.vmax`, Range A where absent.
+fn feeder_limits(pd: &PowerDef) -> Result<(f64, f64), String> {
+    let (vmin, vmax) = (
+        pd.vmin.unwrap_or(feeder::RANGE_A.0),
+        pd.vmax.unwrap_or(feeder::RANGE_A.1),
+    );
+    if vmin.is_finite() && vmax.is_finite() && 0.0 < vmin && vmin < vmax {
+        Ok((vmin, vmax))
+    } else {
+        Err(format!(
+            "power.vmin {vmin} and power.vmax {vmax}: need 0 < vmin < vmax"
+        ))
+    }
+}
+
 /// The feeder named by `power.feeder`, read and assembled.
 fn power_feeder(pd: &PowerDef, f: &str, dir: Option<&Path>) -> Result<Box<dyn Grid>, String> {
     if pd.case.is_some() || pd.inline.is_some() {
@@ -865,7 +886,8 @@ fn power_feeder(pd: &PowerDef, f: &str, dir: Option<&Path>) -> Result<Box<dyn Gr
     feeder_refuses(pd)?;
     let path = dir.map(|d| d.join(f)).unwrap_or_else(|| f.into());
     let file = feeder::read(&path)?;
-    let fd = feeder::Feeder::new(file).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut fd = feeder::Feeder::new(file).map_err(|e| format!("{}: {e}", path.display()))?;
+    fd.vlim = feeder_limits(pd)?;
     Ok(Box::new(fd))
 }
 
@@ -1477,10 +1499,9 @@ impl Model {
     }
 
     /// The power model's effective case now, for `power::analyze`.
-    pub fn power_snapshot(&self) -> Result<crate::power::Snapshot, &'static str> {
-        use crate::power::analyze::{FEEDER, NO_POWER};
-        let p = self.power.as_ref().ok_or(NO_POWER)?;
-        p.pw.snapshot().ok_or(FEEDER)
+    pub fn power_snapshot(&self) -> Result<crate::power::Snap, &'static str> {
+        let p = self.power.as_ref().ok_or(crate::power::analyze::NO_POWER)?;
+        Ok(p.pw.snapshot())
     }
 
     /// Iterations the last power solve took (a feeder only).

@@ -420,6 +420,11 @@ impl Network {
         self.refactors
     }
 
+    /// One flag per node: true while no source reaches it (a floating node is dead too). Refreshed by `commit`.
+    pub fn dead(&self) -> &[bool] {
+        &self.dead
+    }
+
     /// Element `e` (an index into the file's elements) is closed.
     pub fn element_on(&self, e: usize) -> bool {
         self.elems[e].on

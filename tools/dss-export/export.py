@@ -11,7 +11,7 @@ import sys
 import numpy as np
 import opendssdirect as d
 
-FORMAT, VERSION = "ferrofire-feeder", 1
+FORMAT, VERSION = "ferrofire-feeder", 2
 CLASSES = ("line", "transformer", "capacitor", "reactor", "vsource")
 PHASES = ("p1", "p2", "p3", "pn")
 SRC_TOL = 1e-9  # the residual outside the source nodes, relative to the largest nodal current (float noise is about 1e-11 of it)
@@ -131,6 +131,8 @@ def element_record(cls, name, ix):
     switch = bool(d.Lines.IsSwitch()) if cls == "line" else False
     rec = {"class": cls, "name": name, "switch": switch, "enabled": bool(d.CktElement.Enabled()), "nodes": [],
            "phase": [], "static": static_fields(cls)}
+    if cls in ("line", "transformer"):  # amperes, as OpenDSS reports them (a default rating counts); 0 is no rating
+        rec["norm_amps"], rec["emerg_amps"] = float(d.CktElement.NormalAmps()), float(d.CktElement.EmergAmps())
     if rec["enabled"]:
         fill_nodes(rec, ix)
     return rec
@@ -408,6 +410,39 @@ def reference_tags():
     return tags
 
 
+VMIN, VMAX = 0.95, 1.05
+
+
+def phase_current():
+    """The largest phase current at terminal 1 of the active element, in amperes (the first `NumConductors` entries of
+    `CurrentsMagAng`, phase nodes 1 to 3 only)."""
+    nc = d.CktElement.NumConductors()
+    mags = d.CktElement.CurrentsMagAng()[0 : 2 * nc : 2]
+    return max([m for m, k in zip(mags, d.CktElement.NodeOrder()[:nc]) if k in (1, 2, 3)], default=0.0)
+
+
+def reference_report(elements, regs, order, v, kv):
+    """What the Rust feeder report must reproduce: per-unit voltage of every phase node, loading (percent of NormAmps) of
+    every rated element, and the violations. Rated: not a switch, not a regulator, norm_amps above 0, enabled."""
+    nodes = {}
+    for name, volt, base in zip(order, v, kv):
+        bus, num = name.split(".")
+        if int(num) in (1, 2, 3) and abs(volt) > 0:
+            nodes[f"bus_{bus.lower()}.{num}"] = float(abs(volt) / (base * 1000))
+    loading = {}
+    regulated = {r["transformer"] for r in regs}
+    for e in elements:
+        rated = e["class"] in ("line", "transformer") and not e["switch"] and e["enabled"] and e["norm_amps"] > 0
+        if rated and not (e["class"] == "transformer" and e["name"] in regulated):
+            select(e["class"], e["name"])
+            device = ("branch_" if e["class"] == "line" else "transformer_") + e["name"]
+            loading[device] = 100 * phase_current() / e["norm_amps"]
+    low = [["low_voltage", n] for n, x in sorted(nodes.items()) if x < VMIN]
+    high = [["high_voltage", n] for n, x in sorted(nodes.items()) if x > VMAX]
+    hot = [["thermal", n] for n, x in sorted(loading.items()) if x > 100]
+    return {"vmin": VMIN, "vmax": VMAX, "nodes": nodes, "loading": loading, "violations": low + high + hot}
+
+
 def buses(ix):
     out = []
     for name in d.Circuit.AllBusNames():
@@ -443,12 +478,13 @@ def export(master, out, load_model1):
                 "source": source_record(elements, loads, y, v),
                 "y": [[r, c, val.real, val.imag] for (r, c), val in sorted(y.items())]})
     tags = reference_tags()
+    report = reference_report(elements, doc["regulators"], order, v, kv)
     floating = []
     for rec in elements:
         if not rec["enabled"]:
             fill_disabled(rec, order, ix, kv, floating)
     doc.update({"nodes": order, "node_kv": kv, "floating": floating,
-                "reference": {"v": pairs(v) + [[0.0, 0.0]] * len(floating), "tags": tags}})
+                "reference": {"v": pairs(v) + [[0.0, 0.0]] * len(floating), "tags": tags, "report": report}})
     with open(out, "w") as f:
         json.dump(doc, f, separators=(",", ":"), allow_nan=False)
     print(f"{out}: {len(order)} nodes ({len(floating)} floating), {len(elements)} elements, {len(loads)} load pieces, "

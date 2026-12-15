@@ -4,11 +4,13 @@
 //! Bus voltages are per unit of the bus base, element voltages in V, currents in A, powers in kW and kvar, angles in degrees.
 
 use super::file::{Class, Element, FeederFile, LoadPiece};
+use super::report::{ElemInfo, ElemRole, FeederInfo, FeederSnapshot, NodeInfo, RANGE_A};
 use super::solve::{load_current, Network};
 use crate::model::Kind;
-use crate::power::{Cost, Grid};
+use crate::power::{Cost, Grid, Snap};
 use num_complex::Complex64 as C;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 const QUANT: [&str; 6] = [
@@ -109,6 +111,10 @@ pub struct Feeder {
     iters: usize,
     /// The last refactor failed (logged once per failure run, not once per tick).
     failing: bool,
+    /// What a snapshot's numbers are called, built once.
+    info: Arc<FeederInfo>,
+    /// The voltage range a report judges by, per unit.
+    pub vlim: (f64, f64),
 }
 
 fn names(parts: &[&str], per: impl Iterator<Item = String>) -> Vec<String> {
@@ -168,6 +174,25 @@ fn xfmr_names() -> Vec<String> {
         head.extend(QUANT[4..].iter().map(|q| format!("{q}_{k}")));
     }
     head
+}
+
+/// The phase nodes (node number 1 to 3) of every bus, in bus order. The tag is the bus's by position, as `derive_bus`.
+fn node_infos(f: &FeederFile) -> Vec<NodeInfo> {
+    let mut out = vec![];
+    for b in &f.buses {
+        for (k, (&index, &p)) in b.nodes.iter().zip(&b.phases).enumerate() {
+            if (1..=3).contains(&p) {
+                out.push(NodeInfo {
+                    node: format!("bus_{}.{p}", b.name),
+                    // Decision 2: the node's own node_kv base; the bus tag takes the first node's base
+                    tag: (k < 3).then(|| format!("bus_{}.voltage_mag_p{}", b.name, k + 1)),
+                    index,
+                    kv: f.node_kv[index],
+                });
+            }
+        }
+    }
+    out
 }
 
 fn bus_names() -> Vec<String> {
@@ -317,10 +342,17 @@ impl Feeder {
             items: vec![],
             iters: 0,
             failing: false,
+            info: Arc::default(),
+            vlim: RANGE_A,
         };
         me.add_buses(&f);
         me.add_loads(&f)?;
-        me.add_elements(&f)?;
+        let elements = me.add_elements(&f)?;
+        me.info = Arc::new(FeederInfo {
+            ratings: f.version >= 2,
+            nodes: node_infos(&f),
+            elements,
+        });
         me.by_name = me
             .tags
             .iter()
@@ -402,7 +434,8 @@ impl Feeder {
         Ok(())
     }
 
-    fn add_elements(&mut self, f: &FeederFile) -> Result<(), String> {
+    fn add_elements(&mut self, f: &FeederFile) -> Result<Vec<ElemInfo>, String> {
+        let mut infos = vec![];
         for (e, el) in f.elements.iter().enumerate() {
             let Some(prefix) = tag_prefix(el.class) else {
                 continue;
@@ -416,6 +449,7 @@ impl Feeder {
             self.fill_static(base, el);
             self.add_writes(f, el, e, base);
             let item = elem_item(f, el, e, base, self.tags.len() - base)?;
+            infos.extend(self.elem_info(f, el, &item));
             let item = match el.class {
                 Class::Line => Item::Line(item),
                 Class::Capacitor => Item::Shunt(item),
@@ -426,7 +460,36 @@ impl Feeder {
             };
             self.items.push(item);
         }
-        Ok(())
+        Ok(infos)
+    }
+
+    /// A line or a transformer as the report sees it. A switch and a regulator are not rated. A disabled element keeps its rating, and
+    /// the report gives it no loading while it is off.
+    fn elem_info(&self, f: &FeederFile, el: &Element, x: &ElemItem) -> Option<ElemInfo> {
+        let regulator = f.regulators.iter().any(|r| r.transformer == el.name);
+        let (role, q0) = match (el.class, el.switch, regulator) {
+            (Class::Line, true, _) => (ElemRole::Switch, LINE_Q),
+            (Class::Line, false, _) => (ElemRole::Line, LINE_Q),
+            (Class::Transformer, _, true) => (ElemRole::Regulator, XFMR_Q),
+            (Class::Transformer, _, false) => (ElemRole::Transformer, XFMR_Q),
+            _ => return None,
+        };
+        let rated = matches!(role, ElemRole::Line | ElemRole::Transformer);
+        let nc = x.nodes.len() / x.nterm;
+        let amps = [1, 2, 3].map(|n| {
+            x.phase[..nc].contains(&n).then(|| {
+                let i = x.base + q0 + (usize::from(n) - 1) * 12 + 2;
+                (i, self.tags[i].name.clone())
+            })
+        });
+        Some(ElemInfo {
+            device: format!("{}_{}", tag_prefix(el.class)?, el.name),
+            role,
+            e: x.e,
+            amps,
+            norm_amps: el.norm_amps.filter(|_| rated),
+            emerg_amps: el.emerg_amps.filter(|_| rated),
+        })
     }
 
     /// The writable tags of element `e`, whose block starts at `base`: `active`, a switch's phases, a regulator's tap.
@@ -474,6 +537,43 @@ impl Feeder {
                 .find(|r| r.transformer == el.name && usize::from(r.winding) == w)
                 .map_or(1.0, |r| r.tap);
             self.values[base + 1 + w] = tap;
+        }
+    }
+
+    /// Copy the solved state as numbers: no solve, no string. The report reads it off the run thread.
+    pub fn snapshot(&self) -> FeederSnapshot {
+        let (v, dead) = (self.net.voltages(), self.net.dead());
+        let nodes = &self.info.nodes;
+        FeederSnapshot {
+            info: Arc::clone(&self.info),
+            vmin: self.vlim.0,
+            vmax: self.vlim.1,
+            converged: self.net.converged(),
+            vm: nodes
+                .iter()
+                .map(|n| v[n.index].norm() / (n.kv * 1e3))
+                .collect(),
+            va: nodes
+                .iter()
+                .map(|n| v[n.index].arg().to_degrees())
+                .collect(),
+            live: nodes.iter().map(|n| !dead[n.index]).collect(),
+            on: self
+                .info
+                .elements
+                .iter()
+                .map(|x| self.net.element_on(x.e))
+                .collect(),
+            amps: self
+                .info
+                .elements
+                .iter()
+                .map(|x| {
+                    x.amps
+                        .each_ref()
+                        .map(|a| a.as_ref().map_or(0.0, |(i, _)| self.values[*i]))
+                })
+                .collect(),
         }
     }
 
@@ -775,6 +875,9 @@ impl Grid for Feeder {
     }
     fn cost(&mut self) -> Result<Option<Cost>, String> {
         Feeder::cost(self).map(Some)
+    }
+    fn snapshot(&self) -> Snap {
+        Snap::Feeder(Feeder::snapshot(self))
     }
 }
 

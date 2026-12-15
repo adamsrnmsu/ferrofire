@@ -630,6 +630,8 @@ pub(super) fn lower(d: &Diagram, drv: &Drivers, doc: &mut Doc) -> Result<Vec<Str
         noise: None,
         drive: Ordered(drive.0),
         inline: Some(inline),
+        vmin: None,
+        vmax: None,
     });
     Ok(tags)
 }
