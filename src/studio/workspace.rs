@@ -114,6 +114,9 @@ pub struct Event {
     /// The ports of `diagram`'s blocks, so a client need not know what a block type has.
     pub ports: Option<BTreeMap<String, Vec<PortInfo>>>,
     pub error: Option<String>,
+    /// The text of a run-only model, and its `dt`.
+    pub text: Option<String>,
+    pub dt: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -526,6 +529,8 @@ enum Loaded {
 #[derive(Deserialize)]
 struct Version {
     version: u32,
+    #[serde(default)]
+    dt: Option<f64>,
 }
 
 impl Workspace {
@@ -578,6 +583,12 @@ impl Workspace {
         (self.models.get(name))
             .map(|e| (e.text.clone(), e.rev))
             .ok_or_else(|| WsError::NotFound(name.into()))
+    }
+
+    /// The `dt` a run-only model says, if it parses and has one.
+    pub fn model_dt(&self, name: &str) -> Option<f64> {
+        let (text, _) = self.model(name).ok()?;
+        serde_saphyr::from_str::<Version>(&text).ok()?.dt
     }
 
     pub fn model_text(&self, name: &str) -> Result<String, WsError> {
@@ -651,6 +662,8 @@ impl Workspace {
                 ports: diagram.as_ref().map(actions::ports),
                 diagram,
                 error,
+                text: self.models.get(name).map(|m| m.text.clone()),
+                dt: self.model_dt(name),
             })
             .ok();
     }

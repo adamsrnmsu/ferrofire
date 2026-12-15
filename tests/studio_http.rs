@@ -1596,6 +1596,7 @@ async fn new_from_template_creates_a_model_for_waterway_and_it_runs_and_has_tags
     );
     let (s, g) = call(&app, "GET", "/api/diagrams/boat", None).await;
     assert_eq!((s, g["kind"].as_str()), (StatusCode::OK, Some("model")));
+    assert!(g["dt"].as_f64().unwrap() > 0.0, "{g}");
     assert!(g["text"]
         .as_str()
         .unwrap()

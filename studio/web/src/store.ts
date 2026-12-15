@@ -52,6 +52,9 @@ let nextToast = 1;
 const withToast = (s: State, text: string): State => ({ ...s, toasts: [...s.toasts, { id: nextToast++, text }] });
 
 /** The summary list after `e`: the diagram's row is replaced or added, or dropped when it was deleted. */
+/** The empty diagram a run-only model has in place of one; only its dt is real. */
+const standIn = (dt?: number | null): Diagram => ({ version: 1, dt: dt ?? 0.1, blocks: [], wires: [] });
+
 function summaries(list: Summary[], e: WsEvent): Summary[] {
   const rest = list.filter((d) => d.name !== e.name);
   if (e.kind === "deleted") return rest;
@@ -68,6 +71,9 @@ function onEvent(s: State, e: WsEvent): State {
     return here ? withToast(next, `"${e.name}" was deleted`) : next;
   }
   if (e.kind === "error") return withToast({ ...s, diagrams }, `${e.name}: ${e.error ?? "error"}`);
+  if (here && s.open?.model !== undefined && e.text !== null && e.rev > s.open.rev) {
+    return { ...s, diagrams, open: { ...s.open, rev: e.rev, model: e.text, diagram: standIn(e.dt) } };
+  }
   if (here && s.open && e.diagram && e.ports && e.rev > s.open.rev) {
     return { ...s, diagrams, open: { ...s.open, rev: e.rev, diagram: e.diagram, ports: e.ports } };
   }
@@ -134,9 +140,8 @@ function step(s: State, a: Action): State {
 
 /** Load a diagram with its ports and validation issues. */
 export async function loadOpen(name: string): Promise<Open> {
-  const d = await api<{ kind: Kind; text?: string; diagram: Diagram; rev: number; ports: Ports }>("GET", `/api/diagrams/${enc(name)}`);
-  // ponytail: a model's dt is not sent, so the live panel's "of N ms" shows the stand-in's; the server could send it
-  if (d.kind === "model") return { name, rev: d.rev, diagram: { version: 1, dt: 0.1, blocks: [], wires: [] }, ports: {}, issues: [], model: d.text };
+  const d = await api<{ kind: Kind; text?: string; dt?: number; diagram: Diagram; rev: number; ports: Ports }>("GET", `/api/diagrams/${enc(name)}`);
+  if (d.kind === "model") return { name, rev: d.rev, diagram: standIn(d.dt), ports: {}, issues: [], model: d.text };
   const v = await api<{ issues: Issue[] }>("POST", `/api/diagrams/${enc(name)}/validate`);
   return { name, rev: d.rev, diagram: d.diagram, ports: d.ports, issues: v.issues };
 }

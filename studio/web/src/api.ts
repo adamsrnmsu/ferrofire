@@ -75,6 +75,9 @@ export interface WsEvent {
   diagram: Diagram | null;
   ports: Ports | null;
   error: string | null;
+  /** A run-only model's text and dt. */
+  text: string | null;
+  dt: number | null;
 }
 export interface RunEvent {
   name: string;

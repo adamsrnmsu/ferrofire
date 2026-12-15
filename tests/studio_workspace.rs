@@ -1011,3 +1011,28 @@ fn import_tc6_into_names_the_one_program() {
     assert!(e.to_string().contains("Bad Name"), "{e}");
     assert_eq!(ws.get("a").unwrap().0.programs.len(), 1);
 }
+
+#[test]
+fn a_model_event_carries_its_text_and_dt_and_a_model_read_has_dt() {
+    let mut ws = Workspace::open(&dir("mev")).unwrap();
+    let mut rx = ws.subscribe();
+    ws.create_model("m", V1).unwrap();
+    let e = rx.try_recv().unwrap();
+    assert_eq!((e.text.as_deref(), e.dt), (Some(V1), Some(0.1)));
+    assert!(e.diagram.is_none());
+    // changed on disk: the event has the new text and dt
+    let p = ws.dir().join("m.yaml");
+    let v2 = V1.replace("dt: 0.1", "dt: 0.25");
+    fs::write(&p, &v2).unwrap();
+    File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(100))
+        .unwrap();
+    assert_eq!(ws.rescan(), ["m"]);
+    let e = rx.try_recv().unwrap();
+    assert_eq!((e.text.as_deref(), e.dt), (Some(v2.as_str()), Some(0.25)));
+    assert_eq!(ws.model_dt("m"), Some(0.25));
+    assert_eq!(ws.model_dt("nope"), None);
+}

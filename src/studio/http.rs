@@ -383,7 +383,7 @@ async fn create(State(st): State<AppState>, b: Bytes) -> Res {
 async fn read(State(st): State<AppState>, Path(name): Path<String>) -> Res {
     let ws = st.ws.lock().unwrap();
     if let Ok((text, rev)) = ws.model(&name) {
-        return ok(json!({ "kind": "model", "text": text, "rev": rev }));
+        return ok(json!({ "kind": "model", "text": text, "rev": rev, "dt": ws.model_dt(&name) }));
     }
     let (diagram, rev) = ws.get(&name)?;
     ok(
