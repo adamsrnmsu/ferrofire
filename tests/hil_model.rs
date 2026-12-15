@@ -312,7 +312,7 @@ fn nan_output_is_not_written() {
     let log = String::from_utf8(LOG.lock().unwrap().clone()).unwrap();
     let warns: Vec<&str> = log
         .lines()
-        .filter(|l| l.contains("WARN") && l.contains("t4.dac0"))
+        .filter(|l| l.contains("WARN") && l.contains("t4.dac0") && l.contains("cannot be written"))
         .collect();
     assert_eq!(warns.len(), 1, "one WARN names the point: {log}");
     // a good value is written again
@@ -454,6 +454,28 @@ fn no_hardware_flag() {
 }
 
 #[test]
+fn an_output_past_its_min_and_max_is_written_held_to_them() {
+    let t4 = FakeT4::start();
+    let y = yaml(t4.port(), "", "u * 2", "0").replace(
+        "dir: out, expr: 'u * 2', safe: 0.5",
+        "dir: out, expr: 'u * 2', safe: 0.5, min: 0, max: 5",
+    );
+    let mut m = Model::load(&y).unwrap();
+    m.enable_hardware();
+    up(&mut m);
+    // u is 4, so the expression is 8: past max
+    wait("DAC0 held to 5", Duration::from_secs(2), || {
+        m.step(0.05);
+        t4.dac(0) == 5.0
+    });
+    m.apply_writes(&[("u".into(), Value::Analog(-3.0))]);
+    wait("DAC0 held to 0", Duration::from_secs(2), || {
+        m.step(0.05);
+        t4.dac(0) == 0.0
+    });
+}
+
+#[test]
 fn config_errors_name_the_point() {
     let load = |points: &str| {
         Model::load(&format!(
@@ -473,6 +495,8 @@ fn config_errors_name_the_point() {
     assert!(load("      a: {address: 0, table: coil, type: f32}\n")
         .contains("d.a: a coil or discrete input is a bit"));
     assert!(load("      a: {address: 0, dir: out, expr: nope}\n").contains("hardware d.a: `nope`"));
+    assert!(load("      a: {address: 0, min: 5, max: 1}\n")
+        .contains("hardware d.a: min 5 is above max 1"));
     assert!(load("      a: {address: 0}\n      a: {address: 1}\n").contains("a"));
     assert_eq!(
         load("      a: {address: 0}\n"),

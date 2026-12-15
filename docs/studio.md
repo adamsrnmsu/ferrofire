@@ -670,13 +670,14 @@ host name and its IP address are not seen as one device), as are two points with
 | `labjack_t4` | out `ok`, `age_ms`, `ain0`..`ain3`; in `dac0`, `dac1`; `fio4`..`fio7` out by default, in when `fioN_dir: out` | `endpoint` (required), `unit_id` (1), `period_ms` (20), `fio4_dir`..`fio7_dir` (`in`) |
 | `arduino_modbus` | out `ok`, `age_ms`, `a0`..`a3` (volts), `d2`..`d5`; in `dac0` (volts), `d6`..`d9` | `endpoint` (required), `period_ms` (20); unit id 1, watchdog always on |
 
-A `points` entry is `{name, address, table, type, order, dir, initial, safe}`: `name` (a lowercase id, not `ok` or `age_ms`) and
+A `points` entry is `{name, address, table, type, order, dir, initial, safe, min, max}`: `name` (a lowercase id, not `ok` or `age_ms`) and
 `address` are required; `table` is `coil`, `discrete`, `holding` (default) or `input`; `type` is `bit` (default on a coil or
 discrete input), `u16` (default otherwise), `i16`, `u32`, `i32` or `f32`; `order` is `big` (default, high word first) or
 `little`; `dir` is `in` (default) or `out`; `initial` is what an `in` point reads until the first answer, `safe` what an `out`
 point is set to on a clean stop and on Disarm, and only a wired `out` point is ever written, so an `out` point nothing drives keeps
 whatever the device holds and gets no `safe`. Both default to 0 and must fit the type (a `u16` takes 0 to 65535, an `f32` must be
-finite). Unit id 0 is accepted, but a device may not answer it. The presets fix the maps: the T4's AIN0..3 are float32 at 0,
+finite). `min` and `max` hold an `out` point to a range before it is written. Either one can be left out. A `min` above `max` is refused. The presets hold the T4's DAC0 and DAC1 to 0 to 5 V. They hold the UNO Q's DAC0 to 0 to 3.3 V.
+Unit id 0 is accepted, but a device may not answer it. The presets fix the maps: the T4's AIN0..3 are float32 at 0,
 2, 4, 6, DAC0 and DAC1 float32 at 1000 and 1002, FIO4..7 uint16 at 2004..2007; the UNO Q's A0..A3 are float32 input registers
 at 0, 2, 4, 6, DAC0 a float32 holding register at 1000, D2..D5 discrete inputs at 2002..2005 and D6..D9 coils at 2006..2009.
 

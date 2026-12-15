@@ -347,6 +347,12 @@ fn word_order(n: Node) -> Result<hw::WordOrder, ConfigError> {
     }
 }
 
+/// `<min-value>` and `<max-value>` of a 32-bit point hold an output to a range; either one alone leaves the other side open.
+fn wide_limit(n: Node, tag: &str) -> Result<Option<(f64, f64)>, ConfigError> {
+    hw::limit_of(number(n, "min-value")?, number(n, "max-value")?)
+        .map_err(|e| ConfigError(format!("tag `{}`: {e}", crate::hint::show(tag))))
+}
+
 /// `fep` only: a register whose `<type>` is f32, u32 or i32 is a 32-bit point over two registers; its tag is the number itself,
 /// not scaled over a range.
 fn wide(n: Node, table: Table, addr: u16, tag: &str) -> Result<Option<hw::Point>, ConfigError> {
@@ -368,6 +374,7 @@ fn wide(n: Node, table: Table, addr: u16, tag: &str) -> Result<Option<hw::Point>
     } else {
         hw::Dir::In
     };
+    let limit = wide_limit(n, tag)?;
     Ok(Some(hw::Point {
         name: tag.to_string(),
         table: table.hw(),
@@ -377,7 +384,25 @@ fn wide(n: Node, table: Table, addr: u16, tag: &str) -> Result<Option<hw::Point>
         dir,
         initial: 0.0,
         safe: 0.0,
+        limit,
     }))
+}
+
+/// Say, once for each tag, that `v` is held to the limit of the 32-bit output `p`. `true`: it said so now.
+fn note_clamp(seen: &mut BTreeSet<String>, p: &Point, v: Value) -> bool {
+    let (Some(h), Value::Analog(x)) = (&p.wide, v) else {
+        return false;
+    };
+    let held = hw::limit(h, x);
+    if held == x || x.is_nan() || !seen.insert(p.tag.clone()) {
+        return false;
+    }
+    let (lo, hi) = h.limit.unwrap_or_default();
+    tracing::warn!(
+        "modbus-client: tag `{}` is {x}, outside {lo} to {hi}: sending {held}",
+        p.tag
+    );
+    true
 }
 
 /// The range, the tag kind and the 32-bit form of a point: a bit is binary; a register is analog over its range, unless `fep`
@@ -743,6 +768,8 @@ struct Session {
     refused: BTreeSet<(u8, u16)>,
     /// Addresses a merged write was refused for (exception 1, 2 or 3): written alone from then on.
     unmerged: BTreeSet<(u8, u16)>,
+    /// 32-bit outputs already said to be held to their limit.
+    clamped: BTreeSet<String>,
     up: bool,
 }
 
@@ -813,6 +840,7 @@ impl Session {
             split: BTreeSet::new(),
             refused: BTreeSet::new(),
             unmerged: BTreeSet::new(),
+            clamped: BTreeSet::new(),
             up: false,
         }
     }
@@ -859,6 +887,7 @@ impl Session {
 
     /// Send `v` down to output point `p` and tell its echo state how it went. `false`: the connection failed.
     async fn send(&mut self, p: &Point, v: Value) -> bool {
+        note_clamp(&mut self.clamped, p, v);
         let Some((fc, words)) = wire_words(p, v) else {
             tracing::warn!(
                 "modbus-client: tag `{}` is {v:?}, which a register cannot hold: not sent",
@@ -1587,6 +1616,7 @@ mod tests {
                 },
                 initial: 0.0,
                 safe: 0.0,
+                limit: None,
             }),
             ..pt(table, addr)
         }
@@ -1634,7 +1664,8 @@ mod tests {
         assert!(w("d").is_none(), "binary on a register is a 16-bit point");
         assert!(w("e").is_none(), "a coil has no 32-bit form");
         assert_eq!(tags.kind("e"), Some(Kind::Binary));
-        // no min/max needed or checked on a wide point
+        // min and max are optional on a wide point: none is no limit
+        assert_eq!(w("b").unwrap().limit, None);
         let flat = fep_with("<holding-register><address>1</address><type>f32</type><min-value>5</min-value><max-value>5</max-value><tag>a</tag></holding-register>");
         assert!(parse(&flat, &Opts::default()).is_ok());
         // refused: another order, no second register
@@ -1659,6 +1690,68 @@ mod tests {
         let stock = "<modbus-connection><endpoint>tcp://127.0.0.1:1</endpoint><holding-register><address>65535</address><type>f32</type><word-order>middle</word-order><tag>a</tag></holding-register></modbus-connection>";
         let (c, _) = parse(stock, &Opts::default()).unwrap();
         assert!(c.conns[0].points[0].wide.is_none());
+    }
+
+    #[test]
+    fn a_32_bit_output_reads_its_limit_from_min_and_max_and_holds_to_it() {
+        let limit = |keys: &str| {
+            let x = format!("<holding-register><address>1000</address><type>f32</type>{keys}<tag>a</tag></holding-register>");
+            parse(&fep_with(&x), &Opts::default())
+                .map(|(c, _)| c.conns[0].points[0].wide.clone().unwrap())
+        };
+        let both = limit("<min-value>0</min-value><max-value>5</max-value>").unwrap();
+        assert_eq!(both.limit, Some((0.0, 5.0)));
+        assert_eq!(limit("").unwrap().limit, None);
+        assert_eq!(
+            limit("<max-value>5</max-value>").unwrap().limit,
+            Some((f64::NEG_INFINITY, 5.0))
+        );
+        assert_eq!(
+            limit("<min-value>1</min-value>").unwrap().limit,
+            Some((1.0, f64::INFINITY))
+        );
+        let e = limit("<min-value>6</min-value><max-value>5</max-value>")
+            .err()
+            .unwrap();
+        assert!(
+            e.0.contains("`a`") && e.0.contains("min 6 is above max 5"),
+            "{e}"
+        );
+        assert!(limit("<min-value>x</min-value>").is_err());
+        // what goes on the wire, and what the echo rule compares, is the held value
+        let p = Point {
+            wide: Some(both),
+            ..wide_pt(Table::Holding, 1000, hw::Ty::F32, hw::WordOrder::Big)
+        };
+        let five = wire_words(&p, Value::Analog(5.0));
+        assert_eq!(five, Some((16, vec![0x40A0, 0])));
+        assert_eq!(wire_words(&p, Value::Analog(8.0)), five);
+        assert_eq!(wire_words(&p, Value::Analog(-1.0)).unwrap().1, vec![0, 0]);
+        assert_eq!(key(&p, Value::Analog(8.0)), Value::Analog(5.0));
+        assert_eq!(wire_words(&p, Value::Analog(f64::NAN)), None);
+        // said once for each tag
+        let mut seen = BTreeSet::new();
+        assert!(!note_clamp(&mut seen, &p, Value::Analog(3.0)));
+        assert!(!note_clamp(&mut seen, &p, Value::Analog(f64::NAN)));
+        assert!(!note_clamp(&mut seen, &p, Value::Binary(true)));
+        assert!(note_clamp(&mut seen, &p, Value::Analog(8.0)));
+        assert!(
+            !note_clamp(&mut seen, &p, Value::Analog(9.0)),
+            "already said"
+        );
+        assert!(!note_clamp(
+            &mut seen,
+            &pt(Table::Holding, 1),
+            Value::Analog(9.0)
+        ));
+        let other = Point {
+            tag: "b".into(),
+            ..p.clone()
+        };
+        assert!(
+            note_clamp(&mut seen, &other, Value::Analog(-2.0)),
+            "another tag"
+        );
     }
 
     #[test]

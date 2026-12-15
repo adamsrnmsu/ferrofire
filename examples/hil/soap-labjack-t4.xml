@@ -3,7 +3,7 @@
   a LabJack T4 on Ethernet (not USB) polled every 20 ms instead of every 0.5 s, no Python in between.
 
     T4 FIO6 and AIN0 (0 to 5 V)  ->  branch-1_243-244.active and generator-1_bus-243.mw in the simulation
-    those two tags               ->  T4 FIO4 and DAC0 (0 to 100 scaled to 0 to 5 V)
+    those two tags               ->  T4 FIO4 and DAC0 (0 to 100 scaled to 0 to 5 V, and DAC0 is held to 0..5 by its min and max)
 
   While the T4 is not answering (`t4_up` is 0: wrong address, cable out, still booting) the two to-simulation tags hold their last value
   instead of publishing the zeros that FIO6 and AIN0 read before the first poll. Still check the address before you start.
@@ -35,7 +35,7 @@
           <scan-rate>0.02</scan-rate>
           <status-tag>t4_up</status-tag>
           <input-register><address>0</address><type>f32</type><tag>ain0</tag></input-register>
-          <holding-register><address>1000</address><type>f32</type><tag>dac0</tag></holding-register>
+          <holding-register><address>1000</address><type>f32</type><min-value>0</min-value><max-value>5</max-value><tag>dac0</tag></holding-register>
           <holding-register><address>2004</address><type>binary</type><tag>fio4</tag></holding-register>
           <holding-register><address>2006</address><type>binary</type><tag>fio6</tag></holding-register>
         </modbus-connection>

@@ -22,6 +22,9 @@ pub struct PointParam {
     dir: Option<String>,
     initial: Option<f64>,
     safe: Option<f64>,
+    /// An `out` point is held to `min..max` before it is written (one side may be left out).
+    min: Option<f64>,
+    max: Option<f64>,
 }
 
 pub(super) fn is_hw(ty: &str) -> bool {
@@ -47,6 +50,15 @@ fn pt(name: &str, table: Table, address: u16, ty: Ty, dir: PDir) -> Point {
         dir,
         initial: 0.0,
         safe: 0.0,
+        limit: None,
+    }
+}
+
+/// `pt` held to `lo..=hi`.
+fn held(p: Point, lo: f64, hi: f64) -> Point {
+    Point {
+        limit: Some((lo, hi)),
+        ..p
     }
 }
 
@@ -68,7 +80,12 @@ fn floats(prefix: &str, n: u16, table: Table, address: u16, dir: PDir) -> Vec<Po
 /// The LabJack T4's map (docs/hil.md): AIN0..3 float32 at 0, 2, 4, 6; DAC0, DAC1 float32 at 1000, 1002; FIO4..7 uint16 at 2004..2007.
 fn t4_points(dirs: &[PDir]) -> Vec<Point> {
     let mut v = floats("ain", 4, Table::Holding, 0, PDir::In);
-    v.extend(floats("dac", 2, Table::Holding, 1000, PDir::Out));
+    // the T4's DACs give 0 to 5 V
+    v.extend(
+        floats("dac", 2, Table::Holding, 1000, PDir::Out)
+            .into_iter()
+            .map(|p| held(p, 0.0, 5.0)),
+    );
     for (i, d) in dirs.iter().enumerate() {
         let n = 4 + i as u16;
         v.push(pt(
@@ -89,7 +106,12 @@ fn uno_points() -> Vec<Point> {
     for i in 0..4u16 {
         v.push(pt(&format!("a{i}"), Table::Input, 2 * i, Ty::F32, PDir::In));
     }
-    v.push(pt("dac0", Table::Holding, 1000, Ty::F32, PDir::Out));
+    // the sketch holds the DAC to 0..3.3 V (hardware/arduino/README.md)
+    v.push(held(
+        pt("dac0", Table::Holding, 1000, Ty::F32, PDir::Out),
+        0.0,
+        3.3,
+    ));
     for n in 2..6u16 {
         v.push(pt(
             &format!("d{n}"),
@@ -139,8 +161,9 @@ fn parse_dir(s: &str) -> Option<PDir> {
     }
 }
 
-/// `initial` and `safe` of a point must lie in the range of its type (and so be finite).
-fn fits(b: &Block, p: &PointParam, ty: Ty) -> Result<(), String> {
+/// `initial` and `safe` of a point must lie in the range of its type (and so be finite); `min` and `max` must be in order.
+/// Returns the point's limit.
+fn fits(b: &Block, p: &PointParam, ty: Ty) -> Result<Option<(f64, f64)>, String> {
     let (lo, hi) = match ty {
         Ty::Bit => (0.0, 1.0),
         Ty::U16 => (0.0, 65535.0),
@@ -157,7 +180,8 @@ fn fits(b: &Block, p: &PointParam, ty: Ty) -> Result<(), String> {
             ));
         }
     }
-    Ok(())
+    crate::hw::limit_of(p.min, p.max)
+        .map_err(|e| format!("block {}: point `{}`: {e}", b.id, p.name))
 }
 
 /// A `modbus_device` point, checked.
@@ -193,7 +217,7 @@ fn point(b: &Block, p: &PointParam) -> Result<Point, String> {
         "little" => WordOrder::Little,
         v => return err("order", v, "big or little"),
     };
-    fits(b, p, ty)?;
+    let limit = fits(b, p, ty)?;
     Ok(Point {
         name: p.name.clone(),
         table,
@@ -203,6 +227,7 @@ fn point(b: &Block, p: &PointParam) -> Result<Point, String> {
         dir,
         initial: p.initial.unwrap_or(0.0),
         safe: p.safe.unwrap_or(0.0),
+        limit,
     })
 }
 
@@ -350,6 +375,8 @@ pub(super) fn lower(
                     dir: Some(p.dir),
                     initial: p.initial,
                     safe: p.safe,
+                    min: p.limit.map(|l| l.0),
+                    max: p.limit.map(|l| l.1),
                     expr,
                 },
             ));
@@ -520,6 +547,8 @@ mod tests {
                 dir: None,
                 initial,
                 safe,
+                min: None,
+                max: None,
             };
             point(&block("modbus_device", &[]), &q)
         };
@@ -546,6 +575,43 @@ mod tests {
     }
 
     #[test]
+    fn presets_hold_their_dacs_to_the_rails_and_min_max_make_a_limit() {
+        let lim = |ty: &str, n: &str| {
+            let d = dev(&block(ty, &[ep()])).unwrap();
+            by_name(&d.points, n).limit
+        };
+        assert_eq!(lim("labjack_t4", "dac0"), Some((0.0, 5.0)));
+        assert_eq!(lim("labjack_t4", "dac1"), Some((0.0, 5.0)));
+        assert_eq!(lim("labjack_t4", "ain0"), None);
+        assert_eq!(lim("labjack_t4", "fio4"), None);
+        assert_eq!(lim("arduino_modbus", "dac0"), Some((0.0, 3.3)));
+        assert_eq!(lim("arduino_modbus", "a0"), None);
+        let q = |min, max| {
+            let q = PointParam {
+                name: "x".into(),
+                address: 0,
+                table: None,
+                ty: Some("f32".into()),
+                order: None,
+                dir: Some("out".into()),
+                initial: None,
+                safe: None,
+                min,
+                max,
+            };
+            point(&block("modbus_device", &[]), &q)
+        };
+        assert_eq!(q(None, None).unwrap().limit, None);
+        assert_eq!(q(Some(1.0), Some(2.0)).unwrap().limit, Some((1.0, 2.0)));
+        assert_eq!(
+            q(None, Some(2.0)).unwrap().limit,
+            Some((f64::NEG_INFINITY, 2.0))
+        );
+        let e = q(Some(3.0), Some(2.0)).unwrap_err();
+        assert!(e.contains("`x`") && e.contains("min"), "{e}");
+    }
+
+    #[test]
     fn point_defaults() {
         let p = |t: Option<&str>, ty: Option<&str>| {
             let q = PointParam {
@@ -557,6 +623,8 @@ mod tests {
                 dir: None,
                 initial: None,
                 safe: None,
+                min: None,
+                max: None,
             };
             point(&block("modbus_device", &[]), &q).unwrap()
         };

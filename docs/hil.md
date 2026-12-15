@@ -33,7 +33,7 @@ The SOAP topology runs `siren` in a VM with `siren.json` (the simulation's REP `
 1. Plug the T4 into the rig's network with a fixed address instead of USB (LabJack's Kipling sets the Ethernet configuration), and note it.
 2. Copy `examples/hil/soap-labjack-t4.xml`. It does what `siren.json` plus `s7-labjack.json` do: FIO6 and AIN0 (0 to 5 V) become
    `branch-1_243-244.active` and `generator-1_bus-243.mw`; those two tags go out to FIO4 and DAC0, 0 to 100 scaled to 0 to 5 V (`mw_to_sim
-   = ain0 * 20`, `dac0 = mw_from_sim * 0.05` in its `<logic>`).
+   = ain0 * 20`, `dac0 = mw_from_sim * 0.05` in its `<logic>`). The DAC0 register has `<min-value>0</min-value><max-value>5</max-value>`. A value outside 0 to 5 V is written as 0 or 5 V. The T4 never gets more than its rails.
 3. Replace `T4_IP_PLACEHOLDER` in the file with the T4's address, and the `<input>` (publish group) and `<output>` (REP) endpoints if the rig's differ. While the T4 does not answer (`t4_up` is 0), the file's logic holds the two to-simulation tags at their last value, so a wrong address or an unplugged cable does not open the branch or zero the generator; still check the address first.
 4. Run `ferrofire field-device` with the file as its file option on the machine that replaces the Siren VM (any machine that reaches the T4,
    the provider's REP and the publish group), and stop Siren.
@@ -54,7 +54,7 @@ Measured by `cargo test --test hil_fd -- --ignored --nocapture` against a fake T
 A diagram's `modbus_device`, `labjack_t4` and `arduino_modbus` blocks are driven over Modbus TCP by one thread per device; the tick only reads the
 latest inputs and hands over the latest outputs, so it never waits on a device. They are driven only by `ferrofire run` (unless `--no-hardware`) and by a
 Studio run armed in Hardware mode ([Studio](studio.md)); `check`, `bench`, `explain`, `simulate` and a run started over MCP never open a socket. A clean
-stop and Disarm write every output's `safe` value; a block with `watchdog` is rewritten at least every 200 ms, whatever its `period_ms`. Stopping `ferrofire studio` with SIGINT or SIGTERM stops its runs the same way; a kill -9 cannot.
+stop and Disarm write every output's `safe` value. Every output is held to its point's `min` and `max` before it is written. A warning names the point the first time that changes a value. A `safe` value outside `min` and `max` is held too. The `labjack_t4` DACs are held to 0 to 5 V. The `arduino_modbus` DAC is held to 0 to 3.3 V. A block with `watchdog` is rewritten at least every 200 ms, whatever its `period_ms`. Stopping `ferrofire studio` with SIGINT or SIGTERM stops its runs the same way; a kill -9 cannot.
 
 ## The Arduino UNO Q loopback rig
 

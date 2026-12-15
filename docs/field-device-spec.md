@@ -458,6 +458,8 @@ Wire behaviour (`S:`; hex, APDU start `68 <len>`):
 `QUERY=`/`READ=`/`WRITE=` on a ZeroMQ REP at `<command-interface>` (`MOD:comms/base/CommandInterface.cpp`: replies `ACK=tag1,tag2,` / `ACK=<tag>:<value>` / `ACK=Wrote tag <t> -- <v>` / `ERR=...`;
 op names in either case). Needed only when a scenario uses `fd-client`/`fep`; not for the waterway. Built: the Modbus and DNP3 clients ([field-device-clients.md](field-device-clients.md)) and the 104 client in bennu mode (`src/fd/proto/iec104/client.rs`, ww-vck). The 104 client does not poll: stock connects once, sends one GI and then takes the server's periodic report (`conformance/iec104/STOCK.md`, "Client").
 
+Note: on a 32-bit point (`fep` mode) `<min-value>`/`<max-value>` clamp the written value and do not scale it.
+
 ---
 
 ## 5. Rust crate and licence survey (crates.io data 2026-11-08)

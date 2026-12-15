@@ -63,6 +63,8 @@ pub struct Point {
     pub dir: Dir,
     pub initial: f64,
     pub safe: f64,
+    /// An output is held to `(min, max)`, in the point's own units, before it is written. `None`: no clamp.
+    pub limit: Option<(f64, f64)>,
 }
 
 /// A hardware device of a model (`hardware:`): one Modbus TCP endpoint and the points the model exchanges with it.
@@ -108,12 +110,37 @@ pub fn decode(p: &Point, regs: &[u16]) -> f64 {
     }
 }
 
-/// The words that put `x` into point `p`. `None` for NaN or infinity, and for a value the type cannot hold (an integer type
+/// The limit that `min` and `max` give: `None` when neither is set, a missing side is open. `Err` when `min` is above `max`.
+pub fn limit_of(min: Option<f64>, max: Option<f64>) -> Result<Option<(f64, f64)>, String> {
+    if min.is_none() && max.is_none() {
+        return Ok(None);
+    }
+    let (lo, hi) = (
+        min.unwrap_or(f64::NEG_INFINITY),
+        max.unwrap_or(f64::INFINITY),
+    );
+    // NaN is refused too: it compares with nothing
+    if lo.is_nan() || hi.is_nan() || lo > hi {
+        return Err(format!("min {lo} is above max {hi}"));
+    }
+    Ok(Some((lo, hi)))
+}
+
+/// `x` held to the limit of point `p`. NaN and infinity pass through, so `encode` still refuses them.
+pub fn limit(p: &Point, x: f64) -> f64 {
+    match p.limit {
+        Some((lo, hi)) if x.is_finite() => x.max(lo).min(hi),
+        _ => x,
+    }
+}
+
+/// The words that put `x` into point `p`, held to its limit first. `None` for NaN or infinity, and for a value the type cannot hold (an integer type
 /// takes the nearest whole number; a float32 takes anything it can hold finite).
 pub fn encode(p: &Point, x: f64) -> Option<Vec<u16>> {
     if !x.is_finite() {
         return None;
     }
+    let x = limit(p, x);
     let whole = x.round();
     let split = |u: u32| ordered(p, [(u >> 16) as u16, u as u16]).to_vec();
     match p.ty {
@@ -148,7 +175,45 @@ mod tests {
             dir: Dir::In,
             initial: 0.0,
             safe: 0.0,
+            limit: None,
         }
+    }
+
+    #[test]
+    fn a_limit_holds_an_output_in_range_and_lets_nan_through() {
+        let mut p = pt(Ty::F32, WordOrder::Big);
+        p.limit = Some((0.0, 5.0));
+        let five = encode(&p, 5.0);
+        assert_eq!(encode(&p, 7.0), five);
+        assert_eq!(encode(&p, -1.0), encode(&p, 0.0));
+        assert_eq!(encode(&p, 2.5), Some(vec![0x4020, 0]));
+        assert_eq!(encode(&p, f64::NAN), None);
+        assert_eq!(encode(&p, f64::INFINITY), None);
+        assert_eq!(limit(&p, 9.0), 5.0);
+        assert_eq!(limit(&p, -9.0), 0.0);
+        assert!(limit(&p, f64::NAN).is_nan());
+        assert_eq!(limit(&p, f64::INFINITY), f64::INFINITY);
+        p.limit = Some((f64::NEG_INFINITY, 5.0));
+        assert_eq!(limit(&p, -1e9), -1e9, "one side open");
+        assert_eq!(limit(&p, 6.0), 5.0);
+        p.limit = None;
+        assert_eq!(limit(&p, 9.0), 9.0);
+        assert_eq!(encode(&p, 7.0), Some(vec![0x40E0, 0]));
+    }
+
+    #[test]
+    fn limit_of_min_and_max() {
+        assert_eq!(limit_of(None, None), Ok(None));
+        assert_eq!(limit_of(Some(0.0), Some(5.0)), Ok(Some((0.0, 5.0))));
+        assert_eq!(limit_of(Some(2.0), Some(2.0)), Ok(Some((2.0, 2.0))));
+        assert_eq!(limit_of(Some(1.0), None), Ok(Some((1.0, f64::INFINITY))));
+        assert_eq!(
+            limit_of(None, Some(1.0)),
+            Ok(Some((f64::NEG_INFINITY, 1.0)))
+        );
+        assert!(limit_of(Some(5.0), Some(0.0)).is_err());
+        assert!(limit_of(Some(f64::NAN), Some(0.0)).is_err());
+        assert!(limit_of(None, Some(f64::NAN)).is_err());
     }
 
     #[test]

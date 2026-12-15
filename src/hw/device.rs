@@ -7,7 +7,7 @@
 //! false, inputs hold, and the thread reconnects after 1, 2, 4 ... 30 s, writing every output again once it is back. `disarm`
 //! and dropping the `Device` write every output's `safe` value.
 
-use super::{decode, encode, DeviceSpec, Dir, Point, Table};
+use super::{decode, encode, limit, DeviceSpec, Dir, Point, Table};
 use crate::hint::lock;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -375,6 +375,8 @@ struct Worker {
     sent: Vec<Option<(Vec<u16>, Instant)>>,
     warned: Vec<bool>,
     refused: Vec<bool>,
+    /// Whether the output was already reported as held to its limit (it never resets: the first time only).
+    clamped: Vec<bool>,
 }
 
 impl Worker {
@@ -394,6 +396,7 @@ impl Worker {
             sent: vec![None; n],
             warned: vec![false; n],
             refused: vec![false; n],
+            clamped: vec![false; n],
             spec,
             sh,
         }
@@ -519,6 +522,7 @@ impl Worker {
     /// Take the value handed over for output `k` as its last good words; one that cannot be written (NaN, infinite, out of the
     /// type's range) leaves the last good one in place and is reported once.
     fn accept(&mut self, k: usize, x: f64) {
+        self.note_clamp(k, x);
         match encode(&self.outs[k], x) {
             Some(w) => {
                 self.good[k] = Some(w);
@@ -531,6 +535,21 @@ impl Worker {
             ),
             None => {}
         }
+    }
+
+    /// Say once, the first time `x` is held to the limit of output `k`. `true`: it said so now.
+    fn note_clamp(&mut self, k: usize, x: f64) -> bool {
+        let held = limit(&self.outs[k], x);
+        if held == x || x.is_nan() || !once(&mut self.clamped[k]) {
+            return false;
+        }
+        let (lo, hi) = self.outs[k].limit.unwrap_or_default();
+        tracing::warn!(
+            "hardware {}.{}: {x} is outside the limit {lo} to {hi}; writing {held} instead",
+            self.spec.name,
+            self.outs[k].name
+        );
+        true
     }
 
     /// Output `k` has to be written: never was, changed, or (with `watchdog`) is 200 ms old.
@@ -625,6 +644,7 @@ mod tests {
             dir: Dir::In,
             initial: 0.0,
             safe: 0.0,
+            limit: None,
         }
     }
 
@@ -1145,6 +1165,35 @@ mod tests {
         w.accept(0, 5.0);
         assert!(!w.warned[0], "a good value clears it");
         assert_eq!(w.good[0], Some(vec![5]));
+    }
+
+    #[test]
+    fn a_value_past_the_limit_is_written_held_and_reported_once() {
+        let stub = Stub::echo();
+        let mut p = out(Table::Holding, 10, Ty::F32, 0.0);
+        p.limit = Some((0.0, 5.0));
+        let mut w = worker(&stub, vec![p]);
+        assert!(!w.note_clamp(0, 2.0), "inside: nothing to say");
+        assert!(!w.clamped[0]);
+        w.accept(0, 7.0);
+        assert_eq!(w.good[0], encode(&w.outs[0], 5.0));
+        assert!(w.clamped[0]);
+        assert!(!w.note_clamp(0, 9.0), "said already");
+        w.accept(0, -3.0);
+        assert_eq!(w.good[0], encode(&w.outs[0], 0.0));
+        w.accept(0, 2.0);
+        assert!(w.clamped[0], "a value inside does not reset it");
+        w.clamped[0] = false;
+        assert!(!w.note_clamp(0, f64::NAN), "NaN is the other warning");
+        assert!(!w.note_clamp(0, f64::INFINITY));
+        assert!(w.note_clamp(0, -0.5));
+        // on the wire: the value written is the limit
+        lock(&w.sh.st).outs = vec![Some(7.0)];
+        w.write_changed();
+        assert_eq!(
+            stub.requests().last().unwrap()[8..],
+            [0, 10, 0, 2, 4, 0x40, 0xA0, 0, 0]
+        );
     }
 
     #[test]
