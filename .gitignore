@@ -22,3 +22,6 @@ image/out/
 studio/web/node_modules/
 studio/web/test-results/
 studio/web/playwright-report/
+
+# Modbus server logs left in the repo root by fd tests
+/*-modbus-server.log
