@@ -47,6 +47,18 @@ afterEach(async () => {
 });
 
 describe("ArrangeMenu", () => {
+  it("Escape closes the menu and keeps focus on the button", async () => {
+    picked = [];
+    await mount();
+    document.body.append(host);
+    await click(byText("Arrange"));
+    const item = host.querySelector<HTMLElement>("[role=menuitem]")!;
+    item.focus();
+    await act(async () => void item.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(host.querySelector("[role=menu]")).toBeNull();
+    expect(document.activeElement).toBe(byText("Arrange"));
+    host.remove();
+  });
   it("lists the layouts in order, layered in both directions", async () => {
     picked = [];
     await mount();

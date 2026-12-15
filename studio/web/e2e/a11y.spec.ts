@@ -105,7 +105,7 @@ test.describe("keyboard", () => {
     await arrange.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("menuitem", { name: "One-line" })).toBeVisible();
-    await page.keyboard.press("Enter"); // the button toggles the menu shut again
+    await page.keyboard.press("Escape");
     await expect(page.getByRole("menuitem", { name: "One-line" })).toHaveCount(0);
 
     await page.getByRole("button", { name: "Simulate" }).focus();
