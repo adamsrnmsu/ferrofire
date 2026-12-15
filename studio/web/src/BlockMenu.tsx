@@ -1,5 +1,5 @@
 import { createContext, useEffect, useLayoutEffect, useRef } from "react";
-import type { Block, Op } from "./api";
+import type { Block, Op, Program } from "./api";
 
 /** Opens the ladder editor of a plc by id; App provides it, the plc node's button calls it. */
 export const LadderContext = createContext<(id: string) => void>(() => {});
@@ -19,16 +19,26 @@ export function freshId(base: string, taken: Set<string>): string {
   return `${m[1]}${n}`;
 }
 
-/** Same-type, same-params copies of `ids`, one grid step down and right of `at`, with fresh ids and no wires. */
-export function duplicateOps(blocks: Block[], ids: string[], at: (id: string) => [number, number], step: number): Op[] {
+/** Same-type, same-params copies of `ids`, one grid step down and right of `at`, with fresh ids and no wires. A plc gets its own copy of its ladder program. */
+export function duplicateOps(blocks: Block[], ids: string[], at: (id: string) => [number, number], step: number, programs: Record<string, Program> = {}): Op[] {
   const taken = new Set(blocks.map((b) => b.id));
+  const names = new Set(Object.keys(programs));
   return blocks
     .filter((b) => ids.includes(b.id))
-    .map((b): Op => {
+    .flatMap((b): Op[] => {
       const id = freshId(b.id, taken);
       taken.add(id);
       const [x, y] = at(b.id);
-      return { op: "add_block", id, type: b.type, ...(b.params ? { params: b.params } : {}), at: [x + step, y + step] };
+      const pre: Op[] = [];
+      let params = b.params;
+      const prog = b.type === "plc" ? b.params?.program : undefined;
+      if (typeof prog === "string" && programs[prog]) {
+        const name = freshId(prog, names);
+        names.add(name);
+        pre.push({ op: "set_program", name, program: programs[prog] });
+        params = { ...b.params, program: name };
+      }
+      return [...pre, { op: "add_block", id, type: b.type, ...(params ? { params } : {}), at: [x + step, y + step] }];
     });
 }
 

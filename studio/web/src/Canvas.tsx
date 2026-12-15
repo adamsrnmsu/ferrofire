@@ -118,7 +118,10 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
       const p = nodes.find((n) => n.id === id)?.position;
       return p ? [Math.round(p.x), Math.round(p.y)] : [0, 0];
     };
-    void edit(duplicateOps(open.diagram.blocks, ids, at, DUP));
+    const ops = duplicateOps(open.diagram.blocks, ids, at, DUP, open.diagram.programs);
+    const copy = ops.flatMap((o) => (o.op === "add_block" ? [o.id] : [])).pop();
+    // the new block is the one to work on next
+    void edit(ops, { done: () => copy && (onSelect(copy), onPick([copy])) });
   };
   const remove = (ids: string[]) => void edit(removeOps(ids.map((id) => ({ id })), edges.filter((e) => e.selected)));
 

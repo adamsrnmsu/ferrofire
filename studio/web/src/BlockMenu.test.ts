@@ -2,6 +2,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BlockMenu, duplicateOps, freshId, menuPosition, plcWithProgram } from "./BlockMenu";
+import type { Block } from "./api";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -125,6 +126,15 @@ describe("helpers", () => {
     expect(ops).toEqual([
       { op: "add_block", id: "sensor3", type: "sensor", params: { min: 1 }, at: [120, 70] },
       { op: "add_block", id: "sensor4", type: "sensor", at: [20, 20] },
+    ]);
+  });
+  it("duplicateOps gives a plc its own copy of the ladder program under a fresh name", () => {
+    const prog = { vars: [], rungs: [] };
+    const b: Block[] = [{ id: "plc1", type: "plc", params: { program: "main", scan_ms: 10 } }, { id: "plc2", type: "plc", params: { program: "main2" } }];
+    const ops = duplicateOps(b, ["plc1"], () => [0, 0], 20, { main: prog, main2: prog });
+    expect(ops).toEqual([
+      { op: "set_program", name: "main1", program: prog },
+      { op: "add_block", id: "plc3", type: "plc", params: { program: "main1", scan_ms: 10 }, at: [20, 20] },
     ]);
   });
 });
