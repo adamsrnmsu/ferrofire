@@ -153,13 +153,13 @@ class Builder {
     if (x2 > x1) this.wires.push({ x1, y1: row, x2, y2: row, from });
   }
 
-  /** Lay a series out from (x, y); `edge` right-aligns a tail coil and pads to it. Returns height, end x and the last power. */
-  series(s: Series, prefix: string, x: number, y: number, inFrom: string | undefined, edge?: number): { h: number; end: number; from?: string } {
+  /** Lay a series out from (x, y); `edge` right-aligns a tail coil and pads to it; `inset` pulls its end slots inside a leg so they never cover a slot at the branch edge. Returns height, end x and the last power. */
+  series(s: Series, prefix: string, x: number, y: number, inFrom: string | undefined, edge?: number, inset = 0): { h: number; end: number; from?: string } {
     const row = y + TEXT_H + PIN_H / 2;
     let cx = x;
     let h = ROW;
     let from = inFrom;
-    this.slot(prefix, 0, cx, y);
+    this.slot(prefix, 0, cx + inset, y);
     s.forEach((n, i) => {
       const path = `${prefix}.${i}`;
       const last = i === s.length - 1;
@@ -170,7 +170,7 @@ class Builder {
         const rows: number[] = [];
         n.parallel.forEach((leg, l) => {
           rows.push(ly + TEXT_H + PIN_H / 2);
-          const r = this.series(leg, `${path}.${l}`, cx, ly, from, tail === undefined ? undefined : cx + w);
+          const r = this.series(leg, `${path}.${l}`, cx, ly, from, tail === undefined ? undefined : cx + w, inset + SLOT_W);
           this.wire(r.end, cx + w, ly + TEXT_H + PIN_H / 2, r.from);
           ly += r.h;
         });
@@ -215,7 +215,7 @@ class Builder {
         cx = x0 + w;
         from = path;
       }
-      this.slot(prefix, i + 1, cx, y);
+      this.slot(prefix, i + 1, last ? cx - inset : cx, y);
     });
     return { h, end: cx, from };
   }

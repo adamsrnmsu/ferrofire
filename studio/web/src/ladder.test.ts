@@ -32,6 +32,15 @@ describe("paths", () => {
     expect(slots).toHaveLength(new Set(slots).size);
   });
 
+  it("slots_never_overlap", () => {
+    const nested = { parallel: [[{ parallel: [[{ contact: "a" }], [{ contact: "b" }]] }], []] };
+    const l = layout({ vars: [], rungs: [seal.rungs[0]!, [nested, { parallel: [[{ contact: "c" }], []] }, { coil: "m" }]] });
+    const slots = l.cells.filter((c) => c.kind === "slot");
+    for (const a of slots)
+      for (const b of slots)
+        if (a !== b && a.y === b.y) expect(a.x + a.w <= b.x || b.x + b.w <= a.x, `${a.path} ${b.path}`).toBe(true);
+  });
+
   it("parsePath_roundtrips", () => {
     for (const [p, v] of [
       ["r2", { rung: 2, steps: [] }],
