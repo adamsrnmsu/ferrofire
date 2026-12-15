@@ -408,16 +408,7 @@ fn program_op(d: &mut Diagram, op: &Op) -> Result<(), WsError> {
     match op {
         Op::SetProgram { name, program } => set_program(d, name, program.clone()),
         Op::ImportTc6 { xml, into } => {
-            let mut found = tc6::import(xml).map_err(bad)?;
-            if let Some(n) = into {
-                if found.len() != 1 {
-                    return Err(bad(format!(
-                        "the file has {} LD pous; importing into `{n}` needs exactly one",
-                        found.len()
-                    )));
-                }
-                found[0].0 = n.clone();
-            }
+            let found = tc6::import_as(xml, into.as_deref()).map_err(bad)?;
             (found.into_iter()).try_for_each(|(n, p)| set_program(d, &n, p))
         }
         _ => unreachable!("program_op: {op:?}"),

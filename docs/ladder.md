@@ -159,9 +159,9 @@ Studio's ladder dialog has Import and Export buttons: Export downloads `<program
 `GET .../programs/{program}/tc6`; Import reads a chosen file and sends it as one `import_tc6 {xml}` op through
 `POST .../ops` (so it bumps the rev like any op). **A file with exactly one LD pou** is imported under the dialog's
 current program name (`import_tc6 {xml, into}`): it replaces that program, which is the one the `plc` block runs, and
-the dialog's Undo puts the old program back. **A file with several LD pous** keeps each pou's (lowercased) name as a
+the dialog's Undo puts the old program back. The pou name need not follow the name rule, because the program takes the dialog's name. **A file with several LD pous** keeps each pou's (lowercased) name as a
 program and opens the first; the status line says which program the block still runs and to switch it in the Inspector.
-A file the importer refuses (no LD pou, an unsupported address, a name outside the rule below) leaves the programs
+A file the importer refuses (no LD pou, an unsupported address, a name outside the rule below in a file with several LD pous) leaves the programs
 unchanged and shows `<file> is outside the supported ladder subset: <importer message>` in the dialog.
 
 **What OpenPLC Editor writes.** Checked against three example projects from the OpenPLC Editor repository
