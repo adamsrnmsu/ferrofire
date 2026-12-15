@@ -479,7 +479,11 @@ impl RangeHub {
             return;
         }
         // a device may have restarted while Studio was away: read its ledger again, as history
-        self.st.lock().unwrap().logs.clear();
+        let mut l = self.st.lock().unwrap();
+        l.logs.clear();
+        // the page of the new session has not seen the state of the last one
+        l.shown.clear();
+        drop(l);
         let (hub, me) = (self.clone(), self.epoch.fetch_add(1, SeqCst) + 1);
         std::thread::spawn(move || {
             while hub.connected() && hub.epoch.load(SeqCst) == me {
