@@ -217,7 +217,8 @@ block. A lock-filling benchmark with full geometry and printed results was not f
 | Modbus analog register scaling (field device) | bennu parity | stock bennu field device, reply bytes recorded and replayed (about 24-row differential) | byte for byte | `tests/modbus_golden.rs::matches_stock_on_scaling_bit_packing_address_corners_and_writes` |
 | Waterway and lock-and-dam physics through the provider | regression pin; live smoke against stock RTUs | ferrofire's own earlier `physics.rs`; `tests/conformance.sh` | per test | `tests/waterway.rs::golden_trace_from_original_physics` |
 | Modbus client scaling (fep mode), 32-bit points | regression pin (client against a fake T4 written by the same author) | LabJack's published map | exact | `tests/hil_fd.rs` |
-| `hw::decode` / `hw::encode`, hardware scaling by expression, siren latency, physics providers bench | regression pin | hand-computed IEEE 754 constants (author-calculated, not tool output); latency is wall-clock smoke on one host | exact bits | on the `hil` branch; |
+| `hw::decode` / `hw::encode`, float32 and integer registers, both word orders | independent reference | a Python `struct` codec (`tests/golden/gen_hw.py`, `make golden-hw`) writes 2146 cases: -0.0, subnormals, f32 max and its rounding boundary, ties to even, NaN, infinity, integer halves and range ends | exact bits (NaN: any NaN) | `tests/hw_codec.rs` |
+| Hardware scaling by expression, siren latency, physics providers bench | regression pin | hand-computed IEEE 754 constants (author-calculated, not tool output); latency is wall-clock smoke on one host | exact bits | on the `hil` branch; |
 
 ## IEEE 8500 feeder
 
