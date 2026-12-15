@@ -22,7 +22,9 @@ state. `--load-model1` is needed because the native solver implements only OpenD
 Vminpu/Vmaxpu/Vlowpu rules): the IEEE 13 and 123 have models 2 and 5, so their fixtures are the model-1 variants, not the stock
 cases. The 8500 is all model 1 and needs no flag.
 
-## The feeder file (`"format": "ferrofire-feeder"`, `"version": 1`)
+## The feeder file (`"format": "ferrofire-feeder"`, `"version": 2`)
+
+Version 2 adds `norm_amps` and `emerg_amps` to lines and transformers and `reference.report`. The reader still loads version 1 (no ratings).
 
 | field | meaning |
 |---|---|
@@ -31,12 +33,12 @@ cases. The 8500 is all model 1 and needs no flag.
 | `node_kv` | each node's line-neutral base kV |
 | `floating` | indices of nodes only a disabled element touches (see below); empty for the 13 and 123 |
 | `buses` | `{name, nodes, phases}` in `AllBusNames` order; `nodes` indexes `nodes`, `phases` are the node numbers |
-| `elements` | `{class, name, switch, enabled, nodes, phase, yprim, static}`: class is line, transformer, capacitor, reactor or vsource; `nodes` has one index per conductor, terminal-major, -1 for ground; `phase` the OpenDSS node number per conductor; `yprim` is row-major `[re, im]`; `static` the pybennu numeric fields that do not change with the solution (`resistance`, `reactance`, `charging`; `kva_rating_wdgN`, `num_taps_wdgN`, `min/max_tap_wdgN`, `wdgN_resistance`, `num_windings`, `reactance_wdg*_wdg3`; `rated_reactive_power`) |
+| `elements` | `{class, name, switch, enabled, nodes, phase, yprim, static}`: class is line, transformer, capacitor, reactor or vsource; `nodes` has one index per conductor, terminal-major, -1 for ground; `phase` the OpenDSS node number per conductor; `yprim` is row-major `[re, im]`; `static` the pybennu numeric fields that do not change with the solution (`resistance`, `reactance`, `charging`; `kva_rating_wdgN`, `num_taps_wdgN`, `min/max_tap_wdgN`, `wdgN_resistance`, `num_windings`, `reactance_wdg*_wdg3`; `rated_reactive_power`); a line or transformer also has `norm_amps` and `emerg_amps` (A, OpenDSS `NormalAmps` and `EmergAmps` as it reports them, a default rating included; 0 is no rating; absent in version 1) |
 | `loads` | one row per load piece (a wye phase, or a delta pair): `{load, piece, a, b, kw, kvar, kv, vminpu, vmaxpu, vlowpu, model}`; `a`, `b` are node indices or -1; `kw`, `kvar`, `kv` are the piece's share and voltage base (line-neutral for a three-phase wye, line-line for a delta). The stamped `Yeq` is `conj(S) / Vn^2` |
 | `source` | `{nodes, inj}`: the Norton current, the base residual `Y V - comp(V)` on the source's terminal-1 nodes. The exporter asserts the residual elsewhere is below 1e-9 of the largest nodal current (the Vlow and Vmin branches of the load model are not exercised by the base state: Task 3 tests them against the events) |
 | `regulators` | `{transformer, winding, tap, min, max, step, control}`; `control` is every RegControl property as OpenDSS prints it, for phase 5 |
 | `y` | OpenDSS's system Y at base, `[row, col, re, im]` row-major, no stored zeros (the assembly test compares against it) |
-| `reference` | `v` (node voltages at base, `[re, im]`, 0 for floating nodes) and `tags` (pybennu's numeric fields, unrounded) |
+| `reference` | `v` (node voltages at base, `[re, im]`, 0 for floating nodes), `tags` (pybennu's numeric fields, unrounded) and `report` (what OpenDSS says about the base state: `{vmin, vmax, nodes: {bus_<bus>.<n>: vm_pu}, loading: {branch_<line> or transformer_<name>: percent of norm_amps}, violations: [[kind, element]]}`, kinds `low_voltage`, `high_voltage`, `thermal`; phase nodes 1 to 3 only; loading is the largest terminal 1 phase current, for lines that are not switches and transformers that are not regulators, and enabled, with `norm_amps` above 0) |
 
 `assemble` (Rust) and the exporter's own check stamp every enabled element's Yprim and every load piece's `Yeq`, drop ground,
 sum duplicates and drop exact zeros; the result equals `y` to 1e-16 relative on all three feeders.

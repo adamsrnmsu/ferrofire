@@ -1,0 +1,7 @@
+# The e2e scratch model for the feeder report. The limits sit inside the solved voltages, so the run has voltage violations.
+version: 1
+dt: 0.05
+power:
+  feeder: ieee13.feeder.json
+  vmin: 0.99
+  vmax: 1.0

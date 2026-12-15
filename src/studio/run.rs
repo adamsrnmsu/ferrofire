@@ -7,7 +7,7 @@ use super::workspace::{Event, EventKind};
 use crate::hw::{self, Dir as HwDir};
 use crate::model::diagram::{ladder, Diagram, Dir, Param};
 use crate::model::{Kind, Model, Value, WriteSpec};
-use crate::power::Snapshot;
+use crate::power::Snap;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -149,7 +149,7 @@ struct Run {
     snaps: Mutex<Vec<Sender<SnapReply>>>,
 }
 
-type SnapReply = Result<Snapshot, &'static str>;
+type SnapReply = Result<Snap, &'static str>;
 
 impl Run {
     fn ask_disarm(&self) {

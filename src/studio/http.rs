@@ -11,6 +11,8 @@ use crate::bundle::Arch;
 use crate::model::diagram::{layout, tc6};
 use crate::model::diagram::{registry, Diagram};
 use crate::power::analyze;
+use crate::power::feeder;
+use crate::power::Snap;
 use crate::templates::{self, DataMode, Template};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, Request, State};
@@ -582,6 +584,23 @@ fn n1_slot(runs: &Runs, n1: bool) -> Result<Option<N1Slot>, ApiErr> {
     n1.then(|| runs.n1_slot().ok_or_else(busy)).transpose()
 }
 
+/// The reply for a snapshot: the balanced report (and its N-1 when asked) or the feeder report (422 when N-1 is asked).
+fn power_reply(s: Snap, n1: bool, budget: Duration) -> Result<Value, ApiErr> {
+    Ok(match s {
+        Snap::Balanced(s) => {
+            let mut v = json!(analyze::AnyReport::Balanced(analyze::report(&s)));
+            if n1 {
+                v["n1"] = json!(analyze::n_minus_1(&s, budget, analyze::free_threads()));
+            }
+            v
+        }
+        Snap::Feeder(_) if n1 => {
+            return Err(refuse(StatusCode::UNPROCESSABLE_ENTITY, analyze::FEEDER_N1))
+        }
+        Snap::Feeder(f) => json!(analyze::AnyReport::Feeder(feeder::report(&f))),
+    })
+}
+
 /// Report on the live power case of a run, and the N-1 table when asked. The snapshot is taken between two run ticks, and the
 /// analysis then runs on a blocking thread with one core left free for the run (a panic there is a 500, see `blocking`).
 async fn analyze_power(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
@@ -595,10 +614,7 @@ async fn analyze_power(State(st): State<AppState>, Path(name): Path<String>, b: 
         let s = runs
             .power_snapshot(&name)?
             .map_err(|m| refuse(StatusCode::UNPROCESSABLE_ENTITY, m))?;
-        let mut v = json!(analyze::report(&s));
-        if r.n1 {
-            v["n1"] = json!(analyze::n_minus_1(&s, budget, analyze::free_threads()));
-        }
+        let v = power_reply(s, r.n1, budget)?;
         Ok::<_, ApiErr>(v)
     })
     .await??;

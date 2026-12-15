@@ -74,7 +74,7 @@ About the power code (`src/power`):
 - `Power::effective()` (`mod.rs`) is private. It zeroes inactive loads and applies angle shifts. A what-if on a bare clone would skip these. The builder must expose it or add a what-if entry point.
 - Bus voltage limits (`VMAX`, `VMIN`, columns 11 and 12) are parsed in `case.rs` and then dropped. `RATE_A` is never used. `mva_max` reads `RATE_C`, the emergency rating. A PowerWorld-style loading percentage needs `RATE_A`.
 - There is no loss tag, no violation list, and no N-1 driver. Q-limit pins are not reported.
-- The feeder model (`src/power/feeder`) has its own solver. It reports per-phase voltage and branch current only. It has no ratings or limits.
+- The feeder model (`src/power/feeder`) has its own solver. It reports per-phase voltage and branch current only. Feeder files up to version 1 have no ratings and no limits. Part B, "Feeder report", adds both.
 - Timing: a 488-unknown Newton re-solve takes about 4.5 ms (`docs/profiling.md`). No case300 solve time exists in the repo.
 - Open bead ferrofire-aeg: a flat start can be singular on shift-heavy cases. An islanding outage that zeroes VM restarts flat and can hit this.
 
@@ -139,11 +139,49 @@ Code changes in `src/power`:
 - Wire `RATE_A` for the loading percentage. Keep `RATE_C` for the emergency check.
 - Expose a what-if entry point that applies `effective()`.
 - Report Q-limit pins as violations.
-- Add a feeder report with its own limits. The first release can mark the feeder as "voltage and current only".
+- Add a feeder report with its own limits, voltage and current only. The section "Feeder report" below gives the rules.
 
 UI sketch, in text: a table with tabs for Buses, Branches, Violations, and N-1. A violation row has a "plot" link that opens the tags in the plot. An N-1 row has a "run as scenario" link.
 
 Non-power models: the Power tab is disabled when the diagram has no power block (`model.rs`, `power: Option<PowerDef>`). The tab shows "No power model in this diagram".
+
+#### Feeder report
+
+A feeder is a model with `power.feeder`, an unbalanced distribution network that `tools/dss-export` exports from OpenDSS. The user set the scope of its report on 2026-12-14 (bead ferrofire-nulq). The first release checks voltage and current only.
+
+Data flow:
+
+- The user presses the same Analyze button, and the browser calls the same route.
+- Between two ticks, the run thread copies the solved feeder state. The copy holds the voltage of each phase node, the dead nodes, and the terminal 1 phase currents of each line and transformer.
+- The run thread reads the currents from the tag values that the last solve wrote. The copy holds no strings and no matrix, so the run keeps its tick budget.
+- The report is made from the copy, off the run thread. The feeder is not solved again, because the live run already solved it.
+- If the last live feeder solve did not converge, the report says so and lists no violations.
+
+Voltage limits:
+
+- The default limits are ANSI C84.1 Range A: 0.95 pu to 1.05 pu.
+- The check applies to each energized phase node, which is node 1, 2 or 3 of a bus. It uses the line-to-ground voltage against the `node_kv` base of the node. OpenDSS gives its per-unit voltages on the same base.
+- The optional keys `power.vmin` and `power.vmax` in the model YAML replace the defaults for one feeder. A balanced case refuses them, because each of its buses has its own `VMIN` and `VMAX`.
+- The load fields `vminpu` and `vmaxpu` are not limits. They are the points where the OpenDSS load model changes its behavior.
+- A dead node shows the status "dead". It is not a low-voltage violation.
+- This release does not check line-to-line voltage.
+
+Current limits:
+
+- `tools/dss-export` exports the OpenDSS `NormAmps` and `EmergAmps` of each line and transformer. The feeder file format goes to version 2.
+- Loading is the largest phase current at terminal 1, divided by `NormAmps`, times 100. For a transformer, terminal 1 is winding 1, because OpenDSS rates a transformer from winding 1. The plan makes sure that the OpenDSS overload export uses the same rule.
+- A loading above 100 percent is a thermal violation. `NormAmps` has the role that `RATE_A` has in the balanced report. The report shows `EmergAmps` next to `NormAmps` but does not judge by it.
+- Switch lines, regulator transformers and elements with `NormAmps` 0 get no loading and no violation. A switch or a regulator is in series with a line that carries the same current and has its own rating.
+- A version 1 feeder file still loads. Its report says that the ratings are unknown, and it has no thermal violations.
+
+Report shape:
+
+- The reply has a field `kind` with the value `balanced` or `feeder`. The balanced reply does not change otherwise.
+- The feeder reply has a node table, an element table and a violation list. It has no totals.
+- A feeder violation has the same fields as a balanced one. It names the published tags of the feeder, so the "plot" link works.
+- The panel shows the views Nodes, Elements and Violations for a feeder.
+
+N-1: this release has no N-1 for feeders. A distribution feeder is radial, so each outage only cuts off the part downstream of it. A request for N-1 on a feeder gets an error that says so.
 
 ### Part C: Scenarios tab
 
@@ -176,6 +214,7 @@ The user asked for suggested fixes when the rule checks of the Power tab find a 
 - Power flow: compare to MATPOWER and pandapower on case9 to case300. The repo already has this harness (`tests/verify_power.rs`, goldens made at test time). Gates stay at VM 1e-6 pu and flows 1e-4 MW.
 - Loading, losses, and violations: add golden checks against pandapower results. Check the PowerWorld-class anchor with TAMU ACTIVSg200 (`tests/verify_tamu.rs`, `make tamu`).
 - N-1: compare each outage case to a direct pandapower run with that branch out of service.
+- Feeder report: compare to OpenDSS on the IEEE 13 and IEEE 123 fixtures. The exporter writes the per-unit node voltages, the loadings and the violations of OpenDSS into each fixture. The gates come from the measured spread. A node or element whose value is within one gate of its limit is listed, not compared.
 - UI: vitest for the new store and group logic. Playwright for the pop-out and the Analyze tabs.
 - Timing: a test that the live run keeps its step budget while an N-1 runs.
 
@@ -204,4 +243,4 @@ A builder read this document and asked 8 questions. Claude settled 7 of them. De
 
 - Measure case300 and larger solve times to choose the N-1 thread budget.
 - Decide the fix for ferrofire-aeg, or show "did not converge" as a result.
-- Decide the feeder report scope.
+- Closed on 2026-12-14: the feeder report scope. The user set the voltage and current limits. Part B, "Feeder report", gives the decisions.

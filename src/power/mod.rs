@@ -70,10 +70,15 @@ pub trait Grid: Send {
     fn cost(&mut self) -> Result<Option<Cost>, String> {
         Ok(None)
     }
-    /// The solved state as a self-contained copy for `analyze` (none for a model without one).
-    fn snapshot(&self) -> Option<Snapshot> {
-        None
-    }
+    /// The solved state as a self-contained copy for `analyze`.
+    fn snapshot(&self) -> Snap;
+}
+
+/// The solved state of either kind of grid, copied between two run ticks.
+#[derive(Debug)]
+pub enum Snap {
+    Balanced(Snapshot),
+    Feeder(feeder::FeederSnapshot),
 }
 
 /// A copy of a solved `Power` that an analysis can re-solve without touching the live model.
@@ -175,8 +180,8 @@ impl Grid for Power {
     fn converged(&self) -> bool {
         !self.alert
     }
-    fn snapshot(&self) -> Option<Snapshot> {
-        Some(Power::snapshot(self))
+    fn snapshot(&self) -> Snap {
+        Snap::Balanced(Power::snapshot(self))
     }
 }
 
