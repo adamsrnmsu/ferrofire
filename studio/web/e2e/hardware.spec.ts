@@ -108,3 +108,26 @@ test("reload_disarms", async ({ page, request }) => {
   await expect(page.getByText("HARDWARE LIVE")).toHaveCount(0);
   await expect(page.getByText("Hardware disarmed")).toBeVisible();
 });
+
+test.describe("light theme", () => {
+  test.use({ colorScheme: "light" });
+  test("dialog_text_is_readable_on_white", async ({ page }) => {
+    await openEditor(page);
+    await pick(page, "hw");
+    await page.getByRole("button", { name: "Hardware mode" }).click();
+    const dlg = page.getByRole("dialog", { name: "Hardware mode" });
+    await dlg.getByRole("button", { name: "Next" }).click();
+    await expect(dlg).toContainText(`127.0.0.1:${PORT}`);
+    // a secondary line, as the dialog shows while it reads the devices
+    await dlg.evaluate((el) => el.insertAdjacentHTML("beforeend", '<p class="sub">note</p>'));
+    // relative luminance of each text color: muted grey (#64748b) is 0.45, near-white is above 0.6
+    const lum = (sel: string) =>
+      dlg.locator(sel).first().evaluate((el) => {
+        const c = getComputedStyle(el).color.match(/\d+/g)!.map((v) => Number(v) / 255);
+        return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+      });
+    for (const sel of ["h3", "h4", ".steps li", ".dev b", ".dev .mono", ".dev div", "p.sub"]) {
+      expect(await lum(sel), sel).toBeLessThan(0.5);
+    }
+  });
+});
