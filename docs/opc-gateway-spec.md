@@ -50,7 +50,7 @@ Top level:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `opc_endpoint` | `opc.tcp://0.0.0.0:4840` | Listen address. Only host and port are used. |
+| `opc_endpoint` | `opc.tcp://0.0.0.0:4840` | Listen address. Only host and port are used. A host name is resolved to an IPv4 address at load. A name that does not resolve is a load error that names the endpoint. |
 | `poll_interval` | 1.0 | Seconds between polls of each RTU. |
 | `scale` | `[0, 1000]` | `[lo, hi]` engineering range of a 16-bit Modbus register. |
 | `rtus` | required | List of RTUs. |

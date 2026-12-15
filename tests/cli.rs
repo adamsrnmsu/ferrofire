@@ -803,15 +803,15 @@ fn opc_check_prints_the_field_device_and_strict_makes_warnings_fatal() {
     );
     assert!(o.stdout.is_empty());
 
-    // the gateway file is fine, the field device it becomes is not: a host name where the server binds an address
+    // a listen host name that does not resolve fails the load and names the endpoint
     let named = opc_file(
         "named",
-        r#"{"opc_endpoint":"opc.tcp://gateway:4840","rtus":[{"name":"r","host":"127.0.0.1","points":[{"node":"a","read":{"type":"coil","address":1}}]}]}"#,
+        r#"{"opc_endpoint":"opc.tcp://gateway.invalid:4840","rtus":[{"name":"r","host":"127.0.0.1","points":[{"node":"a","read":{"type":"coil","address":1}}]}]}"#,
     );
     for (args, want) in [
         (
             vec!["--config", named.as_str()],
-            "does not load: endpoint `tcp://gateway:4840`",
+            "opc_endpoint `opc.tcp://gateway.invalid:4840` has a host that does not resolve",
         ),
         (
             vec!["--config", "/nonexistent/opc.json"],
