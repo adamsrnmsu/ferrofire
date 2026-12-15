@@ -24,7 +24,14 @@ export function ArrangeMenu({ picked, subsystems, onSubsystems }: { picked: stri
   };
   return (
     <>
-      <span className="menu">
+      <span
+        className="menu"
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || !menu) return;
+          setMenu(false);
+          e.currentTarget.querySelector("button")?.focus();
+        }}
+      >
         <button className="btn" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
           {ids ? "Arrange selection" : "Arrange"} ▾
         </button>
