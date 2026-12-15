@@ -1004,3 +1004,17 @@ fn opc_exits_non_zero_when_the_server_cannot_bind() {
         text(&o.stderr)
     );
 }
+
+/// `check` on a fetch-mode template whose data is not fetched yet names the make command.
+#[test]
+fn check_on_a_template_with_missing_data_names_the_make_command() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-check-missing");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.to_str().unwrap();
+    assert!(ff(&["template", "new", "ieee13", d]).status.success());
+    let o = ff(&["check", dir.join("ieee13.yaml").to_str().unwrap()]);
+    assert!(!o.status.success());
+    let e = text(&o.stderr);
+    assert!(e.contains("`make ieee13-export`"), "{e}");
+}

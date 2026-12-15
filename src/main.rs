@@ -363,7 +363,7 @@ fn check(
 ) {
     let yaml = std::fs::read_to_string(&path).unwrap_or_else(|e| fail(format!("{path}: {e}")));
     let mut m = Model::load_in(&yaml, std::path::Path::new(&path).parent())
-        .unwrap_or_else(|e| fail(format!("{path}: {e}")));
+        .unwrap_or_else(|e| fail(ferrofire::templates::load_error(e, &yaml, &path)));
     set_dt_and_predict(&mut m, dt, &yaml, &path);
     let mut writes: Vec<Write> = writes
         .into_iter()

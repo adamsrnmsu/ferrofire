@@ -826,7 +826,8 @@ pub fn bench_warning(
 pub fn load_model(path: Option<&str>) -> Result<Model, String> {
     let path = path.ok_or("no model given")?;
     let yaml = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    Model::load_in(&yaml, std::path::Path::new(path).parent()).map_err(|e| format!("{path}: {e}"))
+    Model::load_in(&yaml, std::path::Path::new(path).parent())
+        .map_err(|e| crate::templates::load_error(e, &yaml, path))
 }
 
 /// Publish period: `--rate`, else the model's `publish_rate`, else 0.1 s.
