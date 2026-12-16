@@ -132,6 +132,8 @@ Write:
 - A read point and a write point that name the same type and address share one tag. Two different addresses are two tags. The node value always shows the read point, as in Python.
 - The OPC UA write call returns Good when the tag accepted the value. It does not wait for the RTU. If the RTU write fails, the next poll shows the real state, as in Python. The node value comes from the read tag only. When the read point and the write point have two tags, a client cannot read back an unconfirmed value. When they share one tag, the node shows the written value after the next FD cycle, before the RTU confirms it (section 9).
 - A write to a read-only node returns `BadUserAccessDenied` (measured).
+- If a FUXA 1.3.1 project sets the tag `type` to `number`, FUXA cannot write a node before the gateway sends the first value of that node (measured on 2026-12-16, bead ferrofire-z9mh.18). FUXA takes the data type of the write from the last value that it read. A node with status `BadWaitingForInitialData` has no value, so FUXA sends a write with no value, and the gateway answers `BadTypeMismatch`. The FUXA write callback does not read the status codes, so the operator sees no error. This also occurs after a restart of the gateway while FUXA runs. A write to a node with status `BadCommunicationError` works, because that node keeps its last value.
+- If a FUXA project sets the tag `type` to `Double`, FUXA sends the write as a `Double` and the gateway answers Good. A tag `type` of `number` gives no data type to FUXA. The gateway does not change. A client that sends no value has no value to write.
 
 Quality:
 
