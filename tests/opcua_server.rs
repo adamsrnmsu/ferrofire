@@ -230,3 +230,42 @@ async fn a_subscriber_with_or_without_a_status_filter_sees_an_outage() {
     assert_eq!(*plain.lock().unwrap(), [good, lost.clone()]);
     bye(session, handle).await;
 }
+
+/// A change that comes sooner than the sampling interval after the last one is held and sent at the next sample. When it is
+/// the last change (the value then stays), it must still come. Stock async-opcua 0.19 dropped the item from the notified set
+/// at the publish tick and sent the value only with the next change, so FUXA (sampling 1000 ms) showed an old lock level
+/// while the level stood still
+/// (bead ferrofire-z9mh.28, third_party/async-opcua-server/PATCHES.md section 2).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_last_change_inside_the_sampling_interval_still_comes() {
+    let port = free_port();
+    let gw = gateway(port);
+    gw.store.write("level", Analog(1.0)).unwrap();
+    gw.store.write("up", Binary(true)).unwrap();
+    let (session, handle) = connect(port).await;
+    let seen = Arc::new(Mutex::new(vec![]));
+    let s2 = seen.clone();
+    let callback = DataChangeCallback::new(move |dv, _| s2.lock().unwrap().push(dv.value));
+    let sub = session.create_subscription(Duration::from_millis(50), 100, 10, 0, 0, true, callback);
+    let sub = timeout(T, sub).await.unwrap().unwrap();
+    let mut item: opcua::types::MonitoredItemCreateRequest = node("level").into();
+    item.requested_parameters.sampling_interval = 1000.0; // FUXA's value
+    let made = session.create_monitored_items(sub, TimestampsToReturn::Both, vec![item]);
+    let made = timeout(T, made).await.unwrap().unwrap();
+    assert_eq!(made[0].result.revised_sampling_interval, 1000.0);
+    until("the initial value", T, || seen.lock().unwrap().len() == 1).await;
+    // one sampling interval after the initial value, so the first change goes out at once
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    gw.store.write("level", Analog(2.0)).unwrap();
+    until("the first change", T, || {
+        seen.lock().unwrap().last() == Some(&Some(Variant::Double(2.0)))
+    })
+    .await;
+    // the last change, well inside the 1000 ms after the first one: it is held, then it must come
+    gw.store.write("level", Analog(3.0)).unwrap();
+    until("the last change", T, || {
+        seen.lock().unwrap().last() == Some(&Some(Variant::Double(3.0)))
+    })
+    .await;
+    bye(session, handle).await;
+}

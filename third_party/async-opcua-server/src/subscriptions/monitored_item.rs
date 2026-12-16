@@ -635,6 +635,11 @@ impl MonitoredItem {
         ));
     }
 
+    /// Return `true` if this item holds a value skipped by its sampling interval (ferrofire patch, PATCHES.md section 2).
+    pub(super) fn has_skipped_value(&self) -> bool {
+        self.sample_skipped_data_value.is_some()
+    }
+
     /// Return `true` if this item has a stored last value.
     pub fn has_last_value(&self) -> bool {
         self.last_data_value.is_some()
