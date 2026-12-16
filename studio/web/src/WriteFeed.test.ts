@@ -2,7 +2,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ImpactPlot } from "./ImpactPlot";
-import { loadSource, pushTrace, saveSource, traceTags } from "./plotTrace";
+import { loadSource, pushTrace, saveSource, topMoved, traceTags } from "./plotTrace";
 import { rangeApi } from "./rangeApi";
 import { HostNode } from "./HostNode";
 import { rangeInitial, rangeReducer, useWriting, type RangeState, type WriteRow } from "./rangeStore";
@@ -48,7 +48,7 @@ describe("WriteFeed", () => {
     expect(host.textContent).toContain("read only");
   });
   it("queued has no green tick, and applied shows only after a moved item", async () => {
-    const m = { tag: "pump.flow", before: 12, after: 18.4, dt_ms: 1200 };
+    const m = { tag: "pump.flow", before: 12, after: 18.4, dt_ms: 1200, rel: 0.5 };
     await draw(createElement(WriteFeed, { writes: [row({ seq: 3, state: "acked", moved: [m] }), row({ seq: 2, state: "acked" }), row({ seq: 1 })], onFocus: () => {} }));
     expect(badge(0).textContent).toContain("applied");
     expect(badge(0).className).toContain("ok");
@@ -58,7 +58,7 @@ describe("WriteFeed", () => {
     expect(badge(2).className).not.toContain("ok");
   });
   it("lists the moved tags one row each, the caution as a tooltip", async () => {
-    const m = { tag: "pump.flow", before: 12, after: 18.4, dt_ms: 1200 };
+    const m = { tag: "pump.flow", before: 12, after: 18.4, dt_ms: 1200, rel: 0.5 };
     await draw(createElement(WriteFeed, { writes: [row({ state: "acked", moved: [m] })], onFocus: () => {} }));
     const el = host.querySelector(".moved")!;
     expect(el.getAttribute("title")).toBe("observed change, not proof of cause");
@@ -67,14 +67,14 @@ describe("WriteFeed", () => {
     expect(rows).toEqual(["pump.flow 12 -> 18.4 · +1.2 s"]);
   });
   it("a tag that moved on many polls is one row: first before, last after, delay of the last", () => {
-    const at = (after: number, dt_ms: number) => ({ tag: "branch-1_242-245.current", before: after - 0.123456, after, dt_ms });
-    expect(movedRows([at(1.123456789, 700), { tag: "b.x", before: 1, after: 2, dt_ms: 800 }, at(2.5, 1200)])).toEqual([
+    const at = (after: number, dt_ms: number) => ({ tag: "branch-1_242-245.current", before: after - 0.123456, after, dt_ms, rel: 0.5 });
+    expect(movedRows([at(1.123456789, 700), { tag: "b.x", before: 1, after: 2, dt_ms: 800, rel: 0.5 }, at(2.5, 1200)])).toEqual([
       { tag: "branch-1_242-245.current", note: "1 -> 2.5 · +1.2 s" },
       { tag: "b.x", note: "1 -> 2 · +0.8 s" },
     ]);
   });
   it("shows the first 10 tags, the rest after Show all", async () => {
-    const moved = Array.from({ length: 12 }, (_, i) => ({ tag: `t${i}.v`, before: 0, after: 1, dt_ms: 500 }));
+    const moved = Array.from({ length: 12 }, (_, i) => ({ tag: `t${i}.v`, before: 0, after: 1, dt_ms: 500, rel: 0.5 }));
     await draw(createElement(WriteFeed, { writes: [row({ state: "acked", moved })], onFocus: () => {} }));
     const n = () => host.querySelectorAll(".moved ul ul li").length;
     expect(n()).toBe(10);
@@ -118,7 +118,7 @@ describe("HostNode pulse", () => {
 });
 
 describe("ImpactPlot", () => {
-  const mv = (tag: string, dt_ms: number) => ({ tag, before: 1, after: 2, dt_ms });
+  const mv = (tag: string, dt_ms: number) => ({ tag, before: 1, after: 2, dt_ms, rel: 0.5 });
   const NOW = 1_800_000_100_000;
   const moved = [mv("a", 500), mv("b", 1000), mv("c", 1500), mv("d", 2000)];
   const mounted = (props: Partial<Parameters<typeof ImpactPlot>[0]> = {}) => draw(createElement(ImpactPlot, { row: row({ moved }), writes: [], trace: {}, ...props }));
@@ -141,10 +141,40 @@ describe("ImpactPlot", () => {
     expect(svg.querySelectorAll("line.mark"), "one write is in the window and of a traced tag").toHaveLength(1);
     expect(host.querySelectorAll("li")).toHaveLength(3);
   });
-  it("starts on since page open and reads no history", async () => {
+  it("starts on since page open and does not draw the server history", async () => {
     await mounted();
     expect((host.querySelector("input[type=radio]:checked")!.parentElement!).textContent).toContain("Since page open");
-    expect(rangeApi.history).not.toHaveBeenCalled();
+    expect(host.querySelectorAll("path.trace")[0]!.getAttribute("d")).toBe("");
+  });
+  it("puts a marker by the server clock when the browser clock is off", async () => {
+    vi.spyOn(rangeApi, "history").mockResolvedValue({ series: {}, now_ms: NOW + 10_000 });
+    const writes = [row({ seq: 1, t_ms: NOW + 5_000 })];
+    await mounted({ writes });
+    expect(host.querySelectorAll("line.mark"), "the write is before the server now, after the browser now").toHaveLength(1);
+  });
+  it("draws the page trace on the server clock", async () => {
+    vi.spyOn(rangeApi, "history").mockResolvedValue({ series: {}, now_ms: NOW + 10_000 });
+    await mounted({ trace: { "pump.cmd": [[NOW - 5_000, 1], [NOW - 4_000, 2]] } });
+    const x0 = 10 + ((NOW + 5_000 - (NOW + 10_000 - 120_000)) / 120_000) * 280;
+    expect(host.querySelectorAll("path.trace")[0]!.getAttribute("d")).toMatch(new RegExp(`^M${x0},`));
+  });
+  it("slides the window when nothing changes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await mounted({ trace: { "pump.cmd": [[NOW - 60_000, 1]] } });
+    const before = host.querySelectorAll("path.trace")[0]!.getAttribute("d");
+    vi.spyOn(Date, "now").mockReturnValue(NOW + 30_000);
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(host.querySelectorAll("path.trace")[0]!.getAttribute("d")).not.toBe(before);
+    vi.useRealTimers();
+  });
+  it("ranks the top 3 by the size of the change, not the order the server sent", () => {
+    const m = (tag: string, rel: number) => ({ tag, before: 0, after: 1, dt_ms: 1, rel });
+    expect(traceTags(row({ moved: [m("a", 0.1), m("b", 0.9), m("c", 0.5), m("d", 0.7)] }))).toEqual(["pump.cmd", "b", "d", "c"]);
+  });
+  it("counts a tag once when it moved on many polls, at its biggest move", () => {
+    const m = (tag: string, rel: number) => ({ tag, before: 0, after: 1, dt_ms: 1, rel });
+    const moved = [m("a", 0.9), m("a", 0.8), m("a", 0.95), m("b", 0.5), m("c", 0.4), m("d", 0.1)];
+    expect(topMoved(row({ moved }))).toEqual([m("a", 0.95), m("b", 0.5), m("c", 0.4)]);
   });
   it("shows the server history when toggled, and keeps the choice", async () => {
     await mounted();
@@ -182,7 +212,7 @@ describe("pushTrace", () => {
     expect(t).toEqual({ x: [[50_000, 2], [130_000, 3], [200_000, 4]], y: [[200_000, 9]] });
   });
   it("lists the tag of a write first, then 3 moved tags, each once", () => {
-    const m = (tag: string) => ({ tag, before: 0, after: 1, dt_ms: 1 });
+    const m = (tag: string) => ({ tag, before: 0, after: 1, dt_ms: 1, rel: 0.5 });
     expect(traceTags(row({ moved: [m("a"), m("pump.cmd"), m("b"), m("c"), m("d")] }))).toEqual(["pump.cmd", "a", "b"]);
   });
   it("records value events in the reducer with the browser time", () => {

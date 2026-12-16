@@ -38,11 +38,11 @@ describe("rangeReducer", () => {
   });
   it("moved attaches to its write", () => {
     let s = rangeReducer(loaded, ev(write()));
-    s = rangeReducer(s, ev({ kind: "moved", write_seq: 1, host: "a", tag: "q", before: 1, after: 2, dt_ms: 900 }, 2));
-    expect(s.writes[0]!.moved).toEqual([{ tag: "q", before: 1, after: 2, dt_ms: 900 }]);
+    s = rangeReducer(s, ev({ kind: "moved", write_seq: 1, host: "a", tag: "q", before: 1, after: 2, dt_ms: 900, rel: 0.5 }, 2));
+    expect(s.writes[0]!.moved).toEqual([{ tag: "q", before: 1, after: 2, dt_ms: 900, rel: 0.5 }]);
   });
   it("moved for a write it has not seen is dropped", () => {
-    const s = rangeReducer(loaded, ev({ kind: "moved", write_seq: 9, host: "a", tag: "q", before: 1, after: 2, dt_ms: 9 }));
+    const s = rangeReducer(loaded, ev({ kind: "moved", write_seq: 9, host: "a", tag: "q", before: 1, after: 2, dt_ms: 9, rel: 0.5 }));
     expect(s.writes).toEqual([]);
   });
   it("write keeps at most 200 rows", () => {
@@ -93,11 +93,11 @@ describe("rangeReducer replay", () => {
   it("a replay keeps the writes that a faster live event would have hidden", () => {
     // a live event with a high n came first, then the replay of the older ones
     let s = rangeReducer(loaded, ev(write({ seq: 9 }), 9));
-    s = rangeReducer(s, { type: "replay", replay: { events: [{ ...write({ seq: 2 }), n: 2 }, { kind: "moved", write_seq: 2, host: "a", tag: "q", before: 0, after: 1, dt_ms: 5, n: 3 }, { ...write({ seq: 9 }), n: 9 }], values: {}, last: 9 } });
+    s = rangeReducer(s, { type: "replay", replay: { events: [{ ...write({ seq: 2 }), n: 2 }, { kind: "moved", write_seq: 2, host: "a", tag: "q", before: 0, after: 1, dt_ms: 5, rel: 0.5, n: 3 }, { ...write({ seq: 9 }), n: 9 }], values: {}, last: 9 } });
     expect(s.writes.map((w) => w.seq).sort()).toEqual([2, 9]);
     expect(s.writes.find((w) => w.seq === 2)?.moved).toHaveLength(1);
     // the same replay again adds nothing
-    const t = rangeReducer(s, { type: "replay", replay: { events: [{ kind: "moved", write_seq: 2, host: "a", tag: "q", before: 0, after: 1, dt_ms: 5, n: 3 }], values: {}, last: 9 } });
+    const t = rangeReducer(s, { type: "replay", replay: { events: [{ kind: "moved", write_seq: 2, host: "a", tag: "q", before: 0, after: 1, dt_ms: 5, rel: 0.5, n: 3 }], values: {}, last: 9 } });
     expect(t.writes.find((w) => w.seq === 2)?.moved).toHaveLength(1);
   });
   it("a replay of a write that went queued then applied shows applied on a fresh page", () => {

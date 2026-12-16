@@ -133,6 +133,8 @@ pub enum RangeEvent {
         before: f64,
         after: f64,
         dt_ms: u64,
+        /// The change as a fraction of the span of the tag: the rank of the tag among the moved ones.
+        rel: f64,
     },
     /// A client fell behind: it must load the range again.
     Resync,
@@ -504,6 +506,8 @@ impl RangeHub {
         l.logs.clear();
         // the page of the new session has not seen the state of the last one
         l.shown.clear();
+        // the plot of the new session has none of the values of the last one
+        l.hist.clear();
         drop(l);
         let (hub, me) = (self.clone(), self.epoch.fetch_add(1, SeqCst) + 1);
         std::thread::spawn(move || {
@@ -824,6 +828,7 @@ impl RangeHub {
                         before: m.before,
                         after: m.after,
                         dt_ms: now_ms - w.wrote_ms,
+                        rel: m.rel,
                     });
                 }
             }

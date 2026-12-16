@@ -7,7 +7,8 @@ import { rangeApi, type Health, type Range, type Replay, type Stamped, type Sync
 export type { Health, Range, RangeEvent, REdge, RNode, Stamped } from "./rangeApi";
 
 /** A tag that moved after a write (observed change, not proof of cause). */
-export interface Moved { tag: string; before: number; after: number; dt_ms: number }
+/** `rel`: the change as a fraction of the span of the tag, the rank among the moved tags */
+export interface Moved { tag: string; before: number; after: number; dt_ms: number; rel: number }
 /** A ledger entry of one field device. `seq` repeats between hosts, so a row is `host` plus `seq`. */
 export interface WriteRow {
   host: string;
@@ -94,8 +95,8 @@ export function rangeReducer(s: RangeState, a: RangeAction): RangeState {
           return { ...t, writes: old ? t.writes.map((x) => (x === old ? row : x)) : [row, ...t.writes].slice(0, KEEP) };
         }
         case "moved": {
-          const { tag, before, after, dt_ms } = e;
-          return { ...t, writes: t.writes.map((x) => (same(x, e.host, e.write_seq) ? { ...x, moved: [...x.moved, { tag, before, after, dt_ms }] } : x)) };
+          const { tag, before, after, dt_ms, rel } = e;
+          return { ...t, writes: t.writes.map((x) => (same(x, e.host, e.write_seq) ? { ...x, moved: [...x.moved, { tag, before, after, dt_ms, rel }] } : x)) };
         }
       }
     }
