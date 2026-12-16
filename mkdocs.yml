@@ -108,6 +108,7 @@ nav:
       - Ladder programs: field-device-ladder.md
       - Protocols: protocols.md
       - Clients and gateways: field-device-clients.md
+      - OPC UA gateway: opc-gateway.md
       - IEC 61850: field-device-iec61850.md
       - ICCP / TASE.2: field-device-iccp.md
       - ICCP parsers: iccp-parsers.md

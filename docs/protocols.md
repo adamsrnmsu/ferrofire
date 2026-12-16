@@ -13,6 +13,7 @@ does not have. To write a config and read a value through it, start with [Field 
 | MQTT with Sparkplug B | client | [MQTT and Sparkplug B](field-device-mqtt.md); tested against Mosquitto, Paho and an Eclipse Tahu host; no stock device to compare with |
 | ICCP / TASE.2 | server, conformance blocks 1 and 2 | [ICCP / TASE.2](field-device-iccp.md); tested against two independent peers and two real captures, not against the standard. The TASE.2 object layouts are not yet verified against IEC 60870-6-503 and -802. Parsers: [ICCP parsers](iccp-parsers.md). |
 | SCPI | instrument server on raw TCP 5025, HiSLIP 4880 and VXI-11; `ferrofire scpi` client | [SCPI](field-device-scpi.md); PyVISA and lxi-tools as peers; no stock device to compare with |
+| OPC UA | server, in `ferrofire opc` or a field device `<opcua-server>` | [OPC UA gateway](opc-gateway.md); security None only; checked against `asyncua` 2.1.0 and the Python gateway it replaces |
 | BACnet/IP | server, client, through an external [module](modules.md) | Stock `<bacnet-server>` and `<bacnet-client>` elements unchanged ([notes](https://github.com/adamsrnmsu/ferrofire/blob/main/conformance/README.md#bacnetip)). |
 
 ## Protocol limits
@@ -28,6 +29,7 @@ What each protocol does not do, in one place. The page in the last column has th
 | ICCP / TASE.2 | 16 associations at most. A report larger than the partner's negotiated PDU is not sent (members are capped at 256, about 12 KB). Object layouts are not checked against the standard. | [ICCP: limits](field-device-iccp.md#limits-and-failure-behaviour) |
 | MQTT / Sparkplug B | Packets above 1 MiB are refused. MQTT 3.1.1 cannot suppress retained delivery, so a retained message over 1 MiB on a command topic keeps the device off the air until the broker's copy is cleared. | [MQTT: connection behaviour](field-device-mqtt.md#connection-behaviour) |
 | SCPI | No SRQ. HiSLIP has no overlapped mode, shared locks or TLS; VXI-11 has no locks and no interrupt channel; numbers in hexadecimal, octal or binary are not accepted. | [SCPI: deviations](field-device-scpi.md#deviations-from-a-real-instrument-that-remain) |
+| OPC UA | Security policy None and anonymous users only. No history, events, alarms or methods. | [OPC UA gateway](opc-gateway.md) |
 | BACnet/IP | Not in the binary. It needs an external module, and the field device fails to load a `<bacnet-server>` that no installed module serves. | [External modules](modules.md) |
 
 The gaps in the tests themselves are in [Testing](testing.md).

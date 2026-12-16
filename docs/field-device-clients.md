@@ -9,6 +9,8 @@ One setting per element, `<mode>`, picks what it is:
 - **`fep`**: a front-end processor or gateway. The client polls the remote devices into ferrofire tags, so `<logic>` and the device's own
   servers use and re-serve them, and a local change to an output tag is written down to the remote device.
 
+`ferrofire opc` is a `fep` gateway with an OPC UA server in front: [OPC UA gateway](opc-gateway.md).
+
 The only dependency is `tokio-serial` (feature `proto-serial`, default on; no udev), for serial endpoints. The Modbus client reuses the server's MBAP codec, the DNP3 master the outstation's link, transport and
 application layers, the 104 client the server's APCI and ASDU codec (`src/fd/proto/modbus/client.rs`, `src/fd/proto/dnp3/master.rs`,
 `src/fd/proto/iec104/client.rs` and `client_shell.rs`, shared parts in `src/fd/proto/client.rs`), and the command interface is a `zeromq` REP socket (`src/fd/cmdif.rs`).
