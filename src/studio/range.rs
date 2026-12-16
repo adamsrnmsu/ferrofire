@@ -1000,17 +1000,22 @@ impl Range {
         items
     }
 
-    /// Where Studio dials `ep`, an endpoint of the range: the `reach` address of the provider or field device that owns it,
-    /// else `ep`. A forwarded port stands in for the endpoint; it never adds one. One reach address names one endpoint of
-    /// a host, so it covers REP and control only: a protocol port is dialed as the range lists it (ferrofire-m00q).
+    /// Where Studio dials `ep`, an endpoint of the range: a `reach` address, else `ep`. The key `host` covers the REP of a
+    /// provider and the control port of a host. The key `host/protocol` covers a protocol port. A forwarded port stands
+    /// in for the endpoint; it never adds one.
     pub fn dial(&self, ep: &str) -> String {
-        let owner = self.nodes.iter().find(|n| {
+        let key = self.nodes.iter().find_map(|n| {
             let e = &n.endpoints;
-            (n.role == "provider" && e.rep.as_deref() == Some(ep))
-                || e.control.as_deref() == Some(ep)
+            let own = (n.role == "provider" && e.rep.as_deref() == Some(ep))
+                || e.control.as_deref() == Some(ep);
+            let proto = e.protocols.iter().find(|p| p.1 == ep);
+            match (own, proto) {
+                (true, _) => Some(n.host.clone()),
+                (_, Some(p)) => Some(format!("{}/{}", n.host, p.0)),
+                _ => None,
+            }
         });
-        owner
-            .and_then(|n| self.reach.reach.get(&n.host))
+        key.and_then(|k| self.reach.reach.get(&k))
             .map_or_else(|| ep.to_string(), |v| format!("tcp://{v}"))
     }
 
