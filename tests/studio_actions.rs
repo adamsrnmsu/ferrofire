@@ -17,6 +17,7 @@ fn dg(y: &str) -> Diagram {
 }
 
 const LAG: &str = "version: 2\ndt: 0.05\nblocks:\n  - {id: c, type: constant, params: {value: 1}}\n  - {id: l, type: lag, params: {k: 1, t: 1}}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: c.out, to: l.in}\n  - {from: l.out, to: o.in}\n";
+const BAD: &str = "version: 2\ndt: 0.1\nblocks:\n  - {id: g, type: gain, params: {gain: 2}}\n";
 const PASS: &str = "version: 2\ndt: 0.05\nblocks:\n  - {id: i, type: input, params: {tag: i, min: 0, max: 10}}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: i.out, to: o.in}\n";
 
 fn req(seconds: f64) -> SimRequest {
@@ -60,6 +61,19 @@ fn validate_names_block_and_port() {
     assert_eq!(
         (v[0].block.as_deref(), v[0].port.as_deref()),
         (Some("g"), Some("out"))
+    );
+    // a wire to a port the block lacks names that port, at either end
+    let y = "version: 2\ndt: 0.1\nblocks:\n  - {id: c, type: constant, params: {value: 1}}\n  - {id: g, type: gain, params: {gain: 2}}\nwires:\n  - {from: c.out, to: g.nope}\n";
+    let v = validate(&dg(y), Path::new("."));
+    assert_eq!(
+        (v[0].block.as_deref(), v[0].port.as_deref()),
+        (Some("g"), Some("nope"))
+    );
+    let y = y.replace("c.out, to: g.nope", "c.nope, to: g.in");
+    let v = validate(&dg(&y), Path::new("."));
+    assert_eq!(
+        (v[0].block.as_deref(), v[0].port.as_deref()),
+        (Some("c"), Some("nope"))
     );
     // a bare `<id>.<port>` token
     let y = "version: 2\ndt: 0.1\nblocks:\n  - {id: c, type: constant, params: {value: 1}}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: c.out, to: o.in}\n  - {from: c.out, to: o.in}\n";
@@ -254,7 +268,7 @@ fn bases_for_host() -> Bases {
 fn bundle_writes_into_dir() {
     let d = dir("bundle");
     std::fs::write(d.join("a.yaml"), to_yaml(&dg(LAG))).unwrap();
-    let out = bundle("a", &d, host(), &bases_for_host()).unwrap();
+    let out = bundle("a", &dg(LAG), &d, host(), &bases_for_host()).unwrap();
     assert_eq!(out, d.join("bundles").join(format!("a-{}", host())));
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(
@@ -267,20 +281,30 @@ fn bundle_writes_into_dir() {
 }
 
 #[test]
+fn bundle_packs_the_diagram_given_not_the_file_on_disk() {
+    let d = dir("bundle-memory");
+    std::fs::write(d.join("a.yaml"), "stale: on disk").unwrap();
+    let out = bundle("a", &dg(LAG), &d, host(), &bases_for_host()).unwrap();
+    let b = embedded(&out).unwrap().unwrap();
+    assert_eq!(b.files[0].1, to_yaml(&dg(LAG)).into_bytes());
+}
+
+#[test]
 fn bundle_rejects_bad_names_and_missing_models() {
     let d = dir("bundle-bad");
     for n in ["../x", "a/b", "", "X", "a.yaml"] {
-        assert!(bundle(n, &d, host(), &bases_for_host()).is_err(), "{n}");
+        assert!(
+            bundle(n, &dg(LAG), &d, host(), &bases_for_host()).is_err(),
+            "{n}"
+        );
     }
-    assert!(bundle("nope", &d, host(), &bases_for_host()).is_err());
-    assert!(!d.join("bundles").join(format!("nope-{}", host())).exists());
 }
 
 #[test]
 fn bundle_leaves_no_temp_files_and_cleans_up_failures() {
     let d = dir("bundle-tmp");
     std::fs::write(d.join("a.yaml"), to_yaml(&dg(LAG))).unwrap();
-    let out = bundle("a", &d, host(), &bases_for_host()).unwrap();
+    let out = bundle("a", &dg(LAG), &d, host(), &bases_for_host()).unwrap();
     let names = |d: &std::path::Path| -> Vec<String> {
         std::fs::read_dir(d.join("bundles"))
             .unwrap()
@@ -292,8 +316,7 @@ fn bundle_leaves_no_temp_files_and_cleans_up_failures() {
         vec![out.file_name().unwrap().to_string_lossy().to_string()]
     );
     let d = dir("bundle-tmp-fail");
-    std::fs::write(d.join("a.yaml"), "not: [a model").unwrap();
-    assert!(bundle("a", &d, host(), &bases_for_host()).is_err());
+    assert!(bundle("a", &dg(BAD), &d, host(), &bases_for_host()).is_err());
     assert!(names(&d).is_empty(), "{:?}", names(&d));
 }
 
@@ -301,9 +324,9 @@ fn bundle_leaves_no_temp_files_and_cleans_up_failures() {
 fn bundle_missing_base_names_flag() {
     let d = dir("bundle-nobase");
     std::fs::write(d.join("a.yaml"), to_yaml(&dg(LAG))).unwrap();
-    let e = bundle("a", &d, Arch::X86_64, &Bases::default()).unwrap_err();
+    let e = bundle("a", &dg(LAG), &d, Arch::X86_64, &Bases::default()).unwrap_err();
     assert!(e.contains("--base-x86-64"), "{e}");
-    let e = bundle("a", &d, Arch::Aarch64, &Bases::default()).unwrap_err();
+    let e = bundle("a", &dg(LAG), &d, Arch::Aarch64, &Bases::default()).unwrap_err();
     assert!(e.contains("--base-aarch64"), "{e}");
 }
 
@@ -318,7 +341,7 @@ fn bundle_picks_the_base_of_the_arch() {
     } else {
         b.x86_64 = Some(base());
     }
-    assert!(bundle("a", &d, host(), &b).is_err());
+    assert!(bundle("a", &dg(LAG), &d, host(), &b).is_err());
 }
 
 #[test]
@@ -367,12 +390,11 @@ fn bundle_errors_name_no_server_paths() {
         x86_64: Some(base.clone()),
         aarch64: Some(base),
     };
-    let e = bundle("a", &d, host(), &bases).unwrap_err();
+    let e = bundle("a", &dg(LAG), &d, host(), &bases).unwrap_err();
     assert!(e.contains("base executable"), "{e}");
     assert!(!e.contains(d.to_str().unwrap()), "{e}");
     // a broken model: the model path is shortened to the diagram file name
-    std::fs::write(d.join("b.yaml"), "not: [a model").unwrap();
-    let e = bundle("b", &d, host(), &bases_for_host()).unwrap_err();
+    let e = bundle("b", &dg(BAD), &d, host(), &bases_for_host()).unwrap_err();
     assert!(
         e.contains("b.yaml") && !e.contains(d.to_str().unwrap()),
         "{e}"
@@ -381,7 +403,7 @@ fn bundle_errors_name_no_server_paths() {
     let d = dir("bundle-leak-dir");
     std::fs::write(d.join("a.yaml"), to_yaml(&dg(LAG))).unwrap();
     std::fs::write(d.join("bundles"), "x").unwrap();
-    let e = bundle("a", &d, host(), &bases_for_host()).unwrap_err();
+    let e = bundle("a", &dg(LAG), &d, host(), &bases_for_host()).unwrap_err();
     assert!(
         e.starts_with("bundles:") && !e.contains(d.to_str().unwrap()),
         "{e}"

@@ -34,7 +34,7 @@ ferrofire studio --dir models/ --mcp-stdio  # MCP on stdin/stdout, no HTTP liste
 | `--token T` | required as `Authorization: Bearer T` on every API, MCP and event request (`?token=T` also works on `/api/events`, for `EventSource`) |
 | `--base-x86-64 PATH`, `--base-aarch64 PATH` | the ferrofire executable to bundle into for that architecture; the running executable fills its own slot. Bundling needs a Linux (ELF) base: on macOS the running executable is Mach-O, so pass `--base-aarch64` and `--base-x86-64` with the binaries from a Linux [release archive](install.md) |
 | `--range DIR` | load a SCEPTRE range (see [Range](#range)). Studio refuses to start if the directory has no hosts |
-| `--mcp-stdio` | serve MCP on stdin/stdout instead of HTTP |
+| `--mcp-stdio` | serve MCP on stdin/stdout instead of HTTP. There is no listener, so `--listen` is not checked and `--token` is refused |
 
 !!! warning "Anyone who reaches the studio can edit models and start runs"
     The default address is loopback, with no token. To serve other machines, pass `--listen` with a non-loopback address and `--token`:

@@ -165,20 +165,27 @@ fn bench_record(path: &Path) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// The payload for `model`: itself, then the case and feeder files it names; refused if the model does not load.
-fn payload(model: &Path) -> Result<Vec<u8>, String> {
-    let yaml = std::fs::read_to_string(model).map_err(|e| format!("{}: {e}", model.display()))?;
+/// The payload for `model` (whose text is `yaml`): itself, then the case and feeder files it names; refused if the
+/// model does not load.
+fn payload(model: &Path, yaml: &str) -> Result<Vec<u8>, String> {
     let dir = model.parent().unwrap_or(Path::new("."));
-    crate::model::Model::load_in(&yaml, Some(dir))
+    crate::model::Model::load_in(yaml, Some(dir))
         .map_err(|e| format!("{}: {e}", model.display()))?;
     let name = model
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or("model path has no file name")?;
     let mut out = vec![];
-    for n in std::iter::once(name.to_string()).chain(case_files(&yaml)?) {
+    for (i, n) in std::iter::once(name.to_string())
+        .chain(case_files(yaml)?)
+        .enumerate()
+    {
         safe_name(&n)?;
-        let content = std::fs::read(dir.join(&n)).map_err(|e| format!("{n}: {e}"))?;
+        // the model itself is the text that was checked, not a second read of the file
+        let content = match i {
+            0 => yaml.as_bytes().to_vec(),
+            _ => std::fs::read(dir.join(&n)).map_err(|e| format!("{n}: {e}"))?,
+        };
         out.extend((n.len() as u32).to_le_bytes());
         out.extend(n.as_bytes());
         out.extend((content.len() as u64).to_le_bytes());
@@ -200,8 +207,22 @@ pub fn write_with(
     out: &Path,
     bench: Option<&Path>,
 ) -> Result<(), String> {
+    let yaml = std::fs::read_to_string(model).map_err(|e| format!("{}: {e}", model.display()))?;
+    write_text(base, model, &yaml, target, out, bench)
+}
+
+/// `write_with` for a model whose text is `yaml`: `model` names it and gives the directory of its case files, and
+/// the file on disk is not read.
+pub fn write_text(
+    base: &Path,
+    model: &Path,
+    yaml: &str,
+    target: Arch,
+    out: &Path,
+    bench: Option<&Path>,
+) -> Result<(), String> {
     let mut bytes = read_base(base, target)?;
-    let mut payload = payload(model)?;
+    let mut payload = payload(model, yaml)?;
     if let Some(b) = bench {
         payload.extend(bench_record(b)?);
     }

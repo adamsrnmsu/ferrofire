@@ -78,8 +78,15 @@ pub enum RangeCmd {
     },
 }
 
-/// The workspace and settings for `args`; refuses a public listen address without a token.
-pub fn state(args: &StudioArgs) -> Result<AppState, String> {
+/// Refuses a token where it does nothing or is empty, and a public listen address without one. `--mcp-stdio` has no
+/// listener, so it needs no token and refuses one.
+fn check_listen(args: &StudioArgs) -> Result<(), String> {
+    if args.mcp_stdio {
+        return match args.token {
+            Some(_) => Err("--token has no effect with --mcp-stdio: there is no listener".into()),
+            None => Ok(()),
+        };
+    }
     if args.token.as_deref() == Some("") {
         return Err("--token must not be empty".into());
     }
@@ -89,6 +96,12 @@ pub fn state(args: &StudioArgs) -> Result<AppState, String> {
             args.listen
         ));
     }
+    Ok(())
+}
+
+/// The workspace and settings for `args`; see `check_listen` for what it refuses.
+pub fn state(args: &StudioArgs) -> Result<AppState, String> {
+    check_listen(args)?;
     let hosts = if args.listen.ip().is_unspecified() {
         "*".to_string()
     } else {
