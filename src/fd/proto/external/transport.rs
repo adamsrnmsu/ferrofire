@@ -279,7 +279,8 @@ mod tests {
     use tokio::net::{TcpStream, UnixStream};
     use tokio::time::timeout;
 
-    const WAIT: Duration = Duration::from_secs(5);
+    /// Generous: a loaded `make test` stalled a 5 s wait once (ferrofire-p8r5).
+    const WAIT: Duration = Duration::from_secs(30);
 
     fn module(transport: &str, strict: bool) -> Result<External, ConfigError> {
         let xml = format!(
