@@ -1699,6 +1699,40 @@ async fn new_from_template_rejects_bad_name_and_taken_name_without_writing() {
 }
 
 #[tokio::test]
+async fn a_run_only_model_bundles_and_explains() {
+    let (app, _, d) = app("model-bundle");
+    call(
+        &app,
+        "POST",
+        "/api/templates/waterway/new",
+        Some(json!({"name": "boat"})),
+    )
+    .await;
+    let arch = host_arch();
+    let (s, v) = call(
+        &app,
+        "POST",
+        "/api/diagrams/boat/bundle",
+        Some(json!({"arch": arch})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let out = d.join("bundles").join(format!("boat-{arch}"));
+    let b = ferrofire::bundle::embedded(&out).unwrap().unwrap();
+    assert_eq!(b.files[0].0, "boat.yaml");
+    assert_eq!(b.files[0].1, std::fs::read(d.join("boat.yaml")).unwrap());
+    let (s, v) = call(
+        &app,
+        "GET",
+        "/api/diagrams/boat/explain?tag=boat.location",
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["text"].as_str().unwrap().contains("boat.location"), "{v}");
+}
+
+#[tokio::test]
 async fn ops_on_a_model_is_409() {
     let (app, _, _) = app("tpl-409");
     call(
@@ -1711,8 +1745,6 @@ async fn ops_on_a_model_is_409() {
     for (m, p, b) in [
         ("POST", "ops", Some(json!({"ops": []}))),
         ("POST", "validate", None),
-        ("POST", "bundle", Some(json!({"arch": host_arch()}))),
-        ("GET", "explain?tag=boat.location", None),
         ("PUT", "", Some(json!({"diagram": dj(LAG)}))),
     ] {
         let uri = format!("/api/diagrams/boat/{p}");

@@ -518,10 +518,10 @@ async fn explain(
     Path(name): Path<String>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Res {
-    let d = snapshot(&st, &name)?;
+    let (d, _) = st.ws.lock().unwrap().source(&name)?;
     let tag = q.get("tag").map_or("", String::as_str);
     let (dir, tag) = (st.cfg.dir.clone(), tag.to_string());
-    let text = blocking(move || actions::explain(&d, &dir, &tag))
+    let text = blocking(move || actions::explain(d, &dir, &tag))
         .await?
         .map_err(|e| refuse(StatusCode::BAD_REQUEST, &e))?;
     ok(json!({ "text": text }))
@@ -682,9 +682,9 @@ fn arch(s: &str) -> Result<Arch, ApiErr> {
 
 async fn bundle(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
     let arch = arch(&body::<BundleReq>(&b)?.arch)?;
-    let d = snapshot(&st, &name)?; // 400 for a bad name, 404 for a diagram we do not hold
+    let (d, _) = st.ws.lock().unwrap().source(&name)?; // 400 for a bad name, 404 for a file we do not hold
     let (dir, bases) = (st.cfg.dir.clone(), st.cfg.bases.clone());
-    let out = blocking(move || actions::bundle(&name, &d, &dir, arch, &bases))
+    let out = blocking(move || actions::bundle(&name, d, &dir, arch, &bases))
         .await?
         .map_err(|e| refuse(StatusCode::BAD_REQUEST, &e))?;
     let file = out.file_name().unwrap_or_default().to_string_lossy();
