@@ -227,7 +227,12 @@ struct HwDef {
     timeout_ms: u64,
     #[serde(default)]
     watchdog: bool,
+    #[serde(default = "yes")]
+    reconnect_on_stop: bool,
     points: Ordered<PointDef>,
+}
+fn yes() -> bool {
+    true
 }
 fn unit_default() -> u8 {
     1
@@ -670,6 +675,7 @@ fn hw_spec(d: &HwDef) -> Result<(DeviceSpec, Vec<String>), String> {
         period_ms: d.period_ms,
         timeout_ms: d.timeout_ms,
         watchdog: d.watchdog,
+        reconnect_on_stop: d.reconnect_on_stop,
         points,
     };
     Ok((spec, exprs))

@@ -563,3 +563,11 @@ outputs:
         "integrated 6 over 0.5 s"
     );
 }
+
+#[test]
+fn reconnect_on_stop_defaults_to_true_and_can_be_turned_off() {
+    let t4 = FakeT4::start();
+    let flag = |extra: &str| model(&t4, extra, "1.5", "0").hardware_specs()[0].reconnect_on_stop;
+    assert!(flag(""));
+    assert!(!flag("reconnect_on_stop: false"));
+}

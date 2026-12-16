@@ -97,6 +97,7 @@ Device keys:
 | `period_ms` | 20 | How often the device is polled |
 | `timeout_ms` | 200 | A request not answered in time marks the device down |
 | `watchdog` | false | Rewrite every output every 200 ms (never more than 250 ms apart), for a device with its own watchdog |
+| `reconnect_on_stop` | true | At a stop, if the connection is already lost, connect once (within `timeout_ms`) to write the `safe` values. `false` skips them when the link is down. |
 | `points` | required | The points, keyed by name |
 
 Point keys:

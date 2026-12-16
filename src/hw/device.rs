@@ -471,6 +471,11 @@ impl Worker {
     /// Wait out the backoff (returns at once when it is over, or on a stop), then try to connect.
     fn reconnect(&mut self) {
         self.pause(self.retry_at, false);
+        self.connect();
+    }
+
+    /// Try to connect now (within `timeout`); a failure counts as lost.
+    fn connect(&mut self) {
         match Conn::open(&self.spec.endpoint, self.spec.unit_id, self.timeout) {
             Ok(c) => {
                 self.conn = Some(c);
@@ -579,17 +584,21 @@ impl Worker {
     }
 
     /// Write every output's `safe` value; once all are written the device counts as disarmed.
+    /// With the connection lost, `reconnect_on_stop` first tries to connect once.
     fn write_safe(&mut self) {
-        if self.conn.is_none() {
-            return;
+        if self.conn.is_none() && self.spec.reconnect_on_stop {
+            self.connect();
         }
-        for k in 0..self.outs.len() {
-            let Some(w) = encode(&self.outs[k], self.outs[k].safe) else {
-                continue;
-            };
-            if !self.send(k, w) {
-                return;
-            }
+        let done = self.conn.is_some()
+            && (0..self.outs.len())
+                .all(|k| encode(&self.outs[k], self.outs[k].safe).is_none_or(|w| self.send(k, w)));
+        if !done {
+            tracing::error!(
+                "hardware {}: the safe values were NOT written to {}; the outputs keep their last values",
+                self.spec.name,
+                self.spec.endpoint
+            );
+            return;
         }
         lock(&self.sh.st).disarmed = true;
         self.sh.cv.notify_all();
@@ -875,6 +884,7 @@ mod tests {
             period_ms: 20,
             timeout_ms: 200,
             watchdog: false,
+            reconnect_on_stop: true,
             points,
         }
     }
@@ -1215,12 +1225,25 @@ mod tests {
         assert!(lock(&w.sh.st).disarmed);
         // a refused write still counts as sent; a lost connection stops the pass
         w.conn = None;
+        w.spec.reconnect_on_stop = false;
         lock(&w.sh.st).disarmed = false;
         w.write_safe();
         assert!(
             !lock(&w.sh.st).disarmed,
             "nothing written without a connection"
         );
+        // by default a stop connects once first
+        w.spec.reconnect_on_stop = true;
+        w.write_safe();
+        assert!(lock(&w.sh.st).disarmed, "reconnected, then written");
+        assert_eq!(stub.writes(), 4);
+        assert!(w.conn.is_some());
+        // no device to reach: still not disarmed, and no hang
+        w.conn = None;
+        w.spec.endpoint = "127.0.0.1:1".into();
+        lock(&w.sh.st).disarmed = false;
+        w.write_safe();
+        assert!(!lock(&w.sh.st).disarmed);
     }
 
     #[test]

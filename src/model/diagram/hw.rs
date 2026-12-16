@@ -388,6 +388,7 @@ pub(super) fn lower(
             period_ms: v.period_ms,
             timeout_ms: timeout_default(),
             watchdog: v.watchdog,
+            reconnect_on_stop: true,
             points: Ordered(points),
         });
     }
