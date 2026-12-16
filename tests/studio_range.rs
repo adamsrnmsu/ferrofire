@@ -1170,9 +1170,9 @@ fn an_override_replaces_only_the_lists_it_names_and_the_type_is_trimmed_and_lowe
 }
 
 #[test]
-fn counters_start_where_the_app_starts_them_and_modbus_serial_is_not_read() {
+fn counters_start_where_the_app_starts_them_() {
     let r = derived(
-        "            infrastructure: hvac\n            iec60870-5-104:\n              - {name: f, type: fan}\n            modbus:\n              - {name: c, type: cooler}\n              - {name: f, type: fan}\n            bacnet:\n              - {name: r, type: room}\n            dnp3-serial:\n              - {name: r, type: room}\n            modbus-serial:\n              - {name: r, type: room}\n",
+        "            infrastructure: hvac\n            iec60870-5-104:\n              - {name: f, type: fan}\n            modbus:\n              - {name: c, type: cooler}\n              - {name: f, type: fan}\n            bacnet:\n              - {name: r, type: room}\n            dnp3-serial:\n              - {name: r, type: room}\n            modbus-serial:\n              - {name: s, type: cooler}\n",
     );
     let got: Vec<_> = node(&r, "a")
         .points
@@ -1188,10 +1188,20 @@ fn counters_start_where_the_app_starts_them_and_modbus_serial_is_not_read() {
             "modbus coil 0 c.turn_on",
             "modbus input-register 30000 f.speed",
             "modbus holding-register 40000 f.change_speed",
+            "modbus-serial discrete-input 10001 s.on",
+            "modbus-serial coil 1 s.turn_on",
             "iec60870-5-104 analog-input 1 f.speed",
             "iec60870-5-104 analog-output 2 f.change_speed",
         ]
     );
+}
+
+#[test]
+fn the_infrastructure_name_is_trimmed_and_lowercased() {
+    let r = derived(
+        "            infrastructure: ' HVAC '\n            dnp3:\n              - {name: r, type: room}\n",
+    );
+    assert_eq!(node(&r, "a").points.len(), 1);
 }
 
 #[test]
@@ -1202,6 +1212,7 @@ fn bad_device_metadata_is_a_warning_on_the_host_and_no_points() {
         ("            infrastructure: hvac\n            dnp3:\n              - {name: x, type: bus}\n", "device type"),
         ("            infrastructure: hvac\n            dnp3:\n              - {type: fan}\n", "name"),
         ("            infrastructure: hvac\n            dnp3: nope\n", "dnp3"),
+        ("            infrastructure: hvac\n            dnp3:\n              - {name: r, type: room, analog-read: nope}\n", "analog-read"),
     ] {
         let r = derived(meta);
         assert!(node(&r, "a").points.is_empty(), "{meta}");

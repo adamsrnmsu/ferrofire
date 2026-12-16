@@ -775,9 +775,9 @@ tags. This is the only part of the command that opens a socket.
 - A host node has its role, its address and its health: `ok`, `slow`, `down`, `unreachable` or `not_polled`. A field device with no control endpoint is `not_polled`: Studio never asks it. The provider is never `not_polled`. A plain host such as an HMI is not drawn at all (see the hidden count). The health is in words, not
   only in colour. Before Connect the node says `not connected`.
 - The Node tab lists the interfaces, the endpoints and the points of the host.
-- A field device has points before any `config.xml` exists. Studio derives them from the scenario: the `infrastructure`, and
+- An `fd-server` host has points before any `config.xml` exists. Studio derives them from the scenario: the `infrastructure`, and
   the device list under each protocol key. It uses the same device type table and the same address counters as the SCEPTRE
-  app. The result is in `points` of the node (`name`, `output`, `protocol`, `regtype`, `addr`). A device that Studio cannot
+  app. `modbus` and `modbus-serial` share the Modbus counters. The result is in `points` of the node (`name`, `output`, `protocol`, `regtype`, `addr`). A device that Studio cannot
   derive gives a warning that names the host. The Sync tab does not use these points. It still uses the `config.xml`.
 - The Sync tab lists what differs between the configs and the provider: a tag that a field device lists and the provider
   does not serve, a provider tag that no device maps, an endpoint that points at the wrong place. The provider `QUERY`
