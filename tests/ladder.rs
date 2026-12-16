@@ -1674,3 +1674,36 @@ fn edge_contacts_have_live_state_keys() {
     step(&mut m);
     assert_eq!(m.peek("plc1.e.r0.0"), Some(1.0));
 }
+
+#[test]
+fn edge_contact_in_a_parallel_leg() {
+    let vars = "[{name: x, address: '%IX0.0', type: BOOL}, {name: y, address: '%IX0.1', type: BOOL}, {name: q, address: '%QX0.0', type: BOOL}]";
+    let rungs = "[[{parallel: [[{contact: x, edge: p}], [{contact: y}]]}, {coil: q}]]";
+    let mut m = rig(0.1, 1, vars, rungs, &["x", "y"], &["q"]);
+    let mut run = |x: f64, y: f64| {
+        set(&mut m, "x", x);
+        set(&mut m, "y", y);
+        step(&mut m);
+        val(&m, "q")
+    };
+    // x fires on its first scan only; y alone keeps the other leg on
+    assert_eq!(
+        [run(1., 0.), run(1., 0.), run(1., 1.), run(0., 0.)],
+        [1., 0., 1., 0.]
+    );
+    assert_eq!(m.peek("plc1.e.r0.0.0.0"), Some(0.0));
+}
+
+#[test]
+fn two_edge_contacts_on_one_variable_keep_separate_state() {
+    let vars = "[{name: x, address: '%IX0.0', type: BOOL}, {name: q, address: '%QX0.0', type: BOOL}, {name: r, address: '%QX0.1', type: BOOL}]";
+    let rungs = "[[{contact: x, edge: p}, {coil: q}], [{contact: x, edge: n}, {coil: r}]]";
+    let mut m = rig(0.1, 1, vars, rungs, &["x"], &["q", "r"]);
+    let mut qr = Vec::new();
+    for x in [1., 1., 0., 0.] {
+        set(&mut m, "x", x);
+        step(&mut m);
+        qr.push((val(&m, "q"), val(&m, "r")));
+    }
+    assert_eq!(qr, [(1., 0.), (0., 0.), (0., 1.), (0., 0.)]);
+}

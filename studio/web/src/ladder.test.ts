@@ -290,6 +290,11 @@ describe("live", () => {
     const v = live(l, { ...full, "P.pw.r0.0.1.0": 0 }, "P");
     expect([...v.contactTrue]).toEqual(["r0.0.1.0"]); // motor true though its power-out is 0; start, stop false
   });
+  it("edge_contact_lit_only_on_the_scan_it_fires", () => {
+    const e = layout(prog([[{ contact: "a", edge: "p" }, { coil: "m" }]]));
+    expect([...live(e, { "P.a": 1, "P.pw.r0.0": 0 }, "P").contactTrue]).toEqual([]);
+    expect([...live(e, { "P.a": 1, "P.pw.r0.0": 1 }, "P").contactTrue]).toEqual(["r0.0"]);
+  });
   it("coil_lit_iff_power_in", () => {
     expect([...live(l, full, "P").coilLit]).toEqual(["r0.2"]);
     expect(live(l, { ...full, "P.pw.r0.1": 0, "P.motor": 1 }, "P").coilLit.size).toBe(0);

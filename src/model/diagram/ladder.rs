@@ -939,11 +939,12 @@ impl<'a> Scan<'a> {
     /// An edge contact compares the variable with its value at the previous scan, held as `P.e.<path>` (0 at start, so
     /// an input already on fires `P` once on the first scan). IEC 61131-3 P/N contacts: unverified.
     fn contact(&mut self, c: &Contact, p: String, path: &str) -> Result<String, String> {
-        let now = format!("({} != 0)", self.read(&c.contact)?);
+        let var = self.read(&c.contact)?;
         let Some(edge) = c.edge else {
             let op = if c.nc == Some(true) { "==" } else { "!=" };
-            return Ok(format!("(({p}) && ({} {op} 0))", self.read(&c.contact)?));
+            return Ok(format!("(({p}) && ({var} {op} 0))"));
         };
+        let now = format!("({var} != 0)");
         let (held, scan) = (format!("{}.e.{path}", self.id), self.scan.clone());
         let live = self.emit("e", now);
         let target = format!("({scan} != 0 ? {live} : {held})");
