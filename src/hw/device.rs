@@ -430,7 +430,7 @@ impl Worker {
             }
             let period = Duration::from_millis(self.spec.period_ms);
             next_poll = self.poll_when_due(cycle, next_poll, period);
-            self.pause(cycle + self.wake_every(period), true);
+            self.pause(self.wake_at(next_poll), true);
         }
     }
 
@@ -440,16 +440,16 @@ impl Worker {
             return next_poll;
         }
         self.poll();
-        cycle + period
+        (next_poll + period).max(cycle) // no drift; after a late pass, no burst of catch-up polls
     }
 
-    /// How long between passes: the poll period, but with `watchdog` no more than a fifth of REWRITE, so a write that is just under REWRITE old at one pass is not left to the next but one (the 250 ms bound).
-    fn wake_every(&self, period: Duration) -> Duration {
-        if self.spec.watchdog {
-            period.min(REWRITE / 5)
-        } else {
-            period
-        }
+    /// When the next pass is due: the next poll, or with `watchdog` the first output that turns REWRITE old.
+    fn wake_at(&self, next_poll: Instant) -> Instant {
+        let rewrite = (self.sent.iter().flatten())
+            .filter(|_| self.spec.watchdog)
+            .map(|(_, at)| *at + REWRITE)
+            .min();
+        rewrite.map_or(next_poll, |r| r.min(next_poll))
     }
 
     /// Sleep until `until`, or until a stop, or (`connected`) a disarm that still has to be written.
@@ -1300,21 +1300,51 @@ mod tests {
     fn a_watchdog_device_is_rewritten_every_200_ms_whatever_the_period() {
         let stub = Stub::echo();
         let mut sp = spec(stub.endpoint(), vec![out(Table::Holding, 5, Ty::U16, 9.0)]);
-        sp.period_ms = 1000;
+        sp.period_ms = 600;
         sp.watchdog = true;
         let d = Device::spawn(sp);
         d.put(&[3.0]);
-        std::thread::sleep(MS(1100));
+        std::thread::sleep(MS(1500));
         let (w, polls) = (
             stub.writes(),
             stub.requests().iter().filter(|r| r[7] == 3).count(),
         );
         drop(d);
-        // the first write, then one about every 200 ms
-        assert!((5..=7).contains(&w), "{w} writes in 1100 ms at period 1000");
-        assert!(
-            polls <= 2,
-            "{polls} polls: the poll still follows the period"
+        // a put is taken up at a pass (0 or 600 ms), then a write at each 200 ms: 5 or 8 by 1500 ms
+        assert!((5..=8).contains(&w), "{w} writes in 1500 ms at period 600");
+        assert_eq!(polls, 0, "no inputs, no polls");
+    }
+
+    #[test]
+    fn the_next_poll_follows_the_period_with_no_drift_and_no_burst() {
+        let stub = Stub::echo();
+        let mut w = worker(&stub, vec![pt(Table::Holding, 0, Ty::U16)]);
+        let (t, p) = (Instant::now(), MS(50));
+        // not due: nothing is read and the due time stays
+        assert_eq!(w.poll_when_due(t, t + MS(10), p), t + MS(10));
+        assert!(stub.requests().is_empty());
+        // a pass a little late: the next poll is one period after the due time, not after the pass
+        assert_eq!(w.poll_when_due(t + MS(3), t, p), t + p);
+        assert_eq!(stub.requests().len(), 1);
+        // a pass more than a period late: no catch-up polls, the next one is due now
+        assert_eq!(w.poll_when_due(t + MS(130), t, p), t + MS(130));
+    }
+
+    #[test]
+    fn a_watchdog_pass_is_due_at_the_poll_or_the_first_rewrite() {
+        let stub = Stub::echo();
+        let mut w = worker(&stub, vec![out(Table::Holding, 5, Ty::U16, 0.0)]);
+        let t = Instant::now();
+        w.spec.watchdog = true;
+        assert_eq!(w.wake_at(t + MS(500)), t + MS(500), "nothing sent yet");
+        w.sent[0] = Some((vec![1], t));
+        assert_eq!(w.wake_at(t + MS(500)), t + REWRITE, "the rewrite first");
+        assert_eq!(w.wake_at(t + MS(50)), t + MS(50), "the poll first");
+        w.spec.watchdog = false;
+        assert_eq!(
+            w.wake_at(t + MS(500)),
+            t + MS(500),
+            "no watchdog, no rewrite"
         );
     }
 
