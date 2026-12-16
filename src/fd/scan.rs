@@ -449,6 +449,20 @@ mod tests {
     }
 
     #[test]
+    fn the_first_scan_sends_a_q_tag_that_already_matches_once() {
+        let s = ladder_store();
+        let mut logic = Logic::parse("", &HashMap::new(), &Opts::default()).unwrap();
+        let mut l = passthrough("first");
+        let (o, _, sent) = output([ack(), ack()].into());
+        let mut outs = [o];
+        // `x` is false, so `y` is false: the tag already holds it, yet the provider must hear it
+        cycle(&mut logic, Some(&mut l), &mut outs, &s, 100);
+        assert_eq!(*sent.lock().unwrap(), ["WRITE=p.y:false\0"]);
+        cycle(&mut logic, Some(&mut l), &mut outs, &s, 100);
+        assert_eq!(sent.lock().unwrap().len(), 1, "only the first scan");
+    }
+
+    #[test]
     fn provider_down_keeps_ladder_writes_queued_and_the_ladder_scanning() {
         let s = ladder_store();
         let mut logic = Logic::parse("", &HashMap::new(), &Opts::default()).unwrap();

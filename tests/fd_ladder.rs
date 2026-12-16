@@ -220,11 +220,12 @@ async fn drive(name: &str, file: (&str, &[u8]), ladder_xml: &str, p: &Program, p
     prov_thread.join().unwrap();
     sender.join().unwrap();
     let want = reference(p, pt_cap);
-    assert_eq!(
-        *seen.lock().unwrap(),
-        want,
-        "device changes vs the plc block's"
-    );
+    // the first scan sends every %Q once (both false here), whatever the order, so a restart re-syncs the provider
+    let mut seen = seen.lock().unwrap().clone();
+    let mut first: Vec<_> = seen.drain(..2).collect();
+    first.sort();
+    assert_eq!(first, [("alarm".into(), false), ("motor".into(), false)]);
+    assert_eq!(seen, want, "device changes vs the plc block's");
     assert_eq!(want.len(), 4, "{want:?}");
 }
 
