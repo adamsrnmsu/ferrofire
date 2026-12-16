@@ -674,6 +674,7 @@ impl Subscription {
                 );
             }
         } else {
+            let mut held = Vec::new();
             for item_id in self.notified_monitored_items.drain() {
                 let Some(monitored_item) = self.monitored_items.get_mut(&item_id) else {
                     continue;
@@ -688,7 +689,15 @@ impl Subscription {
                     &mut messages,
                     &mut self.sequence_number,
                 );
+                if monitored_item.has_skipped_value() {
+                    held.push(item_id);
+                }
             }
+            // ferrofire patch (third_party/async-opcua-server/PATCHES.md section 2): an item that still holds a value
+            // skipped by its sampling interval stays notified, so a later tick sends it even when no new change comes.
+            // ponytail: it counts as available, so no keep-alive goes out while it waits (at most one sampling interval);
+            // track held items apart if a client samples slower than its keep-alive.
+            self.notified_monitored_items.extend(held);
         }
 
         self.handle_triggers(now, triggers, &mut notifications, &mut messages);
