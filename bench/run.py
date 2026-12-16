@@ -14,6 +14,8 @@ per 10 s on loopback in pull mode, so its work is the batched READs alone. Summa
 Datagram v1 matrix (ww-otj.18): `bench/run_dg.py` (reuses build() and the constants here), report `bench/dg_report.py`."""
 import os, subprocess, sys, time, pathlib
 
+import vol
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MODE = os.environ.get("MODE", "push1")  # push1 = the original single-client matrix
 RAW = ROOT / os.environ.get("RAWDIR", "docs/bench/results/raw" if MODE == "push1" else "docs/bench/results/raw-pull")  # RAWDIR=docs/bench/results/raw-after-nng-fix for the post-fix runs
@@ -22,7 +24,7 @@ NS, PERIODS, TRANSPORTS = ENV("NS", "10,50,100,800" if MODE == "push1" else "8x5
 REPS, PUB, REQ = int(ENV("REPS", "3")[0]), ENV("PUB_SECS", "30")[0], ENV("REQ_SECS", "10")[0]
 IMG, NET = "ffbench:22.04", "ffbench"
 FF, CLI = "/src/target-linux/release/ferrofire", "/src/target-linux/bench/release/ffbench"
-MNT = ["-v", f"{ROOT}:/src"]
+MNT = vol.MNT  # repo + the build volume (ferrofire-qd6)
 
 
 def sh(*a, check=True, **kw):

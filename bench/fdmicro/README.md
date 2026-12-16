@@ -5,11 +5,11 @@ provider process stands in for everything around the device, so only the device 
 
 ```
 make bench-fdmicro                                  # = python3 bench/fdmicro/run.py: builds ferrofire and the harness in ff-rust, runs the whole matrix (about 2 h), finished runs are skipped
-REPS=1 PROFILES=S PROTOS=mb OUTDIR=target-linux/fdmicro/smoke SECS=2 FLIPS=10 python3 bench/fdmicro/run.py     # a smoke run into a scratch dir
+REPS=1 PROFILES=S PROTOS=mb OUTDIR=target-bench/fdmicro/smoke SECS=2 FLIPS=10 python3 bench/fdmicro/run.py     # a smoke run into a scratch dir
 make charts                                         # docs/bench/field-device.md and docs/img/charts/12*.svg from the raw files (uv + matplotlib)
 ```
 
-Needs the images `ff-rust:22.04` and a stock image (`ffc-stock:22.04`, `bench/Dockerfile.stock`, or `ffc-stock-2026.11.03:22.04`, `bench/stock_image.sh`; `STOCK_IMAGE` / `STOCK_VERSION` pick it, files of a non-6.0.0 stock are named `stock-v<version>_...`) on the **default** docker daemon. `run.py` builds ferrofire (`target-linux/release/ferrofire`) and the harness itself unless `NOBUILD=1`.
+Needs the images `ff-rust:22.04` and a stock image (`ffc-stock:22.04`, `bench/Dockerfile.stock`, or `ffc-stock-2026.11.03:22.04`, `bench/stock_image.sh`; `STOCK_IMAGE` / `STOCK_VERSION` pick it, files of a non-6.0.0 stock are named `stock-v<version>_...`) on the **default** docker daemon. `run.py` builds ferrofire (in the build volume, `tools/target-volume.sh`) and the harness itself unless `NOBUILD=1`.
 cargo runs with `CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0`; never start it next to another heavy container. Env knobs are listed at the top of `run.py`.
 
 ## Parts

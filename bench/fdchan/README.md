@@ -6,7 +6,7 @@ each), for ferrofire and stock `bennu-field-deviced` (which can run only one `mo
 
 ```
 python3 bench/fdchan/run.py                         # builds ferrofire and the harness in ff-rust, runs the matrix (about 2 h), finished runs are skipped
-NOBUILD=1 REPS=1 TAGS=100 CHANNELS=5 OUTDIR=target-linux/fdchan/smoke python3 bench/fdchan/run.py     # one cell into a scratch dir
+NOBUILD=1 REPS=1 TAGS=100 CHANNELS=5 OUTDIR=target-bench/fdchan/smoke python3 bench/fdchan/run.py     # one cell into a scratch dir
 NOBUILD=1 REPS=1 TAGS=100 STACKS=stock-1p python3 bench/fdchan/run.py                                  # sanity: stock serves only the first server
 CHART_SVG=docs/img/charts/13-fd-channels.svg uv run --with matplotlib python bench/fdchan/report.py    # summary.md/.csv/.png and the docs chart
 ```

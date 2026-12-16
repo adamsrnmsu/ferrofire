@@ -248,5 +248,5 @@ docs:   # build the docs site (MkDocs Material, strict) into target/site; needs 
 	NO_MKDOCS_2_WARNING=1 uv run --with mkdocs-material==9.8.2 mkdocs build --strict
 
 clean:   # remove build output and metrics
-	rm -rf target target-linux dist .metrics
+	rm -rf target target-linux target-bench dist .metrics
 	-docker volume rm $(TARGET_VOL) >/dev/null 2>&1   # this worktree's build volume (ff-target-*), if any

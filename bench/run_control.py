@@ -10,8 +10,8 @@ Raw output in docs/bench/results/control/<stack>/: R<R>_rep<k>.cmds.csv (one row
 Finished runs are skipped, so an interrupted matrix resumes.
 
 Env: STACK (ferrofire), OUTDIR, RS (1,2,5,10), REPS (5), CELLS (default: the full matrix), SLOW (cells that get SLOW_REPS reps only), SLOW_REPS,
-FD_CYCLE_MS (field device scan cycle-time, default 50), DT_MS (ww-1df.43: tick and publish period of the ferrofire provider in ms, grids under target-linux/control-grid-dt<ms>),
-NOBUILD=1 (use the binaries already in target-linux), WAIT (seconds to wait for other cargo containers to finish before a run, 600).
+FD_CYCLE_MS (field device scan cycle-time, default 50), DT_MS (ww-1df.43: tick and publish period of the ferrofire provider in ms, grids under target-bench/control-grid-dt<ms>),
+NOBUILD=1 (use the binaries already in the build volume), WAIT (seconds to wait for other cargo containers to finish before a run, 600).
 STOCK_IMAGE (ffc-stock:22.04 = bennu 6.0.0, the phenix overlay image, pre-91fd137) and STOCK_VERSION (6.0.0): which stock image and the label for it (ww-1df.47: ffc-stock-2026.11.03:22.04, 2026.11.03, from bench/stock_image.sh);
 a non-default STOCK_VERSION is recorded in env.txt and suffixes the default OUTDIR (stock-v2026.11.03, cross-stock-stock-v2026.11.03-0.1s), so old results are never overwritten.
 STOCK_PUBLISH_S (STACK=stock, default 1 = as shipped): stock publish interval, s (ww-1df.35; stock hard-codes 1 s, bench/stock_provider.py patches it); use OUTDIR=docs/bench/results/control/stock-<s>s.
@@ -21,9 +21,10 @@ A mixed pairing gets copies of the field device's config whose stream endpoint i
 (stock: --read-per 1 --legacy --status-only), a fresh stack per cell when either side is stock. Without these env vars the behaviour is unchanged.
 STACK=stock: pybennu + stock bennu field devices (image ffc-stock:22.04 from bench/Dockerfile.stock; bench/stock_provider.py), same driver and cells, raw in .../stock/.
 Joining the provider stamps to the commands: bench/control_join.py."""
-import gzip, hashlib, os, pathlib, subprocess, sys, time
+import gzip, os, pathlib, subprocess, sys, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+import vol  # noqa: E402  (ferrofire-qd6: the build volume)
 STACK = os.environ.get("STACK", "ferrofire")
 CROSS = "PROVIDER" in os.environ or "FD" in os.environ
 PROV, FDK = (os.environ.get("PROVIDER", "ferrofire"), os.environ.get("FD", "ferrofire")) if CROSS else (STACK, STACK)
@@ -42,11 +43,11 @@ SLOW, SLOW_REPS = [c for c in ENV("SLOW", "") if c], int(os.environ.get("SLOW_RE
 WAIT = int(os.environ.get("WAIT", "600"))
 OUT = ROOT / os.environ.get("OUTDIR", f"docs/bench/results/control/{STACK}{VER}" + (f"-{PUB}s" if CROSS and PROV == "stock" and PUB != "1" else ""))  # OUTDIR: a scratch dir for smoke runs, relative to the repo
 DT_MS = os.environ.get("DT_MS")   # ww-1df.43: ferrofire engine tick AND publish period in ms (default: the grid as gen_grid writes it, dt 50 ms, publish 100 ms)
-GRID = ROOT / ("target-linux/control-grid" + (f"-dt{DT_MS}" if DT_MS else "") + (f"-fd{os.environ['FD_CYCLE_MS']}" if "FD_CYCLE_MS" in os.environ else ""))
+GRID = ROOT / ("target-bench/control-grid" + (f"-dt{DT_MS}" if DT_MS else "") + (f"-fd{os.environ['FD_CYCLE_MS']}" if "FD_CYCLE_MS" in os.environ else ""))
 LABEL = "ffcontrol=1"
 IMG, NET, PLAT = "ff-rust:22.04", "ffcontrol", "linux/arm64"
 FF, CTL = "/src/target-linux/release/ferrofire", "/src/target-linux/ctl/release/ffcontrol"
-MNT = ["-v", f"{ROOT}:/src"]
+MNT = vol.MNT
 
 
 def sh(*a, check=True, **kw):
@@ -182,7 +183,7 @@ def run(rep, r):
     if not FRESH:
         collect_logs(base, r, "")
     cleanup()
-    binary = hashlib.sha256((ROOT / "target-linux/release/ferrofire").read_bytes()).hexdigest()[:16]
+    binary = vol.sha256("release/ferrofire")[:16]
     if "stock" in (PROV, FDK):
         binary = f"stock image {out('docker', 'image', 'inspect', STOCK_IMG, '--format', '{{.Id}}')[:23]} (driver ffcontrol, ferrofire {binary})"
     pub_line = (f"stock_publish_s {PUB}\n" if PROV == "stock" else "") + (f"stock_version {STOCK_VER}\nstock_image {STOCK_IMG}\n" if FRESH else "")

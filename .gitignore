@@ -1,5 +1,6 @@
 target/
 target-linux*/
+target-bench/
 dist/
 .metrics/
 bench/models/

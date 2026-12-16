@@ -11,6 +11,8 @@ Raw: OUTDIR/<provider>-<fd>/N<n>_P<pub>_rep<k>.{env.txt,<cell>.cmds.csv,<cell>.c
 import gzip, hashlib, json, os, pathlib, subprocess, sys, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT / "bench"))
+import vol  # noqa: E402  (ferrofire-qd6: the build volume)
 ENV = lambda k, d: os.environ.get(k, d).split(",")
 PAIRS, NS, PUBS = ENV("PAIRS", "cpp:stock,ferrofire:stock,ferrofire:ferrofire,cpp:ferrofire"), [int(n) for n in ENV("NS", "100,1250")], ENV("PUBS", "0.1,0.05")
 RS = [int(r) for r in ENV("RS", "10")]
@@ -18,11 +20,11 @@ REPS, IDLE_S = int(os.environ.get("REPS", "3")), int(os.environ.get("IDLE_S", "2
 OUT = ROOT / os.environ.get("OUTDIR", "docs/bench/results/cppprov")
 CELLS = {100: "breaker:seq:10,breaker:seq:50,breaker:sim:10,breaker:sim:100", 1250: "breaker:seq:10,breaker:seq:50,breaker:sim:10,breaker:sim:100,breaker:sim:1000"}
 CELLS = {n: os.environ["CELLS"] if "CELLS" in os.environ else CELLS.get(n, CELLS[1250]) for n in NS}
-CFG, LABEL, NET, PLAT = ROOT / "target-linux/cppprov/cfg", "ffcpp=1", "ffcpp", "linux/arm64"
+CFG, LABEL, NET, PLAT = ROOT / "target-bench/cppprov/cfg", "ffcpp=1", "ffcpp", "linux/arm64"
 FF_IMG, STOCK_IMG = "ff-rust:22.04", os.environ.get("STOCK_IMAGE", "ffc-stock:22.04")   # STOCK_IMAGE: ww-1df.47, see run_control.py
-FF, CTL, STUB = "/src/target-linux/release/ferrofire", "/src/target-linux/ctl/release/ffcontrol", "/src/target-linux/cppprov/stub_model"
+FF, CTL, STUB = "/src/target-linux/release/ferrofire", "/src/target-linux/ctl/release/ffcontrol", "/src/target-bench/cppprov/stub_model"
 GROUP = {"cpp": "239.0.0.1", "ferrofire": "239.0.1.{n}"}   # the provider's stream group per RTU n (cpp: one for all, like stock pybennu; ferrofire: one per RTU slice, gen_grid.py)
-MNT = ["-v", f"{ROOT}:/src"]
+MNT = vol.MNT
 PROCS = r'''for d in /proc/[0-9]*; do c=$(cat $d/comm 2>/dev/null); case $c in stub_model|bennu-simulink-|bennu-field-d*|ferrofire) echo "$c $(cut -d' ' -f14,15 $d/stat) $(grep -E 'VmRSS|VmHWM' $d/status | tr -s ' ' | cut -d' ' -f2 | tr '\n' ' ')";; esac; done'''
 
 
@@ -46,7 +48,7 @@ def cleanup():
 
 def start(prov, fd, n, r, pub):
     """Provider container `provider` and R field-device containers `rtu-1..R` (names ffc-rtu-k). Returns the stream endpoint pattern ({n} = RTU)."""
-    c = f"/src/target-linux/cppprov/cfg/N{n}_R{r}"
+    c = f"/src/target-bench/cppprov/cfg/N{n}_R{r}"
     if prov == "cpp":   # stub first (creates the semaphores, FIFO, shm), then the unmodified provider (it blocks on publish_sem until the stub is initialised)
         run_c("ffc-prov", "provider", STOCK_IMG, "bash", "-c", f"{STUB} {n} 0.05 > /proc/1/fd/1 2>&1 & sleep 1; exec bennu-simulink-provider --server-endpoint tcp://0.0.0.0:5555 "
               f"--publish-endpoint 'udp://*;{GROUP[prov]}:40000' --publish-rate {pub}")
@@ -96,7 +98,7 @@ def idle(prov, fd, n, r, pub):
 
 def cell(prov, fd, n, r, pub, rep, c, base):
     start(prov, fd, n, r, pub)
-    scada = f"/src/target-linux/cppprov/cfg/N{n}_R{r}/scada.json"
+    scada = f"/src/target-bench/cppprov/cfg/N{n}_R{r}/scada.json"
     rel = "/src/" + str(base.relative_to(ROOT))
     cmd = ["docker", "run", "--rm", "--label", LABEL, "--name", "ffc-drv", "--platform", PLAT, "--network", NET, *MNT, FF_IMG, CTL, "--scada", scada, "--provider", "tcp://provider:5555",
            "--stream", f"udp://*;{GROUP[prov]}:40000", "--cells", c, "--stack", f"{prov}-{fd}", "--read-per", "100" if prov == "ferrofire" else "1", "--fresh", "--rep", str(rep),
@@ -112,9 +114,9 @@ def cell(prov, fd, n, r, pub, rep, c, base):
 
 
 def sums():
-    h = lambda p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest()[:16]
+    h = lambda p: vol.sha256(p)[:16]
     prov = out("docker", "run", "--rm", "--platform", PLAT, STOCK_IMG, "sha256sum", "/usr/local/bin/bennu-simulink-provider")[:16]
-    return f"ferrofire_sha256 {h('target-linux/release/ferrofire')}\nffcontrol_sha256 {h('target-linux/ctl/release/ffcontrol')}\nstub_model_sha256 {h('target-linux/cppprov/stub_model')}\nbennu_simulink_provider_sha256 {prov} (image {STOCK_IMG})\n"
+    return f"ferrofire_sha256 {h('release/ferrofire')}\nffcontrol_sha256 {h('ctl/release/ffcontrol')}\nstub_model_sha256 {hashlib.sha256((ROOT / 'target-bench/cppprov/stub_model').read_bytes()).hexdigest()[:16]}\nbennu_simulink_provider_sha256 {prov} (image {STOCK_IMG})\n"
 
 
 def main():

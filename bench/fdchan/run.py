@@ -10,19 +10,21 @@ Every process of a device runs in ONE container (alias `rtu`), so the harness (a
 Matrix: TAGS (10,50,100,1000) x CHANNELS (2,5,10) x STACKS x REPS (3); stack order rotates with the rep. Raw: OUTDIR (docs/bench/results/fdchan).
 Env: REPS, TAGS, CHANNELS, STACKS, OUTDIR, SECS (5), FLIPS (30), RATES (10,100), STOCK_IMAGE (ffc-stock-2026.11.03:22.04), NOBUILD=1.
 """
-import gzip, hashlib, os, pathlib, subprocess, sys, time
+import gzip, os, pathlib, subprocess, sys, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "bench"))
+import vol  # noqa: E402  (ferrofire-qd6: the build volume)
 ENV = lambda k, d: os.environ.get(k, d).split(",")
 REPS = int(os.environ.get("REPS", "3"))
 TAGS, CHANNELS = [int(x) for x in ENV("TAGS", "10,50,100,1000")], [int(x) for x in ENV("CHANNELS", "2,5,10")]
 STACKS = ENV("STACKS", "ferrofire-1p,ferrofire-np,stock-np")
 SECS, FLIPS, RATES = os.environ.get("SECS", "5"), os.environ.get("FLIPS", "30"), os.environ.get("RATES", "10,100")
 OUT = ROOT / os.environ.get("OUTDIR", "docs/bench/results/fdchan")
-CFG = ROOT / "target-linux/fdchan/cfg"
+CFG = ROOT / "target-bench/fdchan/cfg"
 LABEL, NET, PLAT, IMG = "ffchan=1", "ffchan", "linux/arm64", "ff-rust:22.04"
 STOCK = os.environ.get("STOCK_IMAGE", "ffc-stock-2026.11.03:22.04")
-MNT = ["-v", f"{ROOT}:/src"]
+MNT = vol.MNT
 HARNESS = "/src/target-linux/fdchan-build/release/fdchan"
 FF = "/src/target-linux/release/ferrofire"
 BASE = 502
@@ -48,7 +50,7 @@ def cleanup():
 
 
 def start_fd(stack, t, n):
-    c = "/src/target-linux/fdchan/cfg"
+    c = "/src/target-bench/fdchan/cfg"
     files = [f"{c}/T{t}-N{n}-1p.xml"] if stack.endswith("-1p") else [f"{c}/T{t}-p{BASE + k}.xml" for k in range(n)]
     common = ["docker", "run", "-d", "--label", LABEL, "--name", "ffc-fd", "--platform", PLAT, "--network", NET, "--network-alias", "rtu", *MNT]
     if stack.startswith("ferrofire"):
@@ -72,14 +74,14 @@ def run(rep, t, n, stack):
     procs = out("docker", "exec", "ffc-fd", "bash", "-c", "pgrep -c 'ferrofire|bennu-field-d' || true")
     ports = ",".join(str(BASE + k) for k in range(n))
     drv = sh("docker", "run", "--rm", "--label", LABEL, "--name", "ffc-drv", "--platform", PLAT, "--network", NET, "--network-alias", "provider", "--pid", "container:ffc-fd", *MNT, IMG,
-             HARNESS, "--layout", f"/src/target-linux/fdchan/cfg/T{t}.json", "--stack", stack, "--fd-host", "rtu", "--ports", ports,
+             HARNESS, "--layout", f"/src/target-bench/fdchan/cfg/T{t}.json", "--stack", stack, "--fd-host", "rtu", "--ports", ports,
              "--out", "/src/" + str(base.relative_to(ROOT)), "--secs", SECS, "--flips", FLIPS, "--rates", RATES, capture_output=True, check=False, timeout=1800)
     fdlog = out("docker", "logs", "ffc-fd")
     cleanup()
     (OUT / f"{base.name}.driver.log").write_text(drv.stderr + drv.stdout)
     with gzip.open(f"{base}.fd.log.gz", "wt") as f:
         f.write(fdlog)
-    binary = hashlib.sha256((ROOT / "target-linux/release/ferrofire").read_bytes()).hexdigest()[:16]
+    binary = vol.sha256("release/ferrofire")[:16]
     (OUT / f"{base.name}.env.txt").write_text(
         f"stack {stack} tags {t} channels {n} rep {rep} processes_started {procs}\nstart {t0} end {time.strftime('%FT%TZ', time.gmtime())}\nharness_exit {drv.returncode}\n"
         f"commit {out('git', '-C', str(ROOT), 'rev-parse', 'HEAD')}\nferrofire_sha256 {binary}\nstock_image {STOCK} {out('docker', 'image', 'inspect', STOCK, '--format', '{{.Id}}')[:23]}\n"

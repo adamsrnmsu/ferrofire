@@ -11,15 +11,17 @@ NOBUILD=1, WAIT (seconds to wait for other cargo containers before a run, 600).
 import gzip, hashlib, os, pathlib, subprocess, sys, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "bench"))
+import vol  # noqa: E402  (ferrofire-qd6: the build volume)
 ENV = lambda k, d: os.environ.get(k, d).split(",")
 REPS, PROFILES, PROTOS, STACKS = int(os.environ.get("REPS", "3")), ENV("PROFILES", "S,M,L"), ENV("PROTOS", "mb,dnp3"), ENV("STACKS", "ferrofire,stock")
 SECS, FLIPS, WAIT = os.environ.get("SECS", "5"), os.environ.get("FLIPS", "100"), int(os.environ.get("WAIT", "600"))
 OUT = ROOT / os.environ.get("OUTDIR", "docs/bench/results/fdmicro")
-CFG = ROOT / "target-linux/fdmicro/cfg"
+CFG = ROOT / "target-bench/fdmicro/cfg"
 LABEL, NET, PLAT, IMG = "ffmicro=1", "ffmicro", "linux/arm64", "ff-rust:22.04"
 STOCK, STOCK_VER = os.environ.get("STOCK_IMAGE", "ffc-stock:22.04"), os.environ.get("STOCK_VERSION", "6.0.0")
 NAME = lambda stack: stack if stack != "stock" or STOCK_VER == "6.0.0" else f"stock-v{STOCK_VER}"   # file-name prefix of a stack
-MNT = ["-v", f"{ROOT}:/src"]
+MNT = vol.MNT
 HARNESS = "/src/target-linux/fdmicro-build/release/fdmicro"
 FF = "/src/target-linux/release/ferrofire"
 
@@ -76,13 +78,13 @@ def run(rep, prof, proto, stack):
     busy = wait_idle()
     t0, others0, load0 = time.strftime("%FT%TZ", time.gmtime()), others(), os.popen("uptime").read().split("load averages:")[-1].strip()
     sh("docker", "network", "create", NET, check=False, capture_output=True)
-    cfg = f"/src/target-linux/fdmicro/cfg/{prof}-{proto}.xml"
+    cfg = f"/src/target-bench/fdmicro/cfg/{prof}-{proto}.xml"
     start_fd(stack, cfg)
     time.sleep(1)
     rel = lambda p: "/src/" + str(pathlib.Path(p).relative_to(ROOT))
     rates = os.environ.get("RATES", "1,10,100") if prof == "S" else ""
     drv = sh("docker", "run", "--rm", "--label", LABEL, "--name", "ffm-drv", "--platform", PLAT, "--network", NET, "--network-alias", "provider", "--pid", "container:ffm-fd", *MNT, IMG,
-             HARNESS, "--layout", f"/src/target-linux/fdmicro/cfg/{prof}.json", "--proto", proto, "--stack", stack, "--fd-host", "rtu", "--out", rel(base), "--secs", SECS, "--flips", FLIPS,
+             HARNESS, "--layout", f"/src/target-bench/fdmicro/cfg/{prof}.json", "--proto", proto, "--stack", stack, "--fd-host", "rtu", "--out", rel(base), "--secs", SECS, "--flips", FLIPS,
              "--rates", rates, capture_output=True, check=False, timeout=3600)
     fdlog = out("docker", "logs", "ffm-fd")
     stats = out("docker", "stats", "--no-stream", "--format", "{{.CPUPerc}} {{.MemUsage}}", "ffm-fd")
@@ -90,7 +92,7 @@ def run(rep, prof, proto, stack):
     (OUT / f"{base.name}.driver.log").write_text(drv.stderr + drv.stdout)
     with gzip.open(f"{base}.fd.log.gz", "wt") as f:
         f.write(fdlog)
-    binary = hashlib.sha256((ROOT / "target-linux/release/ferrofire").read_bytes()).hexdigest()[:16]
+    binary = vol.sha256("release/ferrofire")[:16]
     cfgsum = hashlib.sha256((CFG / f"{prof}-{proto}.xml").read_bytes()).hexdigest()[:16]
     (OUT / f"{base.name}.env.txt").write_text(
         f"stack {stack} profile {prof} proto {proto} rep {rep}\nstart {t0} end {time.strftime('%FT%TZ', time.gmtime())}\nharness_exit {drv.returncode}\n"
