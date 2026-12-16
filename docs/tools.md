@@ -53,6 +53,10 @@ A value that just changed is bold yellow for a second. Keys: `/` filter (substri
   The `w` column marks the newest write of each tag: `..` queued, `ok` acked, `!!` rejected, `??` no reply. Each write goes to the
   device as `BY=<your login>;WRITE=tag:value`. An ack means the write is queued at the provider, not that the process moved.
   The `--stream`, `--replay` and local sources are read-only, and `w` says so.
+- **An OPC UA server**: `ferrofire top --opc opc.tcp://127.0.0.1:4840/` shows the `Double` nodes in namespace 2 (the gateway of `ferrofire opc`). It reads them four times a second.
+  A node gets a row at its first good value. After that, a Bad status sends no value, so the row turns stale, and the log pane shows the status once. Add `--write` for the same prompt as `--fd`.
+  Each write goes to the server as a `Double`, under the application name `ferrofire-top`. A refusal such as `BadUserAccessDenied` shows in the log pane and on the status line.
+  The `w` column and the history pane do not mark writes for this source.
 - **A recording**: `ferrofire top --replay run.csv [--speed 4]` plays back a `probe record` CSV at its recorded pace. A cell the recording marks stale is not replayed, so the tag goes
   stale on the viewer's clock.
 
