@@ -219,12 +219,26 @@ fn the_engine_runs_in_process_against_a_controller() {
     let (_broker, port, dir) = federation(&lib, 2);
     let mut model = Model::load(&std::fs::read_to_string(dir.model()).unwrap()).unwrap();
     let sh = std::sync::Mutex::new(Shared::default());
+    // A free-running engine never ends by itself, so a controller that panics or hangs must still stop it (ferrofire-p8r5).
+    struct StopOnDrop;
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            STOP.store(true, Ordering::SeqCst);
+        }
+    }
     let ctl = std::thread::spawn(move || {
-        let seen = controller(&lib, port, 8);
-        STOP.store(true, Ordering::SeqCst);
-        seen
+        let _stop = StopOnDrop;
+        controller(&lib, port, 8)
+    });
+    let (done, watch) = std::sync::mpsc::channel::<()>();
+    let dog = std::thread::spawn(move || {
+        if watch.recv_timeout(Duration::from_secs(120)).is_err() {
+            STOP.store(true, Ordering::SeqCst);
+        }
     });
     let ran = run_engine(&Cli::default(), Some(&dir.model()), &mut model, &sh, &[], 1);
+    drop(done);
+    dog.join().unwrap();
     let (level, pump) = ctl.join().unwrap();
     assert_eq!(ran, Ok(()));
     assert_exchange(&level, &pump, "");
