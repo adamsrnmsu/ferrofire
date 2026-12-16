@@ -6,7 +6,7 @@ How fast can `ferrofire run` publish to `ferrofire field-device`, and what limit
 make bench-maxrate          # = python3 bench/maxrate/run.py: builds ferrofire and the observer in ff-rust, runs the matrix (about 25 min a rep, 3 reps), finished cells are skipped
 make bench-maxrate-control  # the control-grid flip latency at each dt (bench/run_control.py with DT_MS; about 1 h)
 make charts                 # docs/bench/max-rate.md and docs/img/charts/13*.svg from the raw files
-REPS=1 MODELS=S RS=1 DTS=10 DECOUPLED= SECS=5 OUTDIR=target-linux/maxrate/smoke python3 bench/maxrate/run.py     # a smoke run into a scratch dir
+REPS=1 MODELS=S RS=1 DTS=10 DECOUPLED= SECS=5 OUTDIR=target-bench/maxrate/smoke python3 bench/maxrate/run.py     # a smoke run into a scratch dir
 ```
 
 Needs `ff-rust:22.04` on the **default** docker daemon; cargo runs with `CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0`; never start it next to another heavy container. Env knobs: top of `run.py`.

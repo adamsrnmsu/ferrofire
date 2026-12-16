@@ -7,9 +7,11 @@ bench/control_join.py / control_summary.py / control_check.py read the output un
 Subcommands: `up` (create + start the experiment in two boot batches of 3 VMs, wait for every cc client, ship the bundle), `run` (the matrix), `down`
 (stop + delete the experiment, check minimega is empty), `status`. Env: EXP (ctlbench), NS (= EXP), STACKS (ferrofire,stock), RS (1,2,5), REPS (3), CELLS (breaker:{seq,sim}:{1,10,100},gen:{seq,sim}:{1,5}).
 Ferrofire: one stack per (rep, R) runs every cell; stock: a fresh stack per cell (as run_control.py). Each run's env.txt records host load, other VMs and guest load."""
-import base64, gzip, hashlib, io, os, pathlib, re, shlex, subprocess, sys, tarfile, time
+import base64, gzip, io, os, pathlib, re, shlex, subprocess, sys, tarfile, tempfile, time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT / "bench"))
+import vol  # noqa: E402  (ferrofire-qd6: the build volume)
 RANGE = pathlib.Path(os.environ.get("RANGE_REPO", os.path.expanduser("~/git/phenix-waterway-range")))
 EXP = os.environ.get("EXP", "ctlbench")
 NS = os.environ.get("NS", EXP)
@@ -20,7 +22,7 @@ NRTU = 5
 ALL = ["provider"] + [f"rtu-{n}" for n in range(1, NRTU + 1)]
 BATCH1, BATCH2 = ["provider", "rtu-1", "rtu-2"], ["rtu-3", "rtu-4", "rtu-5"]
 OUT = ROOT / os.environ.get("OUTDIR", "docs/bench/results/control/range")  # OUTDIR: a scratch dir for smoke runs, relative to the repo
-GRID = ROOT / "target-linux/control-grid-range"
+GRID = ROOT / "target-bench/control-grid-range"
 DOCKER = {"DOCKER_HOST": "unix:///Users/ryanadams/.lima/phenix/sock/docker.sock"}
 NOISE = re.compile(r"^\d{4}/\d\d/\d\d .*(INFO|WARN)|^\S* ?(INF|WRN) |^$")
 
@@ -79,10 +81,10 @@ def clients():
 def bundle():
     subprocess.run(["python3", str(ROOT / "bench/gen_grid.py"), str(GRID), "--rtus", ",".join(map(str, RS))], check=True, stdout=subprocess.DEVNULL)
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as t:
-        for src, dst in [("target-linux/release/ferrofire", "ferrofire"), ("target-linux/ctl/release/ffcontrol", "ffcontrol"), ("bench/stock_provider.py", "stock_provider.py"),
-                         ("bench/range/vm.sh", "vm.sh")]:
-            t.add(ROOT / src, dst)
+    with tempfile.TemporaryDirectory() as bins, tarfile.open(fileobj=buf, mode="w:gz") as t:   # the binaries are in the build volume: copy them out first
+        vol.export(["release/ferrofire", "ctl/release/ffcontrol"], bins)
+        for src, dst in [(bins + "/ferrofire", "ferrofire"), (bins + "/ffcontrol", "ffcontrol"), (ROOT / "bench/stock_provider.py", "stock_provider.py"), (ROOT / "bench/range/vm.sh", "vm.sh")]:
+            t.add(src, dst)
         t.add(GRID, "grid")
     return buf.getvalue()
 
@@ -148,8 +150,6 @@ def down():
 
 
 # --- runs ---
-def sha(p):
-    return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()[:16]
 
 
 def load(h):
@@ -221,7 +221,7 @@ def run(stack, rep, r):
     (base.parent / f"{base.name}.env.txt").write_text(
         f"stack {stack} R {r} rep {rep} (live range, experiment {EXP}, VMs on one minimega host; driver on the provider VM)\nstart {t0} end {time.strftime('%FT%TZ', time.gmtime())}\ndriver_exit {rc}\n"
         f"commit {subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()}\n"
-        f"ferrofire_sha256 {sha(ROOT / 'target-linux/release/ferrofire')} ffcontrol_sha256 {sha(ROOT / 'target-linux/ctl/release/ffcontrol')}\n"
+        f"ferrofire_sha256 {vol.sha256('release/ferrofire')[:16]} ffcontrol_sha256 {vol.sha256('ctl/release/ffcontrol')[:16]}\n"
         f"image bennu-ferrofire-arm64.qc2 (stock pybennu + bennu-field-deviced and ferrofire; the stock stack runs only the stock binaries)\n"
         f"host_load_start {mm0}\nhost_load_end {mm('host').splitlines()[-1]}\nguest_load_start {gl0}\nguest_load_end {gl1}\n"
         f"contended_at_start {bool(oth)} {'; '.join(oth) or 'no other VM or started experiment'}\ncells {','.join(CELLS)}\n")

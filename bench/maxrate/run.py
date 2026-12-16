@@ -12,14 +12,16 @@ The provider refuses to publish faster than it ticks (`every = max(1, round(peri
 import gzip, hashlib, os, pathlib, subprocess, sys, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "bench"))
+import vol  # noqa: E402  (ferrofire-qd6: the build volume)
 ENV = lambda k, d: [x for x in os.environ.get(k, d).split(",") if x]
 MODELS, RS, DTS = ENV("MODELS", "S,M,L,G"), [int(x) for x in ENV("RS", "1,10")], [int(x) for x in ENV("DTS", "50,20,10,5,2,1")]
 DEC = [tuple(int(y) for y in x.split(":")) for x in ENV("DECOUPLED", "1:10,1:5")]
 REPS, SECS, WARM, WAIT = int(os.environ.get("REPS", "3")), os.environ.get("SECS", "15"), os.environ.get("WARM", "3"), int(os.environ.get("WAIT", "600"))
 OUT = ROOT / os.environ.get("OUTDIR", "docs/bench/results/maxrate")
-CFG = ROOT / "target-linux/maxrate/cfg"
+CFG = ROOT / "target-bench/maxrate/cfg"
 LABEL, NET, PLAT, IMG = "ffmax=1", "ffmax", "linux/arm64", "ff-rust:22.04"
-MNT = ["-v", f"{ROOT}:/src"]
+MNT = vol.MNT
 FF, OBS = "/src/target-linux/release/ferrofire", "/src/target-linux/maxrate-build/release/ffmaxrate"
 
 
@@ -103,7 +105,7 @@ def run(rep, m, r, dt, pub, rmem):
         with gzip.open(f"{base}.s2r.csv.gz", "wt") as g:
             g.write(s2r.read_text())
         s2r.unlink()
-    binary = hashlib.sha256((ROOT / "target-linux/release/ferrofire").read_bytes()).hexdigest()[:16]
+    binary = vol.sha256("release/ferrofire")[:16]
     pathlib.Path(f"{base}.env.txt").write_text(
         f"cell {name}\nstart {t0} end {time.strftime('%FT%TZ', time.gmtime())}\nobserver_exit {obs.returncode}\n"
         f"commit {out('git', '-C', str(ROOT), 'rev-parse', 'HEAD')} dirty {bool(out('git', '-C', str(ROOT), 'status', '--porcelain', '--', 'src', 'bench/maxrate'))}\n"

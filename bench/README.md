@@ -10,6 +10,8 @@ at 10, 50, 100 and 800 published tags, publishing at 10 Hz and 100 Hz. Results a
 
 Needs only Docker (Docker Desktop, arm64), `python3` and `uv` on the host; cargo runs in the `ff-rust:22.04` container.
 
+The runners build into the same per-worktree Docker volume as `make` (`tools/target-volume.sh`, mounted at `/src/target-linux`), and the host reads a binary only through `bench/vol.py`. Generated config goes to `target-bench/` (git-ignored, removed by `make clean`). Volumes of deleted worktrees stay: `docker volume ls | grep ff-target` and remove them.
+
 ```
 make bench          # builds, then runs the whole matrix: 2 transports x 4 N x 2 rates x 3 reps = 48 runs, ~70 s each (~1 h)
 make charts         # every comparison chart (docs/img/charts/*.svg + CSV) and docs/results.md, from the committed raw data
@@ -103,7 +105,7 @@ measures the re-solve time at 1250 branches: [docs/bench/results/control/solve-t
 
 `make bench-control STACK=ferrofire` (`bench/run_control.py`, about 2 h on a quiet host) runs breaker flips {1,5,10,50,100,1000} and generator spin-down + spin-up
 {1,2,5,10} across R = 1, 2, 5, 10 RTUs, in sequential and simultaneous mode, 5 reps, in docker on the default daemon (needs the grid of `gen_grid.py`, which the
-script generates into `target-linux/control-grid/`). Per (rep, R): a provider container (`ferrofire run --stamp-writes`), R `ferrofire field-device` containers
+script generates into `target-bench/control-grid/`). Per (rep, R): a provider container (`ferrofire run --stamp-writes`), R `ferrofire field-device` containers
 and one `ffcontrol` container (`bench/control/`, a standalone cargo package: the SCADA driver, Modbus/TCP plus a stream listener, one process and one wall clock)
 on the network `ffcontrol`. Raw output per run in `docs/bench/results/control/<stack>/R<R>_rep<k>.*`: `cmds.csv` (a row per command), `cells.csv` (a row per phase),
 `driver.log`, `prov.log.gz` (the provider's `Applied:` stamps), `fd.log.gz`, `env.txt` (commit, binary hash, host load, other containers, contention).
@@ -141,7 +143,7 @@ Same matrix, grid, driver and fresh-stack-per-cell as the 1 s baseline (`results
 
 `PROVIDER=ferrofire|stock FD=ferrofire|stock python3 bench/run_control.py` pairs any provider with any field device (either variable set = cross mode; the stack is `cross-<provider>-<fd>`, results in
 `docs/bench/results/control/cross-<provider>-<fd>[-<s>s]/`, the suffix for `PROVIDER=stock` with a tuned `STOCK_PUBLISH_S`). Same grid, `ffcontrol` driver and raw layout as every other stack. A mixed pairing starts the
-field device from a copy of its generated config whose stream endpoint is the provider's (`target-linux/control-grid/R<R>/cross-<fd>-<provider>/`; the two generated configs differ only in that endpoint); the driver's flags follow the
+field device from a copy of its generated config whose stream endpoint is the provider's (`target-bench/control-grid/R<R>/cross-<fd>-<provider>/`; the two generated configs differ only in that endpoint); the driver's flags follow the
 provider (stock: `--read-per 1 --legacy --status-only`) and the stack is fresh per cell whenever either side is stock. Run rep by rep over the pairings so host drift hits all alike:
 
 ```
@@ -205,7 +207,7 @@ ferrofire gets an equally trivial `model.yaml` (N binary inputs republished by s
 Report and method: [docs/bench/cpp-provider.md](../docs/bench/cpp-provider.md); raw: `docs/bench/results/cppprov/<provider>-<fd>/`.
 
 ```
-docker run --rm --platform linux/arm64 -v $PWD:/src -w /src ff-rust:22.04 gcc -O2 -Wall -o /src/target-linux/cppprov/stub_model bench/cppprov/stub_model.c   # the stub
+docker run --rm --platform linux/arm64 -v $PWD:/src -w /src ff-rust:22.04 sh -c 'mkdir -p target-bench/cppprov && gcc -O2 -Wall -o target-bench/cppprov/stub_model bench/cppprov/stub_model.c'   # the stub
 python3 bench/cppprov/run.py                    # PAIRS=cpp:stock,ferrofire:stock,cpp:ferrofire,ferrofire:ferrofire NS=100,1250 PUBS=0.1,0.05 RS=10 REPS=3; about 1.5 h, Docker, nothing else heavy running
 python3 bench/cppprov/report.py docs/bench/results/cppprov > docs/bench/results/cppprov/summary.md
 ```
