@@ -99,6 +99,7 @@ test("build the seal-in rung and a timer rung by clicking, from an empty program
   await expect.poll(() => program(request, "e2e-ladder")).toEqual(want);
   expect(await programIssues(request, "e2e-ladder")).toEqual([]);
   await expect(slot("r1.1")).toHaveAttribute("aria-selected", "true"); // the new alarm coil
+  await expect(page.getByRole("application", { name: "Ladder editor" })).toBeFocused(); // focus returns after the selection: Escape needs it
   await page.keyboard.press("Escape");
   await expect(svg.locator("[aria-selected=true]")).toHaveCount(0);
   await svg.screenshot({ path: "test-results/ladder-built.png" });

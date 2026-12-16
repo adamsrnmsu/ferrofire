@@ -672,6 +672,12 @@ async fn connect_then_sse_carries_range_events() {
     assert_eq!(s, 200);
     assert!(v["events"].to_string().contains(r#""host":"rtu-1""#), "{v}");
     assert!(v["last"].as_u64().unwrap() >= 1);
+    let (s, v) = go(&app, "GET", "/api/range/history").await;
+    assert_eq!(s, 200);
+    assert!(
+        v["series"].is_object() && v["now_ms"].as_u64().unwrap() > 0,
+        "{v}"
+    );
     assert_eq!(
         go(&app, "GET", "/api/range/events?since=999").await.1["events"],
         serde_json::json!([])
@@ -709,7 +715,11 @@ async fn connect_without_a_range_is_404() {
     std::fs::create_dir_all(&d).unwrap();
     let a = W::parse_from(["x", "--dir", d.to_str().unwrap()]).a;
     let app = ferrofire::studio::http::router(ferrofire::studio::state(&a).unwrap());
-    for (m, u) in [("POST", "/api/range/connect"), ("GET", "/api/range/events")] {
+    for (m, u) in [
+        ("POST", "/api/range/connect"),
+        ("GET", "/api/range/events"),
+        ("GET", "/api/range/history"),
+    ] {
         assert_eq!(go(&app, m, u).await.0, 404, "{u}");
     }
 }
@@ -1506,6 +1516,24 @@ fn noise_hides_a_wobbling_tag() {
     w.set("calm", 10.0);
     let m = moves(&w.tick(5_500));
     assert_eq!(m.iter().map(|m| m.1.as_str()).collect::<Vec<_>>(), ["calm"]);
+}
+
+#[test]
+fn history_holds_each_change_with_its_wall_time() {
+    let mut w = world(&["x", "y"]);
+    w.tick(0);
+    w.set("x", 5.0);
+    w.tick(1_000);
+    w.tick(2_000);
+    let (h, now) = w.h.history();
+    let t0 = w.h.wall0_ms();
+    // the first poll is stamped with the real hub clock, a few ms after t0
+    let vals = |tag: &str| h[tag].iter().map(|p| p.1).collect::<Vec<_>>();
+    assert_eq!(vals("x"), [0.0, 5.0], "only changes are kept");
+    assert_eq!(vals("y"), [0.0]);
+    assert!((t0..t0 + 500).contains(&h["x"][0].0));
+    assert_eq!(h["x"][1].0, t0 + 1_000, "the time of the poll that saw it");
+    assert!(now >= t0, "the server clock is a unix time");
 }
 
 #[test]

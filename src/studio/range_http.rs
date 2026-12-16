@@ -196,6 +196,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/range/connect", post(connect))
         .route("/api/range/disconnect", post(disconnect))
         .route("/api/range/events", get(events))
+        .route("/api/range/history", get(history))
         .route("/api/range/sync", get(sync))
         .route("/api/range/{host}/test", post(test_node))
         .route("/api/range/arm", get(arm_status).post(arm).delete(disarm))
@@ -236,6 +237,13 @@ async fn events(State(st): State<AppState>, Params(q): Params<Since>) -> Res {
     Ok(Json(
         json!({ "events": events, "values": st.range.hub.values(), "last": last }),
     ))
+}
+
+/// The last 120 s of each tag for the impact plot: `series` maps a tag to `[unix ms, value]` points, `now_ms` is the server clock.
+async fn history(State(st): State<AppState>) -> Res {
+    st.range.get().ok_or_else(no_range)?;
+    let (series, now_ms) = st.range.hub.history();
+    Ok(Json(json!({ "series": series, "now_ms": now_ms })))
 }
 
 async fn get_range(State(st): State<AppState>) -> Res {

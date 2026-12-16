@@ -1,6 +1,7 @@
 // The range view's own reducer. The diagram `State` in store.ts is not touched: its stream handler only hands the
 // `range` events to `emitRange`.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { pushTrace, type Trace } from "./plotTrace";
 import { rangeApi, type Health, type Range, type Replay, type Stamped, type SyncReport } from "./rangeApi";
 
 export type { Health, Range, RangeEvent, REdge, RNode, Stamped } from "./rangeApi";
@@ -29,6 +30,8 @@ export interface RangeState {
   health: Record<string, Health>;
   detail: Record<string, string>;
   values: Record<string, number>;
+  /** the value changes seen since the page opened, about 120 s of them (browser clock) */
+  trace: Trace;
   /** newest first, 200 at most */
   writes: WriteRow[];
   /** the number of the last event seen */
@@ -45,7 +48,7 @@ export type RangeAction =
   | { type: "connected"; on: boolean }
   | { type: "failed"; error: string };
 
-export const rangeInitial: RangeState = { range: undefined, connected: false, health: {}, detail: {}, values: {}, writes: [], last: 0, stale: false };
+export const rangeInitial: RangeState = { range: undefined, connected: false, health: {}, detail: {}, values: {}, trace: {}, writes: [], last: 0, stale: false };
 const KEEP = 200;
 
 const same = (w: WriteRow, host: string, seq: number) => w.host === host && w.seq === seq;
@@ -83,7 +86,7 @@ export function rangeReducer(s: RangeState, a: RangeAction): RangeState {
         case "status":
           return { ...t, health: { ...t.health, [e.host]: e.state }, detail: { ...t.detail, [e.host]: e.detail } };
         case "values":
-          return { ...t, values: { ...t.values, ...e.values } };
+          return { ...t, values: { ...t.values, ...e.values }, trace: pushTrace(t.trace, e.values, Date.now()) };
         case "write": {
           const { kind: _k, ...w } = e;
           const old = t.writes.find((x) => same(x, e.host, e.seq));
