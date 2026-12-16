@@ -9,6 +9,7 @@ pub mod range;
 pub mod range_arm;
 pub mod range_http;
 pub mod range_live;
+pub mod range_points;
 pub mod range_test;
 pub mod run;
 pub mod suggest;

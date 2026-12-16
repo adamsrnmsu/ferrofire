@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
+use super::range_points::{self, Point};
+
 /// Largest file `load` reads, and largest config text a route takes.
 pub const MAX_FILE: u64 = 2 * 1024 * 1024;
 /// The simulators the SCEPTRE app knows. Another one is kept as a string and gets an info issue.
@@ -87,6 +89,8 @@ pub struct RNode {
     pub provider: Option<String>,
     pub endpoints: Endpoints,
     pub config: Option<NodeConfig>,
+    /// The points derived from the scenario and the infrastructure table. They exist before any `config.xml` does.
+    pub points: Vec<Point>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -685,6 +689,7 @@ fn node(
         true => gateway(t, config, reach, cx, &mut endpoints),
         false => xml_config(host, config, cx),
     };
+    let points = points_of(&role, meta, host, cx);
     RNode {
         host: host.into(),
         role,
@@ -695,7 +700,24 @@ fn node(
             .map(String::from),
         endpoints,
         config,
+        points,
     }
+}
+
+/// The derived points of a field device. A host that cannot be derived gets a warning and no points.
+fn points_of(
+    role: &str,
+    meta: Option<&BTreeMap<String, serde_json::Value>>,
+    host: &str,
+    cx: &mut Ctx,
+) -> Vec<Point> {
+    let Some(meta) = meta.filter(|_| role == "fd-server") else {
+        return vec![];
+    };
+    range_points::derive(meta).unwrap_or_else(|e| {
+        cx.add("warn", Some(host), format!("points: {e}"));
+        vec![]
+    })
 }
 
 /// A node that injects the gateway file is a gateway, whatever the scenario says; else the scenario `type`, else `plain`.

@@ -10,6 +10,7 @@ use std::path::Path;
 use std::time::Duration;
 
 const SOAP: &str = "tests/fixtures/range/soap";
+const WATERWAY: &str = "tests/fixtures/range/waterway";
 
 fn none() -> BTreeMap<String, String> {
     BTreeMap::new()
@@ -1074,4 +1075,149 @@ fn soap_files_diff_against_bennu() {
     // the provider serves far more tags than the four RTUs map: those are info, never an error
     assert!(items.iter().all(|i| i.kind == "provider_unmapped"));
     assert!(!r.has_error(&items));
+}
+
+// ---- derived points (infrastructures.yaml and the register counter) --------------------------------------------
+
+/// The points of the hosts in `golden`, one line each: host, protocol, register type, address, name.
+fn point_lines(r: &Range, host: &str) -> Vec<String> {
+    node(r, host)
+        .points
+        .iter()
+        .map(|p| format!("{host} {} {} {} {}", p.protocol, p.regtype, p.addr, p.name))
+        .collect()
+}
+
+fn golden(file: &str) -> Vec<String> {
+    let t = std::fs::read_to_string(format!("tests/fixtures/range-points/{file}")).unwrap();
+    t.lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(String::from)
+        .collect()
+}
+
+#[test]
+fn soap_points_match_the_hand_built_golden() {
+    let r = load(Path::new(SOAP));
+    let got: Vec<_> = ["rtu-1", "rtu-2", "rtu-3", "rtu-4"]
+        .iter()
+        .flat_map(|h| point_lines(&r, h))
+        .collect();
+    assert_eq!(got, golden("soap.txt"));
+    assert!(
+        r.issues
+            .iter()
+            .all(|i| i.severity != "error" && i.severity != "warn"),
+        "{:?}",
+        r.issues
+    );
+}
+
+#[test]
+fn two_protocols_share_the_counter_per_key() {
+    let r = load(Path::new(WATERWAY));
+    assert_eq!(point_lines(&r, "rtu-1"), golden("waterway-rtu-1.txt"));
+}
+
+#[test]
+fn output_flag_follows_the_register_type() {
+    let r = load(Path::new(WATERWAY));
+    let outs: Vec<_> = node(&r, "rtu-1")
+        .points
+        .iter()
+        .filter(|p| p.output)
+        .map(|p| p.addr)
+        .collect();
+    assert_eq!(outs, [3, 5, 40000, 40001]);
+}
+
+#[test]
+fn a_host_that_is_not_a_field_device_has_no_points() {
+    let r = load(Path::new(SOAP));
+    assert!(node(&r, "power-provider").points.is_empty());
+}
+
+fn scenario(meta: &str) -> String {
+    format!(
+        "apiVersion: phenix.sandia.gov/v2\nkind: Scenario\nmetadata:\n  name: t\n  annotations:\n    topology: t\nspec:\n  apps:\n    - name: sceptre\n      hosts:\n        - hostname: a\n          metadata:\n            type: fd-server\n{meta}"
+    )
+}
+
+const TOPO: &str = "apiVersion: phenix.sandia.gov/v1\nkind: Topology\nmetadata:\n  name: t\nspec:\n  nodes:\n    - general:\n        hostname: a\n      network:\n        interfaces:\n          - name: eth0\n            vlan: exp\n            address: 10.0.0.2\n";
+
+fn derived(meta: &str) -> Range {
+    load_text(&scenario(meta), TOPO, &none(), &Reach::default())
+}
+
+#[test]
+fn an_override_replaces_only_the_lists_it_names_and_the_type_is_trimmed_and_lowercased() {
+    let r = derived(
+        "            infrastructure: power-transmission\n            dnp3:\n              - {name: g, type: ' Bus ', analog-read: [voltage], binary-read-write: [active]}\n              - {name: inv, type: inverter}\n",
+    );
+    assert_eq!(
+        point_lines(&r, "a"),
+        [
+            "a dnp3 analog-input 0 g.voltage",
+            "a dnp3 binary-input 1 g.active",
+            "a dnp3 binary-input 2 g.slack",
+            "a dnp3 binary-output 3 g.active",
+            "a dnp3 analog-output 4 inv.1",
+            "a dnp3 analog-output 5 inv.103",
+            "a dnp3 analog-output 6 inv.120",
+            "a dnp3 analog-output 7 inv.123",
+        ]
+    );
+}
+
+#[test]
+fn counters_start_where_the_app_starts_them_and_modbus_serial_is_not_read() {
+    let r = derived(
+        "            infrastructure: hvac\n            iec60870-5-104:\n              - {name: f, type: fan}\n            modbus:\n              - {name: c, type: cooler}\n              - {name: f, type: fan}\n            bacnet:\n              - {name: r, type: room}\n            dnp3-serial:\n              - {name: r, type: room}\n            modbus-serial:\n              - {name: r, type: room}\n",
+    );
+    let got: Vec<_> = node(&r, "a")
+        .points
+        .iter()
+        .map(|p| format!("{} {} {} {}", p.protocol, p.regtype, p.addr, p.name))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            "bacnet analog-input 0 r.temperature",
+            "dnp3-serial analog-input 0 r.temperature",
+            "modbus discrete-input 10000 c.on",
+            "modbus coil 0 c.turn_on",
+            "modbus input-register 30000 f.speed",
+            "modbus holding-register 40000 f.change_speed",
+            "iec60870-5-104 analog-input 1 f.speed",
+            "iec60870-5-104 analog-output 2 f.change_speed",
+        ]
+    );
+}
+
+#[test]
+fn bad_device_metadata_is_a_warning_on_the_host_and_no_points() {
+    for (meta, why) in [
+        ("            dnp3:\n              - {name: x, type: bus}\n", "infrastructure"),
+        ("            infrastructure: nope\n            dnp3:\n              - {name: x, type: bus}\n", "infrastructure"),
+        ("            infrastructure: hvac\n            dnp3:\n              - {name: x, type: bus}\n", "device type"),
+        ("            infrastructure: hvac\n            dnp3:\n              - {type: fan}\n", "name"),
+        ("            infrastructure: hvac\n            dnp3: nope\n", "dnp3"),
+    ] {
+        let r = derived(meta);
+        assert!(node(&r, "a").points.is_empty(), "{meta}");
+        let w: Vec<_> = r.issues.iter().filter(|i| i.severity == "warn" && i.host.as_deref() == Some("a")).collect();
+        assert_eq!(w.len(), 1, "{meta}: {:?}", r.issues);
+        assert!(w[0].msg.contains(why), "{}", w[0].msg);
+    }
+}
+
+#[test]
+fn a_field_device_with_no_protocol_list_has_no_points_and_no_warning() {
+    let r = derived("            labels: [x]\n");
+    assert!(node(&r, "a").points.is_empty());
+    assert!(
+        r.issues.iter().all(|i| i.severity == "info"),
+        "{:?}",
+        r.issues
+    );
 }
