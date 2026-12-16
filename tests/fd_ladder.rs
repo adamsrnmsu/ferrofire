@@ -267,6 +267,23 @@ async fn openplc_style_tc6_file_runs_the_same_way() {
     .await;
 }
 
+/// `tests/fixtures/tc6/export_tank.xml` is what studio's export writes (the same bytes `tests/tc6.rs` pins). The device
+/// must run it as it runs the program in a plc block.
+#[tokio::test]
+async fn studio_tc6_export_runs_the_same_way() {
+    let xml = std::fs::read("tests/fixtures/tc6/export_tank.xml").unwrap();
+    let all = ferrofire::model::diagram::tc6::import(std::str::from_utf8(&xml).unwrap()).unwrap();
+    let p = all[0].1.clone();
+    drive(
+        "export",
+        ("export_tank.xml", &xml),
+        "<ladder><file>export_tank.xml</file></ladder>",
+        &p,
+        400,
+    )
+    .await;
+}
+
 /// No `<ladder>`: the device serves a Modbus write as it always did.
 #[tokio::test]
 async fn stock_config_without_ladder_still_serves_modbus() {
