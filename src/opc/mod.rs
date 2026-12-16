@@ -3,6 +3,7 @@
 
 pub mod client;
 pub mod config;
+pub mod top;
 pub mod translate;
 
 use crate::fd;

@@ -973,6 +973,79 @@ async fn opc_client_lists_reads_and_writes_nodes() {
     );
 }
 
+/// `ferrofire top --opc URL --once` lists the nodes with their values; a bad url and a missing `--fd` or `--opc` fail with a text.
+#[tokio::test(flavor = "multi_thread")]
+async fn top_opc_once_lists_the_nodes() {
+    use ferrofire::model::Value::{Analog, Binary};
+    let port = free_port();
+    let gw = opcua_client::gateway(port);
+    let url = format!("opc.tcp://127.0.0.1:{port}/");
+    gw.store.write("level", Analog(250.5)).unwrap();
+    gw.store.write("up", Binary(true)).unwrap();
+    let (session, handle) = opcua_client::connect(port).await;
+    opcua_client::until_shows(&session, "level", |dv| dv.status().is_good()).await;
+    opcua_client::bye(session, handle).await;
+    let o = ff(&["top", "--opc", &url, "--once"]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    assert!(out.contains("level=250.5 age="), "{out}");
+    assert!(out.contains("setpoint=0 age="), "{out}");
+
+    let o = ff(&["top", "--write", "--once"]);
+    assert!(text(&o.stderr).contains("--write needs --fd or --opc"));
+    let o = ff(&["top", "--opc", "opc.tcp://127.0.0.1:1/", "--fd", "x"]);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+/// The `--opc --write` channel: a request writes the node as a Double (it reaches the store), a read-only node is refused with
+/// its status, and without `write` there is no channel.
+#[tokio::test(flavor = "multi_thread")]
+async fn top_opc_write_reaches_the_store_and_a_refusal_shows() {
+    use ferrofire::top::Msg;
+    let port = free_port();
+    let gw = opcua_client::gateway(port);
+    let url = format!("opc.tcp://127.0.0.1:{port}/");
+    let (session, handle) = opcua_client::connect(port).await;
+    opcua_client::bye(session, handle).await;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let t0 = std::time::Instant::now();
+    let w = tokio::task::spawn_blocking(move || {
+        ferrofire::opc::top::start(&url, true, "me".into(), t0, tx)
+    })
+    .await
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    assert_eq!(w.by, "me");
+    w.tx.send("VIA=tui;BY=me;WRITE=setpoint:500".into())
+        .unwrap();
+    w.tx.send("VIA=tui;BY=me;WRITE=level:1".into()).unwrap();
+    let failed = tokio::task::spawn_blocking(move || loop {
+        let m = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        if let Msg::WriteFailed(id, tag, why) = m {
+            return (id, tag, why);
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(failed, (2, "level".into(), "BadUserAccessDenied".into()));
+    clients::until(
+        "the write reaches the store",
+        Duration::from_secs(3),
+        || {
+            gw.store
+                .get_f64("setpoint/write")
+                .is_some_and(|x| (x - 500.0).abs() < 0.02)
+        },
+    )
+    .await;
+    assert!(gw
+        .store
+        .log_since(0)
+        .iter()
+        .any(|e| e.by == "ferrofire-top" && e.via == "opcua"));
+}
+
 /// No server on the url: the client says so and exits 1 at once (connection refused), not after a long wait.
 #[test]
 fn opc_client_with_no_server_fails_fast() {

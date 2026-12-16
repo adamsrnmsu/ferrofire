@@ -524,13 +524,13 @@ fn send_writes(
 }
 
 /// The tag of a `...;WRITE=tag:value` request.
-fn written_tag(request: &str) -> String {
+pub(crate) fn written_tag(request: &str) -> String {
     let (_, w) = request.split_once("WRITE=").unwrap_or_default();
     w.rsplit_once(':').map_or(w, |(tag, _)| tag).to_string()
 }
 
 /// Show a failure once, and again when its text changes; a good cycle clears it.
-fn report(fail: Option<String>, last: &mut String, tx: &Sender<Msg>) {
+pub(crate) fn report(fail: Option<String>, last: &mut String, tx: &Sender<Msg>) {
     match fail {
         Some(e) if e != *last => {
             let _ = tx.send(Msg::Log(format!("Warn: {e}")));
@@ -560,7 +560,7 @@ fn wait(writes: &Option<Inbox<String>>, pending: &mut Vec<(u64, String)>, sent: 
 
 // ---- the command ------------------------------------------------------------------------------------------
 
-const USAGE: &str = "ferrofire top [--pid N | --name NAME | --fd tcp://H:1340 [--write] | --stream udp://GROUP:PORT [--server tcp://H:P] [--tags a,b] | --replay run.csv [--speed 1]] [--stale-after 2] [--filter GLOB] [--once [--json]]";
+const USAGE: &str = "ferrofire top [--pid N | --name NAME | --fd tcp://H:1340 [--write] | --opc opc.tcp://H:P [--write] | --stream udp://GROUP:PORT [--server tcp://H:P] [--tags a,b] | --replay run.csv [--speed 1]] [--stale-after 2] [--filter GLOB] [--once [--json]]";
 
 #[derive(clap::Args)]
 pub struct TopArgs {
@@ -576,8 +576,11 @@ pub struct TopArgs {
     /// Poll a field device control port (`fd --control`), read-only
     #[arg(long, value_name = "ENDPOINT", conflicts_with_all = ["replay", "pid", "name", "stream"])]
     fd: Option<String>,
-    /// With --fd: allow writes (w edit, y send, u undo, e history); each write goes to the device as `VIA=tui;BY=<user>;WRITE=`
-    #[arg(long, requires = "fd")]
+    /// Show the nodes (`ns=2`) of an OPC UA server, read-only
+    #[arg(long, value_name = "URL", conflicts_with_all = ["replay", "pid", "name", "stream", "fd"])]
+    opc: Option<String>,
+    /// With --fd or --opc: allow writes (w edit, y send, u undo, e history); each write goes to the device as `VIA=tui;BY=<user>;WRITE=`
+    #[arg(long)]
     write: bool,
     /// Provider REP endpoint, to list the tags of a --stream
     #[arg(long, default_value = "tcp://127.0.0.1:5555")]
@@ -606,7 +609,7 @@ pub struct TopArgs {
 }
 
 pub fn main(a: TopArgs) {
-    exit_on_err("top", USAGE, run(a));
+    exit_on_err("top", USAGE, writable(&a).and_then(|()| run(a)));
 }
 
 fn run(a: TopArgs) -> Result<(), String> {
@@ -628,6 +631,13 @@ fn run(a: TopArgs) -> Result<(), String> {
         true => once(&mut table, &rx, t0, &a),
         false => crate::tui::tui(table, label, a.filter, rx, (t0, speed), writer)
             .map_err(|e| e.to_string()),
+    }
+}
+
+fn writable(a: &TopArgs) -> Result<(), String> {
+    match a.write && a.fd.is_none() && a.opc.is_none() {
+        true => Err("--write needs --fd or --opc".into()),
+        false => Ok(()),
     }
 }
 
@@ -659,6 +669,15 @@ fn start(
     if let Some(ep) = &a.fd {
         let req = crate::transport::requester(ep, 1000)?;
         return start_fd(ep, req, a.write, t0, tx).map(|w| (format!("fd {ep}"), 1.0, w));
+    }
+    #[cfg(feature = "proto-opcua")]
+    if let Some(url) = &a.opc {
+        let w = crate::opc::top::start(url, a.write, user(), t0, tx)?;
+        return Ok((format!("opc {url}"), 1.0, w));
+    }
+    #[cfg(not(feature = "proto-opcua"))]
+    if a.opc.is_some() {
+        return Err("--opc needs a build with proto-opcua".into());
     }
     if let Some(ep) = &a.stream {
         return start_stream(ep, a, t0, tx).map(|l| (l, 1.0, None));
@@ -915,12 +934,38 @@ mod tests {
     }
 
     #[test]
+    fn write_needs_a_device_or_a_server() {
+        let args = |fd: Option<&str>, opc: Option<&str>, write| TopArgs {
+            pid: None,
+            name: None,
+            stream: None,
+            fd: fd.map(String::from),
+            opc: opc.map(String::from),
+            write,
+            server: String::new(),
+            tags: vec![],
+            replay: None,
+            speed: 1.0,
+            stale_after: 2.0,
+            filter: String::new(),
+            once: false,
+            json: false,
+        };
+        let e = Err("--write needs --fd or --opc".to_string());
+        assert_eq!(writable(&args(None, None, true)), e);
+        assert_eq!(writable(&args(Some("x"), None, true)), Ok(()));
+        assert_eq!(writable(&args(None, Some("x"), true)), Ok(()));
+        assert_eq!(writable(&args(None, None, false)), Ok(()));
+    }
+
+    #[test]
     fn once_waits_for_a_frame_and_reports_a_dead_source() {
         let args = |json| TopArgs {
             pid: None,
             name: None,
             stream: None,
             fd: None,
+            opc: None,
             write: false,
             server: String::new(),
             tags: vec![],
