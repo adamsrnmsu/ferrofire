@@ -1,5 +1,6 @@
 # Copy of ~/git/sceptre-phenix-apps src/python/phenix_apps/apps/sceptre/configs/infrastructures.yaml at commit 6e287f7,
-# plus the `alert` device type from commit d3ea74a. Studio reads it to derive the points of a field device before any
+# plus the `alert` device type from commit d3ea74a. That commit is not merged on any branch of the app repo yet. Keep
+# `alert` until it merges, then rebase this table on the merged commit. Studio reads it to derive the points of a field device before any
 # config.xml exists (src/studio/range_points.rs). Update it from the app, never by hand.
 #
 # What each infrastructure's device types expose, and the register range they
@@ -45,6 +46,7 @@ power-transmission:
       analog-read-write: [1, 103, 120, 123]
     # A provider status flag with no physical device behind it, such as
     # PyPower's bus-alert (true when the power flow solve fails). Read only.
+    # From unmerged app commit d3ea74a (see the file header).
     alert:
       binary-read: [active]
 power-distribution:
