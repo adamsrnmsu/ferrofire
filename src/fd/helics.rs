@@ -247,9 +247,6 @@ pub fn section<'a, 'i>(fd: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
     child(fd, "helics")
 }
 
-/// A grant a federate learns of this many seconds late is warned about (`rt_lag`'s default, helics_enums.h; the loop is not
-/// given the JSON's own value).
-const LATE: f64 = 0.2;
 /// A late-grant warning repeats after this long.
 const LATE_WARN_EVERY: Duration = Duration::from_secs(10);
 /// A grant at or past this is the federation ending (`HELICS_TIME_MAXTIME` is 9223372036.85).
@@ -309,18 +306,19 @@ fn latest_delay(config: &str, input: f64, output: f64) -> Result<Option<f64>, St
 /// The device's federate loop. Per grant: subscriptions that changed land in the store, then each command's queued writes
 /// (the points `owner` owns that it lists) leave as one message in the command's `Format` and are acked. Ends `Ok` on `stop` or a
 /// grant at the end of time, `Err` on a federate error or a `period` that is not positive and finite; the federate is
-/// finalized either way.
+/// finalized either way. A grant more than `rt_lag` seconds after its request is warned about.
 pub fn run_loop(
     cfg: &HelicsCfg,
     owner: usize,
     period: f64,
+    rt_lag: f64,
     store: &Store,
     fed: &mut dyn Federate,
     stop: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     // a `latest` device has no period of its own (the federate reports 0) and never uses one
     let res = if cfg.pace == Pace::Latest || (period.is_finite() && period > 0.0) {
-        grants(cfg, owner, period, store, fed, stop)
+        grants(cfg, owner, period, rt_lag, store, fed, stop)
     } else {
         Err(format!(
             "helics: period {period} is not positive and finite"
@@ -330,9 +328,14 @@ pub fn run_loop(
     res
 }
 
-/// A grant more than `LATE` after its request is warned about, at most once per `LATE_WARN_EVERY`.
-fn note_late(granted: f64, target: f64, warned: &mut Option<Instant>) {
-    if granted - target > LATE && warn_due(warned, Instant::now()) {
+/// A grant more than `rt_lag` after its request is late. An unset `rt_lag` reads as 0, so use 0.2.
+fn is_late(granted: f64, target: f64, rt_lag: f64) -> bool {
+    granted - target > if rt_lag > 0.0 { rt_lag } else { 0.2 }
+}
+
+/// A late grant is warned about, at most once per `LATE_WARN_EVERY`.
+fn note_late(granted: f64, target: f64, rt_lag: f64, warned: &mut Option<Instant>) {
+    if is_late(granted, target, rt_lag) && warn_due(warned, Instant::now()) {
         tracing::warn!(
             "helics: grant {granted} came {:.3} s after the request for {target}",
             granted - target
@@ -406,6 +409,7 @@ fn grants(
     cfg: &HelicsCfg,
     owner: usize,
     period: f64,
+    rt_lag: f64,
     store: &Store,
     fed: &mut dyn Federate,
     stop: &dyn Fn() -> bool,
@@ -420,7 +424,7 @@ fn grants(
             Some(g) if g < END_OF_TIME => granted = g,
             _ => break,
         }
-        note_late(granted, target, &mut warned);
+        note_late(granted, target, rt_lag, &mut warned);
     }
     Ok(())
 }
@@ -498,9 +502,15 @@ pub fn spawn_with<F: Federate + Send + 'static>(
     Ok(std::thread::spawn(move || {
         // dropped on an error or a panic, it cancels `stop` so the device ends; a clean end disarms it
         let guard = stop.clone().drop_guard();
-        let res = run_loop(&cfg, owner, found.period, &store, &mut fed, &|| {
-            stop.is_cancelled()
-        });
+        let res = run_loop(
+            &cfg,
+            owner,
+            found.period,
+            found.rt_lag,
+            &store,
+            &mut fed,
+            &|| stop.is_cancelled(),
+        );
         if res.is_ok() {
             guard.disarm();
         }
@@ -650,7 +660,7 @@ mod loop_tests {
     }
 
     fn run(fed: &mut dyn Federate, s: &Store, n: usize) -> Result<(), String> {
-        run_loop(&cfg(), 0, 0.1, s, fed, &stop_after(n))
+        run_loop(&cfg(), 0, 0.1, 0.2, s, fed, &stop_after(n))
     }
 
     fn fake(rows: Vec<Vec<Option<Value>>>) -> Fake {
@@ -717,7 +727,7 @@ mod loop_tests {
         let mut c = cfg();
         c.commands[0].format = Format::Json;
         let mut f = Fake::default();
-        run_loop(&c, 0, 0.1, &s, &mut f, &stop_after(2)).unwrap();
+        run_loop(&c, 0, 0.1, 0.2, &s, &mut f, &stop_after(2)).unwrap();
         let json = br#"[{"tag":"out.b","value":true},{"tag":"out.a","value":2.5}]"#;
         // the format belongs to the command: command 1 still writes text
         assert_eq!(
@@ -858,7 +868,7 @@ mod loop_tests {
             grants: VecDeque::from([0.1, 0.35]),
             ..Default::default()
         };
-        run_loop(&c, 0, 0.1, &store(), &mut f, &stop_after(2)).unwrap();
+        run_loop(&c, 0, 0.1, 0.2, &store(), &mut f, &stop_after(2)).unwrap();
         assert_eq!(f.inner.requests, vec![MAX_TIME, MAX_TIME]);
     }
 
@@ -868,7 +878,7 @@ mod loop_tests {
         c.pace = Pace::Latest;
         let mut f = Scripted::default();
         assert_eq!(
-            run_loop(&c, 0, 0.0, &store(), &mut f, &stop_after(1)),
+            run_loop(&c, 0, 0.0, 0.2, &store(), &mut f, &stop_after(1)),
             Ok(())
         );
         assert_eq!(f.inner.requests, vec![MAX_TIME]);
@@ -879,7 +889,7 @@ mod loop_tests {
         let mut c = cfg();
         c.pace = Pace::Latest;
         let mut f = Scripted::default(); // no scripted grant: the grant is the request, the end of time
-        run_loop(&c, 0, 0.1, &store(), &mut f, &stop_after(5)).unwrap();
+        run_loop(&c, 0, 0.1, 0.2, &store(), &mut f, &stop_after(5)).unwrap();
         assert_eq!(f.inner.requests, vec![MAX_TIME]);
     }
 
@@ -910,6 +920,26 @@ mod loop_tests {
     }
 
     #[test]
+    fn late_is_judged_against_the_federates_rt_lag() {
+        assert!(!is_late(1.3, 1.0, 0.5));
+        assert!(is_late(1.6, 1.0, 0.5));
+        assert!(is_late(1.3, 1.0, 0.1));
+        assert!(!is_late(1.0, 1.0, 0.0));
+        assert!(!is_late(1.1, 1.0, 0.0));
+        assert!(is_late(1.3, 1.0, 0.0));
+        assert!(!is_late(1.5, 1.0, 0.5));
+    }
+
+    #[test]
+    fn only_a_late_grant_starts_the_warning_clock() {
+        let mut warned = None;
+        note_late(1.3, 1.0, 0.5, &mut warned);
+        assert!(warned.is_none());
+        note_late(1.6, 1.0, 0.5, &mut warned);
+        assert!(warned.is_some());
+    }
+
+    #[test]
     fn late_warning_is_rate_limited() {
         let t = Instant::now();
         let mut last = None;
@@ -924,7 +954,7 @@ mod loop_tests {
         let s = store();
         for p in [0.0, -0.1, f64::NAN, f64::INFINITY] {
             let mut f = Fake::default();
-            let e = run_loop(&cfg(), 0, p, &s, &mut f, &|| false).unwrap_err();
+            let e = run_loop(&cfg(), 0, p, 0.2, &s, &mut f, &|| false).unwrap_err();
             assert!(e.contains("period"), "{e}");
             assert!(f.finalized && f.requests.is_empty());
         }
@@ -935,7 +965,7 @@ mod loop_tests {
         let s = store();
         // stop already set: enter_exec ran, nothing else
         let mut f = Fake::default();
-        assert_eq!(run_loop(&cfg(), 0, 0.1, &s, &mut f, &|| true), Ok(()));
+        assert_eq!(run_loop(&cfg(), 0, 0.1, 0.2, &s, &mut f, &|| true), Ok(()));
         assert!(f.finalized && f.requests.is_empty());
         // stop cut the grant wait short
         let mut f = Scripted {
