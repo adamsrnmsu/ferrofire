@@ -2,7 +2,7 @@
 # shellcheck disable=SC1091,SC2034,SC2069,SC2120,SC2164  # run-once record of the ww-1df.34 profiling, paths are the scratch dir
 # mm.sh WORKLOAD BIN [TAG] -> one line: workload bin cpu%  (provider CPU, no perf). BIN = name in /var/tmp/ff-prof/bin (NAME-ferrofire)
 source /var/tmp/ff-prof/scripts/lib.sh
-IMG=ffprof-perf:22.04; W=$1; B=/out/bin/$2-ferrofire; T=${3:-$2}; D=/src/target-linux/control-grid/R10
+IMG=ffprof-perf:22.04; W=$1; B=/out/bin/$2-ferrofire; T=${3:-$2}; D=/src/target-bench/control-grid/R10
 WIN=${WIN:-25}
 guard || exit 1; cleanup
 mkdir -p /var/tmp/ff-prof/m
@@ -10,7 +10,7 @@ cpu() { docker exec ffp-prov awk '{print $14+$15}' /proc/1/stat; }
 measure() { sleep ${WARM:-6}; a=$(cpu); s=$(date +%s.%N); sleep $WIN; b=$(cpu); e=$(date +%s.%N)
   echo "$W $2 cpu=$(awk -v a=$a -v b=$b -v s=$s -v e=$e 'BEGIN{printf "%.1f",(b-a)/100/(e-s)*100}')"; }
 grid() { # dt rate mode
-  sed -e "s/^dt: .*/dt: $1/" -e "s/^publish_rate: .*/publish_rate: $2/" -e "s#case: ../case.py#case: /src/target-linux/control-grid/case.py#" $R/target-linux/control-grid/R10/model.yaml > /var/tmp/ff-prof/m/model-$1-$2.yaml
+  sed -e "s/^dt: .*/dt: $1/" -e "s/^publish_rate: .*/publish_rate: $2/" -e "s#case: ../case.py#case: /src/target-bench/control-grid/case.py#" $R/target-bench/control-grid/R10/model.yaml > /var/tmp/ff-prof/m/model-$1-$2.yaml
   dr --name ffp-prov --network-alias provider $IMG $B run /out/m/model-$1-$2.yaml --stamp-writes >/dev/null
   for n in 1 2 3 4 5 6 7 8 9 10; do dr --name ffp-rtu-$n --network-alias rtu-$n $IMG /out/bin/base-ferrofire field-device --file $D/ferrofire/rtu-$n.xml >/dev/null; done
   sleep 6

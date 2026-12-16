@@ -19,5 +19,7 @@ def sha256(path, vol=VOL):
 
 
 def export(paths, dest, vol=VOL):
-    """Copy files of the volume (paths relative to target-linux) into the host dir `dest`, by base name."""
+    """Copy files of the volume (paths relative to target-linux) into the host dir `dest`, by base name. Two paths with one base name would overwrite each other, so that raises."""
+    if len({pathlib.PurePath(p).name for p in paths}) != len(paths):
+        raise ValueError(f"export flattens by base name, duplicates in {paths}")
     _run(vol, "cp", "-f", *[f"/t/{p}" for p in paths], "/out", mounts=["-v", f"{dest}:/out"])
