@@ -70,6 +70,8 @@ expression: "&xml"
 <node><tag>rtu-2.uppersensor.direction</tag><status-tag>rtu-2/status</status-tag></node>
 <node><tag>rtu-2.uppervalve.open</tag><write-tag>rtu-2.uppervalve.open/write</write-tag><status-tag>rtu-2/status</status-tag></node>
 <node><tag>rtu-2.upperwater.height</tag><status-tag>rtu-2/status</status-tag></node>
+<node><name>rtu-1.status</name><tag>rtu-1/status</tag></node>
+<node><name>rtu-2.status</name><tag>rtu-2/status</tag></node>
 </opcua-server>
 </comms>
 </field-device>

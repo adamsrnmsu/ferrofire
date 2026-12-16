@@ -7,6 +7,7 @@ URL = "opc.tcp://ff-opc-dut:4840"
 RTU = ("ff-opc-rtu", 5020)
 CFG = json.load(open("/tmp/gateway.json"))
 NODES = sorted(p["node"] for r in CFG["rtus"] for p in r["points"])
+STATUS = [r["name"] + ".status" for r in CFG["rtus"]]  # 1 while the RTU answers, 0 when lost, always Good
 SP, LEVEL = "rtu1.setpoint", "rtu1.level"
 bad = 0
 
@@ -74,8 +75,8 @@ async def phase1():
         async def browse():
             kids = await c.nodes.objects.get_children()
             got = sorted(k.nodeid.Identifier for k in kids if k.nodeid.NamespaceIndex == 2)
-            return got == NODES
-        await check("browse ns=2 lists the configured nodes", browse)
+            return got == sorted(NODES + STATUS)
+        await check("browse ns=2 lists the configured nodes and one status node per RTU", browse)
 
         def node(n):
             return c.get_node(ua.NodeId(n, 2))
@@ -115,6 +116,11 @@ async def phase2():
             dvs = [await c.get_node(ua.NodeId(n, 2)).read_data_value(raise_on_bad_status=False) for n in NODES]
             return all(not d.StatusCode.is_good() for d in dvs)
         await check("RTU stopped: its nodes turn Bad", lambda: until(bad_nodes, 30))
+
+        async def lost():
+            dvs = [await c.get_node(ua.NodeId(n, 2)).read_data_value(raise_on_bad_status=False) for n in STATUS]
+            return all(d.StatusCode.is_good() and d.Value.Value == 0.0 for d in dvs)
+        await check("RTU stopped: its status node reads 0, with status Good", lambda: until(lost, 30))
 
 
 asyncio.run(phase1() if sys.argv[1] == "1" else phase2())

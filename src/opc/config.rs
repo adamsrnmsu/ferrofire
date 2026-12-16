@@ -7,6 +7,11 @@ use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::net::ToSocketAddrs;
 
+/// The node of an RTU that shows its status tag as 1 (answered) or 0 (lost): `ns=2;s=<rtu>.status`.
+pub fn status_node(rtu: &str) -> String {
+    format!("{rtu}.status")
+}
+
 type Extra = Map<String, Value>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +197,13 @@ fn rtus(
     for r in raw {
         if !names.insert(r.name.clone()) {
             return Err(ConfigError(format!("rtu `{}` is listed twice", r.name)));
+        }
+        let status = status_node(&r.name);
+        if !nodes.insert(status.clone()) {
+            return Err(ConfigError(format!(
+                "rtu `{}`: node `{status}` is defined twice: it is the status node of the RTU",
+                r.name
+            )));
         }
         rtus.push(rtu(r, scale, &mut nodes, warnings)?);
     }
@@ -585,6 +597,22 @@ mod tests {
             r#"{{"rtus":[{{"name":"a","host":"h","points":[{MODBUS_POINT}]}},{{"name":"b","host":"h","points":[{MODBUS_POINT}]}}]}}"#
         );
         assert!(err(&across).contains("node is defined twice"));
+        // z9mh.17: `<rtu>.status` is the status node of an RTU, before or after the point that takes its name
+        let status = r#"{"node":"r.status","read":{"type":"coil","address":1}}"#;
+        let e = err(&one("", status));
+        assert!(
+            e.contains("rtu `r`, node `r.status`: node is defined twice"),
+            "{e}"
+        );
+        let before = format!(
+            r#"{{"rtus":[{{"name":"a","host":"h","points":[{}]}},{{"name":"r","host":"h","points":[{MODBUS_POINT}]}}]}}"#,
+            status
+        );
+        let e = err(&before);
+        assert!(
+            e.contains("rtu `r`: node `r.status` is defined twice"),
+            "{e}"
+        );
         assert!(err(&one(
             "",
             r#"{"node":"","read":{"type":"coil","address":1}}"#

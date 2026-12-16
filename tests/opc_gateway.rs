@@ -34,6 +34,11 @@ fn close(v: &DataValue, want: f64) -> bool {
     close_tol(v, want, 0.1)
 }
 
+/// The status node of an RTU (z9mh.17): `want` (1 ok, 0 lost) with status Good, so that a client that ignores status codes sees it.
+fn comms(v: &DataValue, want: f64) -> bool {
+    close_tol(v, want, 0.0001)
+}
+
 // ------------------------------------------------------------------ Modbus
 
 /// The fake RTU: input registers 30000 to 30006, holding register 40000 (the gate command), over 0..1000.
@@ -112,6 +117,12 @@ async fn modbus_read_write_no_echo_outage_and_recovery() {
     // read-through: 250 and 500 over [0, 1000]
     until_shows(&session, "rtu-t.p0", |v| close(v, 250.0)).await;
     until_shows(&session, "rtu-t.p1", |v| close(v, 500.0)).await;
+    until_shows(&session, "rtu-t.status", |v| comms(v, 1.0)).await;
+    assert_eq!(
+        write(&session, "rtu-t.status", Variant::Double(0.0)).await,
+        StatusCode::BadUserAccessDenied,
+        "the status node is read only"
+    );
 
     // write-through: 1000.0 gives register 65535
     assert_eq!(
@@ -145,6 +156,7 @@ async fn modbus_read_write_no_echo_outage_and_recovery() {
         v.status() == StatusCode::BadCommunicationError
     })
     .await;
+    until_shows(&session, "rtu-t.status", |v| comms(v, 0.0)).await;
 
     // recovery gives Good: it comes back (new registers, so the node must show the new value)
     let rtu = modbus_rtu(rtu_port);
@@ -152,6 +164,7 @@ async fn modbus_read_write_no_echo_outage_and_recovery() {
     rtu.store.write("ir0", Analog(750.0)).unwrap();
     until_shows(&session, "rtu-t.p0", |v| close(v, 750.0)).await;
     until_shows(&session, "rtu-t.p1", |v| close(v, 0.0)).await;
+    until_shows(&session, "rtu-t.status", |v| comms(v, 1.0)).await;
     bye(session, handle).await;
 }
 
@@ -188,6 +201,20 @@ async fn an_rtu_host_may_be_a_hostname() {
     let _gw = modbus_gateway("localhost", rtu_port, opc, &[30000]);
     let (session, handle) = connect(opc).await;
     until_shows(&session, "rtu-t.p0", |v| close(v, 250.0)).await;
+    bye(session, handle).await;
+}
+
+/// z9mh.17: an RTU that never answered shows 0 on its status node, with status Good, while its point nodes wait for data.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_status_node_is_0_before_the_first_answer() {
+    let (rtu_port, opc) = (free_port(), free_port());
+    let _gw = modbus_gateway("127.0.0.1", rtu_port, opc, &[30000]);
+    let (session, handle) = connect(opc).await;
+    until_shows(&session, "rtu-t.p0", |v| {
+        v.status() == StatusCode::BadWaitingForInitialData
+    })
+    .await;
+    until_shows(&session, "rtu-t.status", |v| comms(v, 0.0)).await;
     bye(session, handle).await;
 }
 
@@ -249,6 +276,7 @@ async fn dnp3_unscaled_values_and_the_g41v3_command() {
     // engineering units pass through unscaled
     until_shows(&session, "rtu-d.p0", |v| close_tol(v, 250.0, 0.01)).await;
     until_shows(&session, "rtu-d.p1", |v| close_tol(v, 500.0, 0.01)).await;
+    until_shows(&session, "rtu-d.status", |v| comms(v, 1.0)).await;
 
     // g41v3 direct operate: count 1, index 3, f32 LE, control status 0. Qualifier 0x28 (2-byte count and index) is the stock
     // form that master.rs sends; the Python block is the narrower 1-byte form.
@@ -285,5 +313,6 @@ async fn dnp3_unscaled_values_and_the_g41v3_command() {
         v.status() == StatusCode::BadCommunicationError
     })
     .await;
+    until_shows(&session, "rtu-d.status", |v| comms(v, 0.0)).await;
     bye(session, handle).await;
 }
