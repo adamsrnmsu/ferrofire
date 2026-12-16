@@ -289,10 +289,58 @@ jobs:
           trap 'kill $pid' EXIT
           curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:17655/ | grep -q 'id="root"'
 
+  # Browser proof for the studio editor: Playwright specs in studio/web/e2e/ against a release studio in a container. The runner has
+  # no Google Chrome for arm64, so CI uses the Chromium that Playwright installs (playwright.config.ts picks it when CI is set).
+  e2e:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ff-rust image cache key
+        id: img
+        run: echo "key=ff-rust-${{ runner.arch }}-${{ hashFiles('docker/**') }}-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Restore the ff-rust image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ff-rust.tar.zst
+          key: ${{ steps.img.outputs.key }}
+      - name: Load or build the ff-rust image
+        run: tools/ci-image.sh "$RUNNER_TEMP/ff-rust.tar.zst"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Restore the dependency build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target-linux
+          key: ${{ runner.os }}-${{ runner.arch }}-e2e-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'docker/Dockerfile') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-e2e-
+      - name: Install Chromium for Playwright
+        working-directory: studio/web
+        run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
+      - name: Browser tests
+        run: make TARGET_VOLUME=0 web-e2e
+      - name: Prune workspace artefacts from the cache
+        id: prune
+        continue-on-error: true
+        if: github.event_name == 'push'
+        run: tools/ci-prune-target.sh target-linux
+      - name: Save the dependency build cache
+        continue-on-error: true
+        if: github.event_name == 'push' && steps.prune.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target-linux
+          key: ${{ runner.os }}-${{ runner.arch }}-e2e-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'docker/Dockerfile') }}
+
   # The one check to require on main: green only when every gate passed (fuzz runs on main only, so it may be skipped).
   ci-ok:
     if: always()
-    needs: [static, coverage, macos, fuzz]
+    needs: [static, coverage, macos, e2e, fuzz]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:

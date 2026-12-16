@@ -956,4 +956,4 @@ agent, issues, import, simulate, bundle, palette search, inspector edits, the Ar
 live runs and writes, the ladder dialog, hardware mode with a fake LabJack T4, the Range view against a small range in the container). It needs Node and Chrome on the host, so it is outside
 `make check`. `make gallery` starts the same studio and writes 2x screenshots (3200x2000) of the six main views, in dark and light, to
 `target/gallery/`. It works on scratch copies, so `models/` is untouched. Both use the container `ff-e2e` and port 17654, so they cannot run
-together.
+together. CI runs `make web-e2e` in the `e2e` job on every pull request. It uses the Chromium that Playwright installs, because the runner has no Chrome for arm64.
