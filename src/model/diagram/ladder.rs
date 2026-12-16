@@ -75,6 +75,14 @@ pub enum Operand {
     Var(String),
 }
 
+/// An edge contact: `P` passes power for the one scan its variable turns on, `N` for the one scan it turns off.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    P,
+    N,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CoilMode {
@@ -224,6 +232,8 @@ pub struct Contact {
     pub contact: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nc: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<Edge>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -556,9 +566,16 @@ impl<'a> Scope<'a> {
         }
     }
 
+    fn contact(&self, c: &Contact) -> Result<(), String> {
+        if c.edge.is_some() && c.nc == Some(true) {
+            return Err("an edge contact (edge) cannot also be nc".into());
+        }
+        self.read(&c.contact)
+    }
+
     fn node(&self, n: &Node) -> Result<(), String> {
         match n {
-            Node::Contact(c) => self.read(&c.contact),
+            Node::Contact(c) => self.contact(c),
             Node::Coil(c) => self.write(&c.coil),
             Node::Timer(t) => finite(t.preset_ms),
             Node::Counter(c) => finite(c.preset)
@@ -919,9 +936,23 @@ impl<'a> Scan<'a> {
         Ok(q_sym)
     }
 
-    fn contact(&self, c: &Contact, p: String) -> Result<String, String> {
-        let op = if c.nc == Some(true) { "==" } else { "!=" };
-        Ok(format!("(({p}) && ({} {op} 0))", self.read(&c.contact)?))
+    /// An edge contact compares the variable with its value at the previous scan, held as `P.e.<path>` (0 at start, so
+    /// an input already on fires `P` once on the first scan). IEC 61131-3 P/N contacts: unverified.
+    fn contact(&mut self, c: &Contact, p: String, path: &str) -> Result<String, String> {
+        let now = format!("({} != 0)", self.read(&c.contact)?);
+        let Some(edge) = c.edge else {
+            let op = if c.nc == Some(true) { "==" } else { "!=" };
+            return Ok(format!("(({p}) && ({} {op} 0))", self.read(&c.contact)?));
+        };
+        let (held, scan) = (format!("{}.e.{path}", self.id), self.scan.clone());
+        let live = self.emit("e", now);
+        let target = format!("({scan} != 0 ? {live} : {held})");
+        follow(self.doc, &held, "0".into(), target, INSTANT.into());
+        let fired = match edge {
+            Edge::P => format!("({live} != 0 && {held} == 0)"),
+            Edge::N => format!("({live} == 0 && {held} != 0)"),
+        };
+        Ok(format!("(({p}) && {fired})"))
     }
 
     fn compare(&self, c: &Compare, p: String) -> Result<String, String> {
@@ -943,7 +974,7 @@ impl<'a> Scan<'a> {
 
     fn node(&mut self, n: &'a Node, p: String, path: &str) -> Result<String, String> {
         match n {
-            Node::Contact(c) => self.contact(c, p),
+            Node::Contact(c) => self.contact(c, p, path),
             Node::Coil(c) => self.coil(c, p),
             Node::Parallel(par) => self.parallel(par, p, path),
             Node::Timer(t) => Ok(self.timer(t, &p)),

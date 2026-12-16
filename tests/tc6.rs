@@ -300,13 +300,36 @@ fn tc6_refuses_what_it_cannot_reduce() {
     let e = err(&pou(&var("m", "%ML4", "BOOL"), ""));
     assert!(e.contains("`%ML4`"), "{e}");
 
-    let edge = format!("{}<contact localId=\"2\" negated=\"false\" edge=\"rising\">{}<variable>a</variable></contact>{}", left(1, 0), conns("1"), coil(3, "x", "2"));
+    let bad = format!("{}<contact localId=\"2\" negated=\"false\" edge=\"sideways\">{}<variable>a</variable></contact>{}", left(1, 0), conns("1"), coil(3, "x", "2"));
     assert_eq!(
-        err(&pou(BITS, &edge)),
-        "pou \"p\": localId 2: edge contacts (P/N) are not supported"
+        err(&pou(BITS, &bad)),
+        "pou \"p\": localId 2: edge=\"sideways\" is not supported"
     );
-    let falling = edge.replace("rising", "falling");
-    assert!(err(&pou(BITS, &falling)).contains("localId 2"));
+    let both = bad
+        .replace("sideways", "rising")
+        .replace("negated=\"false\"", "negated=\"true\"");
+    assert_eq!(
+        err(&pou(BITS, &both)),
+        "pou \"p\": localId 2: a negated edge contact is not supported"
+    );
+}
+
+#[test]
+fn edge_contacts_import_and_round_trip() {
+    for (attr, edge) in [("rising", "p"), ("falling", "n")] {
+        let ld = format!("{}<contact localId=\"2\" negated=\"false\" edge=\"{attr}\">{}<variable>a</variable></contact>{}", left(1, 0), conns("1"), coil(3, "x", "2"));
+        let p = one(&pou(BITS, &ld));
+        assert_eq!(
+            p.rungs,
+            prog(&format!(
+                "vars: []\nrungs: [[{{contact: a, edge: {edge}}}, {{coil: x}}]]"
+            ))
+            .rungs
+        );
+        let xml = export("p", &p);
+        assert!(xml.contains(&format!("edge=\"{attr}\"")), "{xml}");
+        assert_eq!(import(&xml).unwrap(), vec![("p".to_string(), p)]);
+    }
 }
 
 #[test]

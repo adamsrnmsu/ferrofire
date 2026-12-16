@@ -228,6 +228,15 @@ describe("LadderSvg", () => {
     expect(html).toContain('aria-label="Rung 1, contact stop, normally closed, address %IX0.1"');
   });
 
+  it("draws_p_and_n_in_edge_contacts", () => {
+    const p: Program = { vars: [{ name: "a", address: "%IX0.0", type: "BOOL" }], rungs: [[{ contact: "a", edge: "p" }, { contact: "a", edge: "n" }]] };
+    const h = renderToStaticMarkup(createElement(LadderSvg, { program: p }));
+    expect(h).toContain('aria-label="Rung 1, contact a, rising edge, address %IX0.0"');
+    expect(h).toContain('aria-label="Rung 1, contact a, falling edge, address %IX0.0"');
+    expect(h).toMatch(/class="pin b">P</);
+    expect(h).toMatch(/class="pin b">N</);
+  });
+
   it("draws_s_and_r_in_coils_and_boxes", () => {
     const h = renderToStaticMarkup(
       createElement(LadderSvg, { program: { vars: [], rungs: [[{ coil: "a", mode: "set" }, { coil: "b", mode: "reset" }, { timer: "TON", instance: "t1", preset_ms: 5 }]] } }),

@@ -32,6 +32,11 @@ function Symbol({ c, view, forced }: { c: Cell; view?: LiveView; forced?: boolea
         <line x1={cx - 8} y1={cy - 11} x2={cx - 8} y2={cy + 11} className={sym(t)} />
         <line x1={cx + 8} y1={cy - 11} x2={cx + 8} y2={cy + 11} className={sym(t)} />
         {c.nc && <line x1={cx - 12} y1={cy + 12} x2={cx + 12} y2={cy - 12} className={sym(t)} />}
+        {c.edge && (
+          <text x={cx} y={cy + 4} textAnchor="middle" className="pin b">
+            {c.edge.toUpperCase()}
+          </text>
+        )}
       </g>
     );
   if (c.kind === "coil")

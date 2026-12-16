@@ -1577,3 +1577,100 @@ fn solo_model_refuses_a_bad_dt() {
         assert!(e.is_some(), "dt {dt} should be refused");
     }
 }
+
+// ---- edge contacts (IEC 61131-3 P and N) ------------------------------------------------------------------------
+
+/// One edge contact `e` on `x` driving `q`, plus a plain contact that must not disturb it; returns `q` after each scan.
+fn edge_trace(edge: &str, xs: &[f64]) -> Vec<f64> {
+    let vars =
+        "[{name: x, address: '%IX0.0', type: BOOL}, {name: q, address: '%QX0.0', type: BOOL}]";
+    let rungs = format!("[[{{contact: x, edge: {edge}}}, {{coil: q}}]]");
+    let mut m = rig(0.1, 1, vars, &rungs, &["x"], &["q"]);
+    xs.iter()
+        .map(|&x| {
+            set(&mut m, "x", x);
+            step(&mut m);
+            val(&m, "q")
+        })
+        .collect()
+}
+
+#[test]
+fn p_contact_fires_one_scan_per_rising_edge() {
+    // an input already on at the first scan fires once (the held previous value starts at 0)
+    assert_eq!(
+        edge_trace("p", &[1., 1., 1., 0., 0., 1., 1., 0.]),
+        [1., 0., 0., 0., 0., 1., 0., 0.]
+    );
+    assert_eq!(edge_trace("p", &[0., 0., 1., 0.]), [0., 0., 1., 0.]);
+}
+
+#[test]
+fn n_contact_fires_one_scan_per_falling_edge() {
+    assert_eq!(
+        edge_trace("n", &[1., 1., 0., 0., 1., 0., 0.]),
+        [0., 0., 1., 0., 0., 1., 0.]
+    );
+    assert_eq!(edge_trace("n", &[0., 0.]), [0., 0.]);
+}
+
+#[test]
+fn edge_contact_holds_between_scans() {
+    let vars =
+        "[{name: x, address: '%IX0.0', type: BOOL}, {name: q, address: '%QX0.0', type: BOOL}]";
+    let mut m = rig(
+        0.1,
+        3,
+        vars,
+        "[[{contact: x, edge: p}, {coil: q}]]",
+        &["x"],
+        &["q"],
+    );
+    set(&mut m, "x", 1.0);
+    let qs: Vec<f64> = (0..7)
+        .map(|_| {
+            step(&mut m);
+            val(&m, "q")
+        })
+        .collect();
+    // scans at steps 0, 3 and 6: the edge shows at step 0 and is held until the next scan clears it
+    assert_eq!(qs, [1., 1., 1., 0., 0., 0., 0.]);
+}
+
+#[test]
+fn edge_with_nc_is_refused() {
+    let e = err(&mutated(
+        "{contact: stop, nc: true}",
+        "{contact: stop, nc: true, edge: p}",
+    ));
+    assert!(
+        e.contains("plc1.start_stop.rung 1") && e.contains("edge") && e.contains("nc"),
+        "{e}"
+    );
+    let e = err(&mutated(
+        "{contact: stop, nc: true}",
+        "{contact: stop, edge: x}",
+    ));
+    assert!(e.contains("edge"), "{e}");
+    checks_pass(&mutated(
+        "{contact: stop, nc: true}",
+        "{contact: stop, edge: n}",
+    ));
+}
+
+#[test]
+fn edge_contacts_have_live_state_keys() {
+    let vars =
+        "[{name: x, address: '%IX0.0', type: BOOL}, {name: q, address: '%QX0.0', type: BOOL}]";
+    let mut m = rig(
+        0.1,
+        1,
+        vars,
+        "[[{contact: x, edge: p}, {coil: q}]]",
+        &["x"],
+        &["q"],
+    );
+    set(&mut m, "x", 1.0);
+    step(&mut m);
+    assert_eq!(m.peek("plc1.e.r0.0"), Some(1.0));
+}

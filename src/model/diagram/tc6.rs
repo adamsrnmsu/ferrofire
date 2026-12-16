@@ -10,8 +10,8 @@
 
 use super::is_id;
 use super::ladder::{
-    address_ok, Coil, CoilMode, Compare, Contact, Counter, CounterKind, Math, MathOp, Move, Node,
-    Operand, Parallel, Program, Rung, Timer, TimerKind, Var, VarType,
+    address_ok, Coil, CoilMode, Compare, Contact, Counter, CounterKind, Edge, Math, MathOp, Move,
+    Node, Operand, Parallel, Program, Rung, Timer, TimerKind, Var, VarType,
 };
 use roxmltree::Document;
 use std::collections::{BTreeMap, BTreeSet};
@@ -535,12 +535,27 @@ fn var_of(e: &El) -> R<String> {
     check_name(v).map_err(|m| e.err(m))
 }
 
+fn edge_attr(e: Option<Edge>) -> &'static str {
+    match e {
+        None => "none",
+        Some(Edge::P) => "rising",
+        Some(Edge::N) => "falling",
+    }
+}
+
 fn contact(e: &El) -> R<(Node, Vec<Ref>)> {
-    no_edge(e, "contacts (P/N)")?;
     let nc = flag(e, "negated")?.then_some(true);
+    let edge = match e.x.attribute("edge") {
+        None | Some("none") => None,
+        Some(_) if nc.is_some() => return Err(e.err("a negated edge contact is not supported")),
+        Some("rising") => Some(Edge::P),
+        Some("falling") => Some(Edge::N),
+        Some(v) => return Err(e.err(format!("edge=\"{v}\" is not supported"))),
+    };
     let node = Node::Contact(Contact {
         contact: var_of(e)?,
         nc,
+        edge,
     });
     Ok((node, refs(child(e.x, "connectionPointIn"), e.id)?))
 }
@@ -1114,7 +1129,11 @@ impl W {
         match n {
             Node::Parallel(p) => self.branches(&p.parallel, ins, col, row),
             Node::Contact(c) => {
-                let attrs = format!(" negated=\"{}\" edge=\"none\"", c.nc == Some(true));
+                let attrs = format!(
+                    " negated=\"{}\" edge=\"{}\"",
+                    c.nc == Some(true),
+                    edge_attr(c.edge)
+                );
                 one(self.simple("contact", &attrs, at, ins, &c.contact))
             }
             Node::Coil(c) => {

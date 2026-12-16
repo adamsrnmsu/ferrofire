@@ -355,7 +355,8 @@ function Props({ p, path, refEl, send }: { p: Program; path: string; refEl: Reac
   else if ("compare" in n) fields = [text("A", n.a, f("a")), pick("Operator", n.compare, OPS, f("compare")), text("B", n.b, f("b"))];
   else if ("move" in n) fields = [text("From", n.move, f("move")), text("To", n.to, f("to"))];
   else if ("math" in n) fields = [text("A", n.a, f("a")), pick("Operator", n.math, MATH, f("math")), text("B", n.b, f("b")), text("To", n.to, f("to"))];
-  else if ("contact" in n) fields = text("Tag", n.contact, f("contact"));
+  else if ("contact" in n)
+    fields = [text("Tag", n.contact, f("contact")), pick("Edge", n.edge ?? "none", ["none", "p", "n"], f("edge"))];
   else if ("coil" in n) fields = text("Tag", n.coil, f("coil"));
   return (
     <div className="ladder-props" ref={refEl}>
