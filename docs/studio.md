@@ -238,7 +238,7 @@ or `%QW`) and description, and the new variable and the element go in one `set_p
 selected series in a parallel and selects the empty second leg; Add leg (`l`) appends a leg to the enclosing parallel;
 Delete (Delete or Backspace) removes the element or an empty leg, a leg left empty goes, and a parallel with one leg left
 flattens. Add, delete, up and down move whole rungs; the last rung is replaced by an empty placeholder so a program is
-never undrawable. Presets, operands, comparison and math operators, a counter's reset and a contact's or coil's tag edit
+never undrawable. Presets, operands, comparison and math operators, a counter's reset and a contact's or coil's tag, and a contact's Edge (none, `p` or `n`, drawn as a P or N letter) edit
 in a field row under the drawing (Enter or leaving the field sends it; Enter on a selected element focuses it). Enter on a
 slot opens the picker, Escape closes it or clears the selection.
 

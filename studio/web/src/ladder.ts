@@ -267,7 +267,8 @@ export function live(l: Layout, ladder: Record<string, number> | undefined, bloc
     const fed = lit(c.from);
     lit(c.path); // its own power-out, for the lead on its right
     if (fed) v.wireOn.add(c.path);
-    if (c.kind === "contact" && key(c.tag) === 1) v.contactTrue.add(c.path);
+    // an edge contact lights only on the scan it fires: its power-out, not its variable
+    if (c.kind === "contact" && key(c.edge ? `pw.${c.path}` : c.tag) === 1) v.contactTrue.add(c.path);
     if (c.kind === "coil" && fed) v.coilLit.add(c.path);
     const m = c.kind === "timer" ? key(`${c.tag}.ET`) : c.kind === "counter" ? key(`${c.tag}.CV`) : undefined;
     if (m !== undefined) v.values[c.path] = c.kind === "timer" ? `ET ${m} ms` : `CV ${m}`;
