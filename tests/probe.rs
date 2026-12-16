@@ -965,3 +965,25 @@ fn a_fault_tag_is_writable_over_the_probe() {
     assert!(!out.contains("s.fault"), "{out}");
     let _ = std::fs::remove_file(path);
 }
+
+/// A `--model` that is a fetch-mode template with its data missing names the make command (write and play).
+#[test]
+fn model_with_missing_data_names_the_make_command() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("probe-missing");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.to_str().unwrap();
+    let t = Command::new(BIN)
+        .args(["template", "new", "ieee13", d])
+        .status()
+        .unwrap();
+    assert!(t.success());
+    let m = dir.join("ieee13.yaml");
+    let m = m.to_str().unwrap();
+    let ep = "tcp://127.0.0.1:9";
+    let (ok, _, err) = probe(ep, &["write", "--dry-run", "--model", m, "a.b=1"], "");
+    assert!(!ok && err.contains("`make ieee13-export`"), "{err}");
+    let s = script("missing", "- write: a.b=1\n");
+    let (ok, _, err) = probe(ep, &["play", "--confirm", "--model", m, &s], "");
+    assert!(!ok && err.contains("`make ieee13-export`"), "{err}");
+}
