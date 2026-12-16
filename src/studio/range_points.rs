@@ -16,12 +16,14 @@ const FIELDS: [(&str, &str, &str); 4] = [
     ("binary-read", "binary-input", "discrete-input"),
     ("binary-read-write", "binary-output", "coil"),
 ];
-/// The protocol keys the app reads, in the order it reads them. Each starts its own counter.
-const PROTOCOLS: [(&str, u32); 5] = [
+/// The protocol keys the app reads, in the order it reads them. Each starts its own counter, but `modbus-serial` shares
+/// the counters of `modbus`.
+const PROTOCOLS: [(&str, u32); 6] = [
     ("bacnet", 0),
     ("dnp3", 0),
     ("dnp3-serial", 0),
     ("modbus", 0),
+    ("modbus-serial", 0),
     ("iec60870-5-104", 1),
 ];
 /// Where each Modbus register type starts.
@@ -101,6 +103,12 @@ fn spec_of<'a>(
     let text = |k: &str| d.get(k).and_then(Value::as_str);
     let dev = text("name").ok_or(format!("a {proto} device has no name"))?;
     let typ = text("type").ok_or(format!("{proto} device `{dev}` has no type"))?;
+    if let Some((f, ..)) = FIELDS
+        .iter()
+        .find(|(f, ..)| d.get(f).is_some_and(|v| !v.is_array()))
+    {
+        return Err(format!("{proto} device `{dev}`: {f} must be a list"));
+    }
     let typ = typ.trim().to_lowercase();
     (infra.devices.get(&typ)).ok_or(format!("device type `{typ}` is not valid for {name}"))
 }
@@ -112,11 +120,12 @@ fn device_points<'a>(
     spec: &BTreeMap<String, Value>,
     next: &mut BTreeMap<&'a str, u32>,
 ) -> Vec<Point> {
+    let is_modbus = proto.starts_with("modbus");
     let dev = d["name"].as_str().unwrap_or_default();
     let mut points = vec![];
-    for (field, analog, modbus) in FIELDS {
-        let regtype = if proto == "modbus" { modbus } else { analog };
-        let key = if proto == "modbus" { regtype } else { proto };
+    for (field, analog, mb) in FIELDS {
+        let regtype = if is_modbus { mb } else { analog };
+        let key = if is_modbus { regtype } else { proto };
         let fields = d.get(field).or(spec.get(field)).and_then(Value::as_array);
         for f in fields.into_iter().flatten() {
             let addr = next.entry(key).or_default();
