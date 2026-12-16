@@ -13,13 +13,17 @@ The only dependency is `tokio-serial` (feature `proto-serial`, default on; no ud
 application layers, the 104 client the server's APCI and ASDU codec (`src/fd/proto/modbus/client.rs`, `src/fd/proto/dnp3/master.rs`,
 `src/fd/proto/iec104/client.rs` and `client_shell.rs`, shared parts in `src/fd/proto/client.rs`), and the command interface is a `zeromq` REP socket (`src/fd/cmdif.rs`).
 
-**Serial endpoints.** An `<endpoint>` without `tcp://` is a device path, opened by `net::connect` (`net::open_serial`, `src/fd/net.rs`) at 9600 8N1,
-no flow control, raw. Modbus: MBAP framing on the port, no slave byte, no CRC, as stock (`SerialChannel.cpp`); stock stores 9600 8N1 and never applies it, so
-its port runs at the OS defaults, ours at 9600 8N1; the request timeout is 1000 ms as on TCP (stock `SerialClient.hpp`). DNP3: opendnp3's `SerialSettings`
-defaults, client address 1, link, transport and application layers as on TCP; its `asyncOpenDelay` (500 ms) is declared in `SerialSettings.h` and never read by
-the library, so there is no delay after open. A port that cannot be opened is retried as a refused connection is. `tests/serial_clients.rs` puts a pty pair between our
-client and our TCP server, and `tests/serial_servers.rs` between our TCP client and our server on the pty. Against stock, `conformance/stock/ptyrelay.py` runs
-both clients and both servers on a pty in the stock image (`SERIAL=`, conformance/README.md "Serial endpoints"): ours equals stock there too.
+**Serial endpoints.** An `<endpoint>` without `tcp://` is a device path. `net::connect` opens it with `net::open_serial` (`src/fd/net.rs`). The port runs at 9600 8N1, no flow control, raw, unless `<baud>`, `<parity>` and `<stop-bits>` say otherwise (Modbus only). A bad value is a config error that names the endpoint. Stock bennu ignores these keys, so the same XML still loads there.
+
+Modbus uses MBAP framing on the port by default: no slave byte and no CRC, as stock does (`SerialChannel.cpp`). `<framing>rtu</framing>` selects RTU framing instead. It needs a serial endpoint. Stock stores 9600 8N1 and never applies it, so its port runs at the OS defaults and ours at 9600 8N1. The request timeout is 1000 ms as on TCP (stock `SerialClient.hpp`).
+
+With `<framing>rtu</framing>`, `<unit-id>` is required on a `<modbus-connection>` and on a `<modbus-server>`. It must be from 1 to 247, or the config does not load. Address 0 is broadcast, and no slave answers it, so a client with unit id 0 would never get a reply. An RTU server answers only its own unit id. It never replies to a broadcast frame.
+
+`tests/serial_rtu.rs` puts our client and our server on a pty pair in `rtu` and in `mbap` framing. A pty has no parity bit, so the parity setting is tested only as a mapping.
+
+DNP3 uses opendnp3's `SerialSettings` defaults. The client address is 1, and the link, transport and application layers are as on TCP. The `asyncOpenDelay` (500 ms) is declared in `SerialSettings.h` and the library never reads it, so there is no delay after open. A port that cannot be opened is retried as a refused connection is.
+
+`tests/serial_clients.rs` puts a pty pair between our client and our TCP server. `tests/serial_servers.rs` puts one between our TCP client and our server on the pty. Against stock, `conformance/stock/ptyrelay.py` runs both clients and both servers on a pty in the stock image (`SERIAL=`, conformance/README.md "Serial endpoints"). Ours equals stock there too.
 
 **UDP endpoints (DNP3 master).** A `<dnp3-connection>` endpoint `udp://ip:port` is a UDP socket on an ephemeral port, connected to the outstation
 (`net::connect`, `Conn::Udp`): one write is one datagram (a request's link frames go out together), one read one whole datagram (the master reads into a 64 KiB
@@ -82,6 +86,10 @@ and these ferrofire-only keys:
 | `<type>` | a Modbus register | `analog` | `fep` only: `binary` makes the tag binary: non-zero reads true, true writes 1. `f32`, `u32` or `i32` make a 32-bit point: two registers from `<address>`, one analog tag holding the number itself (`<min-value>` and `<max-value>` clamp it and do not scale it), one read of both and, for a holding register, one FC16 of both. A value the type cannot hold (NaN, infinity, past its range) is not sent: a WARN names the tag |
 | `<word-order>` | a 32-bit register | `big` | `fep` only: `big` has the high word first (LabJack's order), `little` the low word first; anything else is a config error naming it |
 | `<min-value>`, `<max-value>` | a 32-bit register | none | `fep` only: a 32-bit output is held to this range before it is sent, and a WARN names the tag the first time that changes a value. One side can be left out. `<min-value>` above `<max-value>` is a config error naming the tag |
+| `<baud>` | `<modbus-connection>`, `<modbus-server>` | 9600 | serial endpoint only: the baud rate, from 1 to 4000000 |
+| `<parity>` | `<modbus-connection>`, `<modbus-server>` | `none` | serial endpoint only: `none`, `even` or `odd` |
+| `<stop-bits>` | `<modbus-connection>`, `<modbus-server>` | 1 | serial endpoint only: 1 or 2 |
+| `<framing>` | `<modbus-connection>`, `<modbus-server>` | `mbap` | `mbap` is stock's framing, on TCP and on a serial port. `rtu` is Modbus RTU: slave address (`<unit-id>`), PDU, CRC-16. It needs a serial endpoint. A frame ends at a silence of 3.5 characters, which is 1.75 ms above 19200 baud. A frame with a bad CRC or for another slave address gets no reply. A server in `rtu` framing reads `<unit-id>` without `--strict` and answers only that address |
 | `<event-logging>` | `<modbus-client>` | none | a file for one line per request (stock's client keeps no log, so there is no default file) |
 
 **Tags.** Every point's `<tag>` is declared as a device-local tag of the point's kind, starting at 0 or false, so a client config needs no

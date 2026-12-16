@@ -396,6 +396,34 @@ pub struct Conn {
     rx: Vec<u8>,
 }
 
+/// The reply PDU to a request for unit `uid`. `None`: not for this device (SPEC Q1 under `--strict`, and always on RTU), so no
+/// reply and the connection stays up.
+fn answer(dev: &Device, store: &Store, log: &EventLog, uid: u8, pdu: &[u8]) -> Option<Vec<u8>> {
+    if dev.unit.is_some_and(|u| u != uid) {
+        log.log(
+            "error",
+            "modbus request",
+            format!("ignoring a request for unit id {uid}"),
+        );
+        return None;
+    }
+    Some(dev.handle(store, log, pdu))
+}
+
+/// The reply frame to one RTU request frame. `None`: no reply, for a frame with a bad CRC (as on a real line) or for another
+/// slave address.
+pub fn rtu(dev: &Device, store: &Store, log: &EventLog, frame: &[u8]) -> Option<Vec<u8>> {
+    let Ok((uid, pdu)) = codec::rtu_parse(frame) else {
+        log.log(
+            "error",
+            "modbus request",
+            "ignoring an RTU frame that is not whole or has a bad CRC",
+        );
+        return None;
+    };
+    answer(dev, store, log, uid, pdu).map(|r| codec::rtu_frame(uid, &r))
+}
+
 impl Conn {
     pub fn new() -> Conn {
         Conn::default()
@@ -422,15 +450,8 @@ impl Conn {
                     pdu,
                     used,
                 } => {
-                    if dev.unit.is_some_and(|u| u != uid) {
-                        // SPEC Q1 under `--strict`: not for this device, so no reply (the connection stays up)
-                        log.log(
-                            "error",
-                            "modbus request",
-                            format!("ignoring a request for unit id {uid}"),
-                        );
-                    } else {
-                        out.extend(codec::frame(tid, uid, &dev.handle(store, log, pdu)));
+                    if let Some(r) = answer(dev, store, log, uid, pdu) {
+                        out.extend(codec::frame(tid, uid, &r));
                     }
                     self.rx.drain(..used);
                 }
@@ -1002,5 +1023,52 @@ mod tests {
             max: 2000.0,
         };
         assert!((neg.unscale(neg.scale(-1.0)) + 1.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn an_rtu_request_gets_an_rtu_reply_with_the_same_address() {
+        let r = rig(4);
+        let req = codec::rtu_frame(9, &[1, 0, 0, 0, 2]);
+        let want = codec::rtu_frame(9, &r.dev.handle(&r.store, &r.log, &[1, 0, 0, 0, 2]));
+        assert_eq!(rtu(&r.dev, &r.store, &r.log, &req), Some(want));
+        let mut bad = req.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        assert_eq!(rtu(&r.dev, &r.store, &r.log, &bad), None);
+        assert_eq!(rtu(&r.dev, &r.store, &r.log, &req[..3]), None);
+        assert!(
+            r.lines().iter().any(|l| l.contains("bad CRC")),
+            "{:?}",
+            r.lines()
+        );
+    }
+
+    #[test]
+    fn an_rtu_request_for_another_address_gets_no_reply() {
+        let mut r = rig(4);
+        r.dev.unit = Some(2);
+        assert_eq!(
+            rtu(
+                &r.dev,
+                &r.store,
+                &r.log,
+                &codec::rtu_frame(3, &[1, 0, 0, 0, 1])
+            ),
+            None
+        );
+        assert!(rtu(
+            &r.dev,
+            &r.store,
+            &r.log,
+            &codec::rtu_frame(2, &[1, 0, 0, 0, 1])
+        )
+        .is_some());
+    }
+
+    #[test]
+    fn an_rtu_broadcast_gets_no_reply_whatever_the_unit_id() {
+        let mut r = rig(4);
+        r.dev.unit = Some(2);
+        let frame = codec::rtu_frame(0, &[1, 0, 0, 0, 1]);
+        assert_eq!(rtu(&r.dev, &r.store, &r.log, &frame), None);
     }
 }

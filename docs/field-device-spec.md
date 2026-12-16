@@ -281,7 +281,7 @@ file contents were not captured: UNVERIFIED on a live run). Replicate: ELK/dashb
 
 All three bind the address given in `<endpoint>` (`tcp://<ip>:<port>`, no wildcard assumption; a bind failure logs and leaves the server absent while the
 rest of the device keeps running, as stock). Serial endpoints (a path without `tcp://`) exist for Modbus and DNP3 (`MOD:comms/modbus/module/Server.cpp:46-55`,
-`.../dnp3/module/Server.cpp:38-52`), via `tokio-serial` at 9600 8N1 (`net::bind`, `src/fd/net.rs`). A serial port is one connection for the life of the
+`.../dnp3/module/Server.cpp:38-52`), via `tokio-serial` at 9600 8N1 (`net::bind`, `src/fd/net.rs`). A Modbus server also takes the ferrofire-only keys `<baud>`, `<parity>`, `<stop-bits>` and `<framing>` (`mbap`, the default, or `rtu`: slave address, PDU and CRC-16, frames split by a silence of 3.5 characters); see `docs/field-device-clients.md`. A serial port is one connection for the life of the
 device: no keepalive, no second-master check, and when the session ends (EIO once a pty's other side closes) the port is opened again after the accept pause.
 DNP3 also takes `udp://<ip>:<port>` (ww-8l7, an extra: stock has no UDP channel). The outstation binds one UDP socket, feeds each datagram to the same state
 machine as a TCP read and sends the reply to the datagram's sender as one datagram (no splitting below the 1500-byte MTU: IP fragments a long response).

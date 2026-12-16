@@ -9,8 +9,9 @@ use super::super::super::net;
 use super::super::super::store::Store;
 use super::super::client::{self as shared, Fep, Mode, Out};
 use super::super::Module;
-use super::codec::{self, Parse};
+use super::codec::{self, Framing, Parse};
 use super::device::{Range, DEFAULT_RANGE};
+use super::Line;
 use crate::hw;
 use crate::model::{Kind, Value};
 use roxmltree::Node;
@@ -293,6 +294,7 @@ pub struct Point {
 pub struct Conn {
     pub endpoint: String,
     pub unit: u8,
+    pub line: Line,
     pub points: Vec<Point>,
     pub fep: Option<Fep>,
     /// Stock keeps one range per address for the whole connection, the last one declared (holding registers, then input
@@ -468,6 +470,14 @@ fn points(
     Ok((points, ranges))
 }
 
+/// The `<unit-id>` of a connection: the slave address on RTU, else 0 when absent.
+fn client_unit(c: Node, ep: &str, line: Line) -> Result<u8, ConfigError> {
+    match line.rtu_unit(c, ep)? {
+        Some(u) => Ok(u),
+        None => Ok(number::<u8>(c, "unit-id")?.unwrap_or(0)),
+    }
+}
+
 fn connection(c: Node, mode: Mode, tags: &mut Tags, opts: &Opts) -> Result<Conn, ConfigError> {
     let fep = shared::fep_keys(c, mode, tags, opts)?;
     let (points, ranges) = points(c, mode, tags, opts)?;
@@ -478,9 +488,12 @@ fn connection(c: Node, mode: Mode, tags: &mut Tags, opts: &Opts) -> Result<Conn,
             crate::hint::show(&endpoint)
         )));
     }
+    let line = Line::parse(c, &endpoint)?;
+    let unit = client_unit(c, &endpoint, line)?;
     Ok(Conn {
+        line,
         endpoint,
-        unit: number::<u8>(c, "unit-id")?.unwrap_or(0),
+        unit,
         points,
         fep,
         ranges,
@@ -552,7 +565,7 @@ impl Client {
         for (i, c) in self.conns.into_iter().enumerate() {
             sessions.extend(c.fep.map(|fep| (i, c.points.clone(), fep)));
             points.extend(c.points.into_iter().map(|p| (p.tag.clone(), (i, p))));
-            links.push(Mutex::new(Link::new(c.endpoint, c.unit)));
+            links.push(Mutex::new(Link::new(c.endpoint, c.unit, c.line)));
             ranges.push(c.ranges);
         }
         let live = Live {
@@ -570,16 +583,18 @@ impl Client {
 struct Link {
     endpoint: String,
     unit: u8,
+    line: Line,
     stream: Option<net::Conn>,
     tid: u16,
     buf: Vec<u8>,
 }
 
 impl Link {
-    fn new(endpoint: String, unit: u8) -> Link {
+    fn new(endpoint: String, unit: u8, line: Line) -> Link {
         Link {
             endpoint,
             unit,
+            line,
             stream: None,
             tid: FIRST_TID,
             buf: vec![],
@@ -588,7 +603,12 @@ impl Link {
 
     async fn connect(&mut self) -> bool {
         self.buf.clear();
-        self.stream = match tokio::time::timeout(DEADLINE, net::connect(&self.endpoint)).await {
+        self.stream = match tokio::time::timeout(
+            DEADLINE,
+            net::connect_with(&self.endpoint, &self.line.serial),
+        )
+        .await
+        {
             Ok(Ok(s)) => {
                 s.nodelay();
                 Some(s)
@@ -621,6 +641,31 @@ impl Link {
     }
 
     async fn exchange(&mut self, tid: u16, pdu: &[u8]) -> Result<Vec<u8>, String> {
+        match self.line.framing {
+            Framing::Rtu => self.exchange_rtu(pdu).await,
+            Framing::Mbap => self.exchange_mbap(tid, pdu).await,
+        }
+    }
+
+    /// RTU: the reply is the one frame that follows the request, up to a silence of 3.5 characters.
+    async fn exchange_rtu(&mut self, pdu: &[u8]) -> Result<Vec<u8>, String> {
+        let Some(stream) = self.stream.as_mut() else {
+            return Err("not connected".into());
+        };
+        let io = |e: std::io::Error| e.to_string();
+        let request = codec::rtu_frame(self.unit, pdu);
+        stream.write_all(&request).await.map_err(io)?;
+        let frame = net::read_silence(stream, self.line.serial.gap())
+            .await
+            .map_err(io)?;
+        match codec::rtu_parse(&frame) {
+            Ok((uid, pdu)) if uid == self.unit => Ok(pdu.to_vec()),
+            Ok(_) => Err("the response is from another slave address".into()),
+            Err(why) => Err(why.into()),
+        }
+    }
+
+    async fn exchange_mbap(&mut self, tid: u16, pdu: &[u8]) -> Result<Vec<u8>, String> {
         let Some(stream) = self.stream.as_mut() else {
             return Err("not connected".into());
         };
@@ -1218,7 +1263,7 @@ mod tests {
             }
         });
         let live = Live {
-            links: vec![Mutex::new(Link::new(endpoint, 1))],
+            links: vec![Mutex::new(Link::new(endpoint, 1, Line::default()))],
             ranges: vec![BTreeMap::new()],
             points: BTreeMap::new(),
             store: Store::new(Default::default()),
@@ -1364,6 +1409,46 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.conns[0].unit, 7);
+        let on_port = |keys: &str| {
+            CONN.replace("tcp://127.0.0.1:1", "/dev/ttyS0")
+                .replace("<coil>", &format!("{keys}<coil>"))
+        };
+        let err = |keys: &str| {
+            parse(&on_port(keys), &Opts::default())
+                .err()
+                .expect("an error")
+                .0
+        };
+        // bad line keys name the endpoint (Line::parse is shared with the server)
+        for (keys, said) in [
+            ("<baud>0</baud>", "<baud>"),
+            ("<framing>ascii</framing>", "`ascii` is not mbap or rtu"),
+        ] {
+            let e = err(keys);
+            assert!(e.starts_with("endpoint `/dev/ttyS0`: "), "{e}");
+            assert!(e.contains(said), "{e}");
+        }
+        // RTU address 0 is broadcast, which no slave answers: the unit id is required and 1 to 247
+        for keys in [
+            "<framing>rtu</framing>",
+            "<framing>rtu</framing><unit-id>0</unit-id>",
+            "<framing>rtu</framing><unit-id>248</unit-id>",
+        ] {
+            let e = err(keys);
+            assert!(
+                e.contains("endpoint `/dev/ttyS0`: <framing> rtu needs a <unit-id> from 1 to 247"),
+                "{e}"
+            );
+        }
+        let (c, _) = parse(
+            &on_port("<framing>rtu</framing><unit-id>247</unit-id>"),
+            &Opts::default(),
+        )
+        .unwrap();
+        assert_eq!(c.conns[0].unit, 247);
+        // MBAP keeps the default unit id 0
+        let (c, _) = parse(&on_port(""), &Opts::default()).unwrap();
+        assert_eq!(c.conns[0].unit, 0);
     }
 
     #[test]
@@ -1924,7 +2009,11 @@ mod tests {
             .local_addr()
             .unwrap();
         let live = Arc::new(Live {
-            links: vec![Mutex::new(Link::new(format!("tcp://{dead}"), 1))],
+            links: vec![Mutex::new(Link::new(
+                format!("tcp://{dead}"),
+                1,
+                Line::default(),
+            ))],
             ranges: vec![BTreeMap::new()],
             points: BTreeMap::new(),
             store: store.clone(),
@@ -1956,6 +2045,62 @@ mod tests {
                 .unwrap()
                 .due(&store, tag, |v| key(&p, v));
             assert!(due.is_some(), "{tag} is due again, not stuck");
+        }
+    }
+
+    /// A link to unit 7 in RTU framing on a pty whose far end answers each request frame with `reply(request)` (nothing, if empty).
+    #[cfg(feature = "proto-serial")]
+    fn rtu_link(reply: impl Fn(&[u8]) -> Vec<u8> + Send + 'static) -> Link {
+        use tokio::io::AsyncWriteExt;
+        let (mut master, slave) = tokio_serial::SerialStream::pair().unwrap();
+        let line = Line {
+            framing: Framing::Rtu,
+            ..Line::default()
+        };
+        let gap = line.serial.gap();
+        tokio::spawn(async move {
+            while let Ok(req) = net::read_silence(&mut master, gap).await {
+                if req.is_empty() {
+                    break; // the link dropped its end
+                }
+                let r = reply(&req);
+                if !r.is_empty() {
+                    master.write_all(&r).await.unwrap();
+                }
+            }
+        });
+        let mut link = Link::new("pty".into(), 7, line);
+        link.stream = Some(net::Conn::Serial(slave));
+        link
+    }
+
+    #[cfg(feature = "proto-serial")]
+    #[tokio::test]
+    async fn an_rtu_request_is_the_unit_the_pdu_and_a_crc_and_its_reply_the_same() {
+        let mut link = rtu_link(|req| {
+            assert_eq!(req, codec::rtu_frame(7, &[3, 0, 1, 0, 1]));
+            codec::rtu_frame(7, &[3, 2, 0, 5])
+        });
+        assert_eq!(link.request(&[3, 0, 1, 0, 1]).await, Ok(vec![3, 2, 0, 5]));
+    }
+
+    #[cfg(feature = "proto-serial")]
+    #[tokio::test]
+    async fn an_rtu_reply_that_is_wrong_is_a_failure_that_says_why() {
+        let good = codec::rtu_frame(7, &[3, 2, 0, 5]);
+        let mut bad_crc = good.clone();
+        bad_crc[2] ^= 1;
+        let cases = [
+            (codec::rtu_frame(8, &[3, 2, 0, 5]), "another slave address"),
+            (bad_crc, "bad CRC"),
+            (vec![7, 3, 9], "at least 4 bytes"),
+            (vec![], "no response within"),
+        ];
+        for (reply, why) in cases {
+            let mut link = rtu_link(move |_| reply.clone());
+            let e = link.request(&[3, 0, 1, 0, 1]).await.unwrap_err();
+            assert!(e.contains(why), "{e}");
+            assert!(link.stream.is_none(), "{why}");
         }
     }
 }
