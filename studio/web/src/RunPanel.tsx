@@ -82,7 +82,7 @@ export function RunPanel({ onClose }: { onClose(): void }) {
         </label>
         <PlotTagPicker tags={tags} picked={chosen} groups={groups} onChange={setPicked} />
         <NormalizeSelect value={norm} onChange={setNorm} />
-        <h4>Timed writes</h4>
+        <h2>Timed writes</h2>
         {writes.map((w, i) => (
           <div className="wr" key={i}>
             <input className="in" aria-label="Write time" placeholder="t" value={w.t} onChange={(e) => edit(i, { t: e.target.value })} />

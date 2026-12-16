@@ -55,12 +55,12 @@ export function TutorPanel({ onClose }: { onClose(): void }) {
 
   return (
     <aside className="lessons" aria-label="Tutor">
-      <h3>
+      <h2>
         Tutor{" "}
         <button className="btn" onClick={onClose} aria-label="Close tutor">
           ×
         </button>
-      </h3>
+      </h2>
       {showDisclosure(t) && (
         <p className="sub">
           {DISCLOSURE}{" "}

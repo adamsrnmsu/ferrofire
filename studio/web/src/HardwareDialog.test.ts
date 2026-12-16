@@ -28,7 +28,7 @@ afterEach(() => {
 const render = (el: ReturnType<typeof createElement>) => act(async () => root.render(el));
 const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement;
 const click = (label: string) => act(async () => button(label).click());
-const heading = () => host.querySelector("h4")?.textContent;
+const heading = () => host.querySelector("h3")?.textContent;
 
 describe("HardwareDialog", () => {
   it("walks four steps in order, each saying what the operator needs", async () => {

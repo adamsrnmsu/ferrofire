@@ -76,7 +76,7 @@ export function LivePanel() {
   return (
     <aside className="insp">
       {run.rev < o.rev && <div className="banner">Diagram changed since start: restart to apply</div>}
-      <h3>Live controls</h3>
+      <h2>Live controls</h2>
       <div className="sub">Writes go through the same path an RTU uses</div>
       <input className="search" aria-label="Filter controls" placeholder="Filter tags…" value={find} onChange={(e) => setFind(e.target.value)} />
       {mine.length === 0 && <p className="sub">No writable tags.</p>}
@@ -125,7 +125,7 @@ export function LivePanel() {
           : [];
       })}
       {ladder && <Ladder key={ladder.block} name={ladder.program} block={ladder.block} onClose={() => setLadder(undefined)} />}
-      <h4>Event log</h4>
+      <h3>Event log</h3>
       <div className="log" aria-label="Event log">
         {log.length === 0 ? <span className="sub">Nothing written yet.</span> : log.map((l, i) => <div key={i}>{l}</div>)}
       </div>

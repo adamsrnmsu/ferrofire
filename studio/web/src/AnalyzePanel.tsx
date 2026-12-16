@@ -61,7 +61,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
   return (
     <aside className="analyze">
       <div className="head">
-        <h3>Analyze</h3>
+        <h2>Analyze</h2>
         <span>
           <button className="btn" disabled={busy !== undefined} onClick={() => void go(false)}>Analyze again</button>{" "}
           <button className="btn" onClick={onClose}>Close</button>

@@ -392,7 +392,7 @@ describe("ladder dialog", () => {
       // `into` is the dialog's program, so the block (which runs it) runs the imported ladder
       expect(send).toHaveBeenCalledWith([{ op: "import_tc6", xml: tc6, into: "p" }]);
       expect(Object.keys((h.state.open as { diagram: { programs: object } }).diagram.programs)).toEqual(["p"]);
-      expect(host.querySelector("h3")!.textContent).toBe("Ladder: p");
+      expect(host.querySelector("h2")!.textContent).toBe("Ladder: p");
       expect(status()).toBe("Imported Other as p. Undo restores the old one.");
       expect(program().rungs).toEqual([[{ coil: "z" }]]);
       await click(button("Undo"));
@@ -405,7 +405,7 @@ describe("ladder dialog", () => {
       await mount();
       await choose(file(two));
       expect(send).toHaveBeenCalledWith([{ op: "import_tc6", xml: two }]);
-      expect(host.querySelector("h3")!.textContent).toBe("Ladder: other");
+      expect(host.querySelector("h2")!.textContent).toBe("Ladder: other");
       expect(status()).toBe("Imported other, third. plc1 runs p, not other: set its program to other (Inspector) to run it.");
     });
     it("Export downloads <program>.xml", async () => {

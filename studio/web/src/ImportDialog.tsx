@@ -42,7 +42,7 @@ export function ImportDialog({ onClose }: { onClose(): void }) {
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog" role="dialog" aria-label="Import a case">
-        <h3>Import a case</h3>
+        <h2>Import a case</h2>
         {warnings ? (
           <>
             <p>

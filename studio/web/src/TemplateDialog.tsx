@@ -54,7 +54,7 @@ export function TemplateDialog({ onClose }: { onClose(): void }) {
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog" role="dialog" aria-label="New from template">
-        <h3>New from template</h3>
+        <h2>New from template</h2>
         {notice !== undefined ? (
           <>
             <p>
@@ -69,7 +69,7 @@ export function TemplateDialog({ onClose }: { onClose(): void }) {
           <>
             {groups.map(([cat, ts]) => (
               <section key={cat}>
-                <h4>{TITLES[cat]}</h4>
+                <h3>{TITLES[cat]}</h3>
                 {ts.map((t) => (
                   <button key={t.name} className="btn" aria-pressed={picked?.name === t.name} onClick={() => pick(t)}>
                     {t.title}

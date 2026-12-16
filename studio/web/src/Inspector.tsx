@@ -85,7 +85,7 @@ export function Explain({ o, block, filter = "" }: { o: Open; block: Block; filt
             Fault tag <span className="mono">{t.tag}</span>: {t.modes!.map((m, i) => `${i} ${m}`).join(", ")}
           </p>
         ))}
-      <h4>Explain</h4>
+      <h3>Explain</h3>
       {mine.map((t) => (
         <button key={t.tag} className="btn" onClick={() => void go(t.tag)}>
           Explain {t.tag}
@@ -123,13 +123,13 @@ function BlockInfo({ o, block, request, seen }: { o: Open; block: Block; request
   };
   return (
     <>
-      <h3>{block.id}</h3>
+      <h2>{block.id}</h2>
       <div className="sub">
         {block.type}
         {spec ? ` · ${spec.group}` : ""}
       </div>
       {spec && <p className="sub">{spec.doc}</p>}
-      <h4>Parameters</h4>
+      <h3>Parameters</h3>
       {(spec?.params.length ?? 0) >= FILTER_FROM && (
         <input className="in" aria-label="Filter parameters" placeholder="Filter parameters" value={filter} onChange={(e) => setFilter(e.target.value)} />
       )}
@@ -151,7 +151,7 @@ function BlockInfo({ o, block, request, seen }: { o: Open; block: Block; request
           ))}
         </tbody>
       </table>
-      <h4>Ports</h4>
+      <h3>Ports</h3>
       <table>
         <tbody>
           {ports.map((p) => (
@@ -181,9 +181,9 @@ function ModelInfo({ o }: { o: Open }) {
   const d = o.diagram;
   return (
     <>
-      <h3>{o.name}</h3>
+      <h2>{o.name}</h2>
       <div className="sub">{d.blocks.length} blocks · {d.wires.length} wires</div>
-      <h4>Model</h4>
+      <h3>Model</h3>
       <table>
         <tbody>
           <tr><td>dt (s)</td><td><span className="val">{d.dt}</span></td></tr>
@@ -193,7 +193,7 @@ function ModelInfo({ o }: { o: Open }) {
           ))}
         </tbody>
       </table>
-      <h4>Published tags</h4>
+      <h3>Published tags</h3>
       {(d.publish ?? []).length === 0 ? <div className="sub">Every output block.</div> : (d.publish ?? []).map((t) => <div key={t}><span className="tag">{t}</span></div>)}
     </>
   );

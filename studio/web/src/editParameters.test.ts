@@ -55,7 +55,7 @@ it("a double-click closes Lessons, shows the block's inspector and focuses its f
   expect(host.querySelector(".lessons")).not.toBeNull();
   await click("double-click b1");
   expect(host.querySelector(".lessons")).toBeNull();
-  expect(host.querySelector(".insp h3")!.textContent).toBe("b1");
+  expect(host.querySelector(".insp h2")!.textContent).toBe("b1");
   expect(document.activeElement).toBe(host.querySelector('[aria-label="alpha"]'));
 });
 

@@ -32,7 +32,7 @@ export function CoordsDialog({ onClose, onArrange }: { onClose(): void; onArrang
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog" role="dialog" aria-label="Geographic coordinates">
-        <h3>Geographic layout</h3>
+        <h2>Geographic layout</h2>
         <p className="sub">One block or bus number per line: id, x, y (for example `bus_1, 10, 20` or `650 10 20`).</p>
         <textarea className="paste" aria-label="Coordinates" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
         {error && <div className="err">{error}</div>}

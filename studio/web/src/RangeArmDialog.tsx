@@ -76,7 +76,7 @@ export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, check =
   return (
     <div className="scrim">
       <div ref={box} tabIndex={-1} className="dialog" role="dialog" aria-modal="true" aria-label="Arm range writes" onKeyDown={(e) => trap(e, onCancel)}>
-        <h3>Arm range writes</h3>
+        <h2>Arm range writes</h2>
         <p className="err">
           Armed, Studio can send one kind of write: the same value that a tag has now, to a tag of the hosts you pick. The process should not
           change. It still goes to the real provider. Arming lasts at most 15 minutes and every step goes in the audit file.

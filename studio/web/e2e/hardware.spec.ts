@@ -126,7 +126,7 @@ test.describe("light theme", () => {
         const c = getComputedStyle(el).color.match(/\d+/g)!.map((v) => Number(v) / 255);
         return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
       });
-    for (const sel of ["h3", "h4", ".steps li", ".dev b", ".dev .mono", ".dev div", "p.sub"]) {
+    for (const sel of ["h2", "h3", ".steps li", ".dev b", ".dev .mono", ".dev div", "p.sub"]) {
       expect(await lum(sel), sel).toBeLessThan(0.5);
     }
   });

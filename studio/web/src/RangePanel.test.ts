@@ -100,7 +100,7 @@ describe("Sync tab", () => {
     await tab("Sync");
     expect(host.querySelector("[aria-label='Sync summary']")!.textContent).toContain("rtu-1: 9 problems in 2 kinds");
     const cards = [...host.querySelectorAll("section")];
-    expect(cards.map((c) => c.querySelector("h4")!.textContent)).toEqual(["Tags the provider does not serve (8)", "Device writes to another provider (1)"]);
+    expect(cards.map((c) => c.querySelector("h3")!.textContent)).toEqual(["Tags the provider does not serve (8)", "Device writes to another provider (1)"]);
     const first = cards[0]!.textContent!;
     expect(first).toContain("Error");
     expect(first).toContain("What this means");
@@ -235,7 +235,7 @@ describe("Test tab", () => {
     await open(pass);
     expect(h.api).toHaveBeenCalledWith("POST", "/api/range/rtu-1/test");
     expect(host.querySelector("[aria-label='Test summary']")!.textContent).toContain("4 of 4 checks passed.");
-    expect([...host.querySelectorAll("section h4")].map((x) => x.textContent)).toEqual(["Studio reaches the device", "The provider answers QUERY", "Every configured tag is served", "The device reports its status"]);
+    expect([...host.querySelectorAll("section h3")].map((x) => x.textContent)).toEqual(["Studio reaches the device", "The provider answers QUERY", "Every configured tag is served", "The device reports its status"]);
     expect(host.querySelectorAll("section")[0]!.textContent).toContain("Pass");
     expect(host.querySelectorAll("table")).toHaveLength(0);
     expect(host.querySelectorAll("[aria-label=Endpoints] li")).toHaveLength(3);

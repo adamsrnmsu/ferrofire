@@ -251,7 +251,7 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog ladder" role="dialog" aria-label={`Ladder ${name}`}>
-        <h3>Ladder: {name}</h3>
+        <h2>Ladder: {name}</h2>
         <div className="ladder-tools" role="toolbar" aria-label="Ladder tools">
           {running && <span className="sub">Stop the run to edit</span>}
           {TOOLS.map(([t, label]) => (

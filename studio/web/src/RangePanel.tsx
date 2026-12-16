@@ -45,7 +45,7 @@ function NodeTab({ n, state }: { n: RNode; state: RangeState }) {
   const issues = state.range!.issues.filter((i) => i.host === n.host);
   return (
     <>
-      <h3>{n.host}</h3>
+      <h2>{n.host}</h2>
       <div className="sub">
         {roleName(n.role)} · {n.os || "no os"}
       </div>
@@ -58,7 +58,7 @@ function NodeTab({ n, state }: { n: RNode; state: RangeState }) {
           {i.severity}: {i.msg}
         </p>
       ))}
-      <h4>Interfaces</h4>
+      <h3>Interfaces</h3>
       <table aria-label="Interfaces">
         <thead>
           <tr>
@@ -77,7 +77,7 @@ function NodeTab({ n, state }: { n: RNode; state: RangeState }) {
           ))}
         </tbody>
       </table>
-      <h4>Endpoints</h4>
+      <h3>Endpoints</h3>
       <table aria-label="Endpoints">
         <thead>
           <tr>
@@ -94,7 +94,7 @@ function NodeTab({ n, state }: { n: RNode; state: RangeState }) {
           ))}
         </tbody>
       </table>
-      <h4>Points</h4>
+      <h3>Points</h3>
       <Points n={n} values={state.values} />
     </>
   );
@@ -130,7 +130,7 @@ function ArmTab({ n, state, arm }: { n: RNode; state: RangeState; arm: ArmCtl | 
   };
   return (
     <>
-      <h3>Arm</h3>
+      <h2>Arm</h2>
       <p className="sub">Armed, Studio sends one write: a tag set to the value it has now. Nothing else.</p>
       {arm?.armed ? (
         <button className="btn red" onClick={arm.disarm}>
@@ -142,7 +142,7 @@ function ArmTab({ n, state, arm }: { n: RNode; state: RangeState; arm: ArmCtl | 
         </button>
       )}
       {!state.connected && <p className="sub">Connect first.</p>}
-      <h4>Same-value test</h4>
+      <h3>Same-value test</h3>
       <select className="sel" aria-label="Tag to test" value={pick} onChange={(e) => setTag(e.target.value)}>
         {outputs.map((o) => (
           <option key={o}>{o}</option>
@@ -154,7 +154,7 @@ function ArmTab({ n, state, arm }: { n: RNode; state: RangeState; arm: ArmCtl | 
       {gateway && <p className="sub">An OPC UA gateway takes writes on its OPC UA port (ferrofire opc write), so it has no same-value test.</p>}
       {!inScope && <p className="sub">Arm this host first.</p>}
       {out && <p className="sub">{out}</p>}
-      <h4>Audit</h4>
+      <h3>Audit</h3>
       <ul aria-label="Audit lines" className="mono">
         {lines.map((l, i) => (
           <li key={i}>{l.line}</li>

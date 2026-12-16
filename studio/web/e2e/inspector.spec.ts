@@ -21,7 +21,7 @@ const param = (d: Awaited<ReturnType<typeof stored>>, id: string, p: string) => 
 test("a numeric edit is stored and advances the revision", async ({ page, request }) => {
   const before = await stored(request);
   await pickNode(page, "gen_1");
-  await expect(page.locator(".insp h3")).toHaveText("gen_1");
+  await expect(page.locator(".insp h2")).toHaveText("gen_1");
   const field = page.locator(".insp").getByLabel("pmax", { exact: true });
   await expect(field).toHaveValue("250");
   await field.fill("260");
@@ -36,7 +36,7 @@ test("every parameter of the block's type has a field labelled by its name", asy
   const gen = reg.find((b) => b.name === "generator")!;
   expect(gen.params.length).toBeGreaterThan(0);
   await pickNode(page, "gen_1");
-  await expect(page.locator(".insp h3")).toHaveText("gen_1");
+  await expect(page.locator(".insp h2")).toHaveText("gen_1");
   for (const p of gen.params) await expect(page.locator(".insp").getByLabel(p.name, { exact: true })).toHaveCount(1);
 });
 
@@ -60,10 +60,10 @@ test("a non-number in a number field is kept as text and flagged, and retyping a
 
 test("selecting another block shows that block's parameters", async ({ page }) => {
   await pickNode(page, "gen_1");
-  await expect(page.locator(".insp h3")).toHaveText("gen_1");
+  await expect(page.locator(".insp h2")).toHaveText("gen_1");
   await expect(page.locator(".insp").getByLabel("pmax", { exact: true })).toHaveValue("250");
   await pickNode(page, "gen_2");
-  await expect(page.locator(".insp h3")).toHaveText("gen_2");
+  await expect(page.locator(".insp h2")).toHaveText("gen_2");
   await expect(page.locator(".insp").getByLabel("h_s", { exact: true })).toHaveValue("6.4");
   await expect(page.locator(".insp").getByLabel("pmax", { exact: true })).not.toHaveValue("250");
 });
