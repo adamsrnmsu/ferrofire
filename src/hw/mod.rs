@@ -80,6 +80,8 @@ pub struct DeviceSpec {
     pub timeout_ms: u64,
     /// Rewrite every output at least every 250 ms, so the device's own watchdog sees a live writer.
     pub watchdog: bool,
+    /// At a stop with the connection lost, connect once (within `timeout_ms`) to write the safe values. `false`: skip them.
+    pub reconnect_on_stop: bool,
     pub points: Vec<Point>,
 }
 

@@ -64,6 +64,10 @@ fn t4_diagram(t4: &FakeT4, params: &str) -> String {
 fn labjack_t4_lowers_to_the_t4_map() {
     let t4 = FakeT4::start();
     let mut m = Model::load(&t4_diagram(&t4, "fio4_dir: out, fio6_dir: in")).unwrap();
+    assert!(
+        m.hardware_specs()[0].reconnect_on_stop,
+        "a diagram device reconnects at a stop"
+    );
     // AIN0 (address 0, float32) read, DAC0 (1000, float32) and FIO4 (2004, uint16) written
     t4.set_ain(0, 1.5);
     t4.set_fio(6, true);
