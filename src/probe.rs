@@ -685,11 +685,7 @@ fn write(
     let points = &expand_points(req, points)?[..];
     let r = write_request(points)?;
     if let Some(f) = model {
-        let yaml = std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?;
-        check_points(
-            &Model::load_in(&yaml, std::path::Path::new(&f).parent())?,
-            points,
-        )?;
+        check_points(&crate::bennu::load_model(Some(&f))?, points)?;
     }
     if dry_run {
         print_lines(std::iter::once(format!(
@@ -895,8 +891,7 @@ struct Flags {
 fn load_script(path: &str, model: Option<&str>) -> Result<Vec<Step>, String> {
     let steps = parse_script(&std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?)?;
     if let Some(m) = model {
-        let yaml = std::fs::read_to_string(m).map_err(|e| format!("{m}: {e}"))?;
-        let model = Model::load_in(&yaml, std::path::Path::new(m).parent())?;
+        let model = crate::bennu::load_model(Some(m))?;
         for (i, s) in steps.iter().enumerate() {
             check_points(&model, &s.points()).map_err(|e| format!("step {}: {e}", i + 1))?;
         }
