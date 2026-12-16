@@ -69,7 +69,7 @@ pub enum Bound {
 }
 
 /// Bind a server endpoint that may be a serial device path (`<modbus-server>`, `<dnp3-server>`). A failure is the caller's to log.
-pub async fn bind(ep: &str) -> Result<Bound, String> {
+pub async fn bind(ep: &str, cfg: &Serial) -> Result<Bound, String> {
     match parse(ep)? {
         Endpoint::Tcp(_) => listen(ep).await.map(Bound::Tcp),
         Endpoint::Udp(a) => UdpSocket::bind(a)
@@ -77,7 +77,7 @@ pub async fn bind(ep: &str) -> Result<Bound, String> {
             .map(Bound::Udp)
             .map_err(|e| format!("bind udp://{a}: {e}")),
         #[cfg(feature = "proto-serial")]
-        Endpoint::Serial(p) => open_serial(&p).map(|s| Bound::Serial(p, s)),
+        Endpoint::Serial(p) => open_serial(&p, cfg).map(|s| Bound::Serial(p, s)),
         #[cfg(not(feature = "proto-serial"))]
         Endpoint::Serial(p) => Err(format!("serial endpoint {p}: built without proto-serial")),
     }
@@ -89,6 +89,7 @@ pub async fn bind(ep: &str) -> Result<Bound, String> {
 #[cfg(feature = "proto-serial")]
 pub async fn serial_loop<F: std::future::Future<Output = ()>>(
     path: &str,
+    cfg: &Serial,
     port: tokio_serial::SerialStream,
     stop: &CancellationToken,
     mut serve: impl FnMut(Conn) -> F,
@@ -103,7 +104,7 @@ pub async fn serial_loop<F: std::future::Future<Output = ()>>(
         }
         let p = pause.map_or(FIRST, backoff);
         tokio::select! { _ = stop.cancelled() => return, _ = tokio::time::sleep(p) => {} }
-        match open_serial(path) {
+        match open_serial(path, cfg) {
             Ok(s) => port = Some(s),
             Err(e) => {
                 if pause.is_none() {
@@ -229,14 +230,97 @@ impl AsyncWrite for Conn {
     }
 }
 
-/// Open a serial device as stock does: 9600 8N1, no flow control, raw. Stock Modbus never applies its stored 9600 8N1 and runs
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Parity {
+    #[default]
+    None,
+    Even,
+    Odd,
+}
+
+/// The line settings of a serial endpoint: 8 data bits, and these. The default is stock's 9600 8N1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Serial {
+    pub baud: u32,
+    pub parity: Parity,
+    /// 1 or 2.
+    pub stop_bits: u8,
+}
+
+impl Default for Serial {
+    fn default() -> Serial {
+        Serial {
+            baud: 9600,
+            parity: Parity::None,
+            stop_bits: 1,
+        }
+    }
+}
+
+impl Serial {
+    /// The Modbus RTU inter-frame gap: 3.5 characters of 1 start bit, 8 data bits, the parity bit if any and the stop bits; a
+    /// fixed 1.75 ms above 19200 baud (Modbus over Serial Line 1.02, 2.5.1.1).
+    pub fn gap(&self) -> Duration {
+        let bits = 9 + u64::from(self.parity != Parity::None) + u64::from(self.stop_bits);
+        match self.baud > 19200 {
+            true => Duration::from_micros(1750),
+            false => Duration::from_micros(3_500_000 * bits / u64::from(self.baud)),
+        }
+    }
+}
+
+/// Read one frame that ends in silence: bytes up to the first pause of `gap` after a byte (the RTU frame delimiter). An empty
+/// frame is the end of the stream.
+pub async fn read_silence<R: AsyncRead + Unpin>(r: &mut R, gap: Duration) -> io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let (mut frame, mut chunk) = (vec![], [0u8; 256]);
+    loop {
+        let n = match frame.is_empty() {
+            true => r.read(&mut chunk).await?,
+            false => match tokio::time::timeout(gap, r.read(&mut chunk)).await {
+                Ok(n) => n?,
+                Err(_) => return Ok(frame),
+            },
+        };
+        if n == 0 {
+            return Ok(frame);
+        }
+        frame.extend_from_slice(&chunk[..n]);
+    }
+}
+
+#[cfg(feature = "proto-serial")]
+impl From<Parity> for tokio_serial::Parity {
+    fn from(p: Parity) -> Self {
+        match p {
+            Parity::None => Self::None,
+            Parity::Even => Self::Even,
+            Parity::Odd => Self::Odd,
+        }
+    }
+}
+
+/// Open a serial device, 8 data bits, no flow control, raw. Stock Modbus never applies its stored 9600 8N1 and runs
 /// the port at OS defaults (asio opens it raw); opendnp3 applies `SerialSettings` and its 500 ms `asyncOpenDelay` is never read.
 #[cfg(feature = "proto-serial")]
-pub fn open_serial(path: &str) -> Result<tokio_serial::SerialStream, String> {
+pub fn open_serial(path: &str, cfg: &Serial) -> Result<tokio_serial::SerialStream, String> {
     use tokio_serial::SerialPortBuilderExt;
-    tokio_serial::new(path, 9600)
+    let (baud, parity, stop) = serial_params(cfg);
+    tokio_serial::new(path, baud)
+        .parity(parity)
+        .stop_bits(stop)
         .open_native_async()
         .map_err(|e| format!("open {path}: {e}"))
+}
+
+/// The baud rate, parity and stop bits `open_serial` applies.
+#[cfg(feature = "proto-serial")]
+fn serial_params(cfg: &Serial) -> (u32, tokio_serial::Parity, tokio_serial::StopBits) {
+    let stop = match cfg.stop_bits {
+        2 => tokio_serial::StopBits::Two,
+        _ => tokio_serial::StopBits::One,
+    };
+    (cfg.baud, cfg.parity.into(), stop)
 }
 
 /// `host:port` of a `tcp://hostname:port` client endpoint (`None`: an IP, or another scheme, for `parse`). The name is resolved at
@@ -270,6 +354,11 @@ async fn connect_name(name: Result<&str, String>) -> Result<Conn, String> {
 /// Connect a client endpoint: `tcp://ip:port`, `udp://ip:port` (a socket on an ephemeral port, connected to the peer: it
 /// succeeds whether or not anyone listens, and a refused datagram fails a later write), or a serial device path.
 pub async fn connect(ep: &str) -> Result<Conn, String> {
+    connect_with(ep, &Serial::default()).await
+}
+
+/// `connect`, a serial device opened with `cfg`.
+pub async fn connect_with(ep: &str, cfg: &Serial) -> Result<Conn, String> {
     if let Some(name) = tcp_name(ep) {
         return connect_name(name).await;
     }
@@ -293,7 +382,7 @@ pub async fn connect(ep: &str) -> Result<Conn, String> {
                 .map_err(|e| format!("connect udp://{addr}: {e}"))
         }
         #[cfg(feature = "proto-serial")]
-        Endpoint::Serial(p) => open_serial(&p).map(Conn::Serial),
+        Endpoint::Serial(p) => open_serial(&p, cfg).map(Conn::Serial),
         #[cfg(not(feature = "proto-serial"))]
         Endpoint::Serial(p) => Err(format!("serial endpoint {p}: built without proto-serial")),
     }
@@ -302,6 +391,71 @@ pub async fn connect(ep: &str) -> Result<Conn, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn line(baud: u32, parity: Parity, stop_bits: u8) -> Serial {
+        Serial {
+            baud,
+            parity,
+            stop_bits,
+        }
+    }
+
+    #[test]
+    fn the_default_line_is_9600_8n1() {
+        assert_eq!(Serial::default(), line(9600, Parity::None, 1));
+    }
+
+    #[test]
+    fn the_rtu_gap_is_3_5_characters_up_to_19200_baud_and_1750_us_above() {
+        let us = |s: Serial| s.gap().as_micros();
+        // 10 bits a character at 8N1, 11 with a parity bit or two stop bits
+        assert_eq!(us(line(9600, Parity::None, 1)), 3645);
+        assert_eq!(us(line(9600, Parity::Even, 1)), 4010);
+        assert_eq!(us(line(9600, Parity::None, 2)), 4010);
+        assert_eq!(us(line(9600, Parity::Odd, 2)), 4375);
+        assert_eq!(us(line(19200, Parity::None, 1)), 1822);
+        assert_eq!(us(line(19201, Parity::None, 1)), 1750);
+        assert_eq!(us(line(115200, Parity::Even, 2)), 1750);
+    }
+
+    #[tokio::test]
+    async fn a_frame_ends_at_the_silence_and_not_at_the_end_of_a_read() {
+        use tokio::io::AsyncWriteExt;
+        let (mut a, mut b) = tokio::io::duplex(64);
+        let gap = Duration::from_millis(100);
+        let w = tokio::spawn(async move {
+            a.write_all(b"ab").await.unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            a.write_all(b"cd").await.unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            a.write_all(b"ef").await.unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        });
+        assert_eq!(read_silence(&mut b, gap).await.unwrap(), b"abcd");
+        assert_eq!(read_silence(&mut b, gap).await.unwrap(), b"ef");
+        w.await.unwrap();
+        assert!(read_silence(&mut b, gap).await.unwrap().is_empty());
+    }
+
+    #[cfg(feature = "proto-serial")]
+    #[test]
+    fn parity_maps_to_the_same_word() {
+        use tokio_serial::Parity as P;
+        assert_eq!(P::from(Parity::None), P::None);
+        assert_eq!(P::from(Parity::Even), P::Even);
+        assert_eq!(P::from(Parity::Odd), P::Odd);
+    }
+
+    #[cfg(feature = "proto-serial")]
+    #[test]
+    fn open_serial_applies_the_baud_rate_parity_and_the_stop_bits() {
+        use tokio_serial::{Parity as P, StopBits as S};
+        assert_eq!(
+            serial_params(&line(19200, Parity::Even, 2)),
+            (19200, P::Even, S::Two)
+        );
+        assert_eq!(serial_params(&Serial::default()), (9600, P::None, S::One));
+    }
 
     #[test]
     fn parse_endpoints() {
@@ -355,7 +509,7 @@ mod tests {
     async fn a_serial_port_is_opened_again_after_its_session_ends() {
         let (_master, slave) = tokio_serial::SerialStream::pair().unwrap();
         let path = tokio_serial::SerialPort::name(&slave).unwrap();
-        let Ok(Bound::Serial(p, port)) = bind(&path).await else {
+        let Ok(Bound::Serial(p, port)) = bind(&path, &Serial::default()).await else {
             panic!("{path} should open as a serial endpoint")
         };
         let (stop, n) = (CancellationToken::new(), std::cell::Cell::new(0));
@@ -366,9 +520,12 @@ mod tests {
             }
             async {}
         };
-        serial_loop(&p, port, &stop, session, |e| panic!("{e}")).await;
+        serial_loop(&p, &Serial::default(), port, &stop, session, |e| {
+            panic!("{e}")
+        })
+        .await;
         assert_eq!(n.get(), 3);
-        assert!(bind("/dev/no-such-tty")
+        assert!(bind("/dev/no-such-tty", &Serial::default())
             .await
             .err()
             .unwrap()
@@ -435,7 +592,7 @@ mod tests {
     #[tokio::test]
     async fn a_udp_connection_sends_and_reads_whole_datagrams() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let Ok(Bound::Udp(server)) = bind("udp://127.0.0.1:0").await else {
+        let Ok(Bound::Udp(server)) = bind("udp://127.0.0.1:0", &Serial::default()).await else {
             panic!("udp:// should bind a UDP socket")
         };
         let ep = format!("udp://{}", server.local_addr().unwrap());

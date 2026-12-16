@@ -6,12 +6,13 @@ pub mod client;
 pub mod codec;
 pub mod device;
 
-use super::super::config::{number, require, text, ConfigError, Opts, Tags};
+use super::super::config::{bounded, number, require, text, ConfigError, Opts, Tags};
 use super::super::eventlog::EventLog;
 use super::super::net;
 use super::super::store::Store;
 use super::Module;
 use crate::model::Kind;
+use codec::Framing;
 use device::{Close, Conn, Device, Range, Reg, DEFAULT_RANGE};
 use roxmltree::Node;
 use std::collections::BTreeMap;
@@ -24,8 +25,98 @@ use tokio_util::sync::CancellationToken;
 /// A reply that cannot be written within this long ends the connection.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The ferrofire-only line keys of a `<modbus-server>` or `<modbus-connection>`: `<baud>`, `<parity>`, `<stop-bits>` (a serial
+/// endpoint) and `<framing>`. The default is stock's: 9600 8N1, MBAP.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Line {
+    pub serial: net::Serial,
+    pub framing: Framing,
+}
+
+impl Line {
+    /// The keys of `n`, whose endpoint is `ep`; a bad value is an error naming the endpoint.
+    pub fn parse(n: Node, ep: &str) -> Result<Line, ConfigError> {
+        let line = Line::keys(n)
+            .map_err(|e| ConfigError(format!("endpoint `{}`: {}", crate::hint::show(ep), e.0)))?;
+        match (line.framing, net::parse(ep)) {
+            (Framing::Rtu, Ok(net::Endpoint::Serial(_))) | (Framing::Mbap, _) => Ok(line),
+            _ => Err(ConfigError(format!(
+                "endpoint `{}`: <framing> rtu needs a serial endpoint",
+                crate::hint::show(ep)
+            ))),
+        }
+    }
+
+    /// The `<unit-id>` of an RTU endpoint, which must be a slave address (1 to 247: address 0 is broadcast, which no slave
+    /// answers). `None` for MBAP, where the caller reads `<unit-id>` as before.
+    pub fn rtu_unit(self, n: Node, ep: &str) -> Result<Option<u8>, ConfigError> {
+        if self.framing == Framing::Mbap {
+            return Ok(None);
+        }
+        match number::<u8>(n, "unit-id")? {
+            Some(u @ 1..=247) => Ok(Some(u)),
+            _ => Err(ConfigError(format!(
+                "endpoint `{}`: <framing> rtu needs a <unit-id> from 1 to 247",
+                crate::hint::show(ep)
+            ))),
+        }
+    }
+
+    fn keys(n: Node) -> Result<Line, ConfigError> {
+        use net::Parity::{Even, None as No, Odd};
+        Ok(Line {
+            serial: net::Serial {
+                baud: bounded(n, "baud", 9600, 1..=4_000_000)?,
+                parity: pick(n, "parity", &[("none", No), ("even", Even), ("odd", Odd)])?,
+                stop_bits: pick(n, "stop-bits", &[("1", 1), ("2", 2)])?,
+            },
+            framing: pick(
+                n,
+                "framing",
+                &[("mbap", Framing::Mbap), ("rtu", Framing::Rtu)],
+            )?,
+        })
+    }
+}
+
+/// The value of child `key` of `n` from `names` (the first, when `key` is absent); anything else names the choices.
+fn pick<T: Copy>(n: Node, key: &str, names: &[(&str, T)]) -> Result<T, ConfigError> {
+    let Some(v) = text(n, key) else {
+        return Ok(names[0].1);
+    };
+    match names.iter().find(|(name, _)| *name == v) {
+        Some((_, t)) => Ok(*t),
+        None => Err(ConfigError(format!(
+            "<{key}> `{}` is not {}",
+            crate::hint::show(&v),
+            names
+                .iter()
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>()
+                .join(" or ")
+        ))),
+    }
+}
+
+/// `<unit-id>` of a server, read (and checked for being a byte) only when `read`.
+fn unit_id(node: Node, read: bool) -> Result<Option<u8>, ConfigError> {
+    match read {
+        true => number::<u8>(node, "unit-id"),
+        false => Ok(None),
+    }
+}
+
+/// The `<unit-id>` of a server: the slave address on RTU, else read only under `--strict`.
+fn server_unit(n: Node, ep: &str, line: Line, strict: bool) -> Result<Option<u8>, ConfigError> {
+    match line.rtu_unit(n, ep)? {
+        Some(u) => Ok(Some(u)),
+        None => unit_id(n, strict),
+    }
+}
+
 pub struct Server {
     endpoint: String,
+    line: Line,
     log: Arc<EventLog>,
     dev: Device,
 }
@@ -84,6 +175,7 @@ impl Server {
 impl Module for Server {
     fn parse(node: Node, tags: &mut Tags, opts: &Opts) -> Result<Self, ConfigError> {
         let endpoint = require(node, "endpoint")?;
+        let line = Line::parse(node, &endpoint)?;
         let log = Arc::new(EventLog::open(
             text(node, "event-logging").as_deref(),
             "modbus-server",
@@ -94,18 +186,21 @@ impl Module for Server {
             holding: table(node, "holding-register", Kind::Analog, tags, opts)?,
             input: table(node, "input-register", Kind::Analog, tags, opts)?,
             strict: opts.strict,
-            // stock ignores `<unit-id>` on a server, so it is read (and checked for being a byte) only under `--strict`
-            unit: match opts.strict {
-                true => number::<u8>(node, "unit-id")?,
-                false => None,
-            },
+            // stock ignores `<unit-id>` on a server, so it is read (and checked for being a byte) only under `--strict`; the slave
+            // address of RTU is the unit id, always required
+            unit: server_unit(node, &endpoint, line, opts.strict)?,
             wrap: opts.compat_wrap,
         };
-        Ok(Server { endpoint, log, dev })
+        Ok(Server {
+            endpoint,
+            line,
+            log,
+            dev,
+        })
     }
 
     async fn run(self, store: Store, stop: CancellationToken) {
-        let bound = match net::bind(&self.endpoint).await {
+        let bound = match net::bind(&self.endpoint, &self.line.serial).await {
             Ok(b) => b,
             Err(e) => {
                 self.log.log(
@@ -117,7 +212,7 @@ impl Module for Server {
                 return;
             }
         };
-        let (dev, log) = (Arc::new(self.dev), self.log);
+        let (dev, log, line) = (Arc::new(self.dev), self.log, self.line);
         let listener = match bound {
             net::Bound::Tcp(l) => l,
             net::Bound::Udp(_) => {
@@ -130,14 +225,24 @@ impl Module for Server {
             }
             #[cfg(feature = "proto-serial")]
             net::Bound::Serial(path, port) => {
-                let session = |c| serve(c, dev.clone(), store.clone(), log.clone(), stop.clone());
+                let session = |c| {
+                    serve(
+                        c,
+                        line,
+                        dev.clone(),
+                        store.clone(),
+                        log.clone(),
+                        stop.clone(),
+                    )
+                };
                 let report = |e: &str| log.log("error", "modbus serial", format!("{e}; retrying"));
-                return net::serial_loop(&path, port, &stop, session, report).await;
+                return net::serial_loop(&path, &line.serial, port, &stop, session, report).await;
             }
         };
         let on_conn = |stream: TcpStream| {
             tokio::spawn(serve(
                 net::Conn::Tcp(stream),
+                line,
                 dev.clone(),
                 store.clone(),
                 log.clone(),
@@ -158,6 +263,7 @@ impl Module for Server {
 /// Serve one client until it goes, misbehaves or the device stops. The socket closes when this returns.
 async fn serve(
     mut stream: net::Conn,
+    line: Line,
     dev: Arc<Device>,
     store: Store,
     log: Arc<EventLog>,
@@ -166,12 +272,23 @@ async fn serve(
     stream.keepalive();
     let mut conn = Conn::new();
     let mut buf = [0u8; 512];
+    let gap = line.serial.gap();
+    // ponytail: the RTU 3.5-character gap is measured with ~1 ms tokio timers. At 19200 baud the gap is 1.8 ms, so on a loaded
+    // host one frame can split in two. Upgrade path: a tolerance knob that widens the gap.
     loop {
-        let n = tokio::select! {
+        // RTU: one frame is what arrives before a silence of 3.5 characters
+        let bytes = tokio::select! {
             _ = stop.cancelled() => break,
-            r = stream.read(&mut buf) => match r { Ok(0) | Err(_) => break, Ok(n) => n },
+            r = async { match line.framing {
+                Framing::Rtu => net::read_silence(&mut stream, gap).await,
+                Framing::Mbap => stream.read(&mut buf).await.map(|n| buf[..n].to_vec()),
+            } } => match r { Ok(b) if !b.is_empty() => b, _ => break },
         };
-        match conn.feed(&dev, &store, &log, &buf[..n]) {
+        let replied = match line.framing {
+            Framing::Mbap => conn.feed(&dev, &store, &log, &bytes),
+            Framing::Rtu => Ok(device::rtu(&dev, &store, &log, &bytes).unwrap_or_default()),
+        };
+        match replied {
             Err(Close(why)) => {
                 log.log(
                     "error",
@@ -353,5 +470,125 @@ mod tests {
 
     fn err_with(inner: &str, opts: &Opts) -> String {
         parse(inner, opts).err().expect("an error").0
+    }
+
+    fn on(ep: &str, keys: &str) -> Result<Server, ConfigError> {
+        let xml = format!(
+            "<modbus-server><endpoint>{ep}</endpoint><event-logging>/dev/null</event-logging>{keys}</modbus-server>"
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        Server::parse(doc.root_element(), &mut tags(), &Opts::default())
+    }
+
+    #[test]
+    fn the_line_keys_default_to_stock_and_are_read_from_the_server() {
+        let l = on("/dev/ttyS0", "").unwrap().line;
+        assert_eq!(l, Line::default());
+        assert_eq!((l.serial.baud, l.framing), (9600, Framing::Mbap));
+        let l = on(
+            "/dev/ttyS0",
+            "<baud>19200</baud><parity>even</parity><stop-bits>2</stop-bits><framing>rtu</framing><unit-id>1</unit-id>",
+        )
+        .unwrap()
+        .line;
+        assert_eq!(l.framing, Framing::Rtu);
+        let want = net::Serial {
+            baud: 19200,
+            parity: net::Parity::Even,
+            stop_bits: 2,
+        };
+        assert_eq!(l.serial, want);
+        let odd = on("/dev/ttyS0", "<parity>odd</parity><parity>none</parity>").unwrap();
+        assert_eq!(odd.line.serial.parity, net::Parity::Odd);
+        assert_eq!(
+            on("/dev/ttyS0", "<parity>none</parity>")
+                .unwrap()
+                .line
+                .serial
+                .parity,
+            net::Parity::None
+        );
+        assert_eq!(
+            on("/dev/ttyS0", "<framing>mbap</framing>")
+                .unwrap()
+                .line
+                .framing,
+            Framing::Mbap
+        );
+        assert_eq!(
+            on("/dev/ttyS0", "<stop-bits>1</stop-bits>")
+                .unwrap()
+                .line
+                .serial
+                .stop_bits,
+            1
+        );
+    }
+
+    #[test]
+    fn a_bad_line_key_is_refused_naming_the_endpoint() {
+        for (keys, said) in [
+            ("<baud>fast</baud>", "<baud> `fast` is not a valid number"),
+            ("<baud>0</baud>", "<baud> 0 is not between 1 and 4000000"),
+            ("<baud>4000001</baud>", "<baud> 4000001 is not between"),
+            (
+                "<parity>mark</parity>",
+                "<parity> `mark` is not none or even or odd",
+            ),
+            ("<stop-bits>3</stop-bits>", "<stop-bits> `3` is not 1 or 2"),
+            (
+                "<framing>ascii</framing>",
+                "<framing> `ascii` is not mbap or rtu",
+            ),
+        ] {
+            let e = on("/dev/ttyS0", keys).err().expect(keys).0;
+            assert!(e.starts_with("endpoint `/dev/ttyS0`: "), "{e}");
+            assert!(e.contains(said), "{e}");
+        }
+        assert!(on("/dev/ttyS0", "<baud>1</baud>").is_ok());
+        assert!(on("/dev/ttyS0", "<baud>4000000</baud>").is_ok());
+    }
+
+    #[test]
+    fn rtu_needs_a_serial_endpoint_and_makes_the_unit_id_the_slave_address() {
+        let e = on("tcp://127.0.0.1:1", "<framing>rtu</framing>")
+            .err()
+            .unwrap()
+            .0;
+        assert!(
+            e.contains("endpoint `tcp://127.0.0.1:1`: <framing> rtu needs a serial endpoint"),
+            "{e}"
+        );
+        assert!(on("tcp://127.0.0.1:1", "<baud>1200</baud>").is_ok());
+        let rtu = on("/dev/ttyS0", "<framing>rtu</framing><unit-id>7</unit-id>").unwrap();
+        assert_eq!(rtu.device().unit, Some(7));
+        for (id, ok) in [
+            ("", false),
+            ("<unit-id>0</unit-id>", false),
+            ("<unit-id>248</unit-id>", false),
+            ("<unit-id>247</unit-id>", true),
+            ("<unit-id>1</unit-id>", true),
+        ] {
+            let r = on("/dev/ttyS0", &format!("<framing>rtu</framing>{id}"));
+            assert_eq!(r.is_ok(), ok, "{id}");
+            if !ok {
+                let e = r.err().unwrap().0;
+                assert!(
+                    e.contains(
+                        "endpoint `/dev/ttyS0`: <framing> rtu needs a <unit-id> from 1 to 247"
+                    ),
+                    "{e}"
+                );
+            }
+        }
+        assert!(
+            on("/dev/ttyS0", "<framing>rtu</framing><unit-id>x</unit-id>")
+                .err()
+                .unwrap()
+                .0
+                .contains("not a valid number")
+        );
+        let mbap = on("/dev/ttyS0", "<unit-id>7</unit-id>").unwrap();
+        assert_eq!(mbap.device().unit, None);
     }
 }

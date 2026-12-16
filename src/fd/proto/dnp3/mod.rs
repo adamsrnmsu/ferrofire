@@ -259,7 +259,7 @@ impl Module for Outstation {
     }
 
     async fn run(self, store: Store, stop: CancellationToken) {
-        let bound = match net::bind(&self.endpoint).await {
+        let bound = match net::bind(&self.endpoint, &net::Serial::default()).await {
             Ok(b) => b,
             Err(e) => {
                 self.log.log(
@@ -371,7 +371,15 @@ async fn serial(path: &str, port: tokio_serial::SerialStream, ctx: Ctx) {
         ctx.log
             .log("error", "dnp3 serial", format!("{e}; retrying"))
     };
-    net::serial_loop(path, port, &ctx.stop, session, report).await;
+    net::serial_loop(
+        path,
+        &net::Serial::default(),
+        port,
+        &ctx.stop,
+        session,
+        report,
+    )
+    .await;
 }
 
 /// Frees the one master slot when the connection task ends, however it ends.

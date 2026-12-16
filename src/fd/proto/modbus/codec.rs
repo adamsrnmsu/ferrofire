@@ -57,6 +57,49 @@ pub fn frame(tid: u16, uid: u8, pdu: &[u8]) -> Vec<u8> {
     out
 }
 
+/// How a connection frames a PDU: Modbus/TCP's MBAP header (stock, also on a serial port), or RTU (`<framing>`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Framing {
+    #[default]
+    Mbap,
+    Rtu,
+}
+
+/// The Modbus CRC-16 (polynomial 0xA001 reflected, start 0xFFFF).
+pub fn crc16(bytes: &[u8]) -> u16 {
+    bytes.iter().fold(0xFFFF, |mut crc, b| {
+        crc ^= u16::from(*b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                crc >> 1 ^ 0xA001
+            } else {
+                crc >> 1
+            };
+        }
+        crc
+    })
+}
+
+/// An RTU frame: `uid pdu crc(lo hi)`.
+pub fn rtu_frame(uid: u8, pdu: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(pdu.len() + 3);
+    out.push(uid);
+    out.extend_from_slice(pdu);
+    out.extend_from_slice(&crc16(&out).to_le_bytes());
+    out
+}
+
+/// The slave address and PDU of one whole RTU frame, or why it is not one.
+pub fn rtu_parse(frame: &[u8]) -> Result<(u8, &[u8]), &'static str> {
+    let Some((body, crc)) = frame.split_last_chunk::<2>().filter(|(b, _)| b.len() >= 2) else {
+        return Err("an RTU frame is at least 4 bytes");
+    };
+    match u16::from_le_bytes(*crc) == crc16(body) {
+        true => Ok((body[0], &body[1..])),
+        false => Err("bad CRC"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,5 +173,38 @@ mod tests {
             [0xAB, 0xCD, 0, 0, 0, 5, 7, 4, 2, 0x40, 0x20]
         );
         assert_eq!(frame(1, 255, &[]), [0, 1, 0, 0, 0, 1, 255]);
+    }
+
+    #[test]
+    fn the_crc_matches_the_spec_vectors() {
+        // Modbus over Serial Line 1.02 appendix B and the well known read request of 2 registers
+        assert_eq!(crc16(&[0x02, 0x07]), 0x1241);
+        assert_eq!(crc16(&[0x01, 0x03, 0x00, 0x00, 0x00, 0x0A]), 0xCDC5);
+        assert_eq!(crc16(b"123456789"), 0x4B37);
+        assert_eq!(crc16(&[]), 0xFFFF);
+    }
+
+    #[test]
+    fn an_rtu_frame_has_the_address_first_and_the_crc_low_byte_first() {
+        assert_eq!(
+            rtu_frame(1, &[3, 0, 0, 0, 10]),
+            [1, 3, 0, 0, 0, 10, 0xC5, 0xCD]
+        );
+        assert_eq!(
+            rtu_parse(&[1, 3, 0, 0, 0, 10, 0xC5, 0xCD]),
+            Ok((1, &[3, 0, 0, 0, 10][..]))
+        );
+        assert_eq!(rtu_parse(&rtu_frame(9, &[6, 1])), Ok((9, &[6, 1][..])));
+    }
+
+    #[test]
+    fn an_rtu_frame_with_a_wrong_crc_or_too_short_is_refused() {
+        assert_eq!(rtu_parse(&[1, 3, 0, 0, 0, 10, 0xC5, 0xCC]), Err("bad CRC"));
+        assert_eq!(rtu_parse(&[1, 3, 0, 0, 0, 10, 0xC4, 0xCD]), Err("bad CRC"));
+        let short = "an RTU frame is at least 4 bytes";
+        for n in 0..4 {
+            assert_eq!(rtu_parse(&[0; 4][..n]), Err(short), "{n} bytes");
+        }
+        assert!(rtu_parse(&rtu_frame(1, &[3])).is_ok());
     }
 }
