@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC1091,SC2034,SC2069,SC2120,SC2164  # run-once record of the ww-1df.34 profiling, paths are the scratch dir
 source /var/tmp/ff-prof/scripts/lib.sh
-IMG=ffprof-perf:22.04; D=/src/target-linux/control-grid/R10; OUTD=/var/tmp/ff-prof/w6-sweep; mkdir -p $OUTD
+IMG=ffprof-perf:22.04; D=/src/target-bench/control-grid/R10; OUTD=/var/tmp/ff-prof/w6-sweep; mkdir -p $OUTD
 guard && cleanup
 grid() { # dt rate mode(idle|storm)
   dt=$1; rate=$2; mode=$3; W=w6a-grid-$mode-dt$dt-pub$rate
-  sed -e "s/^dt: .*/dt: $dt/" -e "s/^publish_rate: .*/publish_rate: $rate/" -e "s#case: ../case.py#case: /src/target-linux/control-grid/case.py#" /Users/ryanadams/git/ferrofire/target-linux/control-grid/R10/model.yaml > /var/tmp/ff-prof/model-sweep.yaml
+  sed -e "s/^dt: .*/dt: $dt/" -e "s/^publish_rate: .*/publish_rate: $rate/" -e "s#case: ../case.py#case: /src/target-bench/control-grid/case.py#" $R/target-bench/control-grid/R10/model.yaml > /var/tmp/ff-prof/model-sweep.yaml
   dr --name ffp-prov --network-alias provider $IMG $FF run /out/model-sweep.yaml --no-health-tags --stamp-writes >/dev/null
   for n in 1 2 3 4 5 6 7 8 9 10; do dr --name ffp-rtu-$n --network-alias rtu-$n $IMG $FF field-device --file $D/ferrofire/rtu-$n.xml >/dev/null; done
   sleep 6

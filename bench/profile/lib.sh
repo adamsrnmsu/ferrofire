@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC1091,SC2034,SC2069,SC2120,SC2164  # run-once record of the ww-1df.34 profiling, paths are the scratch dir
-# source me. Host-side helpers; repo at /Users/ryanadams/git/ferrofire.
-R=/Users/ryanadams/git/ferrofire
+# source me. Host-side helpers; repo root from git (run it inside the worktree).
+R=$(git rev-parse --show-toplevel)
 FF=/src/target-prof/release/ferrofire
 NET=ffprof
 LBL="--label ffprof=1"

@@ -10,7 +10,7 @@ at 10, 50, 100 and 800 published tags, publishing at 10 Hz and 100 Hz. Results a
 
 Needs only Docker (Docker Desktop, arm64), `python3` and `uv` on the host; cargo runs in the `ff-rust:22.04` container.
 
-The runners build into the same per-worktree Docker volume as `make` (`tools/target-volume.sh`, mounted at `/src/target-linux`), and the host reads a binary only through `bench/vol.py`. Generated config goes to `target-bench/` (git-ignored, removed by `make clean`). Volumes of deleted worktrees stay: `docker volume ls | grep ff-target` and remove them.
+The runners build into the same per-worktree Docker volume as `make` (`tools/target-volume.sh`, mounted at `/src/target-linux`), and the host reads a binary only through `bench/vol.py`. Generated config goes to `target-bench/` (git-ignored, removed by `make clean`). Volumes of deleted worktrees stay: `docker volume ls | grep ff-target` and remove them. `make bench-vol-test` runs the tests of `bench/vol.py` (needs docker). `bench/vol.py export` flattens by base name and refuses duplicate names.
 
 ```
 make bench          # builds, then runs the whole matrix: 2 transports x 4 N x 2 rates x 3 reps = 48 runs, ~70 s each (~1 h)
