@@ -594,7 +594,7 @@ impl Worker {
                 .all(|k| encode(&self.outs[k], self.outs[k].safe).is_none_or(|w| self.send(k, w)));
         if !done {
             tracing::error!(
-                "hardware {}: the safe values were NOT written to {}; the outputs keep their last values",
+                "hardware {}: the safe values were NOT written to {}; the outputs may keep their last values",
                 self.spec.name,
                 self.spec.endpoint
             );
