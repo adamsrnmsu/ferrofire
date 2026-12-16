@@ -41,9 +41,8 @@ On a Mac the running executable is not a Linux program, and without `--base` the
 `--bench report.json` also carries a report written by `ferrofire bench --json`. A bundled provider started on a machine other than the one
 the report came from prints a warning.
 
-In the studio, **Bundle ▾** does the same for the open diagram and keeps the file in `<models folder>/bundles/<name>-<arch>`. Only
-diagrams can be bundled from the studio. A run-only model is refused (`run-only model ... has no canvas`), but `ferrofire bundle` accepts
-one. See the [Studio guide](studio-guide.md#export-a-bundle).
+In the studio, **Bundle ▾** does the same for the open diagram and keeps the file in `<models folder>/bundles/<name>-<arch>`. A run-only
+(version 1) model bundles the same way. See the [Studio guide](studio-guide.md#export-a-bundle).
 
 ## Run one
 

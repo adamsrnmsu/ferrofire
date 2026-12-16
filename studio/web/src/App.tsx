@@ -84,7 +84,7 @@ export function App() {
   const plcs = !rangeMode && canvasOf(state.open) ? plcWithProgram(state.open!.diagram.blocks) : [];
   useEffect(() => setLadder(undefined), [state.open?.name]);
   const running = state.open?.name;
-  // a run-only model has no canvas: it runs, but there is nothing to validate, simulate, arrange or bundle
+  // a run-only model has no canvas: it runs, but there is nothing to validate, simulate or arrange
   const canvas = !rangeMode && state.open !== undefined && state.open.model === undefined;
   const go = async () => {
     if (!running) return;
@@ -200,7 +200,7 @@ export function App() {
             </button>
           ))}
         {canvas && <ArrangeMenu picked={picked} subsystems={subsystems} onSubsystems={setSubsystems} />}
-        {canvas && <Bundle key={state.open!.name} />}
+        {!rangeMode && state.open && <Bundle key={state.open.name} />}
         {!rangeMode && (
           <>
             <button className="btn" onClick={() => setTemplating(true)}>

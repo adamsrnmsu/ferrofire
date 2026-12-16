@@ -405,10 +405,10 @@ description, source, licence and what to try first, asks for a name (default: th
 The same over HTTP (`GET /api/templates`, `POST /api/templates/{template}/new`) and MCP (`list_templates`,
 `create_from_template {template, name}`); the CLI has `ferrofire template list` and `ferrofire template new`.
 
-A template is a **diagram** (version 2: canvas, edits, validate, bundle) or a **run-only model** (version 1, the
+A template is a **diagram** (version 2: canvas, edits, validate) or a **run-only model** (version 1, the
 dialog says "run-only: no canvas"). A run-only model is a `<name>.yaml` the editor lists and shows as text. It runs
-live, simulates and lists its tags (`GET .../tags`, `.../simulate`, `.../run`, and the same MCP tools), and can be
-deleted. `ops`, `PUT`, `validate`, `explain` and `bundle` on it answer 409 `run-only model ...`. A version 1 file put
+live, simulates and lists its tags (`GET .../tags`, `.../simulate`, `.../run`, and the same MCP tools), explains a tag, bundles, and can be
+deleted. `ops`, `PUT` and `validate` on it answer 409 `run-only model ...`. A version 1 file put
 in the directory by hand is picked up the same way. A model with more than 50,000 tags (the IEEE 8500 feeder has
 367,921) is refused at run start, 422, with a message naming `ferrofire run` and `ferrofire top`: its event stream
 would stall the browser. `GET .../tags` and `.../simulate` are not limited: the 8500 feeder's tag list is a 43 MB reply. `notice` in the create reply names data that must be fetched first, when a template has such.

@@ -536,9 +536,9 @@ impl StudioMcp {
         description = "Explain how a published tag is computed: the blocks and wires behind it."
     )]
     async fn explain(&self, Parameters(a): Parameters<ExplainArgs>) -> Out {
-        let d = self.snapshot(&a.name)?;
+        let (d, _) = self.state.ws.lock().unwrap().source(&a.name).map_err(ws)?;
         let dir = self.state.cfg.dir.clone();
-        let text_ = blocking(move || actions::explain(&d, &dir, &a.tag)).await??;
+        let text_ = blocking(move || actions::explain(d, &dir, &a.tag)).await??;
         text(json!({ "text": text_ }))
     }
 
@@ -585,7 +585,7 @@ impl StudioMcp {
     }
 
     #[tool(
-        description = "Bundle a diagram into a standalone executable for x86_64 or aarch64. Returns the file's path and its download url."
+        description = "Bundle a diagram or run-only model into a standalone executable for x86_64 or aarch64. Returns the file's path and its download url."
     )]
     async fn bundle(&self, Parameters(a): Parameters<BundleArgs>) -> Out {
         let arch = match a.arch.as_str() {
@@ -593,13 +593,13 @@ impl StudioMcp {
             "aarch64" => Arch::Aarch64,
             _ => return Err("arch is x86_64 or aarch64".into()),
         };
-        let d = self.snapshot(&a.name)?;
+        let (d, _) = self.state.ws.lock().unwrap().source(&a.name).map_err(ws)?;
         let (dir, bases, name) = (
             self.state.cfg.dir.clone(),
             self.state.cfg.bases.clone(),
             a.name,
         );
-        let out = blocking(move || actions::bundle(&name, &d, &dir, arch, &bases)).await??;
+        let out = blocking(move || actions::bundle(&name, d, &dir, arch, &bases)).await??;
         let file = out.file_name().unwrap_or_default().to_string_lossy();
         text(json!({ "path": format!("bundles/{file}"), "url": format!("/api/bundles/{file}") }))
     }

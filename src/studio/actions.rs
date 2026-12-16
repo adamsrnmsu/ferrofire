@@ -174,6 +174,14 @@ impl Source {
             Source::Model { .. } => (m.dt, 1),
         }
     }
+
+    /// The model text: the diagram as YAML, or the model file as it is.
+    fn yaml(&self) -> String {
+        match self {
+            Source::Diagram(d) => to_yaml(d),
+            Source::Model { text, .. } => text.clone(),
+        }
+    }
 }
 
 /// `load` for either kind. A model that does not load gets the template's fetch command added when its data file is
@@ -416,8 +424,8 @@ pub(crate) fn tags_of(m: &Model) -> Vec<TagInfo> {
         .collect()
 }
 
-pub fn explain(d: &Diagram, dir: &Path, tag: &str) -> Result<String, String> {
-    crate::model::explain(&to_yaml(d), Some(dir), tag)
+pub fn explain(src: impl Into<Source>, dir: &Path, tag: &str) -> Result<String, String> {
+    crate::model::explain(&src.into().yaml(), Some(dir), tag)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -714,11 +722,11 @@ impl Bases {
     }
 }
 
-/// Bundle the diagram `d`, the in-memory copy of `DIR/<name>.yaml`, into `DIR/bundles/<name>-<arch>`. Errors name no path outside DIR: the server paths
+/// Bundle `src`, the in-memory copy of `DIR/<name>.yaml` (a diagram or a run-only model), into `DIR/bundles/<name>-<arch>`. Errors name no path outside DIR: the server paths
 /// are replaced and the full text goes to stderr.
 pub fn bundle(
     name: &str,
-    d: &Diagram,
+    src: impl Into<Source>,
     dir: &Path,
     arch: Arch,
     bases: &Bases,
@@ -733,7 +741,7 @@ pub fn bundle(
     let base = base
         .as_ref()
         .ok_or_else(|| format!("no base executable for {arch}: pass {flag}"))?;
-    bundle_to(name, d, dir, arch, base).map_err(|e| {
+    bundle_to(name, &src.into().yaml(), dir, arch, base).map_err(|e| {
         eprintln!("bundle {name}-{arch}: {e}");
         let out_dir = dir.join("bundles");
         // longest paths first, so a path inside DIR is not half-replaced
@@ -753,7 +761,7 @@ pub fn bundle(
     Ok(dir.join("bundles").join(format!("{name}-{arch}")))
 }
 
-fn bundle_to(name: &str, d: &Diagram, dir: &Path, arch: Arch, base: &Path) -> Result<(), String> {
+fn bundle_to(name: &str, yaml: &str, dir: &Path, arch: Arch, base: &Path) -> Result<(), String> {
     let out_dir = dir.join("bundles");
     std::fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let out = out_dir.join(format!("{name}-{arch}"));
@@ -766,7 +774,7 @@ fn bundle_to(name: &str, d: &Diagram, dir: &Path, arch: Arch, base: &Path) -> Re
     let done = bundle::write_text(
         base,
         &dir.join(format!("{name}.yaml")),
-        &to_yaml(d),
+        yaml,
         arch,
         &tmp,
         None,
