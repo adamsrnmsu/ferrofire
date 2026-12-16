@@ -29,7 +29,7 @@ Run `make opc-parity RANGE=<phenix-waterway-range checkout>` or `PY_GATEWAY=<opc
 3. `conformance/opc/parity.py rtu` writes the fake RTUs from the config. Each RTU is a ferrofire `field-device`. It serves every point that the config reads or writes. A read point and a write point of one node share one tag, as on the real RTU. The tag values are fixed and are different for each node.
 4. Two containers start, one for each gateway. Each has its own copy of the fake RTUs on 10.1.1.101 and 10.1.1.102 (loopback aliases). The DNP3 outstation accepts one master at a time, so the two gateways cannot share one RTU. Two copies with the same fixed values give the same test and let both gateways run at the same time. The script creates no Docker network. A network on 10.1.1.0/24 can clash with other 10.1.x networks on the host. It removes both containers on exit.
 5. An `asyncua` client in each container runs the same steps:
-   - Browse `ns=2`. Compare the node list, the data type and the write flag.
+   - Browse `ns=2`. Compare the node list, the data type and the write flag. ferrofire also serves one status node `<rtu>.status` for each RTU (ferrofire-z9mh.17). The Python gateway does not have it, so the check expects it on ferrofire only.
    - Wait until every node is Good with the RTU value.
    - Read every node once each second for 60 seconds.
    - Write every writable node. Read the RTU register (Modbus), or the RTU tag over its control port (DNP3). A write must stay right for 1 second. If an RTU value is wrong, the client writes that node again (4 times at most) and counts each resend. Read the nodes again after a poll.

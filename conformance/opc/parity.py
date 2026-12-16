@@ -198,7 +198,9 @@ def compare(cfg, a, b):
         if not ok:
             bad.append(name)
     both = (("python", py), ("ferrofire", ff))
-    check("same node set in ns=2 (browse), namespace index 2", py["browse"] == ff["browse"] == sorted(P) and py["ns2"] == ff["ns2"] == 2, (py["browse"][:2], ff["browse"][:2]))
+    status = [r["name"] + ".status" for r in cfg["rtus"]]  # ferrofire only: one status node per RTU (ferrofire-z9mh.17)
+    check("same node set in ns=2 (browse; ferrofire adds one status node per RTU), namespace index 2",
+          py["browse"] == sorted(P) and ff["browse"] == sorted([*P, *status]) and py["ns2"] == ff["ns2"] == 2, (py["browse"][:2], ff["browse"][:2]))
     check("same data type (all Double)", py["type"] == ff["type"] and set(py["type"].values()) == {11}, set(ff["type"].values()))  # 11 is ua.VariantType.Double
     check("same writable nodes (UserAccessLevel write bit)", py["writable"] == ff["writable"] == {n: bool(v["write"]) for n, v in P.items()}, "differ")
     for nm, g in both:

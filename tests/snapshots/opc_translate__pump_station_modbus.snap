@@ -133,6 +133,8 @@ expression: "&xml"
 <node><tag>rtu-2.load-1_bus-3.active</tag><write-tag>rtu-2.load-1_bus-3.active/write</write-tag><status-tag>rtu-2/status</status-tag></node>
 <node><tag>rtu-2.load-1_bus-3.mvar</tag><status-tag>rtu-2/status</status-tag></node>
 <node><tag>rtu-2.load-1_bus-3.mw</tag><status-tag>rtu-2/status</status-tag></node>
+<node><name>rtu-1.status</name><tag>rtu-1/status</tag></node>
+<node><name>rtu-2.status</name><tag>rtu-2/status</tag></node>
 </opcua-server>
 </comms>
 </field-device>

@@ -43,6 +43,8 @@ pub struct Server {
 /// One node: the value of `tag`.
 #[derive(Clone, Debug, PartialEq)]
 struct Point {
+    /// The node id string `ns=2;s=<name>`: `<name>`, or the tag when the node has none.
+    name: String,
     tag: String,
     write: Option<Write>,
     /// A binary tag, true while the source of `tag` answers (a fep client's `<status-tag>`).
@@ -88,7 +90,13 @@ fn point(n: Node, tags: &Tags, opts: &Opts) -> Result<Option<Point>, ConfigError
         _ => None,
     };
     let write = write_point(n, tags, opts)?;
-    Ok(Some(Point { tag, write, status }))
+    let name = text(n, "name").unwrap_or_else(|| tag.clone());
+    Ok(Some(Point {
+        name,
+        tag,
+        write,
+        status,
+    }))
 }
 
 /// What a node shows: the tag value (3 decimals as in Python, a binary tag as 1 or 0) and a status. `up` is the status tag
@@ -255,8 +263,8 @@ impl Server {
             space.add_namespace(&uri, index);
             let mut writes = HashMap::new();
             for p in points {
-                let id = NodeId::new(index, p.tag.as_str());
-                let b = VariableBuilder::new(&id, p.tag.as_str(), p.tag.as_str())
+                let id = NodeId::new(index, p.name.as_str());
+                let b = VariableBuilder::new(&id, p.name.as_str(), p.name.as_str())
                     .data_type(DataTypeId::Double)
                     .organized_by(ObjectId::ObjectsFolder);
                 match &p.write {
@@ -294,7 +302,7 @@ impl Server {
         // the namespace index is known once the server is built
         let index = nm.inner().ns.namespace_index;
         let nodes: Vec<_> = (self.nodes.into_iter())
-            .map(|p| (NodeId::new(index, p.tag.as_str()), p))
+            .map(|p| (NodeId::new(index, p.name.as_str()), p))
             .collect();
         let mut state: Vec<Sampled> = nodes.iter().map(|_| Sampled::default()).collect();
         let subs = handle.subscriptions().clone();
@@ -376,7 +384,7 @@ mod tests {
     #[test]
     fn defaults_and_a_full_node() {
         let s = parse(
-            "<node><tag>a</tag><write-tag>a</write-tag><status-tag>up</status-tag><min-value>-600</min-value><max-value>1800</max-value></node><node><tag>c</tag></node>",
+            "<node><tag>a</tag><write-tag>a</write-tag><status-tag>up</status-tag><min-value>-600</min-value><max-value>1800</max-value></node><node><tag>c</tag></node><node><name>r.status</name><tag>up</tag></node>",
             true,
         )
         .unwrap();
@@ -386,6 +394,7 @@ mod tests {
             s.nodes,
             [
                 Point {
+                    name: "a".into(),
                     tag: "a".into(),
                     write: Some(Write {
                         tag: "a".into(),
@@ -395,7 +404,14 @@ mod tests {
                     status: Some("up".into()),
                 },
                 Point {
+                    name: "c".into(),
                     tag: "c".into(),
+                    write: None,
+                    status: None
+                },
+                Point {
+                    name: "r.status".into(),
+                    tag: "up".into(),
                     write: None,
                     status: None
                 },
@@ -432,6 +448,7 @@ mod tests {
         assert_eq!(
             s.nodes,
             [Point {
+                name: "a".into(),
                 tag: "a".into(),
                 write: None,
                 status: None

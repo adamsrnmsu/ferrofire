@@ -96,6 +96,7 @@ Differences from Python, all stricter or additive:
 - A node is writable (`CurrentWrite`) only if it has a `write` point.
 - Binary points (`discrete-input`, `coil`) read as `1.0` and `0.0`. A write of any non-zero value to a coil is `true`.
 - Values are rounded to 3 decimal places, as in Python.
+- Each RTU has a status node `ns=2;s=<rtu>.status` (bead ferrofire-z9mh.17). The Python gateway does not have it. The node shows the status tag of the RTU as `1.0` (answered) or `0.0` (lost, or no answer yet). Its status code is always Good, so that a client that ignores status codes still sees the loss. The node is read-only. The translator adds it after the point nodes. A point with the node name `<rtu>.status` is a configuration error.
 
 The FD element (task 4), which `translate` writes after the clients, because the clients declare the tags:
 
@@ -104,7 +105,8 @@ The FD element (task 4), which `translate` writes after the clients, because the
   <endpoint>tcp://0.0.0.0:4840</endpoint>              <!-- default; tcp://ip:port only -->
   <namespace-uri>urn:waterway:opc</namespace-uri>       <!-- default; must not be urn:ferrofire:opc, the server URI -->
   <node>
-    <tag>pump1.speed</tag>                              <!-- the read tag; the node id is ns=2;s=<tag> -->
+    <name>pump1.speed</name>                            <!-- optional: the node id is ns=2;s=<name>; the default is the tag -->
+    <tag>pump1.speed</tag>                              <!-- the read tag -->
     <write-tag>pump1.speed/write</write-tag>            <!-- optional: no write tag, a read-only node -->
     <max-value>1000</max-value><min-value>0</min-value> <!-- optional, both or none: pre-round writes to this register range -->
     <status-tag>pump1/status</status-tag>               <!-- optional binary tag: the quality of the node -->
@@ -142,6 +144,7 @@ Quality:
 - Before the first poll, a node has no value (a null variant) and status `BadWaitingForInitialData`. Python serves 0.0 as Good there. This is the one deliberate change in quality: the user asked for bad quality, not a stale 0. Section 13, decision 3 keeps this. The module knows the first poll by the status tag: until the tag was true once, a false tag means no data yet. After that, a false tag means that the RTU is lost. An RTU that never answers keeps `BadWaitingForInitialData`.
 - The module copies tag values to the address space every 100 ms and only when value or status changed. This is the rate limit for a subscription. The publishing interval of a client can be slower, never faster.
 - Status goes back to Good at the first answered poll.
+- The status node of the RTU (section 5) is 0 with status Good while the point nodes show `BadWaitingForInitialData` or `BadCommunicationError`. It is 1 when they are Good.
 
 ## 7. Reuse of ferrofire code
 
@@ -240,7 +243,7 @@ The throwaway project was at `/private/tmp/claude-501/s/292028650345/scratchpad/
 - Unit: JSON parser (every key, every default, every error), translator (golden XML with `insta`), address space builder, quality mapping, pre-rounding.
 - Integration (`tests/opc_gateway.rs`): the self-test scenarios of the Python gateway, with the ferrofire Modbus server and DNP3 outstation as fake RTUs in the same process. Scenarios: read-through (250 and 500 over `[0, 1000]`), write-through (1000.0 gives register 65535), no echo (a register that a test wrote stays), outage gives Bad, recovery gives Good, `runs` contiguity (`[30000, 30001, 30002, 30005, 30006]` gives two reads), DNP3 unscaled values, DNP3 g41v3 bytes (qualifier `0x28`, count `1` and index as 2-byte little-endian values, then f32 LE and status `0`; this is the stock form that `master.rs` sends, where the Python gateway used 1-byte count and index), namespace index 2.
 - Client in tests: `async-opcua` with feature `client`, as a dev-dependency only.
-- e2e (`make opc-e2e`): `python:3.12-slim` with `asyncua==2.1.0` (the range pin) as client against `ferrofire opc` in a container. Security None only. Checks that `GetEndpoints` lists no `Basic256Sha256`, then the section 10 list for None: connect, namespace index 2, browse, subscribe, write that reaches the RTU, read-only denial, Bad quality when the RTU stops.
+- e2e (`make opc-e2e`): `python:3.12-slim` with `asyncua==2.1.0` (the range pin) as client against `ferrofire opc` in a container. Security None only. Checks that `GetEndpoints` lists no `Basic256Sha256`, then the section 10 list for None: connect, namespace index 2, browse (the points and one status node for each RTU), subscribe, write that reaches the RTU, read-only denial, Bad quality when the RTU stops, and a status node of 0 with status Good when the RTU stops.
 - Parity (`make opc-parity`): the pinned Python gateway and `ferrofire opc` on the same fake RTUs, using the real range files `topologies/waterway-arm64/injects/opc_gateway.json` (DNP3) and `topologies/pump-station-arm64/injects/opc_gateway.json` (Modbus, per-RTU scale). Compare every node for 60 seconds. Values must agree within 0.002 and quality must match, except the section 6 initial state. Then write each writable node in both and compare registers: they must be equal.
 - Gates: `make fmt-check lint dry deny test crap`, then `make mutate-changed BASE=origin/main TESTS="..."` with 0 survivors.
 - Not tested by us: Ignition and UaExpert (no licence or GUI in the loop). A manual checklist goes into the rollout task.

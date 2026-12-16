@@ -28,6 +28,7 @@ Each point has `node`, `read` and an optional `write`. The full schema is in the
 - Each node is a `Double` variable under the Objects folder. Its node id is `ns=2;s=<node>`.
 - A node with a `write` point accepts writes. A write to any other node returns `BadUserAccessDenied`.
 - When an RTU is lost, its nodes keep the last value and show `BadCommunicationError`. Before the first poll, a node shows `BadWaitingForInitialData`.
+- Each RTU also has a read-only status node `ns=2;s=<rtu>.status`. It is 1 while the RTU answers the polls and 0 when the RTU is lost or has not answered yet. Its status code is always Good. A client that does not read status codes (FUXA 1.3.1) can show a loss of communication with it. A point must not use the node name `<rtu>.status`.
 - The server offers security policy None and anonymous users only. A `security` key other than `["None"]` is a start-up error.
 
 ## Client tools

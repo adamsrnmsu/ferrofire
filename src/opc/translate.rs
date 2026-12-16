@@ -1,7 +1,8 @@
 //! `opc_gateway.json` to a field device configuration (spec sections 3, 6 and 7): one `fep` client for each RTU, one tag for each
-//! read point, one for each write point and one status tag for each RTU. `Config::parse` of the XML must accept it under `--strict`.
+//! read point, one for each write point and one status tag for each RTU, which the status node of the RTU also shows.
+//! `Config::parse` of the XML must accept it under `--strict`.
 
-use super::config::{Access, Config, Point, Protocol, Rtu};
+use super::config::{status_node, Access, Config, Point, Protocol, Rtu};
 use crate::gt::escape;
 use std::fmt::Write;
 
@@ -116,6 +117,15 @@ fn opcua(xml: &mut String, cfg: &Config) {
                 escape(&status_tag(r))
             );
         }
+    }
+    // the status node of each RTU: its status tag, 1 or 0, always Good (a client that ignores status codes still sees a loss)
+    for r in &cfg.rtus {
+        let _ = writeln!(
+            xml,
+            "<node><name>{}</name><tag>{}</tag></node>",
+            escape(&status_node(&r.name)),
+            escape(&status_tag(r))
+        );
     }
     xml.push_str("</opcua-server>\n");
 }
@@ -286,6 +296,7 @@ mod tests {
             <node><tag>a</tag><write-tag>a</write-tag><status-tag>r/status</status-tag></node>\n\
             <node><tag>b</tag><write-tag>b/write</write-tag><max-value>1800</max-value><min-value>-600</min-value><status-tag>r/status</status-tag></node>\n\
             <node><tag>c</tag><status-tag>r/status</status-tag></node>\n\
+            <node><name>r.status</name><tag>r/status</tag></node>\n\
             </opcua-server>\n</comms>";
         assert!(xml.contains(want), "{xml}");
         let json = r#"{"opc_endpoint":"opc.tcp://127.0.0.1:4841","namespace_uri":"urn:a&b","rtus":[{"name":"r","host":"h","protocol":"dnp3","points":[{"node":"a","read":{"type":"analog-input","address":2},"write":{"type":"analog-output","address":2}}]}]}"#;
