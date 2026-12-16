@@ -788,6 +788,11 @@ tags. This is the only part of the command that opens a socket.
 - The Arm tab arms the same-value test (below) and shows the audit lines.
 - The write feed lists each write that a field device received, newest first, with the person (`BY=`), the way it came in
   (`tui`, `modbus`, `dnp3`), the tag, the value and the state. It also lists the tags that moved after the write.
+- The impact plot shows the last 120 s of the written tag and the 3 tags that moved most, with a dashed marker at each
+  write of those tags. A switch in the plot picks the source. "Since page open" draws the changes the page has seen and
+  starts empty after a reload. "Server history" reads `GET /api/range/history`: Studio keeps the last 120 s of each tag
+  (480 points at most for each tag) while it is connected, so the plot is full at once. The page remembers the choice.
+  The first source is the default.
 
 ### Reading a write
 

@@ -267,7 +267,7 @@ export function App() {
           {rangeMode && range.range && (
             <>
               <WriteFeed writes={range.writes} focused={focusedWrite} onFocus={(w) => (setFocusedWrite(w), setRangeHost(w.host))} />
-              <ImpactPlot row={focusedWrite && range.writes.find((w) => w.host === focusedWrite.host && w.seq === focusedWrite.seq)} />
+              <ImpactPlot writes={range.writes} trace={range.trace} row={focusedWrite && range.writes.find((w) => w.host === focusedWrite.host && w.seq === focusedWrite.seq)} />
             </>
           )}
           {!rangeMode && state.open && state.run && <LivePlots key={state.open.name} />}

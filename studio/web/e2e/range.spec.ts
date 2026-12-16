@@ -266,6 +266,28 @@ test("a fresh page shows an applied write as applied, and on a phone the graph k
   expect(sheet.y + sheet.height).toBe(844);
 });
 
+test("the impact plot toggles between since page open and server history, and keeps the choice", async ({ page, request }) => {
+  // ferrofire-kxdw: the server keeps 120 s of each tag, so the plot is full on load
+  motorOff();
+  await openRange(page);
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(node(page, "e2e-fd")).toContainText("ok");
+  expect(ask("BY=ryan;WRITE=var_start:true")).toContain("ACK=");
+  const feed = page.getByRole("region", { name: "Write feed" });
+  await expect(feed).toContainText("applied", { timeout: 20_000 });
+  await feed.getByRole("listitem").filter({ hasText: "applied" }).getByRole("button", { name: "var_start" }).first().click();
+  const plot = page.getByRole("region", { name: "Impact of the write" });
+  await expect(plot.getByRole("radio", { name: "Since page open" })).toBeChecked();
+  await plot.getByRole("radio", { name: "Server history" }).check();
+  // var_start is a device tag the provider does not serve; the tags that moved are (motor, start, tank.level)
+  await expect(plot.locator("path.trace").nth(1)).toHaveAttribute("d", /^M/, { timeout: 10_000 });
+  expect((await request.get("/api/range/history", { headers: auth })).ok()).toBeTruthy();
+  await page.reload();
+  await openRange(page);
+  await feed.getByRole("listitem").filter({ hasText: "applied" }).getByRole("button", { name: "var_start" }).first().click();
+  await expect(plot.getByRole("radio", { name: "Server history" })).toBeChecked();
+});
+
 test("a reload shows the bar when the server is armed, and no bar when it ran out", async ({ page, request }) => {
   const arm = await request.post("/api/range/arm", { headers: json, data: { minutes: 5, ack: "e2e", hosts: ["e2e-fd"] } });
   expect(arm.ok()).toBeTruthy();

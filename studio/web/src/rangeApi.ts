@@ -74,6 +74,8 @@ export type RangeEvent =
 export type Stamped = RangeEvent & { n: number };
 export interface AuditLine { t_ms: number; line: string }
 export interface SameValue { host: string; tag: string; ok: boolean; before: string; after: string; /** the provider acked the write; the server does not prove it was applied */ proves: "ack" }
+/** The server's last 120 s: each tag's changes as [unix ms, value], and the server clock. */
+export interface History { series: Record<string, [number, number][]>; now_ms: number }
 export interface Replay { events: Stamped[]; values: Record<string, number>; last: number }
 
 const enc = encodeURIComponent;
@@ -88,6 +90,7 @@ export const rangeApi = {
   connect: () => api<{ connected: boolean }>("POST", "/api/range/connect"),
   disconnect: () => api<{ connected: boolean }>("POST", "/api/range/disconnect"),
   events: (since: number) => api<Replay>("GET", `/api/range/events?since=${since}`),
+  history: () => api<History>("GET", "/api/range/history"),
   sync: () => api<SyncReport>("GET", "/api/range/sync"),
   arm: (minutes: number, ack: string, hosts: string[]) => api<{ armed: boolean; hosts: string[]; until_ms: number }>("POST", "/api/range/arm", { minutes, ack, hosts }),
   /** the arm record and the server clock; `expires_ms` and `now_ms` are on that clock */

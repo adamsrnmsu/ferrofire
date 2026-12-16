@@ -29,6 +29,10 @@ const WINDOW_MS: u64 = 10_000;
 const TOP: usize = 5;
 /// Events kept for `GET /api/range/events`.
 pub const LOG_CAP: usize = 500;
+/// How far back `GET /api/range/history` reaches.
+pub const HIST_MS: u64 = 120_000;
+/// Points kept for each tag: a `values` event goes out 4 times a second at most.
+pub const HIST_CAP: usize = 480;
 
 /// How Studio reaches a node. The real one opens a ZMTP requester; tests use fakes.
 pub trait Connector: Send + Sync {
@@ -350,6 +354,21 @@ impl Live {
     }
 }
 
+impl Live {
+    /// Keep the changed values at time `t`. The newest point at or before the cutoff stays: it is the value at the
+    /// start of the window.
+    fn record(&mut self, changed: &BTreeMap<String, f64>, t: u64) {
+        let cut = t.saturating_sub(HIST_MS);
+        for (tag, x) in changed {
+            let h = self.hist.entry(tag.clone()).or_default();
+            h.push_back((t, *x));
+            while h.len() > HIST_CAP || h.get(1).is_some_and(|p| p.0 <= cut) {
+                h.pop_front();
+            }
+        }
+    }
+}
+
 impl HostLog {
     /// The `LOG=` argument: below the oldest entry that is not final yet, else the newest seq seen.
     fn since(&self) -> u64 {
@@ -369,6 +388,8 @@ struct Live {
     /// What each host was last said to be: its state, and whether the detail was `ok`. A change of error text is not news.
     shown: BTreeMap<String, (Health, bool)>,
     values: BTreeMap<String, f64>,
+    /// Each tag's changes of value as (unix ms, value), oldest first, for the impact plot.
+    hist: BTreeMap<String, VecDeque<(u64, f64)>>,
     /// The last values of the gateway tags, keyed `<host>:<tag>`. They stay out of the moved rule: it is for provider tags.
     gateway: BTreeMap<String, f64>,
     /// The last reads of the provider with the time of each, oldest first, for the values before a write.
@@ -520,6 +541,17 @@ impl RangeHub {
         all_values(&self.st.lock().unwrap())
     }
 
+    /// The changes of value of each tag in the last `HIST_MS`, as (unix ms, value), and the unix time now.
+    pub fn history(&self) -> (BTreeMap<String, Vec<(u64, f64)>>, u64) {
+        let l = self.st.lock().unwrap();
+        let series = l
+            .hist
+            .iter()
+            .map(|(t, h)| (t.clone(), h.iter().copied().collect()))
+            .collect();
+        (series, self.wall0_ms + self.now_ms())
+    }
+
     /// The logged events after number `since`, and the number of the last event.
     pub fn events_since(&self, since: u64) -> (Vec<Stamped>, u64) {
         let l = self.st.lock().unwrap();
@@ -607,7 +639,9 @@ impl RangeHub {
         // one feed for each poll: a second feed would fall inside the cap and wait for the next poll
         let mut l = self.st.lock().unwrap();
         let all = all_values(&l);
-        if let Some(changed) = l.out.feed(&all, self.stamp(now_ms)) {
+        let at = self.stamp(now_ms);
+        if let Some(changed) = l.out.feed(&all, at) {
+            l.record(&changed, self.wall0_ms + at);
             self.emit(&mut l, RangeEvent::Values { values: changed });
         }
         true
@@ -919,5 +953,42 @@ mod tests {
         assert!(o.feed(&v(1.0), 5_000).is_some());
         assert_eq!(o.feed(&v(2.0), 0), None, "earlier than the last send");
         assert_eq!(o.feed(&v(2.0), 5_000 + VALUES_EVERY_MS), Some(v(2.0)));
+    }
+
+    fn one(x: f64) -> BTreeMap<String, f64> {
+        BTreeMap::from([("t".to_string(), x)])
+    }
+
+    #[test]
+    fn history_drops_points_past_the_window_but_keeps_the_one_that_starts_it() {
+        let mut l = Live::default();
+        for (i, t) in [0, 10_000, 20_000, 130_000].into_iter().enumerate() {
+            l.record(&one(i as f64), t);
+        }
+        // cut is 10_000: the point at 10_000 stays as the start value, the one at 0 goes
+        assert_eq!(l.hist["t"], [(10_000, 1.0), (20_000, 2.0), (130_000, 3.0)]);
+        l.record(&one(4.0), 200_000);
+        assert_eq!(
+            l.hist["t"],
+            [(20_000, 2.0), (130_000, 3.0), (200_000, 4.0)],
+            "the newest point before the cut stays"
+        );
+        l.record(&one(5.0), 300_000);
+        assert_eq!(
+            l.hist["t"],
+            [(130_000, 3.0), (200_000, 4.0), (300_000, 5.0)]
+        );
+    }
+
+    #[test]
+    fn history_keeps_one_point_at_most_a_cap() {
+        let mut l = Live::default();
+        for i in 0..HIST_CAP as u64 + 20 {
+            l.record(&one(i as f64), 1_000 + i);
+        }
+        let h = &l.hist["t"];
+        assert_eq!(h.len(), HIST_CAP);
+        assert_eq!(h.front().unwrap().1, 20.0, "the oldest go first");
+        assert_eq!(h.back().unwrap().1, HIST_CAP as f64 + 19.0);
     }
 }

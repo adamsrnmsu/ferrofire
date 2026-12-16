@@ -2,6 +2,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ImpactPlot } from "./ImpactPlot";
+import { loadSource, pushTrace, saveSource, traceTags } from "./plotTrace";
+import { rangeApi } from "./rangeApi";
 import { HostNode } from "./HostNode";
 import { rangeInitial, rangeReducer, useWriting, type RangeState, type WriteRow } from "./rangeStore";
 import { WriteFeed, movedRows } from "./WriteFeed";
@@ -116,17 +118,85 @@ describe("HostNode pulse", () => {
 });
 
 describe("ImpactPlot", () => {
-  it("marks the write and each of the top 3 moved tags at its delay", async () => {
-    const mv = (tag: string, dt_ms: number) => ({ tag, before: 1, after: 2, dt_ms });
-    await draw(createElement(ImpactPlot, { row: row({ moved: [mv("a", 500), mv("b", 1000), mv("c", 1500), mv("d", 2000)] }) }));
+  const mv = (tag: string, dt_ms: number) => ({ tag, before: 1, after: 2, dt_ms });
+  const NOW = 1_800_000_100_000;
+  const moved = [mv("a", 500), mv("b", 1000), mv("c", 1500), mv("d", 2000)];
+  const mounted = (props: Partial<Parameters<typeof ImpactPlot>[0]> = {}) => draw(createElement(ImpactPlot, { row: row({ moved }), writes: [], trace: {}, ...props }));
+  beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    vi.spyOn(rangeApi, "history").mockResolvedValue({ series: { "pump.cmd": [[NOW - 60_000, 0], [NOW - 30_000, 1]], a: [[NOW - 90_000, 5]] }, now_ms: NOW });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("traces the written tag and the top 3 moved tags, with a marker at each write of them", async () => {
+    const trace = { "pump.cmd": [[NOW - 50_000, 1]] as [number, number][], d: [[NOW - 50_000, 1]] as [number, number][] };
+    const writes = [row({ seq: 1, t_ms: NOW - 20_000 }), row({ seq: 2, t_ms: NOW - 200_000 }), row({ seq: 3, tag: "other", t_ms: NOW - 10_000 })];
+    await mounted({ trace, writes });
     const svg = host.querySelector("svg[role=img]")!;
-    expect(svg.getAttribute("aria-label")).toContain("pump.cmd");
-    expect(svg.querySelectorAll("circle.mv")).toHaveLength(3);
-    expect(svg.querySelectorAll("line.write")).toHaveLength(1);
+    expect(svg.getAttribute("aria-label")).toContain("pump.cmd, a, b, c");
+    expect(svg.querySelectorAll("path.trace")).toHaveLength(4);
+    expect(svg.querySelectorAll("path.trace")[0]!.getAttribute("d")).toMatch(/^M/);
+    expect(svg.querySelectorAll("path.trace")[3]!.getAttribute("d")).toBe("");
+    expect(svg.querySelectorAll("line.mark"), "one write is in the window and of a traced tag").toHaveLength(1);
+    expect(host.querySelectorAll("li")).toHaveLength(3);
+  });
+  it("starts on since page open and reads no history", async () => {
+    await mounted();
+    expect((host.querySelector("input[type=radio]:checked")!.parentElement!).textContent).toContain("Since page open");
+    expect(rangeApi.history).not.toHaveBeenCalled();
+  });
+  it("shows the server history when toggled, and keeps the choice", async () => {
+    await mounted();
+    const server = host.querySelectorAll<HTMLInputElement>("input[type=radio]")[1]!;
+    await act(async () => server.click());
+    expect(rangeApi.history).toHaveBeenCalled();
+    expect(localStorage.getItem("ff.impactPlot.source")).toBe("server");
+    expect(host.querySelectorAll("path.trace")[0]!.getAttribute("d")).toContain("V");
+    await act(() => root.unmount());
+    root = createRoot(host);
+    await mounted();
+    expect(host.querySelectorAll<HTMLInputElement>("input[type=radio]")[1]!.checked).toBe(true);
+    await act(async () => host.querySelectorAll<HTMLInputElement>("input[type=radio]")[0]!.click());
+    expect(localStorage.getItem("ff.impactPlot.source")).toBe("page");
+  });
+  it("says so when the history fails", async () => {
+    localStorage.setItem("ff.impactPlot.source", "server");
+    vi.spyOn(rangeApi, "history").mockRejectedValue(new Error("boom"));
+    await mounted();
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("boom");
   });
   it("asks to pick a write when none is focused", async () => {
-    await draw(createElement(ImpactPlot, { row: undefined }));
+    await mounted({ row: undefined });
     expect(host.textContent).toContain("Click a tag in the feed");
+  });
+});
+
+describe("pushTrace", () => {
+  it("adds points, drops those older than 120 s but keeps the newest one before the window", () => {
+    let t = pushTrace({}, { x: 1 }, 0);
+    t = pushTrace(t, { x: 2 }, 50_000);
+    t = pushTrace(t, { x: 3 }, 130_000);
+    expect(t.x, "the start of the window is 10 s: the point at 0 is the value then").toEqual([[0, 1], [50_000, 2], [130_000, 3]]);
+    t = pushTrace(t, { x: 4, y: 9 }, 200_000);
+    expect(t).toEqual({ x: [[50_000, 2], [130_000, 3], [200_000, 4]], y: [[200_000, 9]] });
+  });
+  it("lists the tag of a write first, then 3 moved tags, each once", () => {
+    const m = (tag: string) => ({ tag, before: 0, after: 1, dt_ms: 1 });
+    expect(traceTags(row({ moved: [m("a"), m("pump.cmd"), m("b"), m("c"), m("d")] }))).toEqual(["pump.cmd", "a", "b"]);
+  });
+  it("records value events in the reducer with the browser time", () => {
+    vi.spyOn(Date, "now").mockReturnValue(5_000);
+    const s = rangeReducer(rangeInitial, { type: "event", ev: { kind: "values", n: 1, values: { x: 2 } } });
+    expect(s.trace).toEqual({ x: [[5_000, 2]] });
+    vi.restoreAllMocks();
+  });
+  it("falls back to page when storage fails", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("no"); });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("no"); });
+    expect(loadSource()).toBe("page");
+    expect(() => saveSource("server")).not.toThrow();
+    vi.restoreAllMocks();
   });
 });
 
