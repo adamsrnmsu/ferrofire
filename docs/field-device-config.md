@@ -164,8 +164,8 @@ The control port has no password. Anyone who can reach it can write to your tags
 address only on a private network.
 
 The port speaks the same request and reply format as the `<command-interface>` of a stock client. It takes one tag in each
-`WRITE=`. `ferrofire probe write` adds a comma after each tag, and this port refuses it (bead ferrofire-x00p). Use
-`ferrofire top --fd --write` to write.
+`WRITE=`, with or without a comma after the value. `ferrofire probe write` works against this port with one `tag=value`.
+A second tag in the same `WRITE=` is not written. Send one `probe write` for each tag.
 It lists every tag of the device. A `WRITE=` goes into the write queue like a write from Modbus. It reaches the provider in the
 next scan cycle. Four more verbs exist:
 

@@ -147,6 +147,8 @@ async fn write(rest: &str, p: &impl Points) -> String {
     if !p.has(tag) {
         return unmapped(tag);
     }
+    // `ferrofire probe write` ends each point with a comma, and stock reads `true,` as text, not a bool
+    let val = val.strip_suffix(',').unwrap_or(val);
     // stock: `terminate called after throwing an instance of 'std::invalid_argument'`
     let Some(v) = value(val) else {
         return format!(
@@ -347,6 +349,9 @@ mod tests {
         assert_eq!(say("WRITE=b: 7x").await, "ACK=Wrote tag b --  7x\0");
         assert_eq!(say("WRITE=a:5:6").await, "ACK=Wrote tag a -- 5\0");
         assert_eq!(say("WRITE=a:true:x").await, "ACK=Wrote tag a -- true\0");
+        // `ferrofire probe write` ends each point with a comma (ferrofire-x00p)
+        assert_eq!(say("WRITE=b:true,").await, "ACK=Wrote tag b -- true\0");
+        assert_eq!(say("WRITE=a:2.5,").await, "ACK=Wrote tag a -- 2.5\0");
         assert_eq!(
             say("WRITE=bad:1").await,
             "ERR=Failed writing tag 'bad': writeCoil(): Failed writing coil\0"
@@ -367,6 +372,8 @@ mod tests {
             ("b", Analog(7.0)),
             ("a", Analog(5.0)),
             ("a", Binary(true)),
+            ("b", Binary(true)),
+            ("a", Analog(2.5)),
             ("bad", Analog(1.0)),
         ];
         let got = f.wrote.lock().unwrap().clone();
