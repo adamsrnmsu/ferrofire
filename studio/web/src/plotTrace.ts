@@ -18,9 +18,16 @@ export function pushTrace(tr: Trace, values: Record<string, number>, at: number)
   return out;
 }
 
-/** The tag of the write, then the 3 tags that moved most (the first 3 the server listed), each once. */
+/** The 3 tags that moved most: the biggest change against its span first. A tag that moved on many polls counts once, at its biggest move. */
+export function topMoved(row: WriteRow) {
+  const best = new Map<string, WriteRow["moved"][number]>();
+  for (const m of row.moved) if (m.rel > (best.get(m.tag)?.rel ?? -Infinity)) best.set(m.tag, m);
+  return [...best.values()].sort((a, b) => b.rel - a.rel).slice(0, 3);
+}
+
+/** The tag of the write, then the 3 tags that moved most, each once. */
 export function traceTags(row: WriteRow): string[] {
-  return [...new Set([row.tag, ...row.moved.slice(0, 3).map((m) => m.tag)])];
+  return [...new Set([row.tag, ...topMoved(row).map((m) => m.tag)])];
 }
 
 export type ImpactSource = "page" | "server";

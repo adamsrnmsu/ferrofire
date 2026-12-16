@@ -792,7 +792,9 @@ tags. This is the only part of the command that opens a socket.
   write of those tags. A switch in the plot picks the source. "Since page open" draws the changes the page has seen and
   starts empty after a reload. "Server history" reads `GET /api/range/history`: Studio keeps the last 120 s of each tag
   (480 points at most for each tag) while it is connected, so the plot is full at once. The page remembers the choice.
-  The first source is the default.
+  The default is "Since page open". The plot uses the clock of the server, so a browser with a wrong clock still lines up
+  the markers. It moves on by itself while nothing changes. The 3 tags are the ones with the biggest change against their
+  span. Studio clears the server history when it connects again.
 
 ### Reading a write
 

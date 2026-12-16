@@ -1503,6 +1503,33 @@ fn two_writes_overlap_both_listed() {
 }
 
 #[test]
+fn a_moved_event_carries_the_relative_change() {
+    let mut w = world(&["x", "big", "small"]);
+    // each tag swings once over 0 .. 100, then rests long enough that its noise is gone
+    for (i, v) in [0.0, 100.0, 0.0].into_iter().enumerate() {
+        w.set("big", v);
+        w.set("small", v);
+        for k in 0..21 {
+            w.tick((i as u64 * 21 + k) * 250);
+        }
+    }
+    w.log(entry(1, "x", json!(1.0), "acked"));
+    w.tick(20_000);
+    w.set("big", 100.0);
+    w.set("small", 40.0);
+    let rel: BTreeMap<String, f64> = (w.tick(20_500).iter())
+        .filter_map(|e| match e {
+            RangeEvent::Moved { tag, rel, .. } => Some((tag.clone(), *rel)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        (rel["big"] - 1.0).abs() < 1e-9 && (rel["small"] - 0.4).abs() < 1e-9,
+        "{rel:?}"
+    );
+}
+
+#[test]
 fn noise_hides_a_wobbling_tag() {
     let mut w = world(&["x", "wobble", "calm"]);
     // wobble swings between 0 and 10 each poll: its noise is large, so a step of 10 is no news
@@ -1534,6 +1561,19 @@ fn history_holds_each_change_with_its_wall_time() {
     assert!((t0..t0 + 500).contains(&h["x"][0].0));
     assert_eq!(h["x"][1].0, t0 + 1_000, "the time of the poll that saw it");
     assert!(now >= t0, "the server clock is a unix time");
+}
+
+#[test]
+fn history_starts_empty_on_a_new_connect() {
+    let mut w = world(&["x"]);
+    w.tick(0);
+    assert!(!w.h.history().0.is_empty());
+    w.h.disconnect();
+    w.h.connect(|| None);
+    assert!(
+        w.h.history().0.is_empty(),
+        "the last session's values are gone"
+    );
 }
 
 #[test]
@@ -1588,11 +1628,12 @@ fn write_event_json_shape() {
             before: 1.0,
             after: 2.0,
             dt_ms: 40,
+            rel: 0.5,
         },
     };
     assert_eq!(
         serde_json::to_value(&m).unwrap(),
-        json!({"n":8,"kind":"moved","write_seq":3,"host":"a","tag":"y","before":1.0,"after":2.0,"dt_ms":40})
+        json!({"n":8,"kind":"moved","write_seq":3,"host":"a","tag":"y","before":1.0,"after":2.0,"dt_ms":40,"rel":0.5})
     );
 }
 
