@@ -8,5 +8,5 @@ export default defineConfig({
   workers: 1, // every spec shares one studio and one models directory
   timeout: 60_000,
   reporter: "list",
-  use: { baseURL: "http://127.0.0.1:17654", ...(process.env.CI ? {} : { channel: "chrome" }), viewport: { width: 1600, height: 1000 } },
+  use: { baseURL: "http://127.0.0.1:17654", trace: "retain-on-failure", ...(process.env.CI ? {} : { channel: "chrome" }), viewport: { width: 1600, height: 1000 } },
 });
