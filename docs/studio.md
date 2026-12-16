@@ -752,8 +752,9 @@ terminal. For a walk-through, see the [Studio guide](studio-guide.md#range).
 
 Start Studio with `--range DIR`, or send the files to `POST /api/range`. `DIR` holds the scenario file, the topology file
 and the field device configs (`injects/override/<host>_config.xml`, or `<host>/config.xml`). An optional `range.yaml` maps
-a host to its control port (`control:`) and a host to a forwarded `address:port` (`reach:`). A `reach` address replaces the
-provider endpoint, or the control endpoint of a field device, when Studio opens a socket. It does not add an address to
+a host to its control port (`control:`) and a host to a forwarded `address:port` (`reach:`). A `reach` key `host` replaces the
+provider endpoint, or the control endpoint of a host, when Studio opens a socket. A key `host/protocol`, for example
+`rtu-1/modbus`, replaces the port of that protocol. A `reach` address does not add an address to
 the range. Studio refuses an interface address that is not an IP address, and a `control` or `reach` value that is not
 `<ip>:<port>`: each is an error in the issues list. The Sync tab checks the devices of the first provider. Press the `Range` button in the
 header to open the view.

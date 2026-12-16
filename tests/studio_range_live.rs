@@ -518,14 +518,29 @@ fn reach_rewrites_the_endpoint_that_is_dialed() {
 }
 
 #[test]
-fn reach_covers_rep_and_control_not_protocol_ports() {
-    // One reach address names one endpoint of a host. A protocol port is dialed as the range lists it.
+fn reach_names_a_protocol_port_as_host_slash_protocol() {
+    // `host` covers REP and control. `host/protocol` covers that protocol port. A protocol with no key is dialed as listed.
     let (h, f) = hub();
     let mut r = range(vec![ctl("a", &["x"])]);
-    r.nodes[1].endpoints.protocols = vec![("modbus".into(), "tcp://a:502".into())];
+    r.nodes[1].endpoints.protocols = vec![
+        ("modbus".into(), "tcp://a:502".into()),
+        ("dnp3".into(), "tcp://a:20000".into()),
+    ];
     r.reach.reach.insert("a".into(), "127.0.0.1:2222".into());
+    r.reach
+        .reach
+        .insert("a/modbus".into(), "127.0.0.1:2502".into());
     h.reach(&r, "tcp://a:502").unwrap();
-    assert_eq!(*f.reached.lock().unwrap(), ["tcp://a:502"]);
+    h.reach(&r, "tcp://a:20000").unwrap();
+    h.reach(&r, "tcp://a:1340").unwrap();
+    assert_eq!(
+        *f.reached.lock().unwrap(),
+        [
+            "tcp://127.0.0.1:2502",
+            "tcp://a:20000",
+            "tcp://127.0.0.1:2222"
+        ]
+    );
 }
 
 /// Two providers: `a` is served by REP, `b` by REP2.
