@@ -29,6 +29,10 @@ class Vol(unittest.TestCase):
             vol.export(["release/bin"], d, TEST_VOL)
             self.assertEqual(open(f"{d}/bin", "rb").read(), b"hello")
 
+    def test_export_rejects_duplicate_base_names(self):
+        with self.assertRaises(ValueError):
+            vol.export(["release/bin", "ctl/release/bin"], "/nonexistent", TEST_VOL)
+
     def test_missing_file_raises(self):
         with self.assertRaises(subprocess.CalledProcessError):
             vol.sha256("release/nope", TEST_VOL)
