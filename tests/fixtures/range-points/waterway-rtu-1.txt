@@ -1,0 +1,28 @@
+# Expected points, built by hand from the SCEPTRE app source, not by running it.
+# Source: ~/git/sceptre-phenix-apps src/python/phenix_apps/apps/sceptre/configs/{infrastructures.yaml,configs.py,registers.py}
+# at commit 6e287f7, plus the `alert` device type from commit d3ea74a.
+# Line: host protocol regtype address name
+rtu-1 dnp3 analog-input 0 lowerwater.height
+rtu-1 dnp3 analog-input 1 lock.height
+rtu-1 dnp3 analog-input 2 lowergate.open
+rtu-1 dnp3 analog-output 3 lowergate.open
+rtu-1 dnp3 analog-input 4 lowervalve.open
+rtu-1 dnp3 analog-output 5 lowervalve.open
+rtu-1 dnp3 analog-input 6 lowersensor.active
+rtu-1 dnp3 analog-input 7 lowersensor.direction
+rtu-1 dnp3 analog-input 8 locksensor.active
+rtu-1 dnp3 analog-input 9 locksensor.direction
+rtu-1 dnp3 analog-input 10 boat.location
+rtu-1 dnp3 analog-input 11 boat.direction
+rtu-1 modbus input-register 30000 lowerwater.height
+rtu-1 modbus input-register 30001 lock.height
+rtu-1 modbus input-register 30002 lowergate.open
+rtu-1 modbus holding-register 40000 lowergate.open
+rtu-1 modbus input-register 30003 lowervalve.open
+rtu-1 modbus holding-register 40001 lowervalve.open
+rtu-1 modbus input-register 30004 lowersensor.active
+rtu-1 modbus input-register 30005 lowersensor.direction
+rtu-1 modbus input-register 30006 locksensor.active
+rtu-1 modbus input-register 30007 locksensor.direction
+rtu-1 modbus input-register 30008 boat.location
+rtu-1 modbus input-register 30009 boat.direction
