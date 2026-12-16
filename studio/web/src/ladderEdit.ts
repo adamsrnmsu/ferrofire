@@ -273,7 +273,7 @@ export function setPreset(p: Program, path: string, v: number): Edited {
 }
 
 const FIELDS: Record<string, string[]> = {
-  contact: ["contact"],
+  contact: ["contact", "edge"],
   coil: ["coil"],
   counter: ["reset"],
   compare: ["compare", "a", "b"],
@@ -295,6 +295,11 @@ export function setOperand(p: Program, path: string, field: string, v: string | 
       if (field === "reset" && v === "") {
         const { reset: _gone, ...rest } = n as Extract<Node, { counter: string }>;
         return rest;
+      }
+      if (field === "edge") {
+        const { edge: _e, ...rest } = n as Extract<Node, { contact: string }>;
+        const { nc: _nc, ...plain } = rest; // an edge contact is never nc
+        return (v === "p" || v === "n" ? { ...plain, edge: v } : rest) as Node;
       }
       return { ...n, [field]: v } as Node;
     }),

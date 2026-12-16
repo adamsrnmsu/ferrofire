@@ -18,6 +18,11 @@ numbers are marked unverified in the code.
   before a later rung writes it sees last scan's value; a rung below the write sees this scan's value.
 - **Coils.** Normal copies the rung power; `set` latches true and `reset` latches false, and both keep the old value
   while their power is false. A reset below a set wins when both have power.
+- **Edge contacts.** `{contact: v, edge: p}` passes power for the one scan in which `v` turns on, and `edge: n` for
+  the one scan in which it turns off. The contact keeps the value of `v` from the previous scan in the held state
+  `P.e.<path>`. It starts at 0, so an input that is already on fires `p` once on the first scan. An edge contact
+  cannot also be `nc: true`, and `check` refuses the pair. `P` and `N` follow IEC 61131-3 and PLCopen TC6 behavior.
+  The IEC text is unverified here.
 - **Parallel.** Each branch starts with the power at the branch point; the power out is true if any branch is.
 
 ## Timers
@@ -192,7 +197,7 @@ comes from PLCopen and IEC 61131-3 only, with no OpenPLC code.
   `<documentation><xhtml xmlns="http://www.w3.org/1999/xhtml">text</xhtml></documentation>` and read from that form or a
   bare `<documentation>text</documentation>` (trimmed; blank is none). The element name and both forms are unverified
   until a saved file from the editor is read. A program with no `desc` exports byte-identically to before.
-- `leftPowerRail`, `rightPowerRail`, `contact` (`negated`, child `variable`), `coil` (`storage` none, set or reset, child
+- `leftPowerRail`, `rightPowerRail`, `contact` (`negated`, `edge` none, rising or falling, child `variable`), `coil` (`storage` none, set or reset, child
   `variable`), `block`, `inVariable` and `outVariable` (child `expression`), links by `connectionPointIn/connection
   refLocalId`. `comment` is ignored.
 - Blocks: `TON`/`TOF`/`TP` (`IN`, `PT` as `T#3s` or `T#250ms`; power out `Q`), `CTU` (`CU`, `R`, `PV`) and `CTD` (`CD`, `LD`,
@@ -216,7 +221,7 @@ comes from PLCopen and IEC 61131-3 only, with no OpenPLC code.
 
 - a graph that is not series/parallel reducible (a bridge, a cycle, a bypass wire): the message lists the `localId`s left
   over; an element not connected to a left rail; two rails in one network; a coil that feeds another element;
-- `P`/`N` edge contacts and edge coils, negated coils, coil storage other than none, set or reset;
+- edge coils, a negated edge contact, negated coils, coil storage other than none, set or reset;
 - REAL, STRING, TIME, TOD and every other type but BOOL and INT; `%MD`, `%ML` and any address outside the supported ranges;
   interface groups other than local, input and output;
 - an unknown LD element (`jump`, `label`, `return`, `connector`, `inOutVariable`, `vendorElement`, ...), an unknown block

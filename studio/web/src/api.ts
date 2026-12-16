@@ -18,7 +18,7 @@ export interface Diagram {
 export interface LadderVar { name: string; address?: string; type: "BOOL" | "INT"; init?: number; desc?: string }
 export type Operand = number | string;
 export type Node =
-  | { contact: string; nc?: boolean }
+  | { contact: string; nc?: boolean; edge?: "p" | "n" }
   | { coil: string; mode?: "normal" | "set" | "reset" }
   | { timer: "TON" | "TOF" | "TP"; instance: string; preset_ms: number }
   | { counter: "CTU" | "CTD"; instance: string; preset: number; reset?: string }

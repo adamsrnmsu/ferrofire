@@ -133,6 +133,12 @@ describe("edit functions", () => {
     expect(ok(setOperand(p, "r0.2", "a", "mem")).rungs[0]![2]).toEqual({ compare: ">", a: "mem", b: 2 });
     expect(ok(setOperand(p, "r0.2", "compare", "<=")).rungs[0]![2]).toEqual({ compare: "<=", a: "level", b: 2 });
     expect(bad(setOperand(p, "r0.2", "compare", "=>"))).toMatch(/compare/);
+    expect(ok(setOperand(p, "r0.4", "edge", "p")).rungs[0]![4]).toEqual({ contact: "start", edge: "p" });
+    const nc: Program = { vars, rungs: [[{ contact: "start", nc: true }]] };
+    expect(ok(setOperand(nc, "r0.0", "edge", "n")).rungs[0]![0]).toEqual({ contact: "start", edge: "n" });
+    const pc: Program = { vars, rungs: [[{ contact: "start", edge: "p" }]] };
+    expect(ok(setOperand(pc, "r0.0", "edge", "none")).rungs[0]![0]).toEqual({ contact: "start" });
+    expect(ok(setOperand(nc, "r0.0", "edge", "none")).rungs[0]![0]).toEqual({ contact: "start", nc: true });
     expect(ok(setOperand(p, "r0.3", "to", "mem")).rungs[0]![3]).toEqual({ math: "ADD", a: 1, b: 2, to: "mem" });
     expect(bad(setOperand(p, "r0.3", "to", "start"))).toMatch(/input/);
     expect(ok(setOperand(p, "r0.4", "contact", "stop")).rungs[0]![4]).toEqual({ contact: "stop" });

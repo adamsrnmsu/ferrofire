@@ -18,6 +18,7 @@ export interface Cell {
   tag: string;
   addr?: string;
   nc?: boolean;
+  edge?: "p" | "n";
   mode?: "set" | "reset";
   /** boxes: input pins on the left, output pins on the right, and the heading */
   pins?: string[];
@@ -83,6 +84,7 @@ interface Shape {
   tag: string;
   detail: string[];
   nc?: boolean;
+  edge?: "p" | "n";
   mode?: "set" | "reset";
   title?: string;
   pins?: string[];
@@ -92,7 +94,7 @@ interface Shape {
 }
 
 function shape(n: Leaf): Shape {
-  if ("contact" in n) return { kind: "contact", tag: n.contact, detail: [], nc: n.nc === true, v: n.contact };
+  if ("contact" in n) return { kind: "contact", tag: n.contact, detail: [], nc: n.nc === true, edge: n.edge, v: n.contact };
   if ("coil" in n) return { kind: "coil", tag: n.coil, detail: [], mode: n.mode === "set" || n.mode === "reset" ? n.mode : undefined, v: n.coil };
   if ("timer" in n)
     return { kind: "timer", tag: n.instance, detail: [`PT ${n.preset_ms}ms`], title: n.timer, pins: ["IN", "PT"], outs: ["Q", "ET"] };
@@ -114,14 +116,14 @@ function shape(n: Leaf): Shape {
 }
 
 /** "Rung 2, contact start, normally open, address %IX0.0" */
-export function ladderLabel(c: Pick<Cell, "path" | "kind" | "tag" | "addr" | "nc" | "mode" | "title">): string {
+export function ladderLabel(c: Pick<Cell, "path" | "kind" | "tag" | "addr" | "nc" | "edge" | "mode" | "title">): string {
   const { rung, steps, slot } = parsePath(c.path);
   const at = `Rung ${rung + 1}`;
   // a slot inside a branch names the branch and leg, so slots of different legs read differently
   const legs = Array.from({ length: Math.floor(steps.length / 2) }, (_, k) => `branch ${(steps[2 * k] ?? 0) + 1} leg ${(steps[2 * k + 1] ?? 0) + 1}`);
   if (c.kind === "slot") return [at, ...legs, slot === 0 ? "start of series" : `position ${slot}`].join(", ");
   const parts = [at, c.tag ? `${c.kind} ${c.tag}` : c.kind];
-  if (c.kind === "contact") parts.push(c.nc ? "normally closed" : "normally open");
+  if (c.kind === "contact") parts.push(c.edge === "p" ? "rising edge" : c.edge === "n" ? "falling edge" : c.nc ? "normally closed" : "normally open");
   if (c.mode) parts.push(c.mode);
   if (c.title) parts.push(c.title);
   if (c.addr) parts.push(`address ${c.addr}`);
@@ -202,6 +204,7 @@ class Builder {
           tag: sh.tag,
           addr: v?.address,
           nc: sh.nc,
+          edge: sh.edge,
           mode: sh.mode,
           pins: sh.pins,
           outs: sh.outs,
