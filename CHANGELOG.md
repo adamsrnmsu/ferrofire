@@ -1,3 +1,9 @@
+# Unreleased
+
+### 🚀 Features
+
+- _(opc)_ `ferrofire opc`: an OPC UA gateway for Modbus and DNP3 RTUs, a client (`ls`, `read`, `write`), `ferrofire top --opc` and a Studio range host ([docs](docs/opc-gateway.md))
+
 # [2026.12.2](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.1...v2026.12.2) - 2026-12-02
 
 ### 🚀 Features
@@ -50,7 +56,7 @@ _(water)_ [**breaking**]: cited spillway and weir coefficients; verify the engin
 
 > The spillway and weir blocks now use cited discharge coefficients and the
 > gate head is taken at the centreline, which changes lock-and-dam results.
-> 
+>
 > Verification suite (epic ferrofire-3t2), one table per area in the report:
 > - power flow against MATPOWER case9/case14, pandapower, Kundur two-area,
 >   closed forms, phase-shifter goldens and ACTIVSg200 (manual make tamu)
