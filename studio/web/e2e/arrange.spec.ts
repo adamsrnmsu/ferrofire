@@ -11,15 +11,20 @@ test.afterEach(async ({ request }) => {
 });
 
 const arrange = (page: Page, item: string) => page.getByRole("button", { name: /^Arrange/ }).click().then(() => page.getByRole("menuitem", { name: item }).click());
+// an earlier arrange's toast stays up for 30 s, so wait for one more toast, not for any toast
+const toasts = (page: Page) => page.locator(".toast", { hasText: "Arranged" });
 const same = async (page: Page, before: Record<string, string>) => JSON.stringify(await transforms(page)) === JSON.stringify(before);
 
 /** Arrange with `item`, wait for the canvas to differ and settle; returns the transforms before. */
 async function run(page: Page, item: string) {
   const before = await transforms(page);
+  const n = await toasts(page).count();
   await arrange(page, item);
-  await expect(page.locator(".toast", { hasText: "Arranged" })).toBeVisible();
+  await expect(toasts(page)).toHaveCount(n + 1);
   await expect.poll(async () => !(await same(page, before))).toBe(true);
   await settled(page);
+  // every block must still be drawn: a redraw that loses the measured sizes leaves the canvas blank (ferrofire-js8b)
+  await expect(page.locator(".react-flow__node:visible")).toHaveCount(Object.keys(before).length);
   return before;
 }
 
@@ -121,8 +126,9 @@ test("arrange selection moves only the picked blocks, then undo", async ({ page,
   await node(page, "gen_1").click();
   await node(page, "gen_2").click({ modifiers: ["Shift"] });
   await expect(page.getByRole("button", { name: "Arrange selection ▾" })).toBeVisible();
+  const n = await toasts(page).count();
   await arrange(page, "Layered (left to right)");
-  await expect(page.locator(".toast", { hasText: "Arranged" })).toBeVisible();
+  await expect(toasts(page)).toHaveCount(n + 1);
   await expect.poll(async () => !(await same(page, before))).toBe(true);
   await settled(page);
   const after = await transforms(page);

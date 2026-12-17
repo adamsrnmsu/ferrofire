@@ -68,7 +68,8 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
     shownReg.current = state.registry; // the initial state is this already, and re-setting it would lose the measured sizes
     shown.current = open;
     const f = toFlow(open.diagram, open.ports, open.issues, sel.current, state.registry, state.marks);
-    setNodes(f.nodes);
+    // keep each block's measured size: React Flow hides a block with none until its observer fires, and it never fires when the size did not change
+    setNodes((ns) => f.nodes.map((n) => ({ ...n, measured: ns.find((o) => o.id === n.id)?.measured })));
     setEdges(f.edges);
   }, [open, state.registry, state.marks]);
   // an arrange moved everything: fit once the new positions are drawn
