@@ -4,6 +4,10 @@
 
 - _(opc)_ `ferrofire opc`: an OPC UA gateway for Modbus and DNP3 RTUs, a client (`ls`, `read`, `write`), `ferrofire top --opc` and a Studio range host ([docs](docs/opc-gateway.md))
 
+### 🐛 Bug Fixes
+
+- _(ladder)_ TON and TOF `Q` and `ET` now change one scan later, as in OpenPLC. The scan where `IN` changes starts the time and adds none
+
 # [2026.12.2](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.1...v2026.12.2) - 2026-12-02
 
 ### 🚀 Features

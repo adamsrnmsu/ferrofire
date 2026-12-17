@@ -29,18 +29,19 @@ numbers are marked unverified in the code.
 
 `{timer: TON|TOF|TP, instance: t1, preset_ms: n}` is a series box: power in is `IN`, power out is `Q`. `t1.Q` and
 `t1.ET` can be read by contacts like a variable (rung order applies: a rung above the timer sees last scan's value).
-Time counts in whole scans: the first true scan counts 1, and `Q` follows once `count * scan_ms >= PT`, so `PT` rounds
-up to the next scan (PT 3000 ms on a 500 ms scan fires on the 6th scan; PT 700 ms fires on the 2nd). `ET` is the count
-in ms, capped at `PT`.
+Time counts in whole scans, as in OpenPLC. For TON and TOF the scan where `IN` changes starts the time and adds none.
+`ET` is the scans after that one, in ms, capped at `PT`, and `Q` follows once `ET` reaches `PT`. So `PT` rounds up to the
+next scan (PT 3000 ms on a 500 ms scan fires on the 7th true scan; PT 700 ms fires on the 3rd). TP counts the first
+scan.
 
 - **TON** counts while `IN` is true and clears when it drops; `Q` once the count reaches `PT`.
 - **TOF** `Q` is true while `IN` is; after `IN` drops it stays true for `PT` and then clears. A new `IN` restarts it.
-  Like TON, the first scan after the drop counts 1, so Q is true for `PT` minus one scan period after the drop
-  (PT 1500 ms on a 500 ms scan: the drop scan and one more, 2 scans, where TP's pulse is 3). Settled; pinned by
+  Like TON, the drop scan adds no time, so Q is true for the drop scan and then until `ET` reaches `PT`
+  (PT 1500 ms on a 500 ms scan: the drop scan and 2 more, 3 scans, as TP's pulse). Settled; pinned by
   `tof_holds_then_drops`.
 - **TP** a rising `IN` makes `Q` true for `PT`; `IN` is ignored until the pulse ends, and a held `IN` does not
   retrigger. `ET` holds `PT` after the pulse while `IN` stays true, then returns to 0.
-- **`PT <= 0`:** TON `Q` is true on the first true scan, TOF `Q` is false once `IN` drops, TP never pulses; `ET` is 0.
+- **`PT <= 0`:** TON `Q` is true on the second true scan, TOF `Q` is true on the drop scan and false after it, TP never pulses; `ET` is 0.
 
 IEC 61131-3 (3rd ed., 2013) timer clause (6.6.3.5) is unverified; the rules above are the settled design.
 Each timer keeps held states `P.t.<inst>.acc`, `.q`, `.et` (and `.in` for TP's edge).
@@ -144,12 +145,12 @@ into a tank. The plc opens the valve from a seal-in rung and raises a high-level
 - Rung 1: `(start OR motor) AND NOT stop -> motor`. `motor` is read before its own coil writes it, so the contact sees
   the previous scan's value: that is the seal-in. `motor` (`%QX0.0`) is wired to `feed.cmd`.
 - Rung 2: `high -> TON 3000 ms -> alarm`. `high` (`%IX0.2`) is `compare(tank.level > 2)`; 3000 ms on a 500 ms scan is
-  the 6th true scan.
+  the 7th true scan.
 
 Hand trace (pinned by `example_matches_hand_trace` in `tests/ladder.rs`): `start` is true for scan 2 (step 5), so
 `motor` shows from step 5 and stays on through the seal-in after `start` drops. The level crosses 2 m between step 179
-and step 184, so scan 38 (step 185) is the first with `high` true; the alarm shows on the 6th true scan, scan 43
-(step 210). `stop` at scan 61 (step 300) clears `motor` and the valve closes; `high` stays true, so the alarm stays on.
+and step 184, so scan 38 (step 185) is the first with `high` true; the alarm shows on the 7th true scan, scan 44
+(step 215). `stop` at scan 61 (step 300) clears `motor` and the valve closes; `high` stays true, so the alarm stays on.
 Try it: `ferrofire check models/tank-start-stop.yaml --steps 600 --write start=true@5 --write start=false@6`.
 
 A field device can run an exported program in its own scan cycle: see [field-device-ladder.md](field-device-ladder.md).

@@ -817,23 +817,26 @@ impl<'a> Scan<'a> {
     }
 
     /// A timer box (IEC 61131-3 timers, 3rd ed. 2013, clause 6.6.3.5: unverified), power in `p`, power out `Q`.
-    /// Time counts in whole scans (`acc`), so `PT` rounds up to the next scan and the first true scan counts 1.
-    /// `ET` is `acc` scans in ms, capped at `PT`; with `PT <= 0` it stays 0.
+    /// Time counts in whole scans (`acc`), so `PT` rounds up to the next scan. The scan where `IN` changes counts 1
+    /// but adds no time for TON and TOF (as OpenPLC does): `ET` is `acc - 1` scans in ms there, `acc` for TP.
+    /// `ET` is capped at `PT`; with `PT <= 0` it stays 0.
     fn timer(&mut self, t: &Timer, p: &str) -> String {
         let i = &t.instance;
         let m = |s: &Self, k: &str| s.cur[&format!("{i}.{k}")].clone();
         let (acc, q) = (m(self, "acc"), m(self, "q"));
         let (ms, pt) = (format!("{:?}", self.ms), format!("({:?})", t.preset_ms));
-        let (acc_next, q_next) = match t.timer {
-            // TON: counts while the input is true and clears when it drops; Q once the count reaches PT
+        let (acc_next, q_next, lag) = match t.timer {
+            // TON: counts while the input is true and clears when it drops; Q once the count after the edge scan reaches PT
             TimerKind::Ton => (
                 format!("(({p}) ? {acc} + 1 : 0)"),
-                format!("(({p}) && ACC * {ms} >= {pt})"),
+                format!("(({p}) && ACC > 1 && (ACC - 1) * {ms} >= {pt})"),
+                1,
             ),
-            // TOF: Q at once; after the input drops it counts (only while Q) and Q clears when the count reaches PT
+            // TOF: Q at once; after the input drops it counts (only while Q) and Q clears when the count after the edge scan reaches PT
             TimerKind::Tof => (
                 format!("(({p}) ? 0 : ({q} != 0 ? {acc} + 1 : {acc}))"),
-                format!("(({p}) || ({q} != 0 && ACC * {ms} < {pt}))"),
+                format!("(({p}) || ({q} != 0 && (ACC <= 1 || (ACC - 1) * {ms} < {pt})))"),
+                1,
             ),
             // TP: a rising input starts a pulse of PT (none when PT <= 0); the input is ignored until it ends
             TimerKind::Tp => {
@@ -841,12 +844,13 @@ impl<'a> Scan<'a> {
                 (
                     format!("({q} != 0 ? {acc} + 1 : ({rise} ? 0 : (({p}) ? {acc} : 0)))"),
                     format!("({q} != 0 ? ACC * {ms} < {pt} : ({rise} && {pt} > 0))"),
+                    0,
                 )
             }
         };
         let acc_sym = self.emit(&format!("{i}.acc"), acc_next);
         let q_sym = self.emit(&format!("{i}.q"), q_next.replace("ACC", &acc_sym));
-        let et = format!("min({acc_sym} * {ms}, max({pt}, 0))");
+        let et = format!("min(max({acc_sym} - {lag}, 0) * {ms}, max({pt}, 0))");
         let et_sym = self.emit(&format!("{i}.et"), et);
         let mut set = vec![("acc", acc_sym), ("q", q_sym.clone()), ("et", et_sym)];
         if t.timer == TimerKind::Tp {
