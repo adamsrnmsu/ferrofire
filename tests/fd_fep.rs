@@ -782,6 +782,40 @@ mod dnp3 {
         assert_eq!(fep.store.get_bool("rtu-up"), Some(false));
     }
 
+    /// ferrofire-dctr: an RTU with output points only has no input to prove it is back. Its status is up from the first
+    /// answer and a landed command keeps it up.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dnp3_an_output_only_outstation_is_up_and_stays_up_when_a_command_lands() {
+        let (rtu_port, udp) = (free_port(), free_port());
+        let pts = "<analog-output><address>1</address><tag>setpoint</tag></analog-output>";
+        let _rtu = device(&format!(
+            r#"<SCEPTRE><field-device><name>rtu</name><cycle-time>20</cycle-time>
+<tags><external-tag><name>setpoint</name><io>I1</io><type>analog</type></external-tag></tags>
+<comms><dnp3-server><endpoint>tcp://127.0.0.1:{rtu_port}</endpoint><address>10</address><event-logging>/dev/null</event-logging>{pts}</dnp3-server></comms>
+<input><endpoint>udp://127.0.0.1:{udp}</endpoint><analog><id>I1</id><name>p.setpoint</name></analog></input>
+</field-device></SCEPTRE>"#
+        ));
+        listening(rtu_port, true).await;
+        let tap = tap(rtu_port).await;
+        let fep = device(&format!(
+            r#"<SCEPTRE><field-device><name>fep</name><cycle-time>40</cycle-time>
+<comms><dnp3-client><address>1</address><scan-rate>1</scan-rate><mode>fep</mode>
+ <dnp3-connection><endpoint>tcp://127.0.0.1:{}</endpoint><address>10</address><status-tag>rtu-up</status-tag>{pts}</dnp3-connection>
+</dnp3-client></comms></field-device></SCEPTRE>"#,
+            tap.port
+        ));
+        until("up", S(8), || fep.store.get_bool("rtu-up") == Some(true)).await;
+        fep.store.write("setpoint", Analog(1.0)).unwrap();
+        until("the command landed", S(6), || {
+            requests(&tap).iter().any(|r| matches!(r[0], 3..=5))
+        })
+        .await;
+        for _ in 0..20 {
+            assert_eq!(fep.store.get_bool("rtu-up"), Some(true));
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn dnp3_a_silent_outstation_never_comes_up_and_the_other_connection_keeps_scanning() {
         let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
