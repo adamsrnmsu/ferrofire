@@ -316,6 +316,26 @@ test("the keyboard selects a host and moves between the tabs", async ({ page }) 
   await expect(page.getByRole("tab", { name: "Node", selected: true })).toBeFocused();
 });
 
+test("a block never goes hidden when the range state changes", async ({ page }) => {
+  // ferrofire-lheb: a new node object had no measured size, so React Flow hid it until a resize that may not come
+  await openRange(page);
+  await expect(page.locator(".react-flow__node").first()).toBeVisible();
+  await page.evaluate(() => {
+    const w = window as unknown as { hid: number };
+    w.hid = 0;
+    new MutationObserver(() => {
+      if ([...document.querySelectorAll<HTMLElement>(".react-flow__node")].some((n) => n.style.visibility === "hidden")) w.hid++;
+    }).observe(document.querySelector(".react-flow__viewport")!, { subtree: true, attributes: true, attributeFilter: ["style"] });
+  });
+  for (let i = 0; i < 5; i++) {
+    await node(page, "e2e-fd").click();
+    await node(page, "e2e-dead").click();
+  }
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(node(page, "e2e-fd")).toContainText("ok");
+  expect(await page.evaluate(() => (window as unknown as { hid: number }).hid)).toBe(0);
+});
+
 test("the arm dialog holds the focus, Escape closes it and the focus returns", async ({ page }) => {
   await openRange(page);
   await page.getByRole("button", { name: "Connect" }).click();
