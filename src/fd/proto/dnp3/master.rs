@@ -109,7 +109,7 @@ pub struct Response {
     pub con: bool,
     pub fin: bool,
     pub seen: Vec<Seen>,
-    /// Points that came without ONLINE (`offline`): no value, the tag keeps its last one.
+    /// Input points that came without ONLINE (`offline`): no value, the tag keeps its last one.
     pub offline: usize,
     /// The object headers and data as received: a command's echo.
     pub objects: Vec<u8>,
@@ -122,13 +122,19 @@ impl Response {
     }
 }
 
-/// Whether the outstation is still restarting after response `r`: yes when all its points were offline, no when one had a
-/// value, unchanged when it had none (an event scan with no events). ponytail: an outstation with some points back counts as up.
+/// Whether the outstation is still restarting after response `r`: yes when all its input points were offline, no when one had a
+/// value, unchanged when it had none (an event scan with no events). An output point does not count: a command that landed
+/// makes one ONLINE with no provider data (ferrofire-3xdf). ponytail: an outstation with some inputs back counts as up.
 fn restarting(was: bool, r: &Response) -> bool {
-    match (r.seen.is_empty(), r.offline) {
-        (false, _) => false,
-        (true, 0) => was,
-        (true, _) => true,
+    match (
+        r.seen
+            .iter()
+            .any(|s| matches!(s, Seen::Binary(..) | Seen::Analog(..))),
+        r.offline,
+    ) {
+        (true, _) => false,
+        (false, 0) => was,
+        (false, _) => true,
     }
 }
 
@@ -313,7 +319,7 @@ fn sized(
         };
         let b = take(buf, each)?;
         if offline(gv.0, number_row(gv.0, gv.1), b) {
-            r.offline += 1;
+            r.offline += usize::from(!matches!(gv.0, 10 | 11 | 40 | 42));
         } else {
             r.seen.extend(value(gv.0, gv.1, idx as u16, b));
         }
@@ -1554,6 +1560,11 @@ mod tests {
         assert!(restarting(false, &all_off));
         assert!(!restarting(true, &one_on));
         assert!(restarting(true, &none) && !restarting(false, &none));
+        // an output that is ONLINE (a command landed) says nothing about the provider's data; an offline one is no news
+        let out_on = r("0a02000000 01");
+        assert!(restarting(true, &out_on) && !restarting(false, &out_on));
+        let both = r("1e01000000 02 00000000 0a02000000 01");
+        assert!(restarting(false, &both));
     }
 
     #[test]
