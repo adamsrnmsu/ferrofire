@@ -801,26 +801,26 @@ wires:
                 m.step(0.1);
             }
         }
-        // the trace is not trivially all-false: the motor seals in and drops, the alarm rises on the 6th true scan (n = 13)
+        // the trace is not trivially all-false: the motor seals in and drops, the alarm rises on the 7th true scan (n = 14)
         assert_eq!(got[1], (Some(b(false)), Some(b(false))));
         assert_eq!(got[2].0, Some(b(true)));
         assert_eq!(got[19].0, Some(b(true)));
         assert_eq!(got[20].0, Some(b(false)));
-        assert_eq!(got[12].1, Some(b(false)));
-        assert_eq!(got[13].1, Some(b(true)));
+        assert_eq!(got[13].1, Some(b(false)));
+        assert_eq!(got[14].1, Some(b(true)));
     }
 
     #[test]
-    fn ton_on_a_700ms_cycle_fires_on_the_fifth_true_scan() {
+    fn ton_on_a_700ms_cycle_fires_on_the_sixth_true_scan() {
         let (mut l, s) = tank_ladder(3000, 700, "ton700");
         put(&s, "high", b(true));
-        let alarm: Vec<bool> = (0..7)
+        let alarm: Vec<bool> = (0..8)
             .map(|_| {
                 scan(&mut l, &s);
                 s.get("alarm") == Some(b(true))
             })
             .collect();
-        assert_eq!(alarm, [false, false, false, false, true, true, true]);
+        assert_eq!(alarm, [false, false, false, false, false, true, true, true]);
     }
 
     #[test]

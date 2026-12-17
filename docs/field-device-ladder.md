@@ -51,8 +51,9 @@ A program with no `%I`, no `%Q` or no rungs loads and runs as a no-op.
 
 The scan period is `cycle-time` (default 1000 ms) plus the work, as for `<logic>`. The model steps at
 `dt = cycle-time / 1000`, one step per cycle. Timer presets round up to whole cycles, as in [ladder.md](ladder.md): a TON
-with PT 3000 ms fires on the 6th true scan at 500 ms, and on the 5th at 700 ms (5 x 700 = 3500 ms; 4 x 700 = 2800 ms is
-short). A `plc` block with `scan: n` matches a device whose cycle is `n * dt`.
+with PT 3000 ms fires on the 7th true scan at 500 ms, and on the 6th at 700 ms. The timer needs (n - 1)
+scans of time to pass: 5 x 700 = 3500 ms is enough, so it fires on scan 6, and 4 x 700 = 2800 ms is short. A `plc` block with `scan: n` matches a device
+whose cycle is `n * dt`.
 
 Order inside a cycle: `<logic>` runs first and queues its writes; the ladder then reads the store as the cycle began (the
 queued writes are not visible to it) and, after one step, queues each `%Q` value that differs from the tag's queued (else

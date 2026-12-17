@@ -29,9 +29,8 @@ Run the ferrofire side with `make test-one T=firstscan`.
 A `known_diff` entry names one scan and one field. It holds both values and the reason.
 The test expects the ferrofire value there. It fails if the two values become equal, so the list cannot go stale.
 
-- TON and TOF: ferrofire counts the scan where the input changes as one scan of time. OpenPLC and TwinCAT add time from the next scan. ET is one scan ahead in ferrofire and Q changes one scan earlier. This is a ferrofire difference, tracked in ferrofire-l14j.
 - CTU: ferrofire stops CV at PV, as OpenPLC does. TwinCAT keeps counting.
-- TP, CTD, R_TRIG and F_TRIG match on every scan.
+- TON, TOF, TP, CTD, R_TRIG and F_TRIG match on every scan.
 
 ## Not covered
 

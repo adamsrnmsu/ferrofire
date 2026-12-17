@@ -720,20 +720,20 @@ fn trace(m: &mut Model, scan: u32, xs: &[f64]) -> Vec<f64> {
 }
 
 #[test]
-fn ton_fires_on_the_sixth_true_scan() {
-    // PT 3000 ms, scan 0.5 s: 6 scans of 500 ms
+fn ton_fires_on_the_seventh_true_scan() {
+    // PT 3000 ms, scan 0.5 s: the edge scan adds no time, then 6 scans of 500 ms
     let mut m = timer_rig("TON", 3000, 5);
     let q = trace(&mut m, 5, &[1.0; 8]);
-    assert_eq!(q, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+    assert_eq!(q, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0]);
     assert_eq!(trace(&mut m, 5, &[0.0]), [0.0], "drops with the input");
 }
 
 #[test]
 fn ton_resets_when_input_drops_early() {
     let mut m = timer_rig("TON", 3000, 5);
-    let xs = [1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+    let xs = [1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
     let q = trace(&mut m, 5, &xs);
-    assert_eq!(q, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+    assert_eq!(q, [0.0; 10].into_iter().chain([1.0]).collect::<Vec<_>>());
 }
 
 #[test]
@@ -746,7 +746,7 @@ fn tof_holds_then_drops() {
     let q = trace(&mut m, 5, &xs);
     assert_eq!(
         q,
-        [0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0]
+        [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0]
     );
 }
 
@@ -761,22 +761,22 @@ fn tp_ignores_input_during_pulse() {
 
 #[test]
 fn timer_edges() {
-    // PT <= 0: TON on the first true scan, TOF off once the input drops, TP no pulse
+    // PT <= 0: TON on the second true scan, TOF off on the second scan after the drop began, TP no pulse
     for pt in [0, -100] {
         let q = |kind, xs: &[f64]| trace(&mut timer_rig(kind, pt, 5), 5, xs);
         assert_eq!(
             q("TON", &[0.0, 1.0, 1.0, 0.0]),
-            [0.0, 1.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
             "TON {pt}"
         );
-        assert_eq!(q("TOF", &[1.0, 0.0, 0.0]), [1.0, 0.0, 0.0], "TOF {pt}");
+        assert_eq!(q("TOF", &[1.0, 0.0, 0.0]), [1.0, 1.0, 0.0], "TOF {pt}");
         assert_eq!(q("TP", &[0.0, 1.0, 1.0, 0.0, 1.0]), [0.0; 5], "TP {pt}");
     }
-    // PT rounds up to the next scan: 700 ms fires on the 2nd 500 ms scan, 1500 on the 3rd
-    let q = trace(&mut timer_rig("TON", 700, 5), 5, &[1.0; 3]);
-    assert_eq!(q, [0.0, 1.0, 1.0]);
-    let q = trace(&mut timer_rig("TON", 250, 1), 1, &[1.0; 4]);
-    assert_eq!(q, [0.0, 0.0, 1.0, 1.0], "100 ms scans, 250 ms preset");
+    // PT rounds up to the next scan: 700 ms fires on the 3rd 500 ms scan
+    let q = trace(&mut timer_rig("TON", 700, 5), 5, &[1.0; 4]);
+    assert_eq!(q, [0.0, 0.0, 1.0, 1.0]);
+    let q = trace(&mut timer_rig("TON", 250, 1), 1, &[1.0; 5]);
+    assert_eq!(q, [0.0, 0.0, 0.0, 1.0, 1.0], "100 ms scans, 250 ms preset");
     // ET counts up to PT and stops there; with PT <= 0 it stays 0
     let mut m = timer_rig("TON", 1500, 5);
     let et: Vec<f64> = (0..5)
@@ -785,7 +785,7 @@ fn timer_edges() {
             m.peek("plc1.t.t1.et").unwrap()
         })
         .collect();
-    assert_eq!(et, [500.0, 1000.0, 1500.0, 1500.0, 1500.0]);
+    assert_eq!(et, [0.0, 500.0, 1000.0, 1500.0, 1500.0]);
     trace(&mut m, 5, &[0.0]);
     assert_eq!(
         m.peek("plc1.t.t1.et").unwrap(),
@@ -798,6 +798,8 @@ fn timer_edges() {
     // TOF's ET runs while the input is off and holds PT; TP's holds PT while the input stays on after the pulse
     let mut m = timer_rig("TOF", 1000, 5);
     trace(&mut m, 5, &[1.0, 0.0]);
+    assert_eq!(m.peek("plc1.t.t1.et").unwrap(), 0.0);
+    trace(&mut m, 5, &[0.0]);
     assert_eq!(m.peek("plc1.t.t1.et").unwrap(), 500.0);
     trace(&mut m, 5, &[0.0, 0.0, 0.0]);
     assert_eq!(m.peek("plc1.t.t1.et").unwrap(), 1000.0);
@@ -816,12 +818,12 @@ fn timer_members_read_by_contacts_in_rung_order() {
     let mut m = rig(0.1, 1, vars, rungs, &["x"], &["early", "late"]);
     set(&mut m, "x", 1.0);
     let mut seen = vec![];
-    for _ in 0..4 {
+    for _ in 0..5 {
         step(&mut m);
         seen.push((val(&m, "early"), val(&m, "late")));
     }
-    // 100 ms scans, PT 500: Q on the 5th true scan
-    assert_eq!(seen, [(0.0, 0.0); 4]);
+    // 100 ms scans, PT 500: Q on the 6th true scan
+    assert_eq!(seen, [(0.0, 0.0); 5]);
     step(&mut m);
     assert_eq!((val(&m, "early"), val(&m, "late")), (0.0, 1.0));
     step(&mut m);
@@ -838,6 +840,8 @@ fn timer_et_is_read_by_a_contact() {
     step(&mut m);
     assert_eq!(val(&m, "run"), 0.0, "ET 0 before the input");
     set(&mut m, "x", 1.0);
+    step(&mut m);
+    assert_eq!(val(&m, "run"), 0.0, "the edge scan adds no time");
     step(&mut m);
     assert_eq!(val(&m, "run"), 1.0, "ET 100 ms");
     set(&mut m, "x", 0.0);
@@ -1068,7 +1072,7 @@ fn math_runs_only_with_power_and_passes_it_on() {
 // models/tank-start-stop.yaml, dt 0.1, scan 5 (scan n runs on step 5 * (n - 1), steps counted from 0, so a scan
 // period is 0.5 s). A write made "before step k" is what scan k sees; an output a scan writes shows once that step is
 // done. Rung 1: (start OR motor) AND NOT stop -> motor (motor read before its own write: last scan's value, which is
-// the seal-in). Rung 2: high -> TON PT 3000 ms (500 ms per scan, so Q on the 6th true scan) -> alarm.
+// the seal-in). Rung 2: high -> TON PT 3000 ms (500 ms per scan, so Q on the 7th true scan) -> alarm.
 //
 //   scan  step  start stop high | rung 1 (motor) | TON count | rung 2 (alarm) | shown after that step
 //   1     0     0     0    0    | 0 OR 0 = 0     | 0         | 0              | motor 0, alarm 0
@@ -1085,8 +1089,9 @@ fn math_runs_only_with_power_and_passes_it_on() {
 //   40    195   0     0    1    | 1              | 3 (1500)  | 0              | alarm 0
 //   41    200   0     0    1    | 1              | 4 (2000)  | 0              | alarm 0
 //   42    205   0     0    1    | 1              | 5 (2500)  | 0              | alarm 0
-//   43    210   0     0    1    | 1              | 6 (3000)  | Q = 1          | alarm 1 (the 6th true scan)
-//   44..  215.. 0     0    1    | 1              | 6 (capped)| 1              | alarm 1
+//   43    210   0     0    1    | 1              | 6 (3000)  | 0              | alarm 0
+//   44    215   0     0    1    | 1              | 7 (3000)  | Q = 1          | alarm 1 (the 7th true scan)
+//   45..  220.. 0     0    1    | 1              | 7 (capped)| 1              | alarm 1
 //   scan 61 step 300: stop = 1 | (0 OR 1) AND NOT 1 = 0 | -> motor 0, the valve closes; high stays 1 so alarm stays 1
 //
 // Step 6 onward the valve follows motor (stroke 5 s), so the level does not move until step 7.
@@ -1109,7 +1114,7 @@ fn example_matches_hand_trace() {
         }
         step(&mut m);
         let motor = (5..300).contains(&k);
-        let alarm = k >= 210;
+        let alarm = k >= 215;
         assert_eq!(flag(&m, "motor"), motor, "motor after step {k}");
         assert_eq!(flag(&m, "alarm"), alarm, "alarm after step {k}");
         match k {
@@ -1228,10 +1233,10 @@ fn power_follows_the_hand_trace() {
             // scan 62: motor is off, so the seal-in leg is dead too
             _ => assert_eq!(at(&m), [0.; 5], "step {k}"),
         }
-        // rung 2: contact high, TON (Q after the 6th true scan, step 210), alarm coil
+        // rung 2: contact high, TON (Q after the 7th true scan, step 215), alarm coil
         match k {
             0..=184 => assert_eq!(rail(&m), [0.; 3], "step {k}"),
-            185..=209 => assert_eq!(rail(&m), [1., 0., 0.], "step {k}"),
+            185..=214 => assert_eq!(rail(&m), [1., 0., 0.], "step {k}"),
             _ => assert_eq!(rail(&m), [1., 1., 1.], "step {k}"),
         }
     }
@@ -1514,7 +1519,7 @@ fn solo_model_tags_are_variable_names() {
 }
 
 #[test]
-fn solo_model_ton_fires_on_the_sixth_true_scan() {
+fn solo_model_ton_fires_on_the_seventh_true_scan() {
     let mut m = solo(
         &format!(
             "vars: {XQ}\nrungs: [[{{contact: x}}, {{timer: TON, instance: t1, preset_ms: 3000}}, {{coil: q}}]]"
@@ -1531,7 +1536,7 @@ fn solo_model_ton_fires_on_the_sixth_true_scan() {
             bin(&m, "q") == Some(Value::Binary(true))
         })
         .collect();
-    assert_eq!(q, [false, false, false, false, false, true, true, true]);
+    assert_eq!(q, [false, false, false, false, false, false, true, true]);
 }
 
 #[test]
