@@ -1,6 +1,6 @@
 import "@xyflow/react/dist/style.css";
 import { Panel, ReactFlow, useReactFlow, useStore, type Edge, type Node } from "@xyflow/react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { HostNode, healthLabel, type HostData } from "./HostNode";
 import { plural } from "./rangeHelp";
 import { rangeLayout } from "./rangeLayout";
@@ -50,13 +50,15 @@ function Refit() {
 export function RangeView({ state, theme, selected, onSelect, onConnect, drift, arm }: Props) {
   const { range, health, connected } = state;
   const writing = useWriting(state.writes);
+  // A new node object has no size, so React Flow hides it until a resize that may not come: hand each one its last measured size.
+  const size = useRef(new Map<string, { width?: number; height?: number }>());
   const { nodes, edges } = useMemo(() => {
     if (!range) return { nodes: [] as Node[], edges: [] as Edge[] };
     const at = rangeLayout(range.nodes);
     const nodes: Node[] = range.nodes.map((n) => {
       const h = health[n.host] ?? "unreachable";
       const data: HostData = { host: n.host, role: n.role, ip: n.ifaces[0]?.address ?? "", health: h, label: healthLabel(h, connected), drift: drift?.[n.host] ?? 0, writing: writing.has(n.host) };
-      return { id: n.host, type: "host", position: at[n.host]!, data: { ...data, onSelect }, selected: n.host === selected };
+      return { id: n.host, type: "host", position: at[n.host]!, data: { ...data, onSelect }, selected: n.host === selected, measured: size.current.get(n.host) };
     });
     // an edge leaves the column on the left, so none loops back
     const edges: Edge[] = range.edges.map((e) => {
@@ -86,6 +88,7 @@ export function RangeView({ state, theme, selected, onSelect, onConnect, drift, 
       nodesDraggable={false}
       nodesConnectable={false}
       nodesFocusable={false}
+      onNodesChange={(ch) => ch.forEach((c) => c.type === "dimensions" && c.dimensions && size.current.set(c.id, c.dimensions))}
       onNodeClick={(_, n) => onSelect(n.id)}
       fitView
       fitViewOptions={FIT}
