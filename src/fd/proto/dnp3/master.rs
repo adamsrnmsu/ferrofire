@@ -124,7 +124,9 @@ impl Response {
 
 /// Whether the outstation is still restarting after response `r`: yes when all its input points were offline, no when one had a
 /// value, unchanged when it had none (an event scan with no events). An output point does not count: a command that landed
-/// makes one ONLINE with no provider data (ferrofire-3xdf). ponytail: an outstation with some inputs back counts as up.
+/// makes one ONLINE with no provider data (ferrofire-3xdf). An outstation with output points only is never restarting:
+/// `sized` never counts an offline output, so `offline` stays 0 (ferrofire-dctr). ponytail: an outstation with some inputs
+/// back counts as up.
 fn restarting(was: bool, r: &Response) -> bool {
     match (
         r.seen
