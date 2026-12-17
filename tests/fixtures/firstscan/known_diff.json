@@ -1,0 +1,428 @@
+{
+ "CTU": [
+  {
+   "scan": 8,
+   "field": "v",
+   "firstscan": 4,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 9,
+   "field": "v",
+   "firstscan": 4,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 10,
+   "field": "v",
+   "firstscan": 4,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 11,
+   "field": "v",
+   "firstscan": 4,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 12,
+   "field": "v",
+   "firstscan": 5,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 13,
+   "field": "v",
+   "firstscan": 5,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 14,
+   "field": "v",
+   "firstscan": 5,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 15,
+   "field": "v",
+   "firstscan": 6,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 16,
+   "field": "v",
+   "firstscan": 6,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 30,
+   "field": "v",
+   "firstscan": 4,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 31,
+   "field": "v",
+   "firstscan": 4,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 32,
+   "field": "v",
+   "firstscan": 4,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 33,
+   "field": "v",
+   "firstscan": 4,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 34,
+   "field": "v",
+   "firstscan": 4,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  },
+  {
+   "scan": 35,
+   "field": "v",
+   "firstscan": 4,
+   "ferrofire": 3,
+   "reason": "ferrofire stops CV at PV, as OpenPLC (matiec CTU: CV < PV) does. TwinCAT keeps counting up after Q is set."
+  }
+ ],
+ "TON": [
+  {
+   "scan": 7,
+   "field": "q",
+   "firstscan": 0,
+   "ferrofire": 1,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 22,
+   "field": "q",
+   "firstscan": 0,
+   "ferrofire": 1,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 36,
+   "field": "q",
+   "firstscan": 0,
+   "ferrofire": 1,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 3,
+   "field": "v",
+   "firstscan": 0,
+   "ferrofire": 10,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 4,
+   "field": "v",
+   "firstscan": 10,
+   "ferrofire": 20,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 5,
+   "field": "v",
+   "firstscan": 20,
+   "ferrofire": 30,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 6,
+   "field": "v",
+   "firstscan": 30,
+   "ferrofire": 40,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 7,
+   "field": "v",
+   "firstscan": 40,
+   "ferrofire": 50,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 12,
+   "field": "v",
+   "firstscan": 0,
+   "ferrofire": 10,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 13,
+   "field": "v",
+   "firstscan": 10,
+   "ferrofire": 20,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 18,
+   "field": "v",
+   "firstscan": 0,
+   "ferrofire": 10,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 19,
+   "field": "v",
+   "firstscan": 10,
+   "ferrofire": 20,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 20,
+   "field": "v",
+   "firstscan": 20,
+   "ferrofire": 30,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 21,
+   "field": "v",
+   "firstscan": 30,
+   "ferrofire": 40,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 22,
+   "field": "v",
+   "firstscan": 40,
+   "ferrofire": 50,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 32,
+   "field": "v",
+   "firstscan": 0,
+   "ferrofire": 10,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 33,
+   "field": "v",
+   "firstscan": 10,
+   "ferrofire": 20,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 34,
+   "field": "v",
+   "firstscan": 20,
+   "ferrofire": 30,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 35,
+   "field": "v",
+   "firstscan": 30,
+   "ferrofire": 40,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 36,
+   "field": "v",
+   "firstscan": 40,
+   "ferrofire": 50,
+   "reason": "ferrofire counts the scan where the input turns on as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q rises one scan earlier. Tracked in ferrofire-l14j."
+  }
+ ],
+ "TOF": [
+  {
+   "scan": 8,
+   "field": "q",
+   "firstscan": 1,
+   "ferrofire": 0,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 16,
+   "field": "q",
+   "firstscan": 1,
+   "ferrofire": 0,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 24,
+   "field": "q",
+   "firstscan": 1,
+   "ferrofire": 0,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 35,
+   "field": "q",
+   "firstscan": 1,
+   "ferrofire": 0,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 4,
+   "field": "v",
+   "firstscan": 0,
+   "ferrofire": 10,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 5,
+   "field": "v",
+   "firstscan": 10,
+   "ferrofire": 20,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 6,
+   "field": "v",
+   "firstscan": 20,
+   "ferrofire": 30,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 7,
+   "field": "v",
+   "firstscan": 30,
+   "ferrofire": 40,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 8,
+   "field": "v",
+   "firstscan": 40,
+   "ferrofire": 50,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 12,
+   "field": "v",
+   "firstscan": 0,
+   "ferrofire": 10,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 13,
+   "field": "v",
+   "firstscan": 10,
+   "ferrofire": 20,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 14,
+   "field": "v",
+   "firstscan": 20,
+   "ferrofire": 30,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 15,
+   "field": "v",
+   "firstscan": 30,
+   "ferrofire": 40,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 16,
+   "field": "v",
+   "firstscan": 40,
+   "ferrofire": 50,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 18,
+   "field": "v",
+   "firstscan": 0,
+   "ferrofire": 10,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 20,
+   "field": "v",
+   "firstscan": 0,
+   "ferrofire": 10,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 21,
+   "field": "v",
+   "firstscan": 10,
+   "ferrofire": 20,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 22,
+   "field": "v",
+   "firstscan": 20,
+   "ferrofire": 30,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 23,
+   "field": "v",
+   "firstscan": 30,
+   "ferrofire": 40,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 24,
+   "field": "v",
+   "firstscan": 40,
+   "ferrofire": 50,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 31,
+   "field": "v",
+   "firstscan": 0,
+   "ferrofire": 10,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 32,
+   "field": "v",
+   "firstscan": 10,
+   "ferrofire": 20,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 33,
+   "field": "v",
+   "firstscan": 20,
+   "ferrofire": 30,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 34,
+   "field": "v",
+   "firstscan": 30,
+   "ferrofire": 40,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  },
+  {
+   "scan": 35,
+   "field": "v",
+   "firstscan": 40,
+   "ferrofire": 50,
+   "reason": "ferrofire counts the scan where the input turns off as one scan (10 ms). OpenPLC and TwinCAT start the time on that scan and add it from the next scan, so ferrofire's ET is one scan ahead and Q falls one scan earlier. Tracked in ferrofire-l14j."
+  }
+ ]
+}
