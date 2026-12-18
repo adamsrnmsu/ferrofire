@@ -1,4 +1,5 @@
-import type { BusStatus, ElemRes, FeederReport, OutageRow, Violation } from "./api";
+import type { BusStatus, Edit, ElemRes, FeederReport, OutageRow, TagInfo, Trace, Violation } from "./api";
+import type { Line } from "./PlotChart";
 
 /** Most loaded first; a branch with no limit goes last. Equal loadings keep their order. */
 export const worstFirst = <T extends { loading: number | null }>(b: T[]): T[] =>
@@ -54,3 +55,27 @@ export const feederNotes = (r: FeederReport): string[] => [
   `Feeder report: voltage and current only. Limits ${r.vmin.toFixed(3)} to ${r.vmax.toFixed(3)} pu.`,
   ...(r.ratings ? [] : ["Ratings unknown: this feeder file has no NormAmps. Export it again with tools/dss-export."]),
 ];
+
+/** What a person reads for one edit of a scenario. */
+export const editLabel = (e: Edit): string => (e.kind === "outage" ? `${e.element} out` : e.kind === "load_scale" ? `load x ${e.factor}` : `${e.tag} = ${e.value}`);
+
+/** A signed change. A value that rounds to 0 has no sign. A dash stands for null. */
+export function fmtChange(x: number | null, d = 3): string {
+  if (x === null) return "-";
+  const s = x.toFixed(d);
+  return Number(s) === 0 ? (0).toFixed(d) : x > 0 ? `+${s}` : s;
+}
+
+/** Largest absolute change first, null last. Equal changes keep their order. */
+export const byChange = <T,>(rows: T[], change: (r: T) => number | null): T[] => {
+  const k = (r: T) => { const c = change(r); return c === null ? -1 : Math.abs(c); };
+  return rows.map((x, i) => ({ x, i })).sort((p, q) => k(q.x) - k(p.x) || p.i - q.i).map((p) => p.x);
+};
+
+/** The devices of the `<kind>-*.active` tags, writable or not, in tag order. */
+export const powerElements = (tags: TagInfo[], kind: "branch" | "generator"): string[] =>
+  tags.flatMap((t) => (t.tag.startsWith(`${kind}-`) && t.tag.endsWith(".active") ? t.tag.slice(0, -".active".length) : []));
+
+/** One plot for each traced tag: the base line, then the scenario line. */
+export const comparePlots = (base: Trace, scen: Trace): { tag: string; lines: Line[] }[] =>
+  Object.keys(scen.series).map((tag) => ({ tag, lines: [{ name: "base", y: base.series[tag] ?? [] }, { name: "scenario", y: scen.series[tag]! }] }));

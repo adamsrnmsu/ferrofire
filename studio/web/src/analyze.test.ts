@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { busLabel, failBanner, feederNotes, fmtLoading, fmtNum, fmtRating, fmtViolation, outageBad, sortViolations, worstFirst } from "./analyze";
-import type { BranchRes, ElemRes, FeederReport, OutageRow, Violation } from "./api";
+import { busLabel, byChange, comparePlots, editLabel, failBanner, feederNotes, fmtChange, fmtLoading, fmtNum, fmtRating, fmtViolation, outageBad, powerElements, sortViolations, worstFirst } from "./analyze";
+import type { TagInfo, Trace, BranchRes, ElemRes, FeederReport, OutageRow, Violation } from "./api";
 
 const br = (device: string, loading: number | null): BranchRes => ({ device, from: 1, to: 2, on: true, mva: 0, rate_a: null, rate_c: null, loading, loss_mw: 0, loss_mvar: 0 });
 
@@ -85,5 +85,36 @@ describe("analyze helpers", () => {
     const v = (kind: Violation["kind"], element: string): Violation => ({ kind, element, value: 0, limit: 0, tags: [] });
     const out = sortViolations([v("low_voltage", "bus-10"), v("thermal", "line-9"), v("low_voltage", "bus-2"), v("thermal", "line-10")]);
     expect(out.map((x) => x.element)).toEqual(["bus-2", "bus-10", "line-9", "line-10"]);
+  });
+  it("editLabel names an outage, a load factor and a write", () => {
+    expect(editLabel({ kind: "outage", element: "branch-1_4-5" })).toBe("branch-1_4-5 out");
+    expect(editLabel({ kind: "outage", element: "generator-2" })).toBe("generator-2 out");
+    expect(editLabel({ kind: "load_scale", factor: 1.2 })).toBe("load x 1.2");
+    expect(editLabel({ kind: "write", tag: "trip", value: true })).toBe("trip = true");
+  });
+  it("fmtChange signs a change and has no sign for a zero", () => {
+    expect(fmtChange(0.0123)).toBe("+0.012");
+    expect(fmtChange(-0.5)).toBe("-0.500");
+    expect(fmtChange(-0.0001)).toBe("0.000");
+    expect(fmtChange(0.0001)).toBe("0.000");
+    expect(fmtChange(1.26, 1)).toBe("+1.3");
+    expect(fmtChange(null)).toBe("-");
+  });
+  it("byChange puts the largest absolute change first, null last, and keeps the order of equal ones", () => {
+    const out = byChange([{ n: "a", c: 2 }, { n: "b", c: null }, { n: "c", c: -3 }, { n: "d", c: 2 }, { n: "e", c: null }], (r) => r.c);
+    expect(out.map((r) => r.n)).toEqual(["c", "a", "d", "b", "e"]);
+  });
+  it("powerElements lists the devices that have an active tag, branches or generators", () => {
+    const t = (tag: string): TagInfo => ({ tag, kind: "analog", writable: false, min: null, max: null, refused: null });
+    const tags = ["branch-1_4-5.active", "branch-1_4-5.current", "bus-5.voltage", "generator-2.active", "branch-2_3-4.active"].map(t);
+    expect(powerElements(tags, "branch")).toEqual(["branch-1_4-5", "branch-2_3-4"]);
+    expect(powerElements(tags, "generator")).toEqual(["generator-2"]);
+    expect(powerElements([t("tank.level")], "branch")).toEqual([]);
+  });
+  it("comparePlots gives one plot for each scenario tag, base first", () => {
+    const tr = (series: Record<string, number[]>): Trace => ({ t: [0, 1], series, refused: [] });
+    const out = comparePlots(tr({ a: [1, 2], b: [3, 4] }), tr({ a: [1, 5], b: [3, 6] }));
+    expect(out.map((p) => p.tag)).toEqual(["a", "b"]);
+    expect(out[0]!.lines).toEqual([{ name: "base", y: [1, 2] }, { name: "scenario", y: [1, 5] }]);
   });
 });

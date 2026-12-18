@@ -9,7 +9,7 @@ import { tagGroups } from "./tagGroups";
 interface Write { t: string; tag: string; value: string }
 
 /** `true` and `false` are bools, anything else a number; undefined when it is neither. */
-const parseValue = (s: string): number | boolean | undefined => {
+export const parseValue = (s: string): number | boolean | undefined => {
   const v = s.trim();
   if (v === "true" || v === "false") return v === "true";
   return v !== "" && Number.isFinite(Number(v)) ? Number(v) : undefined;

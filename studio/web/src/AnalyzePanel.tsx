@@ -1,14 +1,37 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { analyzePower, ApiError, type AnalyzeReply, type FeederReport, type NMinus1, type PowerReport, type Violation } from "./api";
+import { analyzePower, analyzeScenario, ApiError, loadScenarios, saveScenarios, type AnalyzeReply, type Edit, type FeederReport, type NMinus1, type PowerReport, type ScenarioReply, type Violation } from "./api";
 import { busLabel, failBanner, feederNotes, FEEDER_SUBS, fmtLoading, fmtNum, fmtRating, fmtViolation, KIND, outageBad, sortViolations, worstFirst } from "./analyze";
+import { useTags } from "./live";
+import { defaultTags } from "./PlotChart";
+import { keyOf, ScenariosTab } from "./ScenariosTab";
 import { say, useStore } from "./store";
 
+const TOPS = ["Power", "Scenarios"] as const;
 const SUBS = ["Buses", "Branches", "Violations", "N-1"] as const;
 type Sub = (typeof SUBS)[number] | (typeof FEEDER_SUBS)[number];
 
-/** The Analyze panel: one tab, Power. It solves the live run's case when it opens. */
+/** WAI-ARIA tabs: arrows move and select, Home and End jump, the ends wrap. */
+const tabKeys = <T extends string>(list: readonly T[], cur: T, set: (t: T) => void, prefix: string) => (e: KeyboardEvent<HTMLElement>) => {
+  const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  const i = list.indexOf(cur);
+  const next = e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : d ? (i + d + list.length) % list.length : -1;
+  if (next < 0) return;
+  e.preventDefault();
+  set(list[next]!);
+  document.getElementById(`${prefix}${list[next]}`)?.focus();
+};
+
+/** The Analyze panel: Power, which solves the live run's case when it opens, and Scenarios. */
 export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void }) {
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
+  const [top, setTop] = useState<(typeof TOPS)[number]>("Power");
+  const [list, setList] = useState<Edit[][]>([]);
+  const [results, setResults] = useState<Record<string, ScenarioReply>>({});
+  const [shown, setShown] = useState<string>();
+  const [scenBusy, setScenBusy] = useState(false);
+  const [scenErr, setScenErr] = useState<string>();
+  const scenSeq = useRef(0);
+  const tags = useTags(name, state.open?.rev ?? 0);
   const [sub, setSub] = useState<Sub>("Buses");
   const [rep, setRep] = useState<AnalyzeReply>();
   const [n1, setN1] = useState<NMinus1>();
@@ -47,15 +70,34 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
     return () => void ++seq.current;
   }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // WAI-ARIA tabs: arrows move and select, Home and End jump, the ends wrap
-  const tabKeys = (e: KeyboardEvent<HTMLElement>) => {
-    const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-    const i = subs.indexOf(sub);
-    const next = e.key === "Home" ? 0 : e.key === "End" ? subs.length - 1 : d ? (i + d + subs.length) % subs.length : -1;
-    if (next < 0) return;
-    e.preventDefault();
-    setSub(subs[next]!);
-    document.getElementById(`analyze-tab-${subs[next]}`)?.focus();
+  useEffect(() => {
+    loadScenarios(name).then(setList, (e) => setScenErr(say(e)));
+  }, [name]);
+  const save = (next: Edit[][]) => {
+    setList(next);
+    saveScenarios(name, next).then(() => setScenErr(undefined), (e) => setScenErr(say(e)));
+  };
+  const rerun = async (edits: Edit[]) => {
+    const my = ++scenSeq.current;
+    const key = keyOf(edits);
+    setTop("Scenarios");
+    setScenBusy(true);
+    try {
+      const r = await analyzeScenario(name, edits, state.plot.picked ?? defaultTags(tags));
+      if (my !== scenSeq.current) return;
+      setResults((m) => ({ ...m, [key]: r }));
+      setShown(key);
+      setScenErr(undefined);
+    } catch (e) {
+      if (my === scenSeq.current) setScenErr(say(e));
+    } finally {
+      if (my === scenSeq.current) setScenBusy(false);
+    }
+  };
+  /** Add the scenario to the list, show the Scenarios tab and run it. Part 4 calls this from a fix suggestion. */
+  const runScenario = (edits: Edit[]) => {
+    save([...list, edits]);
+    void rerun(edits);
   };
 
   return (
@@ -67,11 +109,18 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
           <button className="btn" onClick={onClose}>Close</button>
         </span>
       </div>
-      <div className="tabs" role="tablist">
-        <button className="btn" role="tab" id="analyze-tab-power" aria-selected="true" aria-controls="analyze-power">Power</button>
+      <div className="tabs" role="tablist" aria-label="Analyze views" onKeyDown={tabKeys(TOPS, top, setTop, "analyze-top-")}>
+        {TOPS.map((t) => (
+          <button key={t} className="btn" role="tab" id={`analyze-top-${t}`} tabIndex={top === t ? 0 : -1} aria-selected={top === t} aria-controls={top === t ? `analyze-${t}` : undefined} onClick={() => setTop(t)}>{t}</button>
+        ))}
       </div>
-      <div role="tabpanel" id="analyze-power" aria-labelledby="analyze-tab-power" className="scroll">
-        <div className="tabs" role="tablist" aria-label="Power views" onKeyDown={tabKeys}>
+      {top === "Scenarios" && (
+        <div role="tabpanel" id="analyze-Scenarios" aria-labelledby="analyze-top-Scenarios" className="scroll">
+          <ScenariosTab tags={tags} list={list} results={results} shown={shown} busy={scenBusy} err={scenErr} runScenario={runScenario} rerun={(e) => void rerun(e)} show={setShown} remove={(i) => save(list.filter((_, j) => j !== i))} plot={(t) => dispatch({ type: "plotTags", tags: t })} />
+        </div>
+      )}
+      <div role="tabpanel" id="analyze-Power" aria-labelledby="analyze-top-Power" className="scroll" hidden={top !== "Power"}>
+        <div className="tabs" role="tablist" aria-label="Power views" onKeyDown={tabKeys(subs, sub, setSub, "analyze-tab-")}>
           {subs.map((s) => (
             <button key={s} className="btn" role="tab" id={`analyze-tab-${s}`} tabIndex={sub === s ? 0 : -1} aria-selected={sub === s} aria-controls={sub === s ? `analyze-${s}` : undefined} onClick={() => setSub(s)}>{s}</button>
           ))}
@@ -91,7 +140,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
           {rep?.kind === "feeder" && sub === "Nodes" && <Nodes rep={rep} />}
           {rep?.kind === "feeder" && sub === "Elements" && <Elements rep={rep} />}
           {rep !== undefined && sub === "Violations" && <Violations rep={rep} plot={(tags) => dispatch({ type: "plotTags", tags })} />}
-          {rep?.kind === "balanced" && sub === "N-1" && <Outages n1={n1} busy={busy !== undefined} run={() => void go(true)} />}
+          {rep?.kind === "balanced" && sub === "N-1" && <Outages n1={n1} busy={busy !== undefined} run={() => void go(true)} scen={runScenario} />}
         </div>
       </div>
     </aside>
@@ -158,10 +207,10 @@ function Elements({ rep }: { rep: FeederReport }) {
   );
 }
 
-function Violations({ rep, plot }: { rep: { violations: Violation[] }; plot(tags: string[]): void }) {
+export function Violations({ rep, plot, label = "Violations" }: { rep: { violations: Violation[] }; plot(tags: string[]): void; label?: string }) {
   if (rep.violations.length === 0) return <p className="sub">No violations</p>;
   return (
-    <table aria-label="Violations">
+    <table aria-label={label}>
       <thead><tr><th>Kind</th><th>Element</th><th>Value</th><th>Limit</th><th><span className="sr-only">Plot</span></th></tr></thead>
       <tbody>
         {sortViolations(rep.violations).map((v, i) => (
@@ -175,7 +224,7 @@ function Violations({ rep, plot }: { rep: { violations: Violation[] }; plot(tags
   );
 }
 
-function Outages({ n1, busy, run }: { n1: NMinus1 | undefined; busy: boolean; run(): void }) {
+function Outages({ n1, busy, run, scen }: { n1: NMinus1 | undefined; busy: boolean; run(): void; scen(edits: Edit[]): void }) {
   return (
     <>
       <button className="btn" disabled={busy} onClick={run}>Run N-1</button>
@@ -185,7 +234,7 @@ function Outages({ n1, busy, run }: { n1: NMinus1 | undefined; busy: boolean; ru
           {n1.rows.some((r) => r.islands > 1) && <p className="sub">Islands above 1: an island without the reference bus uses a local reference and ignores PMAX.</p>}
           {n1.skipped.length > 0 && <p className="sub">Skipped: {n1.skipped.join(", ")}</p>}
           <table aria-label="Outages">
-            <thead><tr><th>Outage</th><th>Dead buses</th><th>Islands</th><th>Worst V (pu)</th><th>Worst loading (%)</th><th>Violations</th><th>New violations</th></tr></thead>
+            <thead><tr><th>Outage</th><th>Dead buses</th><th>Islands</th><th>Worst V (pu)</th><th>Worst loading (%)</th><th>Violations</th><th>New violations</th><th><span className="sr-only">Scenario</span></th></tr></thead>
             <tbody>
               {n1.rows.map((r) => (
                 <tr key={`${r.kind}-${r.element}`} className={outageBad(r) ? "bad" : ""}>
@@ -202,6 +251,7 @@ function Outages({ n1, busy, run }: { n1: NMinus1 | undefined; busy: boolean; ru
                   ) : (
                     <td colSpan={6}>did not converge</td>
                   )}
+                  <td><button className="btn" aria-label={`Run ${r.element} out as a scenario`} onClick={() => scen([{ kind: "outage", element: r.element }])}>run as scenario</button></td>
                 </tr>
               ))}
             </tbody>

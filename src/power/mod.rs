@@ -72,6 +72,10 @@ pub trait Grid: Send {
     }
     /// The solved state as a self-contained copy for `analyze`.
     fn snapshot(&self) -> Snap;
+    /// The live snapshot and the snapshot with `writes` applied on a copy, or `None` when the grid takes no scenario (a feeder).
+    fn scenario(&self, _writes: &[(usize, f64)]) -> Option<(Snapshot, Snapshot)> {
+        None
+    }
 }
 
 /// The solved state of either kind of grid, copied between two run ticks.
@@ -183,6 +187,9 @@ impl Grid for Power {
     fn snapshot(&self) -> Snap {
         Snap::Balanced(Power::snapshot(self))
     }
+    fn scenario(&self, writes: &[(usize, f64)]) -> Option<(Snapshot, Snapshot)> {
+        Some(Power::scenario(self, writes))
+    }
 }
 
 /// Which case array a tag's row indexes.
@@ -231,7 +238,7 @@ enum F {
 
 /// Generator ramp (ww-1df.23.2). Per generator: `rate` MW/s (0 = instant, the PYPOWER behaviour), the `setpoint`
 /// spin-up returns to, and the move in progress (`target`; `to_off` = status drops when PG reaches 0).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Ramp {
     rate: Vec<f64>,
     setpoint: Vec<f64>,
@@ -240,7 +247,7 @@ struct Ramp {
     to_off: Vec<bool>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Tag {
     name: String,
     kind: Kind,
@@ -317,6 +324,7 @@ const BRANCH_FIELDS: [Field; 15] = [
     ("target_mvar", AN, F::BrFlow(QT), false),
 ];
 
+#[derive(Clone)]
 pub struct Power {
     pub case: Case,
     pub islands: Islands,
@@ -1027,6 +1035,20 @@ impl Power {
             split: self.split,
             prefer: self.prefer(),
         }
+    }
+
+    /// The live snapshot, and the snapshot of a copy with `writes` set at their end value (no ramp). Both de-energize islands, as N-1 does.
+    pub fn scenario(&self, writes: &[(usize, f64)]) -> (Snapshot, Snapshot) {
+        // ponytail: clones the tag table too, on the run thread; share it behind an Arc if a scenario shows in the overrun count
+        let mut copy = self.clone();
+        copy.ramp = None;
+        for &(i, x) in writes {
+            copy.set(i, x);
+        }
+        let mut snaps = (self.snapshot(), copy.snapshot());
+        snaps.0.deenergize = true;
+        snaps.1.deenergize = true;
+        snaps
     }
 
     /// Once split, the reference island stays island 1 (its first bus row) as the load moves.

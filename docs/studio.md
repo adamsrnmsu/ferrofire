@@ -70,6 +70,9 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/run/writes` | `{writes: [{tag, value}]}` | `{refused: [{tag, reason}]}`; 404 if not running; a run's tag list also holds `<plc>.force.<var>` and `<plc>.forceval.<var>` for every `%I` variable of a plc block, declared only when compiled for a run (not by `tags`, `check`, `bundle` or `simulate`), see [Ladder logic](ladder.md) |
 | `POST /api/diagrams/{name}/run/disarm` | | `{}`: writes every hardware output its `safe` value and stops writing, the run goes on; 404 if not running |
 | `POST /api/diagrams/{name}/analyze/power` | `{n1?, budget_s?}` | the power report of the live run, plus `n1` when asked, see [Analyze: Power](#analyze-power) |
+| `POST /api/diagrams/{name}/analyze/scenarios` | `{edits, tags?, seconds?}` | base, scenario and change of the live power case, or two offline traces, see [Analyze: Scenarios](#analyze-scenarios) |
+| `GET /api/diagrams/{name}/analyze/scenarios` | | `{scenarios: [{edits}]}`, the saved list, empty when there is no file, see [Analyze: Scenarios](#analyze-scenarios); 422 if the file does not parse |
+| `PUT /api/diagrams/{name}/analyze/scenarios` | `{scenarios: [{edits}]}` | the list as saved; 400 if a scenario has no edit or an edit is not valid, an empty list removes the file |
 | `POST /api/diagrams/{name}/hardware/check` | | `{devices: [{block, endpoint, ok, error?, outputs: [{port, safe}], watchdog, inputs: [{port, value}]}]}`: connects to each hardware block's device and polls it once; writes nothing |
 | `GET /api/diagrams/{name}/run` | | the latest run event; 404 if not running |
 | `DELETE /api/diagrams/{name}/run` | | `{}`; 404 if not running |
@@ -946,6 +949,67 @@ Errors:
 - 422: the diagram has no power model, or it is a feeder and `n1` is true.
 - 409: `n1` is true and another N-1 is running. The text says to try again when it ends.
 - 400: the body is not valid JSON.
+
+## Analyze: Scenarios
+
+The route `POST /api/diagrams/{name}/analyze/scenarios` tests one what-if on a live run. It never changes the live run.
+It needs a run, or it answers 404.
+
+The body is `{"edits": [...], "tags": [...], "seconds": number}`. `edits` must hold at least one edit. `tags` and
+`seconds` are for the offline preview only. An edit is one of these:
+
+```json
+{"kind": "outage", "element": "branch-1_4-5"}
+{"kind": "load_scale", "factor": 1.2}
+{"kind": "write", "tag": "bus-5.load_mw", "value": 150}
+```
+
+An `outage` takes a branch or a generator out. It is the write `<element>.active = false`. A `load_scale` multiplies
+every bus load. The factor must be above 0, and several factors multiply. A `write` sets a tag to a number or a bool.
+
+The edits decide the path:
+
+- Power path: every write names a tag of a balanced power model. The run thread copies the power case. The server solves
+  the copy as it is and with the edits, off the run thread. The reply is `{"path": "power", "base", "scenario", "delta"}`. `base` and `scenario` are
+  reports as on the Power tab. `delta` is the scenario less the base, row by row. It is `null` when a side did not
+  converge.
+- Cyber path: one write names a tag outside a balanced power model. Then the saved diagram runs offline twice from its
+  initial state, once as it is and once with every write at t = 0. The reply is
+  `{"path": "cyber", "seconds", "base", "scenario"}`, two traces. `seconds` is 60 by default. The traced tags are the
+  written tags and the `tags` of the request, when the model publishes them. The others are dropped. If none is left,
+  the answer is 400.
+
+A snapshot has no logic and no ramp, so a write to a tag that a wire drives holds on the snapshot, and a write takes
+its end value at once. Both sides drop dead islands, as N-1 does. Loading is against `RATE_A`. The preview runs the saved
+diagram, which can differ from the diagram that the live run started from.
+
+The scenario list of a diagram is a file, `<dir>/scenarios/<name>.yaml`, beside `bundles/`. It lives longer than a page
+reload. A later campaign runner can read it. `GET` and `PUT` on the same route read and write it. They need no live run and work on a run-only (version 1) model too.
+`PUT` checks every edit as the run route does. If one is not valid, the file does not change. An empty list removes the
+file. Deleting the diagram removes its file. The workspace poll does not read the folder.
+
+```yaml
+scenarios:
+  - edits:
+      - {kind: outage, element: branch-1_4-5}
+      - {kind: load_scale, factor: 1.2}
+  - edits:
+      - {kind: write, tag: trip, value: true}
+```
+
+Errors:
+
+- 400: the body is not valid, there is no edit, a factor is not above 0, a value is not a number or a bool, or the
+  preview has no tag to trace.
+- 404: no diagram, or no live run.
+- 422: a write to a read-only power tag, an `outage` or `load_scale` on the cyber path, or an offline model that does not
+  load.
+
+The Analyze panel has a Scenarios tab for this route. The form builds a list of edits: Outage, Generator out, Load
+growth or Tag write. "Run scenario" sends the list. On the power path, the tab shows the load and loss of the base and
+the scenario, then the bus and branch changes with the largest change first, then the new and cleared violations. On the
+cyber path, it shows one plot for each traced tag with a base line and a scenario line. The list is saved with the `PUT`
+route above, so it stays after a page reload. Each row of the N-1 table has a "run as scenario" button for its outage.
 
 ## Security
 

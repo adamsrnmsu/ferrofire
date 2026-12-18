@@ -229,6 +229,26 @@ pub struct Workspace {
 
 pub(crate) use crate::templates::name_ok;
 
+/// Write `text` to `path` through a temp file beside it, so a crash never leaves a half-written file.
+pub(super) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    // unique per process and per call: another process may save the same file at the same moment
+    static TMP: AtomicU64 = AtomicU64::new(0);
+    let file = path.file_name().unwrap().to_string_lossy();
+    let n = TMP.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{file}.{}.{n}.tmp", std::process::id()));
+    let saved = (|| {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?; // on disk before the rename
+        std::fs::rename(&tmp, path)
+    })();
+    if saved.is_err() {
+        std::fs::remove_file(&tmp).ok();
+    }
+    saved
+}
+
 fn io(e: impl fmt::Display) -> WsError {
     WsError::Io(e.to_string())
 }
@@ -671,24 +691,7 @@ impl Workspace {
     /// Write `text` to `<name>.yaml` (temp file, then rename) and note its mtime as seen.
     fn save(&mut self, name: &str, text: &str, rev: u64) -> Result<(), WsError> {
         let path = self.path(name);
-        // unique per process and per call: another process may save the same diagram at the same moment
-        static TMP: AtomicU64 = AtomicU64::new(0);
-        let tmp = self.dir.join(format!(
-            ".{name}.yaml.{}.{}.tmp",
-            std::process::id(),
-            TMP.fetch_add(1, Ordering::Relaxed)
-        ));
-        let saved = (|| {
-            use std::io::Write;
-            let mut f = std::fs::File::create(&tmp)?;
-            f.write_all(text.as_bytes())?;
-            f.sync_all()?; // on disk before the rename, so a crash never leaves an empty `<name>.yaml`
-            std::fs::rename(&tmp, &path)
-        })();
-        if let Err(e) = saved {
-            std::fs::remove_file(&tmp).ok();
-            return Err(io(e));
-        }
+        write_atomic(&path, text).map_err(io)?;
         self.high.insert(name.into(), rev);
         if let Some(s) = std::fs::metadata(&path).ok().and_then(|m| sig(&m)) {
             self.seen.insert(name.into(), s);
@@ -863,6 +866,8 @@ impl Workspace {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
             _ => {}
         }
+        // a diagram without a scenario file is the usual case
+        std::fs::remove_file(self.dir.join("scenarios").join(format!("{name}.yaml"))).ok();
         self.broken.remove(name);
         self.emit(name, rev, EventKind::Deleted, None, None);
         self.entries.remove(name);

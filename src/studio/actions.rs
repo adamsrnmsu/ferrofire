@@ -141,13 +141,12 @@ const MAX_STEPS: f64 = 200_000.0;
 const MAX_WORK: u64 = 2_000_000;
 const MAX_SAMPLES: usize = 5_000;
 
-fn write_value(w: &TimedWrite) -> Result<Value, SimError> {
-    match &w.value {
+pub(crate) fn write_value(tag: &str, v: &serde_json::Value) -> Result<Value, SimError> {
+    match v {
         serde_json::Value::Bool(b) => Ok(Value::Binary(*b)),
         serde_json::Value::Number(n) => Ok(Value::Analog(n.as_f64().unwrap_or(f64::NAN))),
         _ => Err(SimError::Bad(format!(
-            "write to `{}`: value must be a number or a bool",
-            w.tag
+            "write to `{tag}`: value must be a number or a bool"
         ))),
     }
 }
@@ -291,7 +290,7 @@ fn sorted_writes(ws: &[TimedWrite]) -> Result<Vec<(f64, &str, Value)>, SimError>
                     w.t
                 )));
             }
-            Ok((w.t, w.tag.as_str(), write_value(w)?))
+            Ok((w.t, w.tag.as_str(), write_value(&w.tag, &w.value)?))
         })
         .collect::<Result<Vec<_>, SimError>>()?;
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -315,12 +314,27 @@ fn apply_due(m: &mut Model, writes: &mut Writes, now: f64, dt: f64, refused: &mu
 }
 
 pub fn simulate(src: impl Into<Source>, dir: &Path, r: &SimRequest) -> Result<Trace, SimError> {
-    let src = src.into();
-    let mut m = load_source(&src, dir).map_err(|i| SimError::Load(vec![i]))?;
+    trace(
+        &src.into(),
+        dir,
+        r.seconds,
+        sorted_writes(&r.writes)?,
+        &r.tags,
+    )
+}
+
+fn trace(
+    src: &Source,
+    dir: &Path,
+    seconds: f64,
+    writes: Vec<(f64, &str, Value)>,
+    tags: &[String],
+) -> Result<Trace, SimError> {
+    let mut m = load_source(src, dir).map_err(|i| SimError::Load(vec![i]))?;
     let (dt, substeps) = src.timing(&m);
-    let steps = step_count(r.seconds, dt, substeps)?;
-    let tags = pick_tags(&m, &r.tags)?;
-    let mut writes = sorted_writes(&r.writes)?.into_iter().peekable();
+    let steps = step_count(seconds, dt, substeps)?;
+    let tags = pick_tags(&m, tags)?;
+    let mut writes = writes.into_iter().peekable();
     let k = steps.div_ceil(MAX_SAMPLES).max(1);
     let mut out = Trace {
         t: vec![],
@@ -338,6 +352,41 @@ pub fn simulate(src: impl Into<Source>, dir: &Path, r: &SimRequest) -> Result<Tr
         }
     }
     Ok(out)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Preview {
+    pub base: Trace,
+    pub scenario: Trace,
+}
+
+pub const NO_TRACE_TAG: &str = "Pick a published tag to trace. The written tags are not published.";
+
+/// Run the model twice from its initial state: as it is, and with every write at t = 0. The traced tags are the
+/// published written tags, then the published picked tags.
+pub fn preview(
+    src: impl Into<Source>,
+    dir: &Path,
+    writes: &[(String, Value)],
+    picked: &[String],
+    seconds: f64,
+) -> Result<Preview, SimError> {
+    let src = src.into();
+    let m = load_source(&src, dir).map_err(|i| SimError::Load(vec![i]))?;
+    let mut tags: Vec<String> = vec![];
+    for t in writes.iter().map(|w| &w.0).chain(picked) {
+        if m.tags().any(|(p, _)| p == t) && !tags.contains(t) {
+            tags.push(t.clone());
+        }
+    }
+    if tags.is_empty() {
+        return Err(SimError::Bad(NO_TRACE_TAG.into()));
+    }
+    let at0 = writes.iter().map(|(t, v)| (0.0, t.as_str(), *v)).collect();
+    Ok(Preview {
+        base: trace(&src, dir, seconds, vec![], &tags)?,
+        scenario: trace(&src, dir, seconds, at0, &tags)?,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

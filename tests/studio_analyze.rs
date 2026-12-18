@@ -4,10 +4,11 @@ use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use axum::Router;
 use ferrofire::model::diagram::parse;
-use ferrofire::power::analyze::{FEEDER_N1, NO_POWER};
-use ferrofire::power::case::PD;
-use ferrofire::power::Snap;
-use ferrofire::studio::actions::Bases;
+use ferrofire::model::{Model, Value as MValue};
+use ferrofire::power::analyze::{CASE_EDITS_OFFLINE, FEEDER_N1, NO_POWER};
+use ferrofire::power::case::{BR_STATUS, PD};
+use ferrofire::power::{Snap, Snapshot};
+use ferrofire::studio::actions::{Bases, NO_TRACE_TAG};
 use ferrofire::studio::http::{router, AppState, Config};
 use ferrofire::studio::run::{RunError, RunEvent, Runs};
 use ferrofire::studio::workspace::Workspace;
@@ -80,6 +81,103 @@ fn a_model_without_power_has_no_snapshot() {
     r.stop("a", "stopped").unwrap();
 }
 
+// ---- the path of a scenario ----------------------------------------------------------------------------------------
+
+/// The `TRIP` diagram of `tests/diagram.rs`, with a plc that closes the breaker while `trip` is off.
+const TRIP_PLC: &str = "
+version: 2
+dt: 0.1
+programs:
+  guard:
+    vars: [{name: cmd, address: '%IX0.0', type: BOOL}, {name: close, address: '%QX0.0', type: BOOL}]
+    rungs: [[{contact: cmd, nc: true}, {coil: close}]]
+blocks:
+  - {id: b1, type: bus, params: {number: 1, type: slack}}
+  - {id: b2, type: bus, params: {number: 2, type: pq}}
+  - {id: b3, type: bus, params: {number: 3, type: pq}}
+  - {id: l12, type: line, params: {r: 0.01, x: 0.05}}
+  - {id: l23, type: line, params: {r: 0.02, x: 0.08}}
+  - {id: br, type: breaker, params: {on: l23}}
+  - {id: g1, type: generator, params: {vg: 1.0}}
+  - {id: ld, type: load, params: {p_mw: 0.4, q_mvar: 0.2}}
+  - {id: trip, type: input, params: {tag: trip, kind: binary, default: 0}}
+  - {id: plc1, type: plc, params: {program: guard}}
+wires:
+  - {from: b1.t, to: l12.a}
+  - {from: l12.b, to: b2.t}
+  - {from: b2.t, to: l23.a}
+  - {from: b3.t, to: l23.b}
+  - {from: g1.t, to: b1.t}
+  - {from: ld.t, to: b3.t}
+  - {from: trip.out, to: plc1.cmd}
+  - {from: plc1.close, to: br.closed}
+";
+
+type Scen = Result<Option<(Snapshot, Snapshot)>, String>;
+
+fn scenario(text: &str, writes: &[(&str, MValue)]) -> Scen {
+    let w: Vec<_> = writes.iter().map(|(t, v)| (t.to_string(), *v)).collect();
+    Model::load(text).unwrap().power_scenario(&w)
+}
+
+fn br_status(s: &Snapshot, dev: &str) -> f64 {
+    let r = s.branch_dev.iter().position(|d| d == dev).unwrap();
+    s.case.branch[r][BR_STATUS]
+}
+
+#[test]
+fn power_tags_give_two_snapshots() {
+    let w = [
+        ("branch-1_4-5.active", MValue::Binary(false)),
+        ("bus-5.load_mw", MValue::Analog(150.0)),
+    ];
+    let (b, e) = scenario(&ieee9_text(), &w).unwrap().unwrap();
+    assert_eq!(br_status(&b, "branch-1_4-5"), 1.0);
+    assert_eq!(br_status(&e, "branch-1_4-5"), 0.0);
+    assert_ne!(b.case.bus[4][PD], 150.0);
+    assert_eq!(e.case.bus[4][PD], 150.0);
+}
+
+#[test]
+fn a_write_outside_the_power_model_needs_the_offline_run() {
+    let trip = ("trip", MValue::Binary(true));
+    assert!(scenario(TRIP_PLC, &[trip]).unwrap().is_none());
+    let both = [("branch-1_2-3.active", MValue::Binary(false)), trip];
+    assert!(scenario(TRIP_PLC, &both).unwrap().is_none());
+}
+
+#[test]
+fn a_model_without_power_needs_the_offline_run() {
+    assert!(scenario(CONST, &[("o", MValue::Analog(1.0))])
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn a_read_only_power_tag_is_refused_by_name() {
+    let w = [("branch-1_4-5.current", MValue::Analog(1.0))];
+    assert_eq!(
+        scenario(&ieee9_text(), &w).unwrap_err(),
+        "`branch-1_4-5.current` is a read-only power tag"
+    );
+}
+
+#[test]
+fn a_driven_power_tag_is_written_on_the_snapshot() {
+    let tag = "branch-1_2-3.active";
+    let mut m = Model::load(TRIP_PLC).unwrap();
+    assert!(m.write_refusal(tag).is_some());
+    // the coil closes the breaker a step or two after the start
+    for _ in 0..5 {
+        m.step(0.1);
+    }
+    let (b, e) = (m.power_scenario(&[(tag.into(), MValue::Binary(false))]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(br_status(&b, "branch-1_2-3"), 1.0);
+    assert_eq!(br_status(&e, "branch-1_2-3"), 0.0);
+}
+
 // ---- the route ---------------------------------------------------------------------------------------------------
 
 /// A router over a workspace folder that holds `files` (name, text) as they are.
@@ -89,6 +187,16 @@ fn app(tag: &str, files: &[(&str, String)]) -> Router {
 
 /// The same, with a handle on the server's `Runs`.
 fn app_runs(tag: &str, files: &[(&str, String)]) -> (Router, Arc<Runs>) {
+    let st = state(tag, files);
+    (router(st.clone()), st.runs)
+}
+
+/// The workspace folder of the test `tag`.
+fn dir_of(tag: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("ff-analyze-{}-{tag}", std::process::id()))
+}
+
+fn state(tag: &str, files: &[(&str, String)]) -> AppState {
     let d = std::env::temp_dir().join(format!("ff-analyze-{}-{tag}", std::process::id()));
     std::fs::remove_dir_all(&d).ok();
     std::fs::create_dir_all(&d).unwrap();
@@ -96,7 +204,7 @@ fn app_runs(tag: &str, files: &[(&str, String)]) -> (Router, Arc<Runs>) {
         std::fs::write(d.join(format!("{n}.yaml")), t).unwrap();
     }
     let runs = Arc::new(Runs::new(broadcast::channel(4096).0));
-    let router = router(AppState {
+    AppState {
         ws: Arc::new(Mutex::new(Workspace::open(&d).unwrap())),
         runs: runs.clone(),
         cfg: Arc::new(Config {
@@ -111,8 +219,7 @@ fn app_runs(tag: &str, files: &[(&str, String)]) -> (Router, Arc<Runs>) {
         range: Default::default(),
         #[cfg(feature = "elastic")]
         tutor: Arc::new(ferrofire::studio::tutor::Tutor::new(true, None, None)),
-    });
-    (router, runs)
+    }
 }
 
 async fn call(app: &Router, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
@@ -454,4 +561,458 @@ async fn a_budget_outside_1_to_120_is_clamped_not_refused() {
         assert!(v["n1"]["rows"].is_array(), "{b} {v}");
     }
     call(&app, "DELETE", "/api/diagrams/g/run", json!(null)).await;
+}
+
+// ---- the scenarios route -------------------------------------------------------------------------------------------
+
+const SCEN: &str = "/api/diagrams/g/analyze/scenarios";
+
+fn last(v: &Value) -> f64 {
+    v.as_array().unwrap().last().unwrap().as_f64().unwrap()
+}
+
+/// The latest run event once the run has passed model time `t`.
+async fn event_after(app: &Router, t: f64) -> Value {
+    let t0 = Instant::now();
+    loop {
+        let (_, e) = call(app, "GET", "/api/diagrams/g/run", json!(null)).await;
+        if e["t"].as_f64().unwrap_or(0.0) >= t {
+            return e;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10), "run stuck: {e}");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+
+/// Run `TRIP_PLC` until the coil has closed the breaker.
+async fn live_trip(tag: &str) -> Router {
+    let app = app(tag, &[("g", TRIP_PLC.to_string())]);
+    let tags = run_tags(&app).await;
+    assert!(tags.contains(&"branch-1_2-3.active".to_string()));
+    let t0 = Instant::now();
+    loop {
+        let (_, e) = call(&app, "GET", "/api/diagrams/g/run", json!(null)).await;
+        if e["values"]["branch-1_2-3.active"] == json!(1.0) {
+            return app;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10), "never closed");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+
+async fn stop(app: &Router) {
+    call(app, "DELETE", "/api/diagrams/g/run", json!(null)).await;
+}
+
+#[tokio::test]
+async fn an_outage_scenario_returns_base_scenario_and_change_in_under_a_second() {
+    let app = app("sc-outage", &[("g", ieee9_text())]);
+    let tags = live_ieee9(&app, None).await;
+    assert!(tags.contains(&"branch-1_4-5.active".to_string()));
+    let body = json!({"edits": [{"kind": "outage", "element": "branch-1_4-5"}]});
+    let t0 = Instant::now();
+    let (s, v) = call(&app, "POST", SCEN, body).await;
+    assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        (&v["path"], &v["base"]["kind"]),
+        (&json!("power"), &json!("balanced"))
+    );
+    let row = |r: &Value| {
+        r["branches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["device"] == "branch-1_4-5")
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row(&v["scenario"])["on"], false);
+    assert_eq!(row(&v["base"])["on"], true);
+    let d = v["delta"]["buses"].as_array().unwrap();
+    assert_eq!(d.len(), 9);
+    for (i, d) in d.iter().enumerate() {
+        let (b, s) = (
+            &v["base"]["buses"][i]["vm"],
+            &v["scenario"]["buses"][i]["vm"],
+        );
+        let want = s.as_f64().unwrap() - b.as_f64().unwrap();
+        assert!((d["vm"].as_f64().unwrap() - want).abs() < 1e-12);
+    }
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn load_growth_scales_every_load() {
+    let app = app("sc-load", &[("g", ieee9_text())]);
+    live_ieee9(&app, None).await;
+    let body = json!({"edits": [{"kind": "load_scale", "factor": 1.1}]});
+    let (s, v) = call(&app, "POST", SCEN, body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (b, e) = (
+        &v["base"]["totals"]["load_mw"],
+        &v["scenario"]["totals"]["load_mw"],
+    );
+    assert!(
+        (e.as_f64().unwrap() - 1.1 * b.as_f64().unwrap()).abs() < 1e-9,
+        "{v}"
+    );
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_power_scenario_never_writes_the_live_run() {
+    let (app, runs) = app_runs("sc-live", &[("g", ieee9_text())]);
+    live_ieee9(&app, None).await;
+    let old = event_after(&app, 0.0).await["values"]["bus-5.load_mw"].clone();
+    let body = json!({"edits": [
+        {"kind": "write", "tag": "bus-5.load_mw", "value": 400},
+        {"kind": "outage", "element": "branch-1_4-5"}]});
+    let (s, v) = call(&app, "POST", SCEN, body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let t = event_after(&app, 0.0).await["t"].as_f64().unwrap();
+    let e = event_after(&app, t + 0.3).await;
+    assert_eq!(e["values"]["bus-5.load_mw"], old);
+    assert_eq!(e["values"]["branch-1_4-5.active"], json!(1.0));
+    let Snap::Balanced(s) = runs.power_snapshot("g").unwrap().unwrap() else {
+        panic!("feeder")
+    };
+    assert_eq!(json!(s.case.bus[4][PD]), old);
+    let r = s
+        .branch_dev
+        .iter()
+        .position(|d| d == "branch-1_4-5")
+        .unwrap();
+    assert_eq!(s.case.branch[r][BR_STATUS], 1.0);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_plc_coil_scenario_previews_the_trip_and_leaves_the_live_run_alone() {
+    let app = live_trip("sc-trip").await;
+    let body = json!({
+        "edits": [{"kind": "write", "tag": "trip", "value": true}],
+        "tags": ["bus-3.voltage", "branch-1_2-3.active", "nope.x"]});
+    let (s, v) = call(&app, "POST", SCEN, body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!((&v["path"], &v["seconds"]), (&json!("cyber"), &json!(60.0)));
+    assert!((last(&v["base"]["t"]) - 60.0).abs() < 1e-6);
+    let sc = v["scenario"]["series"].as_object().unwrap();
+    assert!(sc.contains_key("bus-3.voltage") && sc.contains_key("branch-1_2-3.active"));
+    assert!(!sc.contains_key("nope.x"));
+    assert!(last(&v["base"]["series"]["bus-3.voltage"]) > 0.9);
+    assert_eq!(last(&v["base"]["series"]["branch-1_2-3.active"]), 1.0);
+    assert_eq!(last(&v["scenario"]["series"]["bus-3.voltage"]), 0.0);
+    assert_eq!(last(&v["scenario"]["series"]["branch-1_2-3.active"]), 0.0);
+    let t = event_after(&app, 0.0).await["t"].as_f64().unwrap();
+    let e = event_after(&app, t + 0.3).await;
+    assert_eq!(e["values"]["branch-1_2-3.active"], json!(1.0));
+    assert!(e["values"]["bus-3.voltage"].as_f64().unwrap() > 0.9);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_driven_power_tag_is_a_power_edit_on_the_snapshot() {
+    let app = live_trip("sc-driven").await;
+    let w = json!({"kind": "write", "tag": "branch-1_2-3.active", "value": false});
+    let (s, v) = call(&app, "POST", SCEN, json!({"edits": [w]})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["path"], "power");
+    let bus3 = |r: &Value| {
+        r["buses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["bus"] == 3)
+            .unwrap()["status"]
+            .clone()
+    };
+    assert_eq!(bus3(&v["scenario"]), "dead", "{v}");
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn one_write_outside_the_power_model_runs_every_write_offline() {
+    let app = live_trip("sc-mixed").await;
+    let body = json!({
+        "edits": [{"kind": "write", "tag": "trip", "value": true},
+                  {"kind": "write", "tag": "load-1_bus-3.mw", "value": 0.2}],
+        "tags": ["bus-3.voltage"], "seconds": 2});
+    let (s, v) = call(&app, "POST", SCEN, body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["path"], "cyber");
+    assert_eq!(v["scenario"]["refused"], json!([]));
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_model_without_power_previews_a_tag_write() {
+    let app = app("sc-water", &[]);
+    let (s, v) = call(
+        &app,
+        "POST",
+        "/api/templates/waterway/new",
+        json!({"name": "g"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    run_tags(&app).await;
+    let body = json!({
+        "edits": [{"kind": "write", "tag": "uppervalve.open", "value": 1}],
+        "tags": ["lock.height"]});
+    let (s, v) = call(&app, "POST", SCEN, body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let h = |k: &str| last(&v[k]["series"]["lock.height"]);
+    assert!(h("scenario") > h("base") + 5.0, "{v}");
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn seconds_sets_the_preview_length() {
+    let app = live_trip("sc-secs").await;
+    let body = json!({
+        "edits": [{"kind": "write", "tag": "trip", "value": true}],
+        "tags": ["bus-3.voltage"], "seconds": 5});
+    let (s, v) = call(&app, "POST", SCEN, body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!((last(&v["base"]["t"]) - 5.0).abs() < 1e-6);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_cyber_scenario_with_nothing_to_trace_is_400() {
+    let app = live_trip("sc-notrace").await;
+    let body = json!({"edits": [{"kind": "write", "tag": "trip", "value": true}]});
+    let (s, v) = call(&app, "POST", SCEN, body).await;
+    assert_eq!(
+        (s, &v["error"]),
+        (StatusCode::BAD_REQUEST, &json!(NO_TRACE_TAG))
+    );
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_scenario_keeps_the_run_budget() {
+    let app = app("sc-budget", &[("g", ring300())]);
+    let (s, v) = call(&app, "POST", "/api/diagrams/g/run", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let e = event_after(&app, 2.0).await;
+    let before = e["overruns"].as_u64().unwrap();
+    let body = json!({"edits": [{"kind": "outage", "element": "branch-1_1-2"}]});
+    let (s, v) = call(&app, "POST", SCEN, body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let e = event_after(&app, e["t"].as_f64().unwrap() + 1.0).await;
+    let after = e["overruns"].as_u64().unwrap();
+    // one chance overrun is allowed under coverage, as in the N-1 budget test
+    assert!(
+        after <= before + 1,
+        "overruns grew from {before} to {after}"
+    );
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn case_edits_without_the_power_path_are_422() {
+    let cases = [
+        (
+            TRIP_PLC.to_string(),
+            json!([{"kind": "load_scale", "factor": 2}, {"kind": "write", "tag": "trip", "value": true}]),
+        ),
+        (
+            ieee9_text(),
+            json!([{"kind": "outage", "element": "branch-9_9-9"}]),
+        ),
+        (
+            CONST.to_string(),
+            json!([{"kind": "load_scale", "factor": 2}]),
+        ),
+    ];
+    for (i, (text, edits)) in cases.into_iter().enumerate() {
+        let app = app(&format!("sc-off{i}"), &[("g", text)]);
+        run_tags(&app).await;
+        let (s, v) = call(&app, "POST", SCEN, json!({"edits": edits})).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{i} {v}");
+        assert_eq!(v["error"], CASE_EDITS_OFFLINE, "{i}");
+        stop(&app).await;
+    }
+}
+
+#[tokio::test]
+async fn a_read_only_power_tag_is_422() {
+    let app = app("sc-ro", &[("g", ieee9_text())]);
+    live_ieee9(&app, None).await;
+    let w = json!({"kind": "write", "tag": "branch-1_4-5.current", "value": 1});
+    let (s, v) = call(&app, "POST", SCEN, json!({"edits": [w]})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(
+        v["error"],
+        "`branch-1_4-5.current` is a read-only power tag"
+    );
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn bad_scenario_bodies_are_400() {
+    let app = app("sc-bad", &[("g", ieee9_text())]);
+    live_ieee9(&app, None).await;
+    let bodies = [
+        json!({}),
+        json!({"edits": []}),
+        json!({"edits": [{"kind": "load_scale", "factor": 0}]}),
+        json!({"edits": [{"kind": "load_scale", "factor": -1}]}),
+        json!({"edits": [{"kind": "write", "tag": "bus-5.load_mw", "value": "x"}]}),
+        json!({"edits": [{"kind": "explode"}]}),
+    ];
+    for b in bodies {
+        let (s, v) = call(&app, "POST", SCEN, b.clone()).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{b} {v}");
+    }
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn a_scenario_without_a_run_is_404() {
+    let app = app("sc-norun", &[("g", ieee9_text())]);
+    let body = json!({"edits": [{"kind": "load_scale", "factor": 2}]});
+    let (s, v) = call(&app, "POST", SCEN, body).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+}
+
+#[tokio::test]
+async fn the_slack_generator_out_answers_with_or_without_convergence() {
+    let app = app("sc-slack", &[("g", ieee9_text())]);
+    live_ieee9(&app, None).await;
+    let body = json!({"edits": [{"kind": "outage", "element": "generator-1_bus-1"}]});
+    let (s, v) = call(&app, "POST", SCEN, body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        v["delta"].is_null(),
+        v["scenario"]["converged"] == false,
+        "{v}"
+    );
+    stop(&app).await;
+}
+
+// ---- the scenario file -------------------------------------------------------------------------------------------
+
+const SAVED: &str = "/api/diagrams/g/analyze/scenarios";
+
+fn two_scenarios() -> Value {
+    json!({"scenarios": [
+        {"edits": [{"kind": "outage", "element": "branch-1_4-5"}, {"kind": "load_scale", "factor": 1.2}]},
+        {"edits": [{"kind": "write", "tag": "trip", "value": true}]},
+    ]})
+}
+
+#[tokio::test]
+async fn saved_scenarios_round_trip_through_the_file() {
+    let app = app("sv-round", &[("g", ieee9_text())]);
+    let (s, v) = call(&app, "PUT", SAVED, two_scenarios()).await;
+    assert_eq!((s, &v), (StatusCode::OK, &two_scenarios()));
+    let (s, v) = call(&app, "GET", SAVED, json!(null)).await;
+    assert_eq!((s, &v), (StatusCode::OK, &two_scenarios()));
+    let text = std::fs::read_to_string(dir_of("sv-round").join("scenarios/g.yaml")).unwrap();
+    let file: Value = serde_saphyr::from_str(&text).unwrap();
+    assert_eq!(file, two_scenarios());
+}
+
+#[tokio::test]
+async fn no_scenario_file_reads_as_an_empty_list() {
+    let app = app("sv-none", &[("g", ieee9_text())]);
+    let (s, v) = call(&app, "GET", SAVED, json!(null)).await;
+    assert_eq!((s, v), (StatusCode::OK, json!({"scenarios": []})));
+}
+
+#[tokio::test]
+async fn a_bad_scenario_list_is_400_and_the_file_stays() {
+    let app = app("sv-bad", &[("g", ieee9_text())]);
+    call(&app, "PUT", SAVED, two_scenarios()).await;
+    let bad = [
+        json!({"scenarios": [{"edits": []}]}),
+        json!({"scenarios": [{"edits": [{"kind": "load_scale", "factor": 0}]}]}),
+        json!({"scenarios": [{"edits": [{"kind": "write", "tag": "t", "value": "x"}]}]}),
+    ];
+    for b in bad {
+        let (s, v) = call(&app, "PUT", SAVED, b.clone()).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{b} {v}");
+        let (_, v) = call(&app, "GET", SAVED, json!(null)).await;
+        assert_eq!(v, two_scenarios());
+    }
+}
+
+#[tokio::test]
+async fn a_hand_written_scenario_file_that_does_not_parse_is_422() {
+    let app = app("sv-parse", &[("g", ieee9_text())]);
+    let f = dir_of("sv-parse").join("scenarios");
+    std::fs::create_dir_all(&f).unwrap();
+    std::fs::write(f.join("g.yaml"), "scenarios: [{edits: [{kind: explode}]}]").unwrap();
+    let (s, v) = call(&app, "GET", SAVED, json!(null)).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("scenarios/g.yaml does not parse"),
+        "{v}"
+    );
+}
+
+#[tokio::test]
+async fn an_empty_list_removes_the_file() {
+    let app = app("sv-empty", &[("g", ieee9_text())]);
+    let file = dir_of("sv-empty").join("scenarios/g.yaml");
+    call(&app, "PUT", SAVED, two_scenarios()).await;
+    assert!(file.exists());
+    let (s, v) = call(&app, "PUT", SAVED, json!({"scenarios": []})).await;
+    assert_eq!((s, v), (StatusCode::OK, json!({"scenarios": []})));
+    assert!(!file.exists());
+    // no file already: still fine
+    let (s, _) = call(&app, "PUT", SAVED, json!({"scenarios": []})).await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn deleting_a_diagram_removes_its_scenario_file() {
+    let app = app("sv-del", &[("g", ieee9_text())]);
+    let file = dir_of("sv-del").join("scenarios/g.yaml");
+    call(&app, "PUT", SAVED, two_scenarios()).await;
+    let (s, _) = call(&app, "DELETE", "/api/diagrams/g", json!(null)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(!file.exists());
+}
+
+#[tokio::test]
+async fn saved_scenarios_work_on_a_run_only_model() {
+    let app = app("sv-v1", &[("g", ring300())]);
+    let (s, v) = call(&app, "GET", SAVED, json!(null)).await;
+    assert_eq!((s, v), (StatusCode::OK, json!({"scenarios": []})));
+    let (s, v) = call(&app, "PUT", SAVED, two_scenarios()).await;
+    assert_eq!((s, &v), (StatusCode::OK, &two_scenarios()));
+    let (s, v) = call(&app, "GET", SAVED, json!(null)).await;
+    assert_eq!((s, &v), (StatusCode::OK, &two_scenarios()));
+}
+
+#[tokio::test]
+async fn the_workspace_poll_ignores_the_scenario_folder() {
+    let st = state("sv-poll", &[("g", ieee9_text())]);
+    let app = router(st.clone());
+    call(&app, "PUT", SAVED, two_scenarios()).await;
+    assert!(st.ws.lock().unwrap().rescan().is_empty());
+    let (_, v) = call(&app, "GET", "/api/diagrams", json!(null)).await;
+    assert_eq!(v.as_array().unwrap().len(), 1, "{v}");
+}
+
+#[tokio::test]
+async fn scenario_routes_for_a_missing_diagram_are_404() {
+    let app = app("sv-404", &[("g", ieee9_text())]);
+    for m in ["GET", "PUT"] {
+        let (s, v) = call(
+            &app,
+            m,
+            "/api/diagrams/nope/analyze/scenarios",
+            json!({"scenarios": []}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{m} {v}");
+    }
 }

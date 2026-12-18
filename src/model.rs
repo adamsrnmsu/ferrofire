@@ -1514,6 +1514,38 @@ impl Model {
         Ok(p.pw.snapshot())
     }
 
+    /// The live snapshot and the snapshot with `writes` applied on a copy of the power model (see `Grid::scenario`).
+    /// `Ok(None)`: no power model, a feeder, or a write to a tag outside the power model, so the scenario runs offline.
+    /// A wire that drives a power tag does not hold it here, because a snapshot has no logic.
+    pub fn power_scenario(
+        &self,
+        writes: &[(String, Value)],
+    ) -> Result<Option<(crate::power::Snapshot, crate::power::Snapshot)>, String> {
+        let Some(p) = &self.power else {
+            return Ok(None);
+        };
+        let Some(ix) = (writes.iter())
+            .map(|(t, _)| p.pw.tag_index(t))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(None);
+        };
+        let mut w = Vec::with_capacity(writes.len());
+        for ((tag, v), i) in writes.iter().zip(ix) {
+            if !p.pw.writable(i) {
+                return Err(format!("`{tag}` is a read-only power tag"));
+            }
+            w.push((
+                i,
+                match *v {
+                    Value::Analog(x) => x,
+                    Value::Binary(b) => bit(b),
+                },
+            ));
+        }
+        Ok(p.pw.scenario(&w))
+    }
+
     /// Iterations the last power solve took (a feeder only).
     pub fn iterations(&self) -> Option<usize> {
         self.power.as_ref()?.pw.iterations()

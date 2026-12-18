@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { cleanup, views } from "./views.mjs";
-import { json, openEditor, plcDiagram, removeDiagram, stopRun } from "./helpers";
+import { json, openEditor, pick, plcDiagram, removeDiagram, stopRun } from "./helpers";
 
 const HW = "a11y-hw";
 
@@ -43,6 +43,27 @@ for (const view of views) {
     });
   }
 }
+
+// Analyze with the Scenarios tab open and one outage scenario on it
+test("axe on Analyze Scenarios", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  try {
+    await openEditor(page);
+    await pick(page, "ieee9");
+    await page.getByRole("button", { name: "▶ Run live" }).click();
+    await page.getByRole("button", { name: "Analyze", exact: true }).click();
+    await page.getByRole("tab", { name: "Scenarios" }).click();
+    await page.getByLabel("Element").selectOption("branch-1_4-5");
+    await page.getByRole("button", { name: "Add edit" }).click();
+    await page.getByRole("button", { name: "Run scenario" }).click();
+    await expect(page.getByRole("table", { name: "Bus changes" })).toBeVisible();
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(results.violations.map((v) => ({ id: v.id, impact: v.impact, targets: v.nodes.map((n) => n.target.join(" ")) }))).toEqual([]);
+  } finally {
+    await request.put("/api/diagrams/ieee9/analyze/scenarios", { headers: json, data: { scenarios: [] } });
+    await stopRun(request, "ieee9");
+  }
+});
 
 // Tab from the page start reaches each main control within a bound. Observed worst case 14 presses (Toggle theme, after the Range button was added), plus 4.
 const MAX = 18;
