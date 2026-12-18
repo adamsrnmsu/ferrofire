@@ -18,7 +18,9 @@ for f in $(git diff --name-only --diff-filter=AM "$base" -- 'src/*.rs'); do
   cmd="timeout -k 10 $MUTATE_TIMEOUT cargo test --lib $filt"
   for t in "$@"; do cmd+=" && timeout -k 10 $MUTATE_TIMEOUT cargo test --test $t"; done
   echo "== $f ($lines): $cmd"
+  # One worker: parallel workers gave false SURVIVED and false KILLED verdicts (ferrofire-yvgt). The test command has its own
+  # timeout, so mutator's timeout factor is set high enough that a slow cached baseline never counts a mutant as killed.
   # shellcheck disable=SC2086  # IN is a command line
-  $IN mutator --no-coverage --lines "$lines" --test-command "$cmd" "$f" || rc=$?
+  $IN mutator --no-coverage --max-workers 1 --timeout-factor 1000 --lines "$lines" --test-command "$cmd" "$f" || rc=$?
 done
 exit $rc
