@@ -132,6 +132,87 @@ pub fn report(s: &Snapshot) -> Report {
     }
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct BusDelta {
+    pub bus: i64,
+    pub vm: f64,
+    pub va: f64,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct BranchDelta {
+    pub device: String,
+    pub mva: f64,
+    /// `None` when either side has no loading.
+    pub loading: Option<f64>,
+    pub loss_mw: f64,
+}
+
+/// Scenario less base, row by row.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Delta {
+    pub buses: Vec<BusDelta>,
+    pub branches: Vec<BranchDelta>,
+    pub totals: Totals,
+    /// Scenario violations the base has no violation of the same `(kind, element)` for, and the other way round.
+    pub added: Vec<Violation>,
+    pub removed: Vec<Violation>,
+}
+
+pub const CASE_EDITS_OFFLINE: &str = "Outage and load growth work on a balanced power model only. Check the element name, and do not mix them with a write to a tag outside the power model.";
+
+/// Multiply the load of every bus.
+pub fn scale_loads(s: &mut Snapshot, factor: f64) {
+    for b in &mut s.case.bus {
+        b[PD] *= factor;
+        b[QD] *= factor;
+    }
+}
+
+/// `scen` less `base`; `None` unless both converged.
+pub fn delta(base: &Report, scen: &Report) -> Option<Delta> {
+    if !(base.converged && scen.converged) {
+        return None;
+    }
+    let only = |a: &[Violation], b: &[Violation]| -> Vec<Violation> {
+        let has = |v: &Violation| {
+            b.iter()
+                .any(|w| (w.kind, &w.element) == (v.kind, &v.element))
+        };
+        a.iter().filter(|v| !has(v)).cloned().collect()
+    };
+    let (b, s) = (&base.totals, &scen.totals);
+    Some(Delta {
+        buses: (base.buses.iter().zip(&scen.buses))
+            .map(|(b, s)| BusDelta {
+                bus: s.bus,
+                vm: s.vm - b.vm,
+                va: s.va - b.va,
+            })
+            .collect(),
+        branches: (base.branches.iter().zip(&scen.branches))
+            .map(|(b, s)| BranchDelta {
+                device: s.device.clone(),
+                mva: s.mva - b.mva,
+                loading: b.loading.zip(s.loading).map(|(b, s)| s - b),
+                loss_mw: s.loss_mw - b.loss_mw,
+            })
+            .collect(),
+        totals: Totals {
+            gen_mw: s.gen_mw - b.gen_mw,
+            gen_mvar: s.gen_mvar - b.gen_mvar,
+            load_mw: s.load_mw - b.load_mw,
+            load_mvar: s.load_mvar - b.load_mvar,
+            loss_mw: s.loss_mw - b.loss_mw,
+            loss_mvar: s.loss_mvar - b.loss_mvar,
+            shunt_mw: s.shunt_mw - b.shunt_mw,
+            shunt_mvar: s.shunt_mvar - b.shunt_mvar,
+        },
+        added: only(&scen.violations, &base.violations),
+        removed: only(&base.violations, &scen.violations),
+    })
+}
+
 fn bus_results(case: &Case, island: &[usize]) -> Vec<BusRes> {
     case.bus
         .iter()

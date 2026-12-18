@@ -1,7 +1,7 @@
 //! The JSON API and the live event stream: a thin adapter over `Workspace` and the actions. Every route passes the
 //! Host, Origin and token checks first.
 
-use super::actions::{self, Bases, CaseFormat, LessonError, SimError, SimRequest};
+use super::actions::{self, Bases, CaseFormat, LessonError, SimError, SimRequest, Source};
 use super::assets::{self, Table};
 use super::run::{self, publish_interval, N1Slot, RunError, RunEvent, Runs};
 use super::workspace::{
@@ -10,9 +10,10 @@ use super::workspace::{
 use crate::bundle::Arch;
 use crate::model::diagram::{layout, tc6};
 use crate::model::diagram::{registry, Diagram};
+use crate::model::Value as MValue;
 use crate::power::analyze;
 use crate::power::feeder;
-use crate::power::Snap;
+use crate::power::{Snap, Snapshot};
 use crate::templates::{self, DataMode, Template};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, Request, State};
@@ -23,11 +24,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::path::PathBuf;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
@@ -91,6 +92,12 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
         .route("/api/diagrams/{name}/run/writes", post(run_writes))
         .route("/api/diagrams/{name}/run/disarm", post(run_disarm))
         .route("/api/diagrams/{name}/analyze/power", post(analyze_power))
+        .route(
+            "/api/diagrams/{name}/analyze/scenarios",
+            post(analyze_scenarios)
+                .get(get_scenarios)
+                .put(put_scenarios),
+        )
         .route("/api/diagrams/{name}/hardware/check", post(hardware_check))
         .route("/api/runs", get(run_list))
         .route("/api/import", post(import))
@@ -503,14 +510,8 @@ async fn simulate(State(st): State<AppState>, Path(name): Path<String>, b: Bytes
     let req: SimRequest = body(&b)?;
     let (src, _) = st.ws.lock().unwrap().source(&name)?;
     let dir = st.cfg.dir.clone();
-    match blocking(move || actions::simulate(src, &dir, &req)).await? {
-        Ok(trace) => ok(json!(trace)),
-        Err(SimError::Load(issues)) => Err(ApiErr(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!({ "issues": issues }),
-        )),
-        Err(SimError::Bad(m)) => Err(refuse(StatusCode::BAD_REQUEST, &m)),
-    }
+    let trace = blocking(move || actions::simulate(src, &dir, &req)).await??;
+    ok(json!(trace))
 }
 
 async fn explain(
@@ -525,6 +526,18 @@ async fn explain(
         .await?
         .map_err(|e| refuse(StatusCode::BAD_REQUEST, &e))?;
     ok(json!({ "text": text }))
+}
+
+impl From<SimError> for ApiErr {
+    fn from(e: SimError) -> ApiErr {
+        match e {
+            SimError::Load(issues) => ApiErr(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({ "issues": issues }),
+            ),
+            SimError::Bad(m) => refuse(StatusCode::BAD_REQUEST, &m),
+        }
+    }
 }
 
 impl From<RunError> for ApiErr {
@@ -619,6 +632,180 @@ async fn analyze_power(State(st): State<AppState>, Path(name): Path<String>, b: 
     })
     .await??;
     ok(v)
+}
+
+/// Length of an offline preview, in seconds of model time, when the request has no `seconds`.
+const PREVIEW_S: f64 = 60.0;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Edit {
+    Outage { element: String },
+    LoadScale { factor: f64 },
+    Write { tag: String, value: Value },
+}
+
+#[derive(Deserialize)]
+struct ScenarioReq {
+    edits: Vec<Edit>,
+    #[serde(default)]
+    tags: Vec<String>,
+    seconds: Option<f64>,
+}
+
+/// The edits of a request as writes, the product of the load factors, and whether an edit needs the power path.
+struct Edits {
+    writes: Vec<(String, MValue)>,
+    factor: Option<f64>,
+    power_only: bool,
+}
+
+fn edits(es: Vec<Edit>) -> Result<Edits, ApiErr> {
+    let bad = |m: &str| refuse(StatusCode::BAD_REQUEST, m);
+    if es.is_empty() {
+        return Err(bad("A scenario needs at least one edit."));
+    }
+    let mut out = Edits {
+        writes: vec![],
+        factor: None,
+        power_only: false,
+    };
+    for e in es {
+        match e {
+            Edit::Outage { element } => {
+                out.power_only = true;
+                let v = MValue::Binary(false);
+                out.writes.push((format!("{element}.active"), v));
+            }
+            Edit::LoadScale { factor } => {
+                if !(factor.is_finite() && factor > 0.0) {
+                    return Err(bad("The load factor must be a number above 0."));
+                }
+                out.power_only = true;
+                out.factor = Some(out.factor.unwrap_or(1.0) * factor);
+            }
+            Edit::Write { tag, value } => {
+                let v = actions::write_value(&tag, &value)?;
+                out.writes.push((tag, v));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Base, scenario and change of two power snapshots, the scenario with its loads scaled by `factor`.
+fn power_compare(base: &Snapshot, mut scen: Snapshot, factor: Option<f64>) -> Value {
+    if let Some(f) = factor {
+        analyze::scale_loads(&mut scen, f);
+    }
+    let (b, s) = (analyze::report(base), analyze::report(&scen));
+    let d = analyze::delta(&b, &s);
+    json!({
+        "path": "power",
+        "base": analyze::AnyReport::Balanced(b),
+        "scenario": analyze::AnyReport::Balanced(s),
+        "delta": d,
+    })
+}
+
+/// The reply for the snapshots of a scenario, or, when the run has none, the offline preview.
+fn scenario_reply(
+    pair: Option<(Snapshot, Snapshot)>,
+    e: &Edits,
+    (src, dir): (Source, &FsPath),
+    (tags, seconds): (&[String], f64),
+) -> Result<Value, ApiErr> {
+    match pair {
+        Some((b, s)) => Ok(power_compare(&b, s, e.factor)),
+        None if e.power_only => Err(refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            analyze::CASE_EDITS_OFFLINE,
+        )),
+        None => {
+            let p = actions::preview(src, dir, &e.writes, tags, seconds)?;
+            Ok(
+                json!({ "path": "cyber", "seconds": seconds, "base": p.base, "scenario": p.scenario }),
+            )
+        }
+    }
+}
+
+/// One what-if on the live run. The run thread copies the power case. The server solves the copy as it is and with the
+/// edits, off the run thread. Or, when a write names a tag outside a balanced power model, the saved diagram runs
+/// offline twice. Nothing is written to the live run.
+async fn analyze_scenarios(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
+    let r: ScenarioReq = body(&b)?;
+    let e = edits(r.edits)?;
+    let (src, _) = st.ws.lock().unwrap().source(&name)?;
+    let (runs, dir) = (st.runs.clone(), st.cfg.dir.clone());
+    let seconds = r.seconds.unwrap_or(PREVIEW_S);
+    let v = blocking(move || {
+        let w = e.writes.clone();
+        let pair = runs
+            .read_model(&name, move |m| m.power_scenario(&w))?
+            .map_err(|m| refuse(StatusCode::UNPROCESSABLE_ENTITY, &m))?;
+        scenario_reply(pair, &e, (src, &dir), (&r.tags, seconds))
+    })
+    .await?;
+    ok(v?)
+}
+
+/// The scenario list of a diagram, as `<dir>/scenarios/<name>.yaml` holds it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct Saved {
+    scenarios: Vec<SavedScenario>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct SavedScenario {
+    edits: Vec<Edit>,
+}
+
+fn scenarios_path(dir: &FsPath, name: &str) -> PathBuf {
+    dir.join("scenarios").join(format!("{name}.yaml"))
+}
+
+async fn get_scenarios(State(st): State<AppState>, Path(name): Path<String>) -> Res {
+    st.ws.lock().unwrap().source(&name)?;
+    let text = match std::fs::read_to_string(scenarios_path(&st.cfg.dir, &name)) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return ok(json!({ "scenarios": [] }))
+        }
+        Err(e) => return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())),
+    };
+    let s: Saved = serde_saphyr::from_str(&text).map_err(|e| {
+        let m = format!("scenarios/{name}.yaml does not parse: {e}");
+        refuse(StatusCode::UNPROCESSABLE_ENTITY, &m)
+    })?;
+    ok(json!(s))
+}
+
+/// Write the list to `path`, or remove the file when the list is empty.
+fn store_scenarios(path: &FsPath, s: &Saved) -> std::io::Result<()> {
+    if s.scenarios.is_empty() {
+        return match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    let text = serde_saphyr::to_string(s).expect("a scenario list always serializes");
+    super::workspace::write_atomic(path, &text)
+}
+
+async fn put_scenarios(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
+    let s: Saved = body(&b)?;
+    st.ws.lock().unwrap().source(&name)?;
+    for sc in &s.scenarios {
+        edits(sc.edits.clone())?;
+    }
+    let path = scenarios_path(&st.cfg.dir, &name);
+    let (p, l) = (path, s.clone());
+    blocking(move || store_scenarios(&p, &l))
+        .await?
+        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    ok(json!(s))
 }
 
 #[derive(Deserialize)]

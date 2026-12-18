@@ -625,3 +625,198 @@ fn a_dead_bus_shunt_counts_for_nothing() {
     let r = analyze::report(&grid(&m, Islands::Deenergize).snapshot());
     assert_eq!(r.totals.shunt_mw, 0.0);
 }
+
+// ---- scenarios: a copy of the live model with writes, solved next to the base ----
+
+fn case9() -> case::Case {
+    case::load_file(std::path::Path::new("tests/golden/committed/case9.py")).unwrap()
+}
+
+/// Solve an edited raw case on its own (islands de-energized, as a scenario does) and report it.
+fn direct(c: case::Case) -> analyze::Report {
+    let mut p = Power::new_with(c, Islands::Deenergize, (false, true), &[], &[]).unwrap();
+    p.solve();
+    analyze::report(&p.snapshot())
+}
+
+fn scen(p: &Power, writes: &[(&str, f64)]) -> (analyze::Report, analyze::Report) {
+    let w: Vec<_> = writes
+        .iter()
+        .map(|(t, x)| (p.tag_index(t).unwrap(), *x))
+        .collect();
+    let (b, s) = p.scenario(&w);
+    (analyze::report(&b), analyze::report(&s))
+}
+
+fn same(a: &analyze::Report, b: &analyze::Report) {
+    assert!(a.converged && b.converged, "{:?} {:?}", a.error, b.error);
+    for (x, y) in a.buses.iter().zip(&b.buses) {
+        assert!((x.vm - y.vm).abs() < 1e-6, "{x:?} {y:?}");
+    }
+    for (x, y) in a.branches.iter().zip(&b.branches) {
+        assert!((x.mva - y.mva).abs() < 1e-4, "{x:?} {y:?}");
+    }
+    let key = |r: &analyze::Report| -> Vec<_> {
+        r.violations
+            .iter()
+            .map(|v| (v.kind, v.element.clone()))
+            .collect()
+    };
+    assert_eq!(key(a), key(b));
+}
+
+#[test]
+fn a_branch_outage_scenario_matches_a_direct_solve_of_the_edited_case() {
+    let mut c = case9();
+    c.branch[1][case::BR_STATUS] = 0.0;
+    let (_, s) = scen(&committed("case9"), &[("branch-1_4-5.active", 0.0)]);
+    same(&s, &direct(c));
+}
+
+#[test]
+fn a_generator_out_scenario_matches_a_direct_solve() {
+    let mut c = case9();
+    c.gen[1][case::GEN_STATUS] = 0.0;
+    let (_, s) = scen(&committed("case9"), &[("generator-1_bus-2.active", 0.0)]);
+    same(&s, &direct(c));
+}
+
+#[test]
+fn setpoint_and_load_writes_match_a_direct_solve() {
+    let mut c = case9();
+    c.gen[2][case::VG] = 1.04;
+    c.bus[4][case::PD] = 150.0;
+    let w = [
+        ("generator-1_bus-3.voltage", 1.04),
+        ("bus-5.load_mw", 150.0),
+    ];
+    let (_, s) = scen(&committed("case9"), &w);
+    same(&s, &direct(c));
+}
+
+#[test]
+fn load_growth_matches_a_direct_solve() {
+    let mut c = case9();
+    c.bus.iter_mut().for_each(|b| {
+        b[case::PD] *= 1.2;
+        b[case::QD] *= 1.2;
+    });
+    let (_, mut e) = committed("case9").scenario(&[]);
+    analyze::scale_loads(&mut e, 1.2);
+    same(&analyze::report(&e), &direct(c));
+}
+
+#[test]
+fn a_scenario_leaves_the_live_power_model_as_it_was() {
+    let p = committed("case9");
+    let tags = ["branch-1_4-5.active", "bus-5.load_mw"];
+    let ix: Vec<_> = tags.iter().map(|t| p.tag_index(t).unwrap()).collect();
+    let was: Vec<_> = ix.iter().map(|&i| p.get(i)).collect();
+    let (b0, g0, r0) = {
+        let s = p.snapshot().case;
+        (s.bus, s.gen, s.branch)
+    };
+    p.scenario(&[(ix[0], 0.0), (ix[1], 150.0)]);
+    let s = p.snapshot().case;
+    assert_eq!((s.bus, s.gen, s.branch), (b0, g0, r0));
+    assert_eq!(ix.iter().map(|&i| p.get(i)).collect::<Vec<_>>(), was);
+}
+
+#[test]
+fn a_ramped_generator_write_takes_its_end_value_at_once() {
+    let mut p = committed("case9");
+    p.enable_ramp(Some(1.0), &[]).unwrap();
+    let before = p.snapshot().case.gen[1][case::PG];
+    let i = p.tag_index("generator-1_bus-2.mw").unwrap();
+    let (_, e) = p.scenario(&[(i, 50.0)]);
+    assert_eq!(e.case.gen[1][case::PG], 50.0);
+    assert_eq!(p.snapshot().case.gen[1][case::PG], before);
+}
+
+#[test]
+fn scenario_snapshots_de_energize_like_n1() {
+    let p = grid(&THREE.replace("BR2", "1"), Islands::Fail);
+    let i = p.tag_index("branch-1_2-3.active").unwrap();
+    let (b, e) = p.scenario(&[(i, 0.0)]);
+    assert!(b.deenergize && e.deenergize);
+    let r = analyze::report(&e);
+    assert!(r.converged, "{:?}", r.error);
+    assert_eq!(r.buses[2].status, BusStatus::Dead);
+}
+
+#[test]
+fn delta_is_scenario_less_base_field_by_field() {
+    let p = committed("case9");
+    let base_load = p.get(p.tag_index("bus-5.load_mw").unwrap());
+    let (b, s) = scen(&p, &[("bus-5.load_mw", base_load + 50.0)]);
+    let d = analyze::delta(&b, &s).unwrap();
+    for ((d, b), s) in d.buses.iter().zip(&b.buses).zip(&s.buses) {
+        assert_eq!((d.vm, d.va), (s.vm - b.vm, s.va - b.va));
+    }
+    for ((d, b), s) in d.branches.iter().zip(&b.branches).zip(&s.branches) {
+        assert_eq!((d.mva, d.loss_mw), (s.mva - b.mva, s.loss_mw - b.loss_mw));
+        assert_eq!(d.loading, Some(s.loading.unwrap() - b.loading.unwrap()));
+    }
+    assert!(d.buses[4].vm < 0.0);
+    assert!((d.totals.load_mw - 50.0).abs() < 1e-9);
+    assert!(d.totals.loss_mw > 0.0);
+    let q = grid(&two_bus(100.0, 0.95, 0.0, "", 1), Islands::Fail);
+    let (b, mut e) = q.scenario(&[]);
+    analyze::scale_loads(&mut e, 1.1);
+    let d = analyze::delta(&analyze::report(&b), &analyze::report(&e)).unwrap();
+    assert_eq!(d.branches[0].loading, None);
+}
+
+#[test]
+fn delta_subtracts_every_total() {
+    let m = "mpc.baseMVA = 100;\n\
+        mpc.bus = [\n 1 3 0 0 0 0 1 1 0 13.8 1 1.1 0.9;\n 2 1 50 20 5 10 1 1 0 13.8 1 1.1 0.9;\n];\n\
+        mpc.gen = [\n 1 0 0 1000 -1000 1 100 1 1000 0 0 0 0 0 0 0 0 0 0 0 0;\n];\n\
+        mpc.branch = [\n 1 2 0.01 0.1 0 0 0 0 0 0 1 -360 360;\n];\n";
+    let (b, mut e) = grid(m, Islands::Fail).scenario(&[]);
+    analyze::scale_loads(&mut e, 1.2);
+    let (b, s) = (analyze::report(&b), analyze::report(&e));
+    let (d, bt, st) = (analyze::delta(&b, &s).unwrap().totals, &b.totals, &s.totals);
+    let want = [
+        (d.gen_mw, st.gen_mw - bt.gen_mw),
+        (d.gen_mvar, st.gen_mvar - bt.gen_mvar),
+        (d.load_mw, st.load_mw - bt.load_mw),
+        (d.load_mvar, st.load_mvar - bt.load_mvar),
+        (d.loss_mw, st.loss_mw - bt.loss_mw),
+        (d.loss_mvar, st.loss_mvar - bt.loss_mvar),
+        (d.shunt_mw, st.shunt_mw - bt.shunt_mw),
+        (d.shunt_mvar, st.shunt_mvar - bt.shunt_mvar),
+    ];
+    for (got, w) in want {
+        assert!(w != 0.0 && got == w, "{got} {w}");
+    }
+}
+
+#[test]
+fn delta_lists_added_and_removed_violations() {
+    let run = |pd: f64, k: f64| {
+        let (b, mut e) = grid(&two_bus(pd, 0.95, 0.0, "", 1), Islands::Fail).scenario(&[]);
+        analyze::scale_loads(&mut e, k);
+        analyze::delta(&analyze::report(&b), &analyze::report(&e)).unwrap()
+    };
+    let d = run(300.0, 0.5);
+    assert!(d.added.is_empty());
+    assert_eq!(d.removed.len(), 1);
+    assert_eq!(d.removed[0].kind, ViolationKind::LowVoltage);
+    assert_eq!(d.removed[0].element, "bus-2");
+    let d = run(100.0, 3.0);
+    assert!(d.removed.is_empty());
+    assert_eq!(d.added.len(), 1);
+    assert_eq!(d.added[0].kind, ViolationKind::LowVoltage);
+    assert_eq!(d.added[0].element, "bus-2");
+}
+
+#[test]
+fn no_delta_when_a_side_does_not_converge() {
+    let (b, mut e) = grid(&two_bus(300.0, 0.95, 0.0, "", 1), Islands::Fail).scenario(&[]);
+    analyze::scale_loads(&mut e, 100.0);
+    let (b, s) = (analyze::report(&b), analyze::report(&e));
+    assert!(b.converged && !s.converged);
+    assert!(analyze::delta(&b, &s).is_none());
+    assert!(analyze::delta(&s, &b).is_none());
+}

@@ -9,6 +9,7 @@ test.afterEach(async ({ request }) => {
   await stopRun(request, "ieee9");
   await stopRun(request, "ieee13");
   await stopRun(request, "tank-start-stop");
+  for (const n of ["ieee9", "tank-start-stop"]) await request.put(`/api/diagrams/${n}/analyze/scenarios`, { headers: json, data: { scenarios: [] } });
 });
 
 async function analyze(page: Page) {
@@ -157,4 +158,79 @@ test("A feeder violation opens its tags in the plot", async ({ page, request }) 
   expect(v, `violation ${kind} ${element}`).toBeTruthy();
   expect(v.tags.length).toBeGreaterThan(0);
   expect(picked).toEqual([...v.tags].sort());
+});
+
+async function outage(page: Page) {
+  await page.getByRole("tab", { name: "Scenarios" }).click();
+  await page.getByLabel("Element").selectOption("branch-1_4-5");
+  await page.getByRole("button", { name: "Add edit" }).click();
+  await page.getByRole("button", { name: "Run scenario" }).click();
+}
+
+test("An outage scenario shows the change against the base", async ({ page }) => {
+  await analyze(page);
+  await page.getByRole("tab", { name: "Scenarios" }).click();
+  await page.getByLabel("Edit", { exact: true }).selectOption("Outage");
+  await page.getByLabel("Element").selectOption("branch-1_4-5");
+  await page.getByRole("button", { name: "Add edit" }).click();
+  await page.getByRole("button", { name: "Run scenario" }).click();
+  await expect(page.getByRole("table", { name: "Bus changes" }).locator("tbody tr")).toHaveCount(9);
+  await expect(page.getByRole("button", { name: "Remove branch-1_4-5 out", exact: true })).toBeVisible();
+  await expect(page.getByText("Loading is against RATE_A.")).toBeVisible();
+});
+
+test("A stale branch pick does not leak into a generator edit", async ({ page }) => {
+  await analyze(page);
+  await page.getByRole("tab", { name: "Scenarios" }).click();
+  await page.getByLabel("Element").selectOption("branch-1_4-5");
+  await page.getByLabel("Edit", { exact: true }).selectOption("Generator out");
+  await page.getByRole("button", { name: "Add edit" }).click();
+  await expect(page.locator("form li")).toHaveCount(1);
+  await expect(page.locator("form li")).not.toContainText("branch-1_4-5");
+});
+
+test("The scenario list outlives a reload", async ({ page }) => {
+  await analyze(page);
+  await outage(page);
+  await expect(page.getByRole("table", { name: "Bus changes" })).toBeVisible();
+  await page.reload();
+  await pick(page, "ieee9");
+  await page.getByRole("button", { name: "Analyze", exact: true }).click();
+  await page.getByRole("tab", { name: "Scenarios" }).click();
+  const remove = page.getByRole("button", { name: "Remove branch-1_4-5 out", exact: true });
+  await expect(remove).toBeVisible();
+  await remove.click();
+  await expect(page.getByText("No scenarios yet")).toBeVisible();
+  await page.reload();
+  await pick(page, "ieee9");
+  await page.getByRole("button", { name: "Analyze", exact: true }).click();
+  await page.getByRole("tab", { name: "Scenarios" }).click();
+  await expect(page.getByText("No scenarios yet")).toBeVisible();
+});
+
+test("An N-1 row runs as a scenario", async ({ page }) => {
+  await analyze(page);
+  await page.getByRole("tab", { name: "N-1" }).click();
+  await page.getByRole("button", { name: "Run N-1" }).click();
+  await page.getByRole("button", { name: "Run branch-1_4-5 out as a scenario" }).click();
+  await expect(page.getByRole("tab", { name: "Scenarios" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("table", { name: "Bus changes" }).locator("tbody tr")).toHaveCount(9);
+});
+
+test("A tag write on tank-start-stop previews from the initial state", async ({ page, request }) => {
+  await openEditor(page);
+  await pick(page, "tank-start-stop");
+  await page.getByRole("button", { name: "▶ Run live" }).click();
+  await page.getByRole("button", { name: "Analyze", exact: true }).click();
+  await page.getByRole("tab", { name: "Scenarios" }).click();
+  // no power model: only the tag write is offered
+  await expect(page.getByLabel("Edit", { exact: true }).locator("option")).toHaveText(["Tag write"]);
+  await page.getByLabel("Tag", { exact: true }).selectOption("start");
+  await page.getByLabel("Value").fill("true");
+  await page.getByRole("button", { name: "Add edit" }).click();
+  await page.getByRole("button", { name: "Run scenario" }).click();
+  await expect(page.getByText("Preview from the initial state")).toBeVisible();
+  await expect(page.locator(".pt", { hasText: "tank.level" })).toBeVisible();
+  const run = await (await request.get("/api/diagrams/tank-start-stop/run", { headers: json })).json();
+  expect(run.values.motor).toBe(0);
 });

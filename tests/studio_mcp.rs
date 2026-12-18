@@ -184,11 +184,14 @@ async fn agent_builds_validates_simulates_bundles() {
     let path = d.join("bundles").join(format!("m-{}", host_arch()));
     assert_eq!(b["url"], format!("/api/bundles/m-{}", host_arch()));
     assert!(bundle::embedded(&path).unwrap().is_some());
+    std::fs::create_dir_all(d.join("scenarios")).unwrap();
+    std::fs::write(d.join("scenarios/m.yaml"), "scenarios: []").unwrap();
     assert_eq!(
         ok(&c, "delete_diagram", json!({"name": "m"})).await,
         json!({})
     );
     assert!(!d.join("m.yaml").exists());
+    assert!(!d.join("scenarios/m.yaml").exists());
 }
 
 #[tokio::test]

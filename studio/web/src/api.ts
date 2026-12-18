@@ -236,3 +236,24 @@ export type AnalyzeReply = PowerReport | FeederReport;
 /** Solve the live run's power case now; `n1` adds the one-outage-at-a-time table (balanced models only). A 404 or 422 carries the reason in the error. */
 export const analyzePower = (name: string, n1: boolean): Promise<AnalyzeReply> =>
   api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/power`, n1 ? { n1: true } : {});
+
+// ---- scenarios (`POST /api/diagrams/{name}/analyze/scenarios`); names mirror src/power/analyze.rs ----
+export type Edit =
+  | { kind: "outage"; element: string }
+  | { kind: "load_scale"; factor: number }
+  | { kind: "write"; tag: string; value: number | boolean };
+export interface BusDelta { bus: number; vm: number; va: number }
+export interface BranchDelta { device: string; mva: number; loading: number | null; loss_mw: number }
+export interface Delta { buses: BusDelta[]; branches: BranchDelta[]; totals: PowerTotals; added: Violation[]; removed: Violation[] }
+export type ScenarioReply =
+  | { path: "power"; base: PowerReport; scenario: PowerReport; delta: Delta | null }
+  | { path: "cyber"; seconds: number; base: Trace; scenario: Trace };
+const scenarios = (name: string) => `/api/diagrams/${encodeURIComponent(name)}/analyze/scenarios`;
+/** Test one what-if on the live run. A 404, 422 or 400 carries the reason in the error. */
+export const analyzeScenario = (name: string, edits: Edit[], tags: string[]): Promise<ScenarioReply> => api("POST", scenarios(name), { edits, tags });
+/** The saved scenario list: one list of edits for each scenario. */
+export const loadScenarios = async (name: string): Promise<Edit[][]> =>
+  (await api<{ scenarios: { edits: Edit[] }[] }>("GET", scenarios(name))).scenarios.map((s) => s.edits);
+export const saveScenarios = async (name: string, list: Edit[][]): Promise<void> => {
+  await api("PUT", scenarios(name), { scenarios: list.map((edits) => ({ edits })) });
+};

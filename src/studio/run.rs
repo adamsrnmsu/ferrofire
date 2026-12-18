@@ -14,7 +14,7 @@ use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -112,7 +112,7 @@ const HW_DISARM: u8 = 2;
 const HW_DISARMED: u8 = 3;
 /// A disarm was asked for and a device is down: its safe values are written when it is back.
 const HW_DISARMING: u8 = 4;
-/// The longest a power snapshot waits for the run thread.
+/// The longest a read job waits for the run thread.
 const SNAP_WAIT: Duration = Duration::from_secs(1);
 /// The longest `disarm` waits for the safe values to be written.
 const DISARM_WAIT: Duration = Duration::from_secs(30);
@@ -145,11 +145,13 @@ struct Run {
     latest: Mutex<Option<RunEvent>>,
     tags: Vec<TagInfo>,
     handle: Mutex<Option<JoinHandle<()>>>,
-    /// Waiting snapshot requests: the run thread answers each between two steps.
-    snaps: Mutex<Vec<Sender<SnapReply>>>,
+    /// Waiting read jobs: the run thread calls each between two steps.
+    jobs: Mutex<Vec<Job>>,
 }
 
 type SnapReply = Result<Snap, &'static str>;
+/// A read of the live model, called by the run thread between two steps.
+type Job = Box<dyn FnOnce(&Model) + Send>;
 
 impl Run {
     fn ask_disarm(&self) {
@@ -343,7 +345,7 @@ impl Runs {
             latest: Mutex::new(Some(first.clone())),
             tags: tags.clone(),
             handle: Mutex::default(),
-            snaps: Mutex::default(),
+            jobs: Mutex::default(),
         });
         // held until the thread is registered, so a run that ends at once still finds its entry
         let mut table = self.table.lock().unwrap();
@@ -460,9 +462,19 @@ impl Runs {
     /// The power model's effective case, taken by the run thread between two steps. The outer error: no run, or it ended
     /// before it answered; the inner one: the diagram has no (balanced) power model.
     pub fn power_snapshot(&self, name: &str) -> Result<SnapReply, RunError> {
+        self.read_model(name, |m| m.power_snapshot())
+    }
+
+    /// `f` of the live model, called by the run thread between two steps. No run, or no answer in `SNAP_WAIT`, is `NotRunning`.
+    pub fn read_model<T: Send + 'static>(
+        &self,
+        name: &str,
+        f: impl FnOnce(&Model) -> T + Send + 'static,
+    ) -> Result<T, RunError> {
         let run = self.get(name)?;
         let (tx, rx) = channel();
-        run.snaps.lock().unwrap().push(tx);
+        let job = move |m: &Model| drop(tx.send(f(m)));
+        run.jobs.lock().unwrap().push(Box::new(job));
         if let Some(h) = run.handle.lock().unwrap().as_ref() {
             h.thread().unpark();
         }
@@ -564,9 +576,9 @@ fn drive(
         if run.stop.load(Ordering::Acquire) {
             return run.reason.lock().unwrap().clone();
         }
-        let waiting = std::mem::take(&mut *run.snaps.lock().unwrap());
-        for tx in waiting {
-            let _ = tx.send(m.power_snapshot());
+        let waiting = std::mem::take(&mut *run.jobs.lock().unwrap());
+        for job in waiting {
+            job(&m);
         }
         let s = run.hw.load(Ordering::Acquire);
         let now_state = hw_next(&mut m, s);

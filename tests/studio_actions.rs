@@ -1,5 +1,6 @@
 use ferrofire::bundle::{embedded, Arch};
 use ferrofire::model::diagram::{parse, registry, to_yaml, Diagram};
+use ferrofire::model::Value;
 use ferrofire::studio::actions::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -831,4 +832,42 @@ fn duplicate_input_tag_names_both() {
         format!("{e:?}").contains("`s1.fault` is already defined"),
         "{e:?}"
     );
+}
+
+fn pv(w: &[(&str, Value)], picked: &[&str]) -> Result<Preview, SimError> {
+    let w: Vec<_> = w.iter().map(|(t, v)| (t.to_string(), *v)).collect();
+    let p: Vec<String> = picked.iter().map(|s| s.to_string()).collect();
+    preview(&dg(PASS), Path::new("."), &w, &p, 2.0)
+}
+
+#[test]
+fn preview_runs_once_as_is_and_once_with_the_writes() {
+    let p = pv(&[("i", Value::Analog(5.0))], &["o"]).unwrap();
+    assert_eq!(p.base.t, p.scenario.t);
+    assert!((p.base.t.last().unwrap() - 2.0).abs() < 1e-9);
+    assert!(p.base.series["o"].iter().all(|v| *v == 0.0));
+    assert!(p.scenario.series["o"].iter().all(|v| *v == 5.0));
+    assert!(p.scenario.refused.is_empty());
+}
+
+#[test]
+fn preview_traces_published_tags_only_written_first() {
+    let p = pv(&[("i", Value::Analog(5.0))], &["nope.x", "o", "o"]).unwrap();
+    assert_eq!(p.scenario.series.keys().collect::<Vec<_>>(), ["o"]);
+    assert_eq!(p.base.series.keys().collect::<Vec<_>>(), ["o"]);
+}
+
+#[test]
+fn preview_reports_a_refused_write() {
+    let p = pv(&[("o", Value::Analog(1.0))], &["o"]).unwrap();
+    assert_eq!(p.scenario.refused.len(), 1);
+    assert!(p.base.refused.is_empty());
+}
+
+#[test]
+fn preview_with_no_published_tag_to_trace_is_refused() {
+    match pv(&[("i", Value::Analog(5.0))], &[]) {
+        Err(SimError::Bad(m)) => assert_eq!(m, NO_TRACE_TAG),
+        r => panic!("{r:?}"),
+    }
 }
