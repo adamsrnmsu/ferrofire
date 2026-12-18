@@ -1514,13 +1514,11 @@ impl Model {
         Ok(p.pw.snapshot())
     }
 
-    /// The live snapshot and the snapshot with `writes` applied on a copy of the power model (see `Grid::scenario`).
-    /// `Ok(None)`: no power model, a feeder, or a write to a tag outside the power model, so the scenario runs offline.
-    /// A wire that drives a power tag does not hold it here, because a snapshot has no logic.
-    pub fn power_scenario(
+    /// The power writes as `(tag index, value)`. `Ok(None)`: no power model, or a tag outside it. A wire that drives a power tag does not hold it here.
+    fn power_writes(
         &self,
         writes: &[(String, Value)],
-    ) -> Result<Option<(crate::power::Snapshot, crate::power::Snapshot)>, String> {
+    ) -> Result<Option<Vec<(usize, f64)>>, String> {
         let Some(p) = &self.power else {
             return Ok(None);
         };
@@ -1543,7 +1541,36 @@ impl Model {
                 },
             ));
         }
-        Ok(p.pw.scenario(&w))
+        Ok(Some(w))
+    }
+
+    /// The live snapshot and the snapshot with `writes` applied on a copy (see `Grid::scenario`).
+    /// `Ok(None)`: no power model, a feeder, or a write to a tag outside the power model, so the scenario runs offline.
+    pub fn power_scenario(
+        &self,
+        writes: &[(String, Value)],
+    ) -> Result<Option<(crate::power::Snapshot, crate::power::Snapshot)>, String> {
+        let Some(w) = self.power_writes(writes)? else {
+            return Ok(None);
+        };
+        Ok(self.power.as_ref().and_then(|p| p.pw.scenario(&w)))
+    }
+
+    /// A copy of the balanced power model and `writes` mapped to its tag indexes, for a fix search.
+    /// `Ok(None)`: no power model, a feeder, or a tag outside the power model.
+    #[allow(clippy::type_complexity)]
+    pub fn power_copy(
+        &self,
+        writes: &[(String, Value)],
+    ) -> Result<Option<(crate::power::Power, Vec<(usize, f64)>)>, String> {
+        let Some(w) = self.power_writes(writes)? else {
+            return Ok(None);
+        };
+        Ok(self
+            .power
+            .as_ref()
+            .and_then(|p| p.pw.balanced())
+            .map(|c| (c, w)))
     }
 
     /// Iterations the last power solve took (a feeder only).

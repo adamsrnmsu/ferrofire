@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { busLabel, byChange, comparePlots, editLabel, failBanner, feederNotes, fmtChange, fmtLoading, fmtNum, fmtRating, fmtViolation, outageBad, powerElements, sortViolations, worstFirst } from "./analyze";
-import type { TagInfo, Trace, BranchRes, ElemRes, FeederReport, OutageRow, Violation } from "./api";
+import { busLabel, byChange, comparePlots, editLabel, failBanner, feederNotes, fmtChange, fmtLoading, fmtNum, fmtRating, fmtViolation, outageBad, powerElements, problemText, sortViolations, worstFirst } from "./analyze";
+import type { FixList, TagInfo, Trace, BranchRes, ElemRes, FeederReport, OutageRow, Violation } from "./api";
 
 const br = (device: string, loading: number | null): BranchRes => ({ device, from: 1, to: 2, on: true, mva: 0, rate_a: null, rate_c: null, loading, loss_mw: 0, loss_mvar: 0 });
 
@@ -116,5 +116,14 @@ describe("analyze helpers", () => {
     const out = comparePlots(tr({ a: [1, 2], b: [3, 4] }), tr({ a: [1, 5], b: [3, 6] }));
     expect(out.map((p) => p.tag)).toEqual(["a", "b"]);
     expect(out[0]!.lines).toEqual([{ name: "base", y: [1, 2] }, { name: "scenario", y: [1, 5] }]);
+  });
+});
+
+describe("problemText", () => {
+  const v: Violation = { kind: "low_voltage", element: "bus-5", value: 0.9, limit: 0.95, tags: [] };
+  it("names each problem", () => {
+    expect(problemText({ problem: "violation", violation: v, fixes: [] } as FixList)).toBe("low voltage at bus-5: 0.9000 pu (limit 0.9500 pu)");
+    expect(problemText({ problem: "island", buses: [2, 7], fixes: [] })).toBe("Dead buses: 2, 7");
+    expect(problemText({ problem: "not_converged", fixes: [] })).toBe("The power flow does not converge");
   });
 });

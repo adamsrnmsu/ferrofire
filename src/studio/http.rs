@@ -10,10 +10,11 @@ use super::workspace::{
 use crate::bundle::Arch;
 use crate::model::diagram::{layout, tc6};
 use crate::model::diagram::{registry, Diagram};
-use crate::model::Value as MValue;
+use crate::model::{Model, Value as MValue};
 use crate::power::analyze;
 use crate::power::feeder;
-use crate::power::{Snap, Snapshot};
+use crate::power::fixes;
+use crate::power::{Power, Snap, Snapshot};
 use crate::templates::{self, DataMode, Template};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, Request, State};
@@ -92,6 +93,7 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
         .route("/api/diagrams/{name}/run/writes", post(run_writes))
         .route("/api/diagrams/{name}/run/disarm", post(run_disarm))
         .route("/api/diagrams/{name}/analyze/power", post(analyze_power))
+        .route("/api/diagrams/{name}/analyze/fixes", post(analyze_fixes))
         .route(
             "/api/diagrams/{name}/analyze/scenarios",
             post(analyze_scenarios)
@@ -591,7 +593,7 @@ fn n1_slot(runs: &Runs, n1: bool) -> Result<Option<N1Slot>, ApiErr> {
     let busy = || {
         refuse(
             StatusCode::CONFLICT,
-            "An N-1 is already running. Try again when it ends.",
+            "An N-1 or a fix search is already running. Try again when it ends.",
         )
     };
     n1.then(|| runs.n1_slot().ok_or_else(busy)).transpose()
@@ -629,6 +631,58 @@ async fn analyze_power(State(st): State<AppState>, Path(name): Path<String>, b: 
             .map_err(|m| refuse(StatusCode::UNPROCESSABLE_ENTITY, m))?;
         let v = power_reply(s, r.n1, budget)?;
         Ok::<_, ApiErr>(v)
+    })
+    .await??;
+    ok(v)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct FixesReq {
+    edits: Vec<Edit>,
+    /// Seconds the search may run: 30 when absent, clamped to 1..=120.
+    budget_s: Option<f64>,
+}
+
+/// The writes of a fix request: its edits, which may be none, and never a load factor.
+fn fix_writes(es: Vec<Edit>) -> Result<Vec<(String, MValue)>, ApiErr> {
+    if (es.iter()).any(|e| matches!(e, Edit::LoadScale { .. })) {
+        let m = "Fix suggestions take outage and write edits only.";
+        return Err(refuse(StatusCode::BAD_REQUEST, m));
+    }
+    Ok(if es.is_empty() {
+        vec![]
+    } else {
+        edits(es)?.writes
+    })
+}
+
+/// A copy of the power model with `writes` mapped, or why there is none (a 422 text).
+fn fix_copy(m: &Model, writes: &[(String, MValue)]) -> Result<(Power, Vec<(usize, f64)>), String> {
+    m.power_copy(writes)?.ok_or_else(|| {
+        match m.power_snapshot() {
+            Err(e) => e,
+            Ok(Snap::Feeder(_)) => fixes::FEEDER_FIXES,
+            Ok(_) => analyze::CASE_EDITS_OFFLINE,
+        }
+        .to_string()
+    })
+}
+
+/// Ranked fixes for the problems of the live power case with the request's edits written. The run thread gives a copy of
+/// the power model, and the search runs off it on the N-1 slot. Nothing is written to the live run.
+async fn analyze_fixes(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
+    let r: FixesReq = body(&b)?;
+    let budget = Duration::from_secs_f64(r.budget_s.unwrap_or(30.0).clamp(1.0, 120.0));
+    let writes = fix_writes(r.edits)?;
+    let runs = st.runs.clone();
+    let slot = n1_slot(&runs, true)?;
+    let v = blocking(move || {
+        let _slot = slot;
+        let (p, base) = (runs.read_model(&name, move |m| fix_copy(m, &writes))?)
+            .map_err(|m| refuse(StatusCode::UNPROCESSABLE_ENTITY, &m))?;
+        let f = fixes::suggest(&p, &base, budget, analyze::free_threads());
+        Ok::<_, ApiErr>(json!(f))
     })
     .await??;
     ok(v)

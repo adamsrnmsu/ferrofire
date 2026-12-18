@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { KIND } from "../src/analyze";
 import { json, openEditor, pick, stopRun } from "./helpers";
 
@@ -233,4 +233,39 @@ test("A tag write on tank-start-stop previews from the initial state", async ({ 
   await expect(page.locator(".pt", { hasText: "tank.level" })).toBeVisible();
   const run = await (await request.get("/api/diagrams/tank-start-stop/run", { headers: json })).json();
   expect(run.values.motor).toBe(0);
+});
+
+async function lowVoltage(page: Page, request: APIRequestContext) {
+  const w = await request.post("/api/diagrams/ieee9/run/writes", { headers: json, data: { writes: [{ tag: "bus-5.load_mw", value: BUS5_LOAD }] } });
+  expect(w.ok()).toBeTruthy();
+  await expect(async () => {
+    await page.getByRole("button", { name: "Analyze again" }).click();
+    await expect(page.getByRole("table", { name: "Violations" }).locator("tbody tr").first()).toBeVisible({ timeout: 1000 });
+  }).toPass();
+}
+
+test("Suggest fixes lists a fix and tries it as a scenario", async ({ page, request }) => {
+  await analyze(page);
+  await page.getByRole("tab", { name: "Violations" }).click();
+  await lowVoltage(page, request);
+  // the live case still settles after the write: a fix made for an earlier state may not clear the violation, so ask again
+  await expect(async () => {
+    await page.getByRole("tab", { name: "Power", exact: true }).click();
+    await page.getByRole("button", { name: "Suggest fixes" }).click();
+    await page.getByRole("button", { name: "Try as scenario" }).first().click();
+    await expect(page.getByRole("tab", { name: "Scenarios" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("table", { name: "Cleared violations" })).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 40000 });
+});
+
+test("An N-1 row with violations offers fixes", async ({ page, request }) => {
+  await analyze(page);
+  await page.getByRole("tab", { name: "Violations" }).click();
+  await lowVoltage(page, request);
+  await page.getByRole("tab", { name: "N-1" }).click();
+  await page.getByRole("button", { name: "Run N-1" }).click();
+  const row = page.getByRole("table", { name: "Outages" }).locator("tbody tr", { has: page.getByRole("button", { name: /^Suggest fixes with/ }) }).first();
+  const outage = (await row.locator("td").first().textContent()) ?? "";
+  await row.getByRole("button", { name: /^Suggest fixes with/ }).click();
+  await expect(page.getByRole("heading", { name: `Fixes with ${outage} out` })).toBeVisible();
 });

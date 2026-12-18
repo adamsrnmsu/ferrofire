@@ -70,6 +70,7 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/run/writes` | `{writes: [{tag, value}]}` | `{refused: [{tag, reason}]}`; 404 if not running; a run's tag list also holds `<plc>.force.<var>` and `<plc>.forceval.<var>` for every `%I` variable of a plc block, declared only when compiled for a run (not by `tags`, `check`, `bundle` or `simulate`), see [Ladder logic](ladder.md) |
 | `POST /api/diagrams/{name}/run/disarm` | | `{}`: writes every hardware output its `safe` value and stops writing, the run goes on; 404 if not running |
 | `POST /api/diagrams/{name}/analyze/power` | `{n1?, budget_s?}` | the power report of the live run, plus `n1` when asked, see [Analyze: Power](#analyze-power) |
+| `POST /api/diagrams/{name}/analyze/fixes` | `{edits?, budget_s?}` | ranked fixes for each problem of the live power case, see [Analyze: Fix suggestions](#analyze-fix-suggestions) |
 | `POST /api/diagrams/{name}/analyze/scenarios` | `{edits, tags?, seconds?}` | base, scenario and change of the live power case, or two offline traces, see [Analyze: Scenarios](#analyze-scenarios) |
 | `GET /api/diagrams/{name}/analyze/scenarios` | | `{scenarios: [{edits}]}`, the saved list, empty when there is no file, see [Analyze: Scenarios](#analyze-scenarios); 422 if the file does not parse |
 | `PUT /api/diagrams/{name}/analyze/scenarios` | `{scenarios: [{edits}]}` | the list as saved; 400 if a scenario has no edit or an edit is not valid, an empty list removes the file |
@@ -926,7 +927,7 @@ outages. Press Analyze again to take a new copy of the case.
 
 The run thread gives the server a copy of the case between two steps. The analysis then runs on other threads, and one
 core stays free for the run. For one request, N-1 does not make the run miss its steps. The server runs one N-1 at a
-time. A second request with `n1` true gets 409 until the first ends. Closing the page does not stop an N-1, so it holds
+time. A second request with `n1` true, or a fix search, gets 409 until the first ends. Closing the page does not stop an N-1, so it holds
 the slot until it ends or its budget runs out. The base report is never refused. Up to 4 runs can go at once. On a host
 with one core, N-1 uses one thread. In these cases a run can miss steps. A panic in the analysis is a 500. It does not
 stop the server or the run.
@@ -1010,6 +1011,58 @@ growth or Tag write. "Run scenario" sends the list. On the power path, the tab s
 the scenario, then the bus and branch changes with the largest change first, then the new and cleared violations. On the
 cyber path, it shows one plot for each traced tag with a base line and a scenario line. The list is saved with the `PUT`
 route above, so it stays after a page reload. Each row of the N-1 table has a "run as scenario" button for its outage.
+
+## Analyze: Fix suggestions
+
+The route `POST /api/diagrams/{name}/analyze/fixes` lists actions that clear each problem of the live power case. A
+problem is a violation, an island or a solve that does not converge. The route never changes the live run. The run
+thread gives the server a copy of the power model. Each fix is solved on that copy, with the same code as the Scenarios
+route. "Try as scenario" therefore shows the same result. For an N-1 fix, the Scenarios tab compares the result with the
+live case without the outage. A violation that only the outage causes is not in "Cleared violations".
+
+The body is `{"edits": [Edit], "budget_s": number}`. Both fields are optional. An edit is an `outage` or a `write`, as in
+the Scenarios route. The edits are the base. With no edits, the base is the live case. The fix search always
+de-energizes islands. On a model with `islands: fail`, the problems can therefore differ from the Power tab report.
+
+The reply is `{converged, lists, not_run}`. Each item of `lists` has a `problem` (`violation`, `island` or
+`not_converged`) and its `fixes`, best first, at most 5. A fix has a `class`, an `action` text, a `size`, its `edits`, the
+violations it `removes`, the number of `violations` left, and the `worst_vm` and `worst_loading` after it. The `edits` are
+the base edits first, then the fix writes, as absolute values. Post them to the Scenarios route to see the result.
+
+The rules, for each problem:
+
+| Problem | Actions |
+| --- | --- |
+| Low voltage at a bus | Raise the voltage setpoint of the 3 nearest generators. Move the tap of a transformer at the bus. Switch on a shunt that is off. Add new shunt capacity at the bus, 10 MVAr a step (a new capacitor, not in the model). Cut the load at the bus. |
+| High voltage at a bus | The same, in the other direction. Switch on a reactor, or add new reactor capacity. No load is cut. |
+| Thermal on a branch | Move generation from the sending end to the receiving end, never on the slack generator. Close an out-of-service branch near the branch. Cut load near the receiving end. |
+| Q limit of a generator | The voltage actions at its bus, and a voltage setpoint move on the generator. |
+| Island | Close an out-of-service branch that joins a dead bus to a live bus. |
+| No convergence | Close an out-of-service branch. |
+
+Each action is a ladder. The search tries step 1, then step 2, and so on, and it keeps the first step that works. A
+setpoint moves 0.01 pu a step for 5 steps. A tap moves 0.00625 a step for 8 steps. New shunt capacity is 5 steps of 10
+MVAr. A load cut is 10 steps of 10 percent. A redispatch is 5 steps of 10 percent of the branch flow. A switch has one
+step. A step outside its range ends the ladder. A fix never writes a tag that a base edit writes.
+
+A fix is kept when the solve converges, it removes the problem, and it adds no new violation. A violation is new when
+the base does not have it, or when it is worse than in the base. For an island, the dead bus count must go down. For a
+base that does not converge, the fix must converge.
+
+Fixes are ranked by violations removed, then by class (setpoint, switching, redispatch, shed), then by size, then by
+text. For a base that does not converge, the fewer violations come first.
+
+The search uses the N-1 slot. While an N-1 or a fix search runs, a second request gets 409. `budget_s` is the most time
+the search may take. It is 30 by default, and the server keeps it between 1 and 120. A ladder that did not start when
+the time ran out counts in `not_run`. The reply still lists every problem.
+
+Errors:
+
+- 404: the diagram has no live run.
+- 400: an edit is a `load_scale`, or the body is not valid JSON.
+- 422: the diagram has no power model, or it is a feeder, or an edit names a tag outside the power model, or a
+  read-only power tag.
+- 409: an N-1 or a fix search is running.
 
 ## Security
 

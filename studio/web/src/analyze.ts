@@ -1,4 +1,4 @@
-import type { BusStatus, Edit, ElemRes, FeederReport, OutageRow, TagInfo, Trace, Violation } from "./api";
+import type { BusStatus, Edit, ElemRes, FeederReport, FixList, OutageRow, TagInfo, Trace, Violation } from "./api";
 import type { Line } from "./PlotChart";
 
 /** Most loaded first; a branch with no limit goes last. Equal loadings keep their order. */
@@ -79,3 +79,11 @@ export const powerElements = (tags: TagInfo[], kind: "branch" | "generator"): st
 /** One plot for each traced tag: the base line, then the scenario line. */
 export const comparePlots = (base: Trace, scen: Trace): { tag: string; lines: Line[] }[] =>
   Object.keys(scen.series).map((tag) => ({ tag, lines: [{ name: "base", y: base.series[tag] ?? [] }, { name: "scenario", y: scen.series[tag]! }] }));
+
+/** The heading of one fix list: the problem it fixes. */
+export function problemText(l: FixList): string {
+  if (l.problem === "island") return `Dead buses: ${l.buses.join(", ")}`;
+  if (l.problem === "not_converged") return "The power flow does not converge";
+  const f = fmtViolation(l.violation);
+  return `${KIND[l.violation.kind]} at ${l.violation.element}: ${f.value} (limit ${f.limit})`;
+}

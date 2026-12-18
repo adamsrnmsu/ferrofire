@@ -257,3 +257,16 @@ export const loadScenarios = async (name: string): Promise<Edit[][]> =>
 export const saveScenarios = async (name: string, list: Edit[][]): Promise<void> => {
   await api("PUT", scenarios(name), { scenarios: list.map((edits) => ({ edits })) });
 };
+
+// ---- fix suggestions (`POST /api/diagrams/{name}/analyze/fixes`); names mirror src/power/fixes.rs ----
+export type FixClass = "setpoint" | "switching" | "redispatch" | "shed";
+export interface FixEdit { tag: string; value: number }
+export interface Fix {
+  class: FixClass; action: string; size: number; edits: FixEdit[]; removes: Violation[]; violations: number;
+  worst_vm: [string, number] | null; worst_loading: [string, number] | null;
+}
+export type FixList = { fixes: Fix[] } & ({ problem: "violation"; violation: Violation } | { problem: "island"; buses: number[] } | { problem: "not_converged" });
+export interface Fixes { converged: boolean; lists: FixList[]; not_run: number }
+/** Suggest fixes for the live run's problems. `edits` is the base (an N-1 outage as a write). A 404, 409, 422 or 400 carries the reason in the error. */
+export const analyzeFixes = (name: string, edits: Edit[]): Promise<Fixes> =>
+  api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/fixes`, { edits });
