@@ -269,3 +269,24 @@ test("An N-1 row with violations offers fixes", async ({ page, request }) => {
   await row.getByRole("button", { name: /^Suggest fixes with/ }).click();
   await expect(page.getByRole("heading", { name: `Fixes with ${outage} out` })).toBeVisible();
 });
+
+test("The DC screen lists outages and checks one with AC", async ({ page }) => {
+  await analyze(page);
+  await page.getByRole("tab", { name: "N-1" }).click();
+  await page.getByRole("button", { name: "Fast DC screen" }).click();
+  const rows = page.getByRole("table", { name: "DC screen" }).locator("tbody tr");
+  await expect(rows).toHaveCount(9);
+  await expect(rows.filter({ hasText: "Splits the grid" }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Check branch-1_4-5 out with AC" }).click();
+  await expect(page.getByRole("tab", { name: "Scenarios" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText("branch-1_4-5 out").first()).toBeVisible();
+});
+
+test("A branch shows its sensitivity", async ({ page }) => {
+  await analyze(page);
+  await page.getByRole("tab", { name: "Branches" }).click();
+  await page.getByRole("button", { name: "Sensitivity of branch-1_4-5" }).click();
+  await expect(page.getByRole("heading", { name: "Sensitivity of branch-1_4-5" })).toBeVisible();
+  await expect(page.getByText(/^Flow [\d.]+ MW from bus \d to bus \d$/)).toBeVisible();
+  for (const t of ["Buses", "Generators", "Outages"]) await expect(page.getByRole("table", { name: t })).toBeVisible();
+});

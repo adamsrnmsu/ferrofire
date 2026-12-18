@@ -1,4 +1,4 @@
-import type { BusStatus, Edit, ElemRes, FeederReport, FixList, OutageRow, TagInfo, Trace, Violation } from "./api";
+import type { BusStatus, Edit, ElemRes, FeederReport, FixList, OutageRow, Sens, TagInfo, Trace, Violation } from "./api";
 import type { Line } from "./PlotChart";
 
 /** Most loaded first; a branch with no limit goes last. Equal loadings keep their order. */
@@ -87,3 +87,7 @@ export function problemText(l: FixList): string {
   const f = fmtViolation(l.violation);
   return `${KIND[l.violation.kind]} at ${l.violation.element}: ${f.value} (limit ${f.limit})`;
 }
+
+/** The flow line of the branch view: the flow runs to the to bus when it is positive. */
+export const flowText = (s: Pick<Sens, "flow_mw">, from: number, to: number): string =>
+  s.flow_mw < 0 ? `Flow ${(-s.flow_mw).toFixed(1)} MW from bus ${to} to bus ${from}` : `Flow ${s.flow_mw.toFixed(1)} MW from bus ${from} to bus ${to}`;

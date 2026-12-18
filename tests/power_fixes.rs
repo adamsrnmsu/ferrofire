@@ -1,9 +1,11 @@
 //! Studio Analyze, power: fix suggestions solved on a copy of the live model.
 use ferrofire::power::analyze::{self, Violation, ViolationKind};
 use ferrofire::power::case::{
-    self, Case, BUS_I, BUS_TYPE, GEN_BUS, PMAX, PMIN, REF, VM, VMAX, VMIN,
+    self, BranchRow, Case, GenRow, BR_STATUS, BUS_I, BUS_TYPE, F_BUS, GEN_BUS, GEN_STATUS, PD, PF,
+    PG, PMAX, PMIN, REF, T_BUS, VM, VMAX, VMIN,
 };
-use ferrofire::power::fixes::{self, Fix, FixClass, FixEdit, Fixes, Problem};
+use ferrofire::power::fixes::{self, Fix, FixClass, FixEdit, Fixes, Problem, MIN_RELIEF, NEAREST};
+use ferrofire::power::ptdf::dc_factors;
 use ferrofire::power::{Islands, Power};
 use std::time::Duration;
 
@@ -642,4 +644,301 @@ fn rank_puts_fewer_violations_first_when_none_are_removed() {
     fixes::rank(&mut f);
     let got: Vec<usize> = f.iter().map(|f| f.violations).collect();
     assert_eq!(got, [0, 1, 2]);
+}
+
+/// The ladders `fixes::suggest` makes for the overload of `p` alone: its `not_run` with no budget less that of `plain`, the
+/// same model without the overload.
+fn ladders(p: &Power, plain: &Power) -> usize {
+    let zero = |p| fixes::suggest(p, &[], Duration::ZERO, 2);
+    let (a, b) = (zero(p), zero(plain));
+    assert_eq!(a.lists.len(), b.lists.len() + 1, "{a:?}");
+    a.not_run - b.not_run
+}
+
+/// The relief of each bus row for an overload on branch row `k` of `p`: the flow cut per MW injected there, `-sign(PF) * PTDF`
+/// with `PF` the base AC flow. `None` outside the reference island.
+fn relief(p: &Power, k: usize) -> Vec<Option<f64>> {
+    let c = p.snapshot().case;
+    let dc = dc_factors(&c).unwrap();
+    let dir = if p.case.branch[k][PF] < 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    (0..c.bus.len())
+        .map(|b| Some(dir * dc.ptdf(k, b)?))
+        .collect()
+}
+
+fn bus_of(c: &Case, g: usize) -> usize {
+    row(c, c.gen[g][GEN_BUS] as i64)
+}
+
+const DOWN: fn(&GenRow) -> bool = |g| g[PG] > g[PMIN];
+const UP: fn(&GenRow) -> bool = |g| g[PG] < g[PMAX];
+
+/// The in-service generators of `c`, not on a reference bus, that `can` move.
+fn movable(c: &Case, can: fn(&GenRow) -> bool) -> Vec<usize> {
+    (0..c.gen.len())
+        .filter(|&g| c.gen[g][GEN_STATUS] > 0.0 && c.bus[bus_of(c, g)][BUS_TYPE] != REF)
+        .filter(|&g| can(&c.gen[g]))
+        .collect()
+}
+
+/// (sending, receiving) bus rows of branch row `k` by its base AC flow.
+fn sending(p: &Power, k: usize) -> (usize, usize) {
+    let c = &p.case;
+    let (f, t) = (
+        row(c, c.branch[k][F_BUS] as i64),
+        row(c, c.branch[k][T_BUS] as i64),
+    );
+    if c.branch[k][PF] < 0.0 {
+        (t, f)
+    } else {
+        (f, t)
+    }
+}
+
+/// The `NEAREST` generators the branch count rule moves at bus row `b`, nearest first.
+fn by_count(c: &Case, b: usize, can: fn(&GenRow) -> bool) -> Vec<usize> {
+    let m = movable(c, can);
+    (fixes::nearest(c, b).into_iter())
+        .flat_map(|(b, _)| m.iter().copied().filter(move |&g| bus_of(c, g) == b))
+        .take(NEAREST)
+        .collect()
+}
+
+/// The generators the relief rules move for an overload on branch row `k`: `NEAREST` downs, lowest relief first, and `NEAREST`
+/// ups, highest relief first.
+fn relief_sides(p: &Power, k: usize) -> (Vec<usize>, Vec<usize>) {
+    let (c, rel) = (p.snapshot().case, relief(p, k));
+    let side = |can, up: f64| {
+        let mut g: Vec<(usize, f64)> = (movable(&c, can).into_iter())
+            .filter_map(|g| Some((g, up * rel[bus_of(&c, g)]?)))
+            .collect();
+        g.sort_by(|a, b| b.1.total_cmp(&a.1));
+        g.into_iter().take(NEAREST).map(|g| g.0).collect::<Vec<_>>()
+    };
+    (side(DOWN, -1.0), side(UP, 1.0))
+}
+
+/// A side with no generator moves the slack: `None`.
+fn or_slack(g: Vec<usize>) -> Vec<Option<usize>> {
+    if g.is_empty() {
+        vec![None]
+    } else {
+        g.into_iter().map(Some).collect()
+    }
+}
+
+/// The redispatch ladders of the relief rules: pairs, or one side against the slack (relief 0), above `MIN_RELIEF`.
+fn relief_pairs(p: &Power, k: usize) -> usize {
+    let (c, rel) = (p.snapshot().case, relief(p, k));
+    let gain = |g: Option<usize>| g.map_or(0.0, |g| rel[bus_of(&c, g)].unwrap());
+    let (downs, ups) = relief_sides(p, k);
+    let (downs, ups) = (or_slack(downs), or_slack(ups));
+    (downs.iter())
+        .map(|&d| {
+            ups.iter()
+                .filter(|&&u| gain(u) - gain(d) > MIN_RELIEF)
+                .count()
+        })
+        .sum()
+}
+
+/// The out-of-service branches the close rule tries for an overload on branch row `k`: both ends within 1 branch of its ends.
+fn closes(c: &Case, k: usize) -> usize {
+    let near: Vec<usize> = [F_BUS, T_BUS]
+        .iter()
+        .flat_map(|&e| fixes::nearest(c, row(c, c.branch[k][e] as i64)))
+        .filter(|d| d.1 <= 1)
+        .map(|d| d.0)
+        .collect();
+    let both = |b: &&BranchRow| {
+        [F_BUS, T_BUS]
+            .iter()
+            .all(|&e| near.contains(&row(c, b[e] as i64)))
+    };
+    (c.branch.iter())
+        .filter(|b| b[BR_STATUS] <= 0.0)
+        .filter(both)
+        .count()
+}
+
+/// The ladders the relief rules give an overload on branch row `k` of `p`: redispatch, closes, and the loaded buses with
+/// relief above `MIN_RELIEF`.
+fn relief_ladders(p: &Power, k: usize) -> usize {
+    let (c, rel) = (p.snapshot().case, relief(p, k));
+    let sheds = (0..c.bus.len())
+        .filter(|&b| c.bus[b][PD] > 0.0 && rel[b].is_some_and(|r| r > MIN_RELIEF))
+        .count();
+    relief_pairs(p, k) + closes(&c, k) + sheds.min(NEAREST)
+}
+
+/// The ladders the 18h3.8 rules (branch count) give an overload on branch row `k` of `p`.
+fn nearest_ladders(p: &Power, k: usize) -> usize {
+    let c = p.snapshot().case;
+    let (s, r) = sending(p, k);
+    let (downs, ups) = (
+        or_slack(by_count(&c, s, DOWN)),
+        or_slack(by_count(&c, r, UP)),
+    );
+    let pairs: usize = (downs.iter())
+        .map(|d| ups.iter().filter(|&u| u != d).count())
+        .sum();
+    let sheds = (fixes::nearest(&c, r).into_iter())
+        .filter(|d| c.bus[d.0][PD] > 0.0)
+        .take(NEAREST)
+        .count();
+    pairs + closes(&c, k) + sheds
+}
+
+/// (raised, lowered) generator rows of redispatch `m`; `None` is the slack.
+fn moved(p: &Power, m: &Fix) -> (Option<usize>, Option<usize>) {
+    let s = p.snapshot();
+    let (mut up, mut down) = (None, None);
+    for e in &m.edits {
+        let g = s.gen_dev.iter().position(|d| format!("{d}.mw") == e.tag);
+        if e.value > value(p, &e.tag) {
+            up = g;
+        } else {
+            down = g;
+        }
+    }
+    (up, down)
+}
+
+/// Every redispatch of `f` raises a unit with more relief than the unit it lowers (the slack has 0), by more than
+/// `MIN_RELIEF`, and every shed is at a bus with relief above `MIN_RELIEF`.
+fn relieves(p: &Power, k: usize, f: &[Fix]) {
+    let (c, rel) = (p.snapshot().case, relief(p, k));
+    let gain = |g: Option<usize>| g.map_or(0.0, |g| rel[bus_of(&c, g)].unwrap());
+    for m in f {
+        match m.class {
+            FixClass::Redispatch => {
+                let (up, down) = moved(p, m);
+                assert!(gain(up) - gain(down) > MIN_RELIEF, "{m:?}");
+            }
+            FixClass::Shed => {
+                let n = m.edits[0].tag.trim_start_matches("bus-");
+                let b = row(&c, n.trim_end_matches(".load_mw").parse().unwrap());
+                assert!(rel[b].unwrap() > MIN_RELIEF, "{m:?}");
+            }
+            _ => {}
+        }
+    }
+}
+
+/// case14 (the units at buses 3, 6 and 8 at PG = PMIN = 0 can only go up) and the first branch whose 3 "up" units by relief
+/// differ from the 3 by branch count and that the relief rules can redispatch, overloaded; its row and violation.
+fn ptdf_overload() -> (Power, usize, Violation) {
+    let p = power(wide("case14"), &[]);
+    let s = p.snapshot();
+    let differs = |k: usize| {
+        let (mut a, mut b) = (
+            relief_sides(&p, k).1,
+            by_count(&s.case, sending(&p, k).1, UP),
+        );
+        a.sort_unstable();
+        b.sort_unstable();
+        a != b && relief_pairs(&p, k) > 0
+    };
+    let k = (0..s.case.branch.len()).find(|&k| differs(k));
+    let k = k.expect("a branch where relief and branch count pick other units");
+    let dev = s.branch_dev[k].clone();
+    let p = overloaded("case14", &dev, &[]);
+    let v = first(&p, ViolationKind::Thermal, &dev);
+    (p, k, v)
+}
+
+#[test]
+fn ptdf_picks_other_generators_than_branch_count() {
+    let (p, k, v) = ptdf_overload();
+    let plain = power(wide("case14"), &[]);
+    assert_eq!(ladders(&p, &plain), relief_ladders(&p, k));
+    let top = relief_sides(&p, k).1;
+    let r = suggest(&p);
+    let f = list(&r, v.kind, &v.element);
+    let raised: Vec<_> = (f.iter())
+        .filter(|f| f.class == FixClass::Redispatch)
+        .filter_map(|m| moved(&p, m).0)
+        .collect();
+    assert!(!raised.is_empty(), "{f:?}");
+    assert!(raised.iter().all(|g| top.contains(g)), "{top:?} {f:?}");
+}
+
+#[test]
+fn redispatch_and_shed_relieve_the_branch() {
+    let (p, k, v) = ptdf_overload();
+    let r = suggest(&p);
+    let f = list(&r, v.kind, &v.element);
+    let moves = [FixClass::Redispatch, FixClass::Shed];
+    assert!(f.iter().any(|f| moves.contains(&f.class)), "{f:?}");
+    relieves(&p, k, f);
+}
+
+/// case14 with the units at buses 3, 6 and 8 at 20 MW: each can go down and up, so each side has 4 units, cut to 3.
+const MID: [(&str, f64); 3] = [
+    ("generator-1_bus-3.mw", 20.0),
+    ("generator-1_bus-6.mw", 20.0),
+    ("generator-1_bus-8.mw", 20.0),
+];
+
+#[test]
+fn relief_follows_the_flow_direction() {
+    let p = power(wide("case14"), &MID);
+    let k = (0..p.case.branch.len()).find(|&k| p.case.branch[k][PF] < -1.0);
+    let k = k.expect("a branch whose flow runs from its to bus");
+    let dev = p.snapshot().branch_dev[k].clone();
+    let p = overloaded("case14", &dev, &MID);
+    let v = first(&p, ViolationKind::Thermal, &dev);
+    let plain = power(wide("case14"), &MID);
+    assert_eq!(ladders(&p, &plain), relief_ladders(&p, k));
+    let r = suggest(&p);
+    let f = list(&r, v.kind, &v.element);
+    assert!(f.iter().any(|f| f.class == FixClass::Redispatch), "{f:?}");
+    assert!(f.iter().all(|f| is(f, &v)), "{f:?}");
+    relieves(&p, k, f);
+}
+
+/// case14 without 4-7, 4-9 and 5-6, islands de-energized: buses 6 to 14 run as an island of their own on the units at buses
+/// 6 and 8 (at 20 MW, so they can go down and up), outside the reference island of bus 1.
+fn split(writes: &[(&str, f64)]) -> Power {
+    let cut = [
+        ("branch-1_4-7.active", 0.0),
+        ("branch-1_4-9.active", 0.0),
+        ("branch-1_5-6.active", 0.0),
+        ("generator-1_bus-6.mw", 20.0),
+        ("generator-1_bus-8.mw", 20.0),
+    ];
+    let mut p =
+        Power::new_with(wide("case14"), Islands::Deenergize, (false, true), &[], &[]).unwrap();
+    for (t, x) in cut.iter().chain(writes) {
+        p.set(p.tag_index(t).unwrap(), *x);
+    }
+    p.solve();
+    p
+}
+
+#[test]
+fn a_branch_without_factors_falls_back_to_nearest() {
+    let p = split(&[]);
+    let s = p.snapshot();
+    let dc = dc_factors(&s.case).unwrap();
+    let carries = |k: usize| s.case.branch[k][BR_STATUS] > 0.0 && p.case.branch[k][PF].abs() > 1.0;
+    let k = (0..s.case.branch.len()).find(|&k| carries(k) && dc.ptdf(k, dc.slack).is_none());
+    let k = k.expect("a branch outside the reference island that carries load");
+    let dev = s.branch_dev[k].clone();
+    let rep = analyze::report(&s);
+    let mva = rep.branches.iter().find(|b| b.device == dev).unwrap().mva;
+    let tag = format!("{dev}.mva_max");
+    let p = split(&[(&tag, 0.98 * mva)]);
+    first(&p, ViolationKind::Thermal, &dev);
+    let n = ladders(&p, &split(&[]));
+    let c = p.snapshot().case;
+    assert!(
+        n > closes(&c, k),
+        "the branch count rules redispatch or shed"
+    );
+    assert_eq!(n, nearest_ladders(&p, k));
 }
