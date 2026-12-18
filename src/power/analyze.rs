@@ -421,7 +421,6 @@ pub struct NMinus1 {
 /// Take every in-service branch, then every in-service generator off the reference bus, out one at a time, until `budget` runs out.
 /// Each solve warm-starts from the snapshot and always de-energizes, so a radial outage reports its dead buses.
 pub fn n_minus_1(s: &Snapshot, budget: Duration, threads: usize) -> NMinus1 {
-    let deadline = Instant::now() + budget;
     let base = report(s);
     let ref_bus = |g: &GenRow| {
         s.case
@@ -453,15 +452,34 @@ pub fn n_minus_1(s: &Snapshot, budget: Duration, threads: usize) -> NMinus1 {
                 .map(|(i, _)| (OutageKind::Generator, i)),
         )
         .collect();
+    let done = pool(outages.len(), budget, threads, |at| {
+        let (kind, i) = outages[at];
+        solve_outage(s, &base, kind, i)
+    });
+    NMinus1 {
+        not_run: outages.len() - done.len(),
+        rows: done.into_iter().map(|d| d.1).collect(),
+        skipped,
+    }
+}
+
+/// Run `f(0..n)` on `threads` scoped threads until `budget` runs out. Results are sorted by index; an index that did not start is absent.
+pub fn pool<T: Send>(
+    n: usize,
+    budget: Duration,
+    threads: usize,
+    f: impl Fn(usize) -> T + Sync,
+) -> Vec<(usize, T)> {
+    let deadline = Instant::now() + budget;
     let next = AtomicUsize::new(0);
     let worker = || {
         let mut done = vec![];
         while Instant::now() < deadline {
             let at = next.fetch_add(1, Ordering::Relaxed);
-            let Some(&(kind, i)) = outages.get(at) else {
+            if at >= n {
                 break;
-            };
-            done.push((at, solve_outage(s, &base, kind, i)));
+            }
+            done.push((at, f(at)));
         }
         done
     };
@@ -470,11 +488,7 @@ pub fn n_minus_1(s: &Snapshot, budget: Duration, threads: usize) -> NMinus1 {
         hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
     });
     done.sort_by_key(|d| d.0);
-    NMinus1 {
-        not_run: outages.len() - done.len(),
-        rows: done.into_iter().map(|d| d.1).collect(),
-        skipped,
-    }
+    done
 }
 
 fn solve_outage(s: &Snapshot, base: &Report, kind: OutageKind, i: usize) -> OutageRow {
@@ -516,19 +530,24 @@ fn solve_outage(s: &Snapshot, base: &Report, kind: OutageKind, i: usize) -> Outa
     row.dead_buses = r.island.iter().filter(|&&k| k == 0).count();
     row.islands = r.island.iter().copied().max().unwrap_or(0);
     row.worst_vm = worst_vm(&buses);
-    row.worst_loading = branches
-        .iter()
-        .filter(|b| b.on)
-        .filter_map(|b| Some((b.device.clone(), b.loading?)))
-        .max_by(|a, b| a.1.total_cmp(&b.1));
+    row.worst_loading = worst_loading(&branches);
     let found = find_violations(s, &r.case, &r.island, &buses, &branches);
     row.violations = found.len();
     row.new_violations = found.iter().filter(|v| is_new(v, base, &branches)).count();
     row
 }
 
+/// The most loaded branch in service, by its `loading`.
+pub(crate) fn worst_loading(branches: &[BranchRes]) -> Option<(String, f64)> {
+    branches
+        .iter()
+        .filter(|b| b.on)
+        .filter_map(|b| Some((b.device.clone(), b.loading?)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+}
+
 /// The energized bus with the least margin to its limits; with no limit on any of them, the one farthest from 1 pu. The first of equals.
-fn worst_vm(buses: &[BusRes]) -> Option<(String, f64)> {
+pub(crate) fn worst_vm(buses: &[BusRes]) -> Option<(String, f64)> {
     let live = || buses.iter().filter(|b| b.status != BusStatus::Dead);
     let margin = |b: &BusRes| Some((b.vm - b.vmin?).min(b.vmax? - b.vm));
     let limited = live().any(|b| b.vmin.is_some());
@@ -548,7 +567,7 @@ fn worst_vm(buses: &[BusRes]) -> Option<(String, f64)> {
 /// A violation is new when the base report has none for the same (kind, element), or the outage value is worse by more than the
 /// solver noise: lower for a low voltage, higher for the others. A thermal violation compares the MVA flow, not the percent,
 /// because the base rates on RATE_A and an outage on RATE_C when set. A Q limit compares the limit hit: the other side is new.
-fn is_new(v: &Violation, base: &Report, branches: &[BranchRes]) -> bool {
+pub(crate) fn is_new(v: &Violation, base: &Report, branches: &[BranchRes]) -> bool {
     const NOISE: f64 = 1e-6;
     let Some(b) = base
         .violations

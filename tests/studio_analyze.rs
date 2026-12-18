@@ -7,6 +7,7 @@ use ferrofire::model::diagram::parse;
 use ferrofire::model::{Model, Value as MValue};
 use ferrofire::power::analyze::{CASE_EDITS_OFFLINE, FEEDER_N1, NO_POWER};
 use ferrofire::power::case::{BR_STATUS, PD};
+use ferrofire::power::fixes::FEEDER_FIXES;
 use ferrofire::power::{Snap, Snapshot};
 use ferrofire::studio::actions::{Bases, NO_TRACE_TAG};
 use ferrofire::studio::http::{router, AppState, Config};
@@ -123,6 +124,23 @@ fn scenario(text: &str, writes: &[(&str, MValue)]) -> Scen {
 fn br_status(s: &Snapshot, dev: &str) -> f64 {
     let r = s.branch_dev.iter().position(|d| d == dev).unwrap();
     s.case.branch[r][BR_STATUS]
+}
+
+#[test]
+fn a_power_copy_of_ieee9_maps_its_writes() {
+    let copy = |text: &str, tag: &str| {
+        let w = [(tag.to_string(), MValue::Binary(false))];
+        Model::load(text).unwrap().power_copy(&w)
+    };
+    let (p, w) = copy(&ieee9_text(), "branch-1_4-5.active").unwrap().unwrap();
+    assert_eq!(w, vec![(p.tag_index("branch-1_4-5.active").unwrap(), 0.0)]);
+    let feeder = feeder_yaml(&ieee13_path(), "");
+    assert!(copy(&feeder, "branch-1_4-5.active").unwrap().is_none());
+    assert!(copy(CONST, "o").unwrap().is_none());
+    assert_eq!(
+        copy(&ieee9_text(), "branch-1_4-5.current").err().unwrap(),
+        "`branch-1_4-5.current` is a read-only power tag"
+    );
 }
 
 #[test]
@@ -440,7 +458,7 @@ async fn a_second_n1_is_409_while_one_runs_and_the_base_report_is_not() {
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
     assert_eq!(
         v["error"],
-        "An N-1 is already running. Try again when it ends."
+        "An N-1 or a fix search is already running. Try again when it ends."
     );
     let (s, v) = call(&app, "POST", ANALYZE, json!({})).await;
     assert_eq!(s, StatusCode::OK, "{v}");
@@ -1015,4 +1033,199 @@ async fn scenario_routes_for_a_missing_diagram_are_404() {
         .await;
         assert_eq!(s, StatusCode::NOT_FOUND, "{m} {v}");
     }
+}
+
+const FIXES: &str = "/api/diagrams/g/analyze/fixes";
+
+/// Wait until the generator power and the frequency stop moving (governors, AGC).
+async fn steady(app: &Router) {
+    let pick = |e: &Value| -> Vec<f64> {
+        let m = e["values"].as_object().unwrap();
+        let mut ks: Vec<_> = (m.keys())
+            .filter(|k| k.ends_with(".mw") || k.ends_with("df_hz"))
+            .collect();
+        ks.sort();
+        ks.iter().filter_map(|k| m[*k].as_f64()).collect()
+    };
+    let t0 = Instant::now();
+    let mut e = event_after(app, 0.0).await;
+    loop {
+        let t = e["t"].as_f64().unwrap();
+        let next = event_after(app, t + 1.0).await;
+        let (a, b) = (pick(&e), pick(&next));
+        if a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-4) {
+            return;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(60), "never steady");
+        e = next;
+    }
+}
+
+/// A live, steady ieee9 (with bus-5 load `load`), and the fix lists for `body`.
+async fn fixes_of(tag: &str, load: Option<f64>, body: Value) -> (Router, Value) {
+    let app = app(tag, &[("g", ieee9_text())]);
+    live_ieee9(&app, load).await;
+    steady(&app).await;
+    let (s, v) = call(&app, "POST", FIXES, body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    (app, v)
+}
+
+fn fix_edits(f: &Value) -> Vec<Value> {
+    (f["edits"].as_array().unwrap().iter())
+        .map(|e| json!({"kind": "write", "tag": e["tag"], "value": e["value"]}))
+        .collect()
+}
+
+fn all_fixes(v: &Value) -> Vec<&Value> {
+    let l = v["lists"].as_array().unwrap();
+    (l.iter().flat_map(|l| l["fixes"].as_array().unwrap())).collect()
+}
+
+#[tokio::test]
+async fn fixes_list_the_live_violations() {
+    let (app, v) = fixes_of("fixes-list", Some(BUS5_LOAD), json!({})).await;
+    assert_eq!(v["lists"][0]["problem"], "violation", "{v}");
+    assert!(
+        !v["lists"][0]["fixes"].as_array().unwrap().is_empty(),
+        "{v}"
+    );
+    assert_eq!(v["not_run"], 0);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn every_fix_reproduces_through_the_scenarios_route() {
+    let (app, v) = fixes_of("fixes-repro", Some(BUS5_LOAD), json!({})).await;
+    let fixes = all_fixes(&v);
+    assert!(!fixes.is_empty(), "{v}");
+    for f in fixes {
+        let (s, r) = call(&app, "POST", SCEN, json!({"edits": fix_edits(f)})).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        assert_eq!(r["path"], "power", "{r}");
+        assert!(
+            r["delta"]["added"].as_array().unwrap().is_empty(),
+            "{f} {r}"
+        );
+        let removed = r["delta"]["removed"].as_array().unwrap();
+        assert!(!removed.is_empty(), "{f} {r}");
+    }
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn fixes_never_write_the_live_run() {
+    let app = app("fixes-live", &[("g", ieee9_text())]);
+    live_ieee9(&app, Some(BUS5_LOAD)).await;
+    steady(&app).await;
+    let e = event_after(&app, 0.0).await;
+    let (before, t) = (e["values"].clone(), e["t"].as_f64().unwrap());
+    let (s, v) = call(&app, "POST", FIXES, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let now = event_after(&app, t + 0.3).await["values"].clone();
+    for f in all_fixes(&v) {
+        for e in f["edits"].as_array().unwrap() {
+            let tag = e["tag"].as_str().unwrap();
+            assert_eq!(now[tag], before[tag], "{tag} changed");
+        }
+    }
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn an_n1_fix_reproduces_through_the_scenarios_route() {
+    let body = json!({"edits": [{"kind": "outage", "element": "branch-1_1-4"}]});
+    let (app, v) = fixes_of("fixes-n1-repro", None, body).await;
+    let fixes = all_fixes(&v);
+    assert!(!fixes.is_empty(), "{v}");
+    for f in fixes {
+        let (s, r) = call(&app, "POST", SCEN, json!({"edits": fix_edits(f)})).await;
+        assert_eq!(s, StatusCode::OK, "{r}");
+        let n = r["scenario"]["violations"].as_array().unwrap().len();
+        assert_eq!(json!(n), f["violations"], "{f} {r}");
+    }
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn fixes_for_an_n1_row_start_with_its_outage() {
+    let body = json!({"edits": [{"kind": "outage", "element": "branch-1_1-4"}]});
+    let (app, v) = fixes_of("fixes-n1", None, body).await;
+    assert!(!all_fixes(&v).is_empty(), "{v}");
+    for f in all_fixes(&v) {
+        let e = &f["edits"][0];
+        assert_eq!(
+            (e["tag"].as_str(), e["value"].as_f64()),
+            (Some("branch-1_1-4.active"), Some(0.0)),
+            "{f}"
+        );
+    }
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn fixes_refuse_what_they_cannot_do() {
+    let (app, _) = fixes_of("fixes-no", Some(BUS5_LOAD), json!({})).await;
+    let post = |b: Value| call(&app, "POST", FIXES, b);
+    let (s, v) = post(json!({"edits": [{"kind": "load_scale", "factor": 1.1}]})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_eq!(
+        v["error"],
+        "Fix suggestions take outage and write edits only."
+    );
+    let w = json!({"edits": [{"kind": "write", "tag": "nope", "value": 1}]});
+    let (s, v) = post(w).await;
+    assert_eq!(
+        (s, &v["error"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!(CASE_EDITS_OFFLINE))
+    );
+    let w = json!({"edits": [{"kind": "write", "tag": "branch-1_4-5.current", "value": 1}]});
+    let (s, v) = post(w).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("read-only"), "{v}");
+    stop(&app).await;
+
+    let app = app_of("fixes-feeder", feeder_yaml(&ieee13_path(), ""));
+    run_tags(&app).await;
+    let (s, v) = call(&app, "POST", FIXES, json!({})).await;
+    assert_eq!(
+        (s, &v["error"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!(FEEDER_FIXES))
+    );
+    stop(&app).await;
+
+    let app = app_of("fixes-nopower", CONST.to_string());
+    run_tags(&app).await;
+    let (s, v) = call(&app, "POST", FIXES, json!({})).await;
+    assert_eq!(
+        (s, &v["error"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!(NO_POWER))
+    );
+    stop(&app).await;
+
+    let app = app_of("fixes-norun", ieee9_text());
+    let (s, _) = call(&app, "POST", FIXES, json!({})).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_second_search_waits_for_the_first() {
+    let (app, runs) = app_runs("fixes-409", &[("g", ieee9_text())]);
+    live_ieee9(&app, Some(BUS5_LOAD)).await;
+    let held = runs.n1_slot().unwrap();
+    let (s, v) = call(&app, "POST", FIXES, json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(
+        v["error"],
+        "An N-1 or a fix search is already running. Try again when it ends."
+    );
+    drop(held);
+    let (s, v) = call(&app, "POST", FIXES, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(runs.n1_slot().is_some());
+    stop(&app).await;
+}
+
+fn app_of(tag: &str, text: String) -> Router {
+    app(tag, &[("g", text)])
 }

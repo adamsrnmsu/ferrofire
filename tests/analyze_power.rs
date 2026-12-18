@@ -820,3 +820,14 @@ fn no_delta_when_a_side_does_not_converge() {
     assert!(analyze::delta(&b, &s).is_none());
     assert!(analyze::delta(&s, &b).is_none());
 }
+
+#[test]
+fn pool_runs_every_index_once_in_order() {
+    let r = analyze::pool(20, Duration::from_secs(10), 4, |i| i * 2);
+    assert_eq!(r, (0..20).map(|i| (i, i * 2)).collect::<Vec<_>>());
+}
+
+#[test]
+fn pool_with_no_budget_runs_nothing() {
+    assert!(analyze::pool(20, Duration::ZERO, 4, |i| i).is_empty());
+}

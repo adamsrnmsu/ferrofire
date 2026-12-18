@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { analyzePower, analyzeScenario, ApiError, loadScenarios, saveScenarios, type AnalyzeReply, type Edit, type FeederReport, type NMinus1, type PowerReport, type ScenarioReply, type Violation } from "./api";
+import { analyzeFixes, analyzePower, analyzeScenario, ApiError, loadScenarios, saveScenarios, type AnalyzeReply, type Edit, type FeederReport, type Fixes as FixReply, type NMinus1, type PowerReport, type ScenarioReply, type Violation } from "./api";
 import { busLabel, failBanner, feederNotes, FEEDER_SUBS, fmtLoading, fmtNum, fmtRating, fmtViolation, KIND, outageBad, sortViolations, worstFirst } from "./analyze";
+import { Fixes } from "./Fixes";
 import { useTags } from "./live";
 import { defaultTags } from "./PlotChart";
 import { keyOf, ScenariosTab } from "./ScenariosTab";
@@ -36,7 +37,8 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
   const [rep, setRep] = useState<AnalyzeReply>();
   const [n1, setN1] = useState<NMinus1>();
   const [err, setErr] = useState<string>();
-  const [busy, setBusy] = useState<"base" | "n1">();
+  const [busy, setBusy] = useState<"base" | "n1" | "fix">();
+  const [fx, setFx] = useState<{ at: "base" | "n1"; title: string; reply: FixReply }>();
   const seq = useRef(0);
   // starts balanced. A ref, so the feeder tabs survive an error that clears rep.
   const kind = useRef<AnalyzeReply["kind"]>("balanced");
@@ -44,6 +46,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
   const go = async (withN1: boolean) => {
     const my = ++seq.current;
     setBusy(withN1 ? "n1" : "base");
+    setFx(undefined);
     try {
       const r = await analyzePower(name, withN1);
       if (my !== seq.current) return;
@@ -61,6 +64,21 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
         setN1(undefined);
       }
       setErr(say(e));
+    } finally {
+      if (my === seq.current) setBusy(undefined);
+    }
+  };
+  /** Ask for fixes on a copy of the live case. `edits` is the base: an N-1 outage, or none. */
+  const suggest = async (at: "base" | "n1", title: string, edits: Edit[]) => {
+    const my = ++seq.current;
+    setBusy("fix");
+    try {
+      const reply = await analyzeFixes(name, edits);
+      if (my !== seq.current) return;
+      setFx({ at, title, reply });
+      setErr(undefined);
+    } catch (e) {
+      if (my === seq.current) setErr(say(e));
     } finally {
       if (my === seq.current) setBusy(undefined);
     }
@@ -100,6 +118,8 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
     void rerun(edits);
   };
 
+  const plot = (tags: string[]) => dispatch({ type: "plotTags", tags });
+
   return (
     <aside className="analyze">
       <div className="head">
@@ -125,7 +145,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
             <button key={s} className="btn" role="tab" id={`analyze-tab-${s}`} tabIndex={sub === s ? 0 : -1} aria-selected={sub === s} aria-controls={sub === s ? `analyze-${s}` : undefined} onClick={() => setSub(s)}>{s}</button>
           ))}
         </div>
-        <p className="sub" role="status" aria-live="polite" style={busy ? undefined : { margin: 0 }}>{busy === "n1" ? "Running N-1..." : busy === "base" ? "Analyzing..." : ""}</p>
+        <p className="sub" role="status" aria-live="polite" style={busy ? undefined : { margin: 0 }}>{busy === "n1" ? "Running N-1..." : busy === "fix" ? "Searching for fixes..." : busy === "base" ? "Analyzing..." : ""}</p>
         {err !== undefined && <p className="err" role="alert">{err}</p>}
         {rep !== undefined && !rep.converged && <p className="err" role="alert">{failBanner(rep.error)}</p>}
         {rep?.kind === "feeder" && feederNotes(rep).map((t) => <p key={t} className="sub">{t}</p>)}
@@ -139,8 +159,13 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
           {rep?.kind === "balanced" && sub === "Branches" && <Branches rep={rep} />}
           {rep?.kind === "feeder" && sub === "Nodes" && <Nodes rep={rep} />}
           {rep?.kind === "feeder" && sub === "Elements" && <Elements rep={rep} />}
-          {rep !== undefined && sub === "Violations" && <Violations rep={rep} plot={(tags) => dispatch({ type: "plotTags", tags })} />}
-          {rep?.kind === "balanced" && sub === "N-1" && <Outages n1={n1} busy={busy !== undefined} run={() => void go(true)} scen={runScenario} />}
+          {rep !== undefined && sub === "Violations" && <Violations rep={rep} plot={plot} />}
+          {rep?.kind === "balanced" && sub === "Violations" && (rep.violations.length > 0 || !rep.converged) && (
+            <p><button className="btn" disabled={busy !== undefined} onClick={() => void suggest("base", "Fixes", [])}>Suggest fixes</button></p>
+          )}
+          {fx?.at === "base" && sub === "Violations" && <Fixes reply={fx.reply} title={fx.title} tryIt={runScenario} plot={plot} />}
+          {rep?.kind === "balanced" && sub === "N-1" && <Outages n1={n1} busy={busy !== undefined} run={() => void go(true)} scen={runScenario} fix={(e) => void suggest("n1", `Fixes with ${e} out`, [{ kind: "outage", element: e }])} />}
+          {fx?.at === "n1" && sub === "N-1" && <Fixes reply={fx.reply} title={fx.title} tryIt={runScenario} plot={plot} />}
         </div>
       </div>
     </aside>
@@ -224,7 +249,7 @@ export function Violations({ rep, plot, label = "Violations" }: { rep: { violati
   );
 }
 
-function Outages({ n1, busy, run, scen }: { n1: NMinus1 | undefined; busy: boolean; run(): void; scen(edits: Edit[]): void }) {
+function Outages({ n1, busy, run, scen, fix }: { n1: NMinus1 | undefined; busy: boolean; run(): void; scen(edits: Edit[]): void; fix(element: string): void }) {
   return (
     <>
       <button className="btn" disabled={busy} onClick={run}>Run N-1</button>
@@ -234,7 +259,7 @@ function Outages({ n1, busy, run, scen }: { n1: NMinus1 | undefined; busy: boole
           {n1.rows.some((r) => r.islands > 1) && <p className="sub">Islands above 1: an island without the reference bus uses a local reference and ignores PMAX.</p>}
           {n1.skipped.length > 0 && <p className="sub">Skipped: {n1.skipped.join(", ")}</p>}
           <table aria-label="Outages">
-            <thead><tr><th>Outage</th><th>Dead buses</th><th>Islands</th><th>Worst V (pu)</th><th>Worst loading (%)</th><th>Violations</th><th>New violations</th><th><span className="sr-only">Scenario</span></th></tr></thead>
+            <thead><tr><th>Outage</th><th>Dead buses</th><th>Islands</th><th>Worst V (pu)</th><th>Worst loading (%)</th><th>Violations</th><th>New violations</th><th><span className="sr-only">Scenario</span></th><th><span className="sr-only">Fixes</span></th></tr></thead>
             <tbody>
               {n1.rows.map((r) => (
                 <tr key={`${r.kind}-${r.element}`} className={outageBad(r) ? "bad" : ""}>
@@ -252,6 +277,7 @@ function Outages({ n1, busy, run, scen }: { n1: NMinus1 | undefined; busy: boole
                     <td colSpan={6}>did not converge</td>
                   )}
                   <td><button className="btn" aria-label={`Run ${r.element} out as a scenario`} onClick={() => scen([{ kind: "outage", element: r.element }])}>run as scenario</button></td>
+                  <td>{r.converged && r.violations > 0 && <button className="btn" disabled={busy} aria-label={`Suggest fixes with ${r.element} out`} onClick={() => fix(r.element)}>Suggest fixes</button>}</td>
                 </tr>
               ))}
             </tbody>

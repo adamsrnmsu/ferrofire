@@ -9,6 +9,7 @@
 pub mod analyze;
 pub mod case;
 pub mod feeder;
+pub mod fixes;
 pub mod lu;
 pub mod pf;
 
@@ -74,6 +75,10 @@ pub trait Grid: Send {
     fn snapshot(&self) -> Snap;
     /// The live snapshot and the snapshot with `writes` applied on a copy, or `None` when the grid takes no scenario (a feeder).
     fn scenario(&self, _writes: &[(usize, f64)]) -> Option<(Snapshot, Snapshot)> {
+        None
+    }
+    /// A copy of a balanced grid for a fix search, or `None` for a feeder.
+    fn balanced(&self) -> Option<Power> {
         None
     }
 }
@@ -189,6 +194,9 @@ impl Grid for Power {
     }
     fn scenario(&self, writes: &[(usize, f64)]) -> Option<(Snapshot, Snapshot)> {
         Some(Power::scenario(self, writes))
+    }
+    fn balanced(&self) -> Option<Power> {
+        Some(self.clone())
     }
 }
 
