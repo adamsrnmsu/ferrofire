@@ -202,7 +202,7 @@ The user asked for suggested fixes when the rule checks of the Power tab find a 
   - Branch overload: move generation between the generators at each end of the path, close an open parallel branch, then shed load past the branch.
   - Generator at its Q limit: the voltage actions above, at that generator's bus.
   - Island or no convergence: close the branch that separates the island, if it is out of service.
-- "Nearest" means the fewest branches away. PTDF sensitivities replace this rule when tier 2 adds them.
+- "Nearest" means the fewest branches away. PTDF sensitivities replace this rule when tier 2 adds them. Tier 2a did this for the thermal rule: redispatch and load shed pick by PTDF relief. The voltage and Q limit rules keep the branch count.
 - Each candidate is applied to a copy of the snapshot and solved again. The list shows only candidates that remove the violation and add no new one. It ranks them by the number of violations removed, then by the size of the change. Setpoint changes rank before switching, switching before redispatch, and redispatch before load shed.
 - Each suggestion shows the action, the violations it removes, and the new worst value. A "try as scenario" button copies it into the Scenarios tab.
 - The tool never applies a fix to the live run. The user applies it with a scenario or a tag write.

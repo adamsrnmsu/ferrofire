@@ -71,6 +71,8 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/run/disarm` | | `{}`: writes every hardware output its `safe` value and stops writing, the run goes on; 404 if not running |
 | `POST /api/diagrams/{name}/analyze/power` | `{n1?, budget_s?}` | the power report of the live run, plus `n1` when asked, see [Analyze: Power](#analyze-power) |
 | `POST /api/diagrams/{name}/analyze/fixes` | `{edits?, budget_s?}` | ranked fixes for each problem of the live power case, see [Analyze: Fix suggestions](#analyze-fix-suggestions) |
+| `POST /api/diagrams/{name}/analyze/screen` | empty or `{}` | the DC N-1 screen of the live power case, see [Analyze: DC screen and branch sensitivity](#analyze-dc-screen-and-branch-sensitivity) |
+| `POST /api/diagrams/{name}/analyze/sensitivity` | `{branch}` | the branch view of one branch, see [Analyze: DC screen and branch sensitivity](#analyze-dc-screen-and-branch-sensitivity) |
 | `POST /api/diagrams/{name}/analyze/scenarios` | `{edits, tags?, seconds?}` | base, scenario and change of the live power case, or two offline traces, see [Analyze: Scenarios](#analyze-scenarios) |
 | `GET /api/diagrams/{name}/analyze/scenarios` | | `{scenarios: [{edits}]}`, the saved list, empty when there is no file, see [Analyze: Scenarios](#analyze-scenarios); 422 if the file does not parse |
 | `PUT /api/diagrams/{name}/analyze/scenarios` | `{scenarios: [{edits}]}` | the list as saved; 400 if a scenario has no edit or an edit is not valid, an empty list removes the file |
@@ -1035,10 +1037,16 @@ The rules, for each problem:
 | --- | --- |
 | Low voltage at a bus | Raise the voltage setpoint of the 3 nearest generators. Move the tap of a transformer at the bus. Switch on a shunt that is off. Add new shunt capacity at the bus, 10 MVAr a step (a new capacitor, not in the model). Cut the load at the bus. |
 | High voltage at a bus | The same, in the other direction. Switch on a reactor, or add new reactor capacity. No load is cut. |
-| Thermal on a branch | Move generation from the sending end to the receiving end, never on the slack generator. Close an out-of-service branch near the branch. Cut load near the receiving end. |
+| Thermal on a branch | Move generation from the 3 generators with the lowest relief to the 3 with the highest relief, never on the slack generator. Close an out-of-service branch near the branch. Cut load at the 3 loaded buses with the highest relief. |
 | Q limit of a generator | The voltage actions at its bus, and a voltage setpoint move on the generator. |
 | Island | Close an out-of-service branch that joins a dead bus to a live bus. |
 | No convergence | Close an out-of-service branch. |
+
+The relief of a bus is the flow cut on the overloaded branch for each MW put in at that bus. It comes from the PTDF (see
+[Analyze: DC screen and branch sensitivity](#analyze-dc-screen-and-branch-sensitivity)) and the sign of the branch flow.
+A move or a load cut is kept only when its relief is more than 0.05. A move of one generator against the slack counts the
+slack with relief 0. When the branch has no PTDF (it is outside the reference island, or the factors fail), the thermal
+rule uses the nearest generators and loads, as the voltage rules do. Nearest means the fewest branches away.
 
 Each action is a ladder. The search tries step 1, then step 2, and so on, and it keeps the first step that works. A
 setpoint moves 0.01 pu a step for 5 steps. A tap moves 0.00625 a step for 8 steps. New shunt capacity is 5 steps of 10
@@ -1063,6 +1071,36 @@ Errors:
 - 422: the diagram has no power model, or it is a feeder, or an edit names a tag outside the power model, or a
   read-only power tag.
 - 409: an N-1 or a fix search is running.
+
+## Analyze: DC screen and branch sensitivity
+
+A PTDF (power transfer distribution factor) tells how much the flow of one branch changes for 1 MW more injected at a
+bus. An LODF (line outage distribution factor) tells how much of the flow of branch k moves onto branch l when k opens.
+Both come from the DC model: no losses, all voltages 1 pu.
+
+The route `POST /api/diagrams/{name}/analyze/screen` estimates every branch outage at once. It takes the signed AC flows
+of one base solve and adds the LODF share of the outage branch. The MVA of a branch is the estimated MW with the base
+MVAr. Loading is against `RATE_C` when it is above 0, else `RATE_A`. A branch with no rating has no loading. The reply is
+`{rows}`, one row for each branch in the reference island. A row has `element`, `splits`, `worst` and `overloads`.
+`worst` is `[branch, loading percent]` for the other branch with the highest loading. `overloads` counts the branches
+above 100 percent. A branch whose outage splits the grid has `splits: true`, no `worst` and 0 `overloads`. Those rows
+come last. The other rows come worst first.
+
+The route `POST /api/diagrams/{name}/analyze/sensitivity` takes `{"branch": "<device>"}`. The reply has `branch`,
+`flow_mw` (the base AC flow, positive from the from bus), and three lists of at most 10 items: `buses` and `gens` with
+their PTDF, and `outages` with the LODF, the estimated flow and the loading of the branch after that outage. Each list
+has the largest absolute value first. An outage that splits the grid is not in `outages`.
+
+The factors cover the reference island only: the buses reached from the slack over branches in service. Only branch
+outages are in the screen. Generator outages stay in the AC N-1 table. The Power tab button "Check with AC" runs the
+same outage in the Scenarios tab.
+
+Errors:
+
+- 404: the diagram has no live run.
+- 400: the body of `sensitivity` has no `branch`.
+- 422: the diagram has no power model, or it is a feeder, or the base solve does not converge, or the branch is not in
+  service in the reference island.
 
 ## Security
 

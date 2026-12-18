@@ -270,3 +270,15 @@ export interface Fixes { converged: boolean; lists: FixList[]; not_run: number }
 /** Suggest fixes for the live run's problems. `edits` is the base (an N-1 outage as a write). A 404, 409, 422 or 400 carries the reason in the error. */
 export const analyzeFixes = (name: string, edits: Edit[]): Promise<Fixes> =>
   api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/fixes`, { edits });
+
+// ---- DC screen and branch sensitivity (`POST .../analyze/screen`, `.../analyze/sensitivity`); names mirror src/power/ptdf.rs ----
+export interface ScreenRow { element: string; splits: boolean; worst: [string, number] | null; overloads: number }
+export interface Screen { rows: ScreenRow[] }
+export interface OutageShare { element: string; lodf: number; flow_mw: number; loading: number | null }
+export interface Sens { branch: string; flow_mw: number; buses: [string, number][]; gens: [string, number][]; outages: OutageShare[] }
+/** Estimate every branch outage at once from DC factors. A 404 or 422 carries the reason in the error. */
+export const analyzeScreen = (name: string): Promise<Screen> =>
+  api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/screen`, {});
+/** The buses, generators and outages that move one branch's flow most. */
+export const analyzeSensitivity = (name: string, branch: string): Promise<Sens> =>
+  api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/sensitivity`, { branch });

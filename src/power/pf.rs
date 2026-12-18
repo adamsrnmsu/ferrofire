@@ -44,17 +44,17 @@ pub struct Solved {
 }
 
 /// ext2int result: only in-service parts, consecutive internal bus numbers, gens sorted by bus.
-struct Net {
-    base: f64,
-    bus_ext: Vec<usize>,
-    bus: Vec<BusRow>,
-    gen_ext: Vec<usize>,
-    gbus: Vec<usize>,
-    gen: Vec<GenRow>,
-    br_ext: Vec<usize>,
-    fb: Vec<usize>,
-    tb: Vec<usize>,
-    br: Vec<BranchRow>,
+pub(super) struct Net {
+    pub(super) base: f64,
+    pub(super) bus_ext: Vec<usize>,
+    pub(super) bus: Vec<BusRow>,
+    pub(super) gen_ext: Vec<usize>,
+    pub(super) gbus: Vec<usize>,
+    pub(super) gen: Vec<GenRow>,
+    pub(super) br_ext: Vec<usize>,
+    pub(super) fb: Vec<usize>,
+    pub(super) tb: Vec<usize>,
+    pub(super) br: Vec<BranchRow>,
 }
 
 type Index = HashMap<i64, usize>;
@@ -116,7 +116,7 @@ fn index_branches(case: &Case, e2i: &Index) -> Result<Vec<(usize, usize, usize)>
     Ok(out)
 }
 
-fn ext2int(case: &Case, off: &[bool]) -> Result<Net, String> {
+pub(super) fn ext2int(case: &Case, off: &[bool]) -> Result<Net, String> {
     let (e2i, bus_ext, bus) = index_buses(case, off)?;
     let gens = index_gens(case, &e2i)?;
     let brs = index_branches(case, &e2i)?;
@@ -142,7 +142,7 @@ fn on(g: &GenRow) -> bool {
     g[GEN_STATUS] > 0.0
 }
 
-fn bustypes(n: &Net) -> Result<BusSets, String> {
+pub(super) fn bustypes(n: &Net) -> Result<BusSets, String> {
     let mut has = vec![false; n.bus.len()];
     for (g, &b) in n.gen.iter().zip(&n.gbus) {
         has[b] |= on(g);
@@ -160,7 +160,7 @@ fn bustypes(n: &Net) -> Result<BusSets, String> {
     Ok((r, pv, pq))
 }
 
-fn reachable(n: &Net, ref_: &[usize]) -> Vec<bool> {
+pub(super) fn reachable(n: &Net, ref_: &[usize]) -> Vec<bool> {
     let mut adj = vec![vec![]; n.bus.len()];
     for (&f, &t) in n.fb.iter().zip(&n.tb) {
         adj[f].push(t);
@@ -435,14 +435,14 @@ fn pfsoln(n: &mut Net, ybus: &[C], y: &[[C; 4]], v: &[C], ref_: &[usize]) {
 }
 
 /// makeBdc: branch susceptance matrix Bbus, per-branch b, and the phase-shifter injections.
-struct Bdc {
-    bm: Vec<f64>,
-    b: Vec<f64>,
-    pfinj: Vec<f64>,
-    pbusinj: Vec<f64>,
+pub(super) struct Bdc {
+    pub(super) bm: Vec<f64>,
+    pub(super) b: Vec<f64>,
+    pub(super) pfinj: Vec<f64>,
+    pub(super) pbusinj: Vec<f64>,
 }
 
-fn make_bdc(n: &Net) -> Bdc {
+pub(super) fn make_bdc(n: &Net) -> Bdc {
     let nb = n.bus.len();
     let mut bm = vec![0.0; nb * nb];
     let (mut b, mut pfinj, mut pbusinj) = (vec![], vec![], vec![0.0; nb]);

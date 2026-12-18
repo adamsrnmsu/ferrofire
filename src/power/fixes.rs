@@ -3,6 +3,7 @@
 
 use super::analyze::{self, delta, pool, report, BusStatus, Report, Violation, ViolationKind};
 use super::case::*;
+use super::ptdf::{dc_factors, Dc};
 use super::{bus_rows, runpf_retry, Power, Snapshot};
 use serde::Serialize;
 use std::time::Duration;
@@ -32,6 +33,8 @@ pub const SHED_STEPS: usize = 10;
 /// Redispatch step (part of the overloaded branch's |PF|) and steps.
 pub const REDISPATCH_STEP: f64 = 0.1;
 pub const REDISPATCH_STEPS: usize = 5;
+/// The least relief (MW of flow cut on the overloaded branch per MW moved) a thermal redispatch or shed must have.
+pub const MIN_RELIEF: f64 = 0.05;
 
 const ANY: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
 
@@ -130,12 +133,14 @@ pub fn suggest(p: &Power, base: &[(usize, f64)], budget: Duration, threads: usiz
     // the signed branch flows, which the report does not keep
     let flows = runpf_retry(&snap.case, &analyze::opts(&snap), snap.split)
         .map_or_else(|_| snap.case.clone(), |r| r.case);
+    let dc = dc_factors(&snap.case).ok();
     let mut ladders = vec![];
     for (n, problem) in problems.iter().enumerate() {
         let r = Rule {
             q: &q,
             s: &snap,
             flows: &flows,
+            dc: dc.as_ref(),
             problem: n,
         };
         r.rules(problem, &mut ladders);
@@ -170,11 +175,13 @@ fn dead(r: &Report, c: &Case) -> Vec<i64> {
         .collect()
 }
 
-/// What the rules of one problem read: `q` is the live model with the base written, `s` its snapshot, `flows` its solved case.
+/// What the rules of one problem read: `q` is the live model with the base written, `s` its snapshot, `flows` its solved case,
+/// `dc` the DC factors of `s` (`None` when they fail).
 struct Rule<'a> {
     q: &'a Power,
     s: &'a Snapshot,
     flows: &'a Case,
+    dc: Option<&'a Dc>,
     problem: usize,
 }
 
@@ -265,8 +272,9 @@ impl Rule<'_> {
         ))
     }
 
-    /// An overload on branch row `k`: redispatch from its sending end to the other, close an `open` branch with both ends within 1
-    /// branch of it, shed load near the receiving end.
+    /// An overload on branch row `k`: redispatch, close an `open` branch with both ends within 1 branch of it, shed load. With DC
+    /// factors for `k`, redispatch and shed pick by relief (the flow cut on `k` per MW injected at a bus). Else they pick the
+    /// generators nearest the sending end (down) and the receiving end (up), and the loads nearest the receiving end.
     fn thermal(&self, k: usize, open: impl Iterator<Item = usize>, out: &mut Vec<Ladder>) {
         let c = &self.s.case;
         let br = &c.branch[k];
@@ -280,7 +288,14 @@ impl Rule<'_> {
         } else {
             (f, t)
         };
-        self.redispatch(s, r, REDISPATCH_STEP * pf.abs(), out);
+        // the relief of each bus row, with the sign of the flow as the ends above
+        let rel: Option<Vec<Option<f64>>> = (self.dc.filter(|d| d.splits(k).is_some())).map(|d| {
+            (0..c.bus.len())
+                .map(|b| Some(-pf.signum() * d.ptdf(k, b)?))
+                .collect()
+        });
+        let rel = rel.as_deref();
+        self.redispatch(s, r, REDISPATCH_STEP * pf.abs(), rel, out);
         let near: Vec<usize> = [f, t]
             .into_iter()
             .flat_map(|b| nearest(c, b))
@@ -293,21 +308,35 @@ impl Rule<'_> {
                 .all(|&e| self.row(c.branch[k][e]).is_some_and(|b| near.contains(&b)))
         };
         out.extend(open.filter(|&k| close(k)).filter_map(|k| self.close(k)));
-        let loads = nearest(c, r).into_iter().filter_map(|(b, _)| self.shed(b));
-        out.extend(loads.take(NEAREST));
+        let loads: Vec<usize> = match rel {
+            Some(rel) => (best(rel.iter().copied().enumerate()).into_iter())
+                .filter(|b| b.1 > MIN_RELIEF)
+                .map(|b| b.0)
+                .collect(),
+            None => nearest(c, r).into_iter().map(|(b, _)| b).collect(),
+        };
+        out.extend(loads.into_iter().filter_map(|b| self.shed(b)).take(NEAREST));
     }
 
     /// Move `mw` a step from each of the nearest non-slack generators to bus row `s` that can go down to each of the nearest to
-    /// `r` that can go up. With no generator on one side, the other side moves alone and the slack takes the rest.
-    fn redispatch(&self, s: usize, r: usize, mw: f64, out: &mut Vec<Ladder>) {
+    /// `r` that can go up. With no generator on one side, the other side moves alone and the slack takes the rest. With `rel`
+    /// (the relief of each bus row), the generators with the lowest relief go down and those with the highest go up, and a
+    /// move is kept when it gains more than `MIN_RELIEF` (the slack has relief 0).
+    fn redispatch(
+        &self,
+        s: usize,
+        r: usize,
+        mw: f64,
+        rel: Option<&[Option<f64>]>,
+        out: &mut Vec<Ladder>,
+    ) {
         let c = &self.s.case;
         let slack = |g: usize| {
             self.row(c.gen[g][GEN_BUS])
                 .is_some_and(|b| c.bus[b][BUS_TYPE] == REF)
         };
-        let side = |b: usize, can: fn(&GenRow) -> bool| {
-            let near = nearest(c, b);
-            let g: Vec<_> = (self.gens_near(&near))
+        let side = |b: usize, can: fn(&GenRow) -> bool, up: f64| {
+            let g: Vec<_> = (self.candidates(b, rel, up).into_iter())
                 .filter(|&g| !slack(g) && can(&c.gen[g]))
                 .take(NEAREST)
                 .map(Some)
@@ -318,11 +347,14 @@ impl Rule<'_> {
                 g
             }
         };
-        let downs = side(s, |g| g[PG] > g[PMIN]);
-        let ups = side(r, |g| g[PG] < g[PMAX]);
+        let downs = side(s, |g| g[PG] > g[PMIN], -1.0);
+        let ups = side(r, |g| g[PG] < g[PMAX], 1.0);
         let name = |g: Option<usize>| g.map_or("the slack".into(), |g| self.s.gen_dev[g].clone());
         for (&d, &u) in downs.iter().flat_map(|d| ups.iter().map(move |u| (d, u))) {
             if d == u {
+                continue;
+            }
+            if !self.gains(rel, d, u) {
                 continue;
             }
             let w: Vec<_> = [(d, -mw), (u, mw)]
@@ -338,6 +370,35 @@ impl Rule<'_> {
             let text = move |v: f64| format!("Move {:.1} MW from {a} to {b}", (v - from).abs());
             out.push(self.ladder(FixClass::Redispatch, w, (REDISPATCH_STEPS, mw), text));
         }
+    }
+
+    /// The in-service generators one side of a redispatch looks at, nearest to bus row `b` first. With `rel`, those in the island,
+    /// `up` times their relief highest first (ties in generator row order).
+    fn candidates(&self, b: usize, rel: Option<&[Option<f64>]>, up: f64) -> Vec<usize> {
+        let near = nearest(&self.s.case, b);
+        let mut g: Vec<usize> = self.gens_near(&near).collect();
+        let Some(rel) = rel else {
+            return g;
+        };
+        g.sort_unstable();
+        let g = g
+            .into_iter()
+            .map(|g| (g, self.gen_relief(rel, g).map(|x| up * x)));
+        best(g).into_iter().map(|g| g.0).collect()
+    }
+
+    /// Whether a move from `d` to `u` (`None`: the slack, relief 0) gains more than `MIN_RELIEF` relief. Always with no `rel`.
+    fn gains(&self, rel: Option<&[Option<f64>]>, d: Option<usize>, u: Option<usize>) -> bool {
+        let Some(rel) = rel else {
+            return true;
+        };
+        let of = |g: Option<usize>| g.and_then(|g| self.gen_relief(rel, g)).unwrap_or(0.0);
+        of(u) - of(d) > MIN_RELIEF
+    }
+
+    /// The relief of generator row `g`: that of its bus in `rel`.
+    fn gen_relief(&self, rel: &[Option<f64>], g: usize) -> Option<f64> {
+        rel[self.row(self.s.case.gen[g][GEN_BUS])?]
     }
 
     /// Tag `name`'s index and value on `q`.
@@ -506,6 +567,13 @@ fn climb(
         }
     }
     None
+}
+
+/// The rows of `v` that have a value, with it, highest first (a stable sort: ties stay in the order of `v`).
+fn best(v: impl Iterator<Item = (usize, Option<f64>)>) -> Vec<(usize, f64)> {
+    let mut v: Vec<_> = v.filter_map(|(i, x)| Some((i, x?))).collect();
+    v.sort_by(|a, b| b.1.total_cmp(&a.1));
+    v
 }
 
 /// `(bus row, branches away)` of every bus reachable from `from_row` over in-service branches, nearest first, ties in row order.

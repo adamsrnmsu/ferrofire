@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { busLabel, byChange, comparePlots, editLabel, failBanner, feederNotes, fmtChange, fmtLoading, fmtNum, fmtRating, fmtViolation, outageBad, powerElements, problemText, sortViolations, worstFirst } from "./analyze";
+import { busLabel, byChange, comparePlots, editLabel, failBanner, feederNotes, flowText, fmtChange, fmtLoading, fmtNum, fmtRating, fmtViolation, outageBad, powerElements, problemText, sortViolations, worstFirst } from "./analyze";
 import type { FixList, TagInfo, Trace, BranchRes, ElemRes, FeederReport, OutageRow, Violation } from "./api";
 
 const br = (device: string, loading: number | null): BranchRes => ({ device, from: 1, to: 2, on: true, mva: 0, rate_a: null, rate_c: null, loading, loss_mw: 0, loss_mvar: 0 });
@@ -125,5 +125,12 @@ describe("problemText", () => {
     expect(problemText({ problem: "violation", violation: v, fixes: [] } as FixList)).toBe("low voltage at bus-5: 0.9000 pu (limit 0.9500 pu)");
     expect(problemText({ problem: "island", buses: [2, 7], fixes: [] })).toBe("Dead buses: 2, 7");
     expect(problemText({ problem: "not_converged", fixes: [] })).toBe("The power flow does not converge");
+  });
+});
+
+describe("flowText", () => {
+  it("names the direction", () => {
+    expect(flowText({ flow_mw: 41.24 }, 4, 5)).toBe("Flow 41.2 MW from bus 4 to bus 5");
+    expect(flowText({ flow_mw: -41.24 }, 4, 5)).toBe("Flow 41.2 MW from bus 5 to bus 4");
   });
 });

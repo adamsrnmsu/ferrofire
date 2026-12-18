@@ -8,6 +8,7 @@ use ferrofire::model::{Model, Value as MValue};
 use ferrofire::power::analyze::{CASE_EDITS_OFFLINE, FEEDER_N1, NO_POWER};
 use ferrofire::power::case::{BR_STATUS, PD};
 use ferrofire::power::fixes::FEEDER_FIXES;
+use ferrofire::power::ptdf::FEEDER_DC;
 use ferrofire::power::{Snap, Snapshot};
 use ferrofire::studio::actions::{Bases, NO_TRACE_TAG};
 use ferrofire::studio::http::{router, AppState, Config};
@@ -1228,4 +1229,82 @@ async fn a_second_search_waits_for_the_first() {
 
 fn app_of(tag: &str, text: String) -> Router {
     app(tag, &[("g", text)])
+}
+
+const SCREEN: &str = "/api/diagrams/g/analyze/screen";
+const SENS: &str = "/api/diagrams/g/analyze/sensitivity";
+
+#[tokio::test]
+async fn the_dc_screen_lists_every_branch() {
+    let app = app_of("screen-list", ieee9_text());
+    live_ieee9(&app, None).await;
+    let (s, v) = call(&app, "POST", SCREEN, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let rows = v["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 9);
+    for e in ["branch-1_1-4", "branch-1_3-6", "branch-1_8-2"] {
+        let r = rows.iter().find(|r| r["element"] == e).unwrap();
+        assert_eq!(r["splits"], true, "{e}");
+    }
+    assert_eq!(rows.iter().filter(|r| r["splits"] == true).count(), 3);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn sensitivity_names_buses_and_outages() {
+    let app = app_of("sens-list", ieee9_text());
+    live_ieee9(&app, None).await;
+    let (s, v) = call(&app, "POST", SENS, json!({"branch": "branch-1_4-5"})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["branch"], "branch-1_4-5");
+    assert!(!v["buses"].as_array().unwrap().is_empty());
+    assert!(!v["outages"].as_array().unwrap().is_empty());
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn screen_and_sensitivity_refuse_what_they_cannot_do() {
+    let unp = StatusCode::UNPROCESSABLE_ENTITY;
+    let b = json!({"branch": "branch-1_4-5"});
+    let app = app_of("dc-feeder", feeder_yaml(&ieee13_path(), ""));
+    run_tags(&app).await;
+    for (u, body) in [(SCREEN, json!({})), (SENS, b.clone())] {
+        let (s, v) = call(&app, "POST", u, body).await;
+        assert_eq!((s, &v["error"]), (unp, &json!(FEEDER_DC)), "{u}");
+    }
+    stop(&app).await;
+
+    let app = app_of("dc-nopower", CONST.to_string());
+    call(&app, "POST", "/api/diagrams/g/run", json!({})).await;
+    for (u, body) in [(SCREEN, json!({})), (SENS, b.clone())] {
+        let (s, v) = call(&app, "POST", u, body).await;
+        assert_eq!((s, &v["error"]), (unp, &json!(NO_POWER)), "{u}");
+    }
+    stop(&app).await;
+
+    let app = app_of("dc-norun", ieee9_text());
+    for (u, body) in [(SCREEN, json!({})), (SENS, b.clone())] {
+        let (s, _) = call(&app, "POST", u, body).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{u}");
+    }
+
+    live_ieee9(&app, None).await;
+    let (s, v) = call(&app, "POST", SENS, json!({"branch": "branch-9_9-9"})).await;
+    assert_eq!(s, unp, "{v}");
+    assert_eq!(v["error"], "No branch `branch-9_9-9` in this power model");
+    let (s, _) = call(&app, "POST", SENS, json!({})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    stop(&app).await;
+
+    let app = app_of("dc-diverge", ieee9_text());
+    live_ieee9(&app, Some(1.0e6)).await;
+    for (u, body) in [(SCREEN, json!({})), (SENS, b)] {
+        let (s, v) = call(&app, "POST", u, body).await;
+        assert_eq!(
+            (s, &v["error"]),
+            (unp, &json!("Power flow did not converge")),
+            "{u}"
+        );
+    }
+    stop(&app).await;
 }

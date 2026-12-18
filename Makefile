@@ -55,11 +55,13 @@ golden:  # PYPOWER 5.1.19 and pandapower 3.5.6 reference results -> target/golde
 	uv run --python 3.11 --with PYPOWER==5.1.19 --with 'numpy<2' --with 'scipy<1.14' python -I -W ignore tests/golden/gen_pypower.py target/golden
 	uv run --python 3.11 --with pandapower==3.5.6 --with numpy==2.4.6 --with scipy==1.17.1 --with pandas==2.3.3 python -I -W ignore tests/golden/gen_pandapower.py target/golden
 	uv run --python 3.11 --with PYPOWER==5.1.19 --with 'numpy<2' --with 'scipy<1.14' python -I -W ignore tests/golden/gen_analyze.py pypower target/golden $(ANALYZE_CASES)
+	uv run --python 3.11 --with PYPOWER==5.1.19 --with 'numpy<2' --with 'scipy<1.14' python -I -W ignore tests/golden/gen_ptdf.py pypower target/golden $(ANALYZE_CASES)
 	uv run --python 3.11 --with pandapower==3.5.6 --with numpy==2.4.6 --with scipy==1.17.1 --with pandas==2.3.3 python -I -W ignore tests/golden/gen_analyze.py pandapower target/golden $(ANALYZE_CASES)
 golden-hw:  # the independent hw::decode / hw::encode corpus -> tests/golden/committed/hw_codec.json (python stdlib only; commit the result)
 	python3 -I tests/golden/gen_hw.py tests/golden/committed
-golden-analyze-committed:  # the two offline Q-limited analysis goldens (case9, case14) -> tests/golden/committed (commit the result; needs uv and network or a warm cache)
+golden-analyze-committed:  # the two offline Q-limited analysis and PTDF goldens (case9, case14) -> tests/golden/committed (commit the result; needs uv and network or a warm cache)
 	uv run --python 3.11 --with PYPOWER==5.1.19 --with 'numpy<2' --with 'scipy<1.14' python -I -W ignore tests/golden/gen_analyze.py pypower tests/golden/committed case9 case14
+	uv run --python 3.11 --with PYPOWER==5.1.19 --with 'numpy<2' --with 'scipy<1.14' python -I -W ignore tests/golden/gen_ptdf.py pypower tests/golden/committed case9 case14
 	uv run --python 3.11 --with pandapower==3.5.6 --with numpy==2.4.6 --with scipy==1.17.1 --with pandas==2.3.3 python -I -W ignore tests/golden/gen_analyze.py pandapower tests/golden/committed case9 case14
 test: golden image src-free   # unit + integration tests in the container (no cargo needed on the host)
 	$(IN) cargo test
