@@ -1,3 +1,211 @@
+# [2026.12.18](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.2...v2026.12.18) - 2026-12-18
+
+### 🚀 Features
+
+- _(studio)_ rank power fixes by PTDF, add a DC N-1 screen (#144) [_(a470dad)_](https://github.com/adamsrnmsu/ferrofire/commit/a470dada8ae2efdb0fec849fb8aa11a53516de61) ([PR 144](https://github.com/adamsrnmsu/ferrofire/pull/144))
+
+- _(studio)_ suggest fixes for power violations, solved on a copy (#142) [_(183c937)_](https://github.com/adamsrnmsu/ferrofire/commit/183c9371c6e0143984b29725f3d28073be91989b) ([PR 142](https://github.com/adamsrnmsu/ferrofire/pull/142))
+
+- _(studio)_ analyze scenarios: power edits on a copy, cyber as preview (#141) [_(104a35c)_](https://github.com/adamsrnmsu/ferrofire/commit/104a35c44b6f26c329659ce424886613f3824dd8) ([PR 141](https://github.com/adamsrnmsu/ferrofire/pull/141))
+
+- _(opc)_ serve a status node for each RTU (1 ok, 0 lost) (#132) [_(6e77a7d)_](https://github.com/adamsrnmsu/ferrofire/commit/6e77a7da3f86d7c2d3e8b275835a8f38a38abeb2) ([PR 132](https://github.com/adamsrnmsu/ferrofire/pull/132))
+
+- _(top)_ top --opc shows the nodes of an OPC UA server (#129) [_(1d2aa7b)_](https://github.com/adamsrnmsu/ferrofire/commit/1d2aa7b7a7239971aeb9144fc817722d56170346) ([PR 129](https://github.com/adamsrnmsu/ferrofire/pull/129))
+
+- _(modbus)_ serial line keys and RTU framing (#118) [_(02daab4)_](https://github.com/adamsrnmsu/ferrofire/commit/02daab452936fb94d2afd093f8b52856ae3cdcb2) ([PR 118](https://github.com/adamsrnmsu/ferrofire/pull/118))
+
+- _(studio)_ let the impact plot switch between page and server history (#113) [_(95e6196)_](https://github.com/adamsrnmsu/ferrofire/commit/95e6196de9e1f9fbf19be6f54404b6df13fb1b72) ([PR 113](https://github.com/adamsrnmsu/ferrofire/pull/113))
+
+- _(ladder)_ P and N edge contacts (#116) [_(52a889d)_](https://github.com/adamsrnmsu/ferrofire/commit/52a889de881cf9173e09a32507b7cf60aef4fc2e) ([PR 116](https://github.com/adamsrnmsu/ferrofire/pull/116))
+
+- _(studio)_ derive field device points from the infrastructure table (#112) [_(f1f5ed0)_](https://github.com/adamsrnmsu/ferrofire/commit/f1f5ed0a8c7469d69ee93865cf7e21d703e7db7d) ([PR 112](https://github.com/adamsrnmsu/ferrofire/pull/112))
+
+- _(studio)_ reach key host/protocol for a protocol port (#108) [_(419f797)_](https://github.com/adamsrnmsu/ferrofire/commit/419f7977365fcf6d0c2f8b918234826799f4d794) ([PR 108](https://github.com/adamsrnmsu/ferrofire/pull/108))
+
+- _(studio)_ bundle and explain run-only models (#107) [_(e2837cb)_](https://github.com/adamsrnmsu/ferrofire/commit/e2837cb3f9d63b81b56caf7d9525638f3a898e1f) ([PR 107](https://github.com/adamsrnmsu/ferrofire/pull/107))
+
+- _(deploy)_ add bennu-ferrofire-amd64 recipe using the amd64 overlay (#105) [_(3863f72)_](https://github.com/adamsrnmsu/ferrofire/commit/3863f72c1773df9419534f1d028d2dac1c6422f2) ([PR 105](https://github.com/adamsrnmsu/ferrofire/pull/105))
+
+- _(studio)_ duplicate a plc with its own ladder program (#89) [_(52cc5b6)_](https://github.com/adamsrnmsu/ferrofire/commit/52cc5b67ed8aab3960b80657f6c181f7662a2f04) ([PR 89](https://github.com/adamsrnmsu/ferrofire/pull/89))
+
+- _(hw)_ clamp hardware outputs to each point's min and max (#78) [_(f8163cd)_](https://github.com/adamsrnmsu/ferrofire/commit/f8163cd32f8cf16fae0603e5c1208f2d3ac2bad0) ([PR 78](https://github.com/adamsrnmsu/ferrofire/pull/78))
+
+- _(studio)_ analyze a live feeder against Range A and NormAmps (#77) [_(5944e87)_](https://github.com/adamsrnmsu/ferrofire/commit/5944e87fe5ee22b1318e3b985570e1f555ba591b) ([PR 77](https://github.com/adamsrnmsu/ferrofire/pull/77))
+
+- _(studio)_ flag split N-1 rows and count new violations (#66) [_(7af776b)_](https://github.com/adamsrnmsu/ferrofire/commit/7af776bd2c77a815fbb5afd9eb93169edd3f2b07) ([PR 66](https://github.com/adamsrnmsu/ferrofire/pull/66))
+
+- _(studio)_ report power limits, violations and N-1 on the live run (#65) [_(0c2448a)_](https://github.com/adamsrnmsu/ferrofire/commit/0c2448a306cea68638535e4c92320dc1b6f4a5de) ([PR 65](https://github.com/adamsrnmsu/ferrofire/pull/65))
+
+- _(studio)_ add a Normalize select to compare plot lines on one scale (#64) [_(c0e54db)_](https://github.com/adamsrnmsu/ferrofire/commit/c0e54db10e3e08ce8053195a529909138e5a938f) ([PR 64](https://github.com/adamsrnmsu/ferrofire/pull/64))
+
+- _(studio)_ pick plot tags by group and expand or pop out the plots (#60) [_(5212410)_](https://github.com/adamsrnmsu/ferrofire/commit/5212410b6bd316ee11880ba60c26039b8253c315) ([PR 60](https://github.com/adamsrnmsu/ferrofire/pull/60))
+
+- _(waterway)_ hold the boat mid-chamber while the lock fills or drains (#58) [_(39d0886)_](https://github.com/adamsrnmsu/ferrofire/commit/39d08868be61df4dc880e7a0d230761d4174298b) ([PR 58](https://github.com/adamsrnmsu/ferrofire/pull/58))
+
+- _(opc)_ add ferrofire opc, an OPC UA gateway, and show it in Studio (#56) [_(4bacaea)_](https://github.com/adamsrnmsu/ferrofire/commit/4bacaea3604d91b06bd44f55d57518a5355c9850) ([PR 56](https://github.com/adamsrnmsu/ferrofire/pull/56))
+
+- _(studio)_ show a SCEPTRE range and test and write its field devices (#55) [_(c4ab58a)_](https://github.com/adamsrnmsu/ferrofire/commit/c4ab58a4ce2f57d3cdacd377b3734a6f1f054a34) ([PR 55](https://github.com/adamsrnmsu/ferrofire/pull/55))
+
+- _(helics)_ a field device's command can write JSON, and run reads it (#49) [_(1bb62ea)_](https://github.com/adamsrnmsu/ferrofire/commit/1bb62eacbb21599f3285d773561cb12ab07e915a) ([PR 49](https://github.com/adamsrnmsu/ferrofire/pull/49))
+
+### 🐛 Bug Fixes
+
+- _(tools)_ run mutate-changed with one worker so its verdicts are true (#143) [_(dc2c74a)_](https://github.com/adamsrnmsu/ferrofire/commit/dc2c74a864f03ca8d7ce2e8e8ef49cbde0dcf05b) ([PR 143](https://github.com/adamsrnmsu/ferrofire/pull/143))
+
+- _(dnp3)_ a landed command no longer brings a restarted RTU up (#137) [_(9dd79b7)_](https://github.com/adamsrnmsu/ferrofire/commit/9dd79b75507f7d46a159c2a0d686fb495d8bc550) ([PR 137](https://github.com/adamsrnmsu/ferrofire/pull/137))
+
+- _(studio)_ keep range blocks visible when the range state changes (#136) [_(173d70c)_](https://github.com/adamsrnmsu/ferrofire/commit/173d70cc039d275e76d6123992150a963c2bd3aa) ([PR 136](https://github.com/adamsrnmsu/ferrofire/pull/136))
+
+- _(studio)_ keep block sizes when the canvas redraws (#138) [_(219bcd6)_](https://github.com/adamsrnmsu/ferrofire/commit/219bcd6f6eb1aee2c29c3f20fe548f56fd7f379e) ([PR 138](https://github.com/adamsrnmsu/ferrofire/pull/138))
+
+- _(ladder)_ TON and TOF change one scan later, as in OpenPLC (#135) [_(b7eee6c)_](https://github.com/adamsrnmsu/ferrofire/commit/b7eee6c2876d1ed94b26e495efdc358c4dbdd08e) ([PR 135](https://github.com/adamsrnmsu/ferrofire/pull/135))
+
+- _(opc)_ send a held last change when no new change comes (#131) [_(2b358ec)_](https://github.com/adamsrnmsu/ferrofire/commit/2b358ecaa8db6e3a4b7bf36d1aee414401ef6606) ([PR 131](https://github.com/adamsrnmsu/ferrofire/pull/131))
+
+- _(probe)_ name the make command when a --model template has no data (#126) [_(4b09314)_](https://github.com/adamsrnmsu/ferrofire/commit/4b093142938a5068c9b1582c25ef15332ae3a0e0) ([PR 126](https://github.com/adamsrnmsu/ferrofire/pull/126))
+
+- _(fd)_ control port accepts the comma that probe write adds (#121) [_(0ff6c8b)_](https://github.com/adamsrnmsu/ferrofire/commit/0ff6c8b8454c9400d0a1eed719dbc15fc168fde2) ([PR 121](https://github.com/adamsrnmsu/ferrofire/pull/121))
+
+- _(studio)_ impact plot clock skew, sliding window, ranked top 3 (#124) [_(bc6057d)_](https://github.com/adamsrnmsu/ferrofire/commit/bc6057dbde85f76dbb1beec63802b4f6dd0d5fd0) ([PR 124](https://github.com/adamsrnmsu/ferrofire/pull/124))
+
+- _(ladder)_ edge contact live view, read once, edge tests (#123) [_(c17a191)_](https://github.com/adamsrnmsu/ferrofire/commit/c17a191447a066cc120a23d6d4927e5dceab8e20) ([PR 123](https://github.com/adamsrnmsu/ferrofire/pull/123))
+
+- _(studio)_ range points follow modbus-serial and bad override lists (#122) [_(fd0bebe)_](https://github.com/adamsrnmsu/ferrofire/commit/fd0bebe062465473f45717b8f37fbb0f739b7646) ([PR 122](https://github.com/adamsrnmsu/ferrofire/pull/122))
+
+- _(bench)_ profile scripts use the repo root and target-bench (#117) [_(662920d)_](https://github.com/adamsrnmsu/ferrofire/commit/662920dfd53e053b1fd7a98efa27db239bf2a542) ([PR 117](https://github.com/adamsrnmsu/ferrofire/pull/117))
+
+- _(hw)_ write safe values at stop after the link was lost (#111) [_(c6d6828)_](https://github.com/adamsrnmsu/ferrofire/commit/c6d68281aaafb41ddcd66ab0897a6cf90749f594) ([PR 111](https://github.com/adamsrnmsu/ferrofire/pull/111))
+
+- _(hw)_ watchdog wakes at the rewrite due time, stop on second signal (#94) [_(40b6a4b)_](https://github.com/adamsrnmsu/ferrofire/commit/40b6a4be2f17855cc11817cafd0c2dccfaf91cd3) ([PR 94](https://github.com/adamsrnmsu/ferrofire/pull/94))
+
+- _(helics-fd)_ use the federate's rt_lag as the late-grant limit (#103) [_(a398287)_](https://github.com/adamsrnmsu/ferrofire/commit/a398287833ff87373e3fe0546a3342c2d8e330e5) ([PR 103](https://github.com/adamsrnmsu/ferrofire/pull/103))
+
+- _(fd)_ send each %Q tag once on the first ladder scan (#102) [_(31d2cbb)_](https://github.com/adamsrnmsu/ferrofire/commit/31d2cbbe1a98574d84adb5ac7ca6a9eb7edc1992) ([PR 102](https://github.com/adamsrnmsu/ferrofire/pull/102))
+
+- _(studio)_ name missing wire ports and bundle the diagram in memory (#101) [_(a9085e9)_](https://github.com/adamsrnmsu/ferrofire/commit/a9085e97342daf1822b710ebb9a0fa642858889a) ([PR 101](https://github.com/adamsrnmsu/ferrofire/pull/101))
+
+- _(studio)_ renumber headings so axe heading-order passes (#100) [_(313f5ee)_](https://github.com/adamsrnmsu/ferrofire/commit/313f5eef0252aec27f2996fd21dea3e677ade462) ([PR 100](https://github.com/adamsrnmsu/ferrofire/pull/100))
+
+- _(studio)_ send dt and refresh text for run-only models (#91) [_(cba958f)_](https://github.com/adamsrnmsu/ferrofire/commit/cba958f9a9c538f0483f41a1a2c2da461d727b86) ([PR 91](https://github.com/adamsrnmsu/ferrofire/pull/91))
+
+- _(studio)_ keep hardware dialog text dark in light theme (#88) [_(ed9bf18)_](https://github.com/adamsrnmsu/ferrofire/commit/ed9bf18251e1ba558af4c919c1d11dd5717e86b0) ([PR 88](https://github.com/adamsrnmsu/ferrofire/pull/88))
+
+- _(studio)_ stop ladder slots at a branch edge from overlapping (#87) [_(8c19667)_](https://github.com/adamsrnmsu/ferrofire/commit/8c1966728eb5f7c90336dd7c38d8d090cb876b51) ([PR 87](https://github.com/adamsrnmsu/ferrofire/pull/87))
+
+- _(fd)_ an answer for a replaced write leaves an equal queued write (#85) [_(1fbe0f1)_](https://github.com/adamsrnmsu/ferrofire/commit/1fbe0f15730b56e9cb1f75f33d64e9339caab5bc) ([PR 85](https://github.com/adamsrnmsu/ferrofire/pull/85))
+
+- _(cli)_ name the make command when template data is missing (#90) [_(47c6d17)_](https://github.com/adamsrnmsu/ferrofire/commit/47c6d17fd113884a7f821d793eadf538aa26389a) ([PR 90](https://github.com/adamsrnmsu/ferrofire/pull/90))
+
+- _(studio)_ Escape closes the Arrange menu (#86) [_(f36836f)_](https://github.com/adamsrnmsu/ferrofire/commit/f36836f7e8a1c60e6feb7d9373cd4cbdc0e1272d) ([PR 86](https://github.com/adamsrnmsu/ferrofire/pull/86))
+
+- _(opc)_ resolve a host name in opc_endpoint (#84) [_(99f84e8)_](https://github.com/adamsrnmsu/ferrofire/commit/99f84e88b22f6d5c62da3195637cc512390c7c1c) ([PR 84](https://github.com/adamsrnmsu/ferrofire/pull/84))
+
+- _(studio)_ rename on import when a pou name is not valid (#82) [_(a2c8d63)_](https://github.com/adamsrnmsu/ferrofire/commit/a2c8d63a9ea131a147b129f272e21592e684dc38) ([PR 82](https://github.com/adamsrnmsu/ferrofire/pull/82))
+
+- _(ibr)_ reject bad inverter limits and lag at load (#81) [_(f3b6d4b)_](https://github.com/adamsrnmsu/ferrofire/commit/f3b6d4bfa26d95fc5f76cc1463564817db981df1) ([PR 81](https://github.com/adamsrnmsu/ferrofire/pull/81))
+
+- _(studio)_ clear shown state on range connect (#79) [_(e53c25d)_](https://github.com/adamsrnmsu/ferrofire/commit/e53c25d3c659a66a7341f53bd5ce9b964e632091) ([PR 79](https://github.com/adamsrnmsu/ferrofire/pull/79))
+
+- _(opc)_ round write ties to even and resolve RTU hostnames (#75) [_(20c12ac)_](https://github.com/adamsrnmsu/ferrofire/commit/20c12ac43d7d2d33822d052afe6a5414fe7b2e69) ([PR 75](https://github.com/adamsrnmsu/ferrofire/pull/75))
+
+- _(studio)_ reset plot group, test popup toast, arrow-key tabs (#71) [_(ed1a51c)_](https://github.com/adamsrnmsu/ferrofire/commit/ed1a51c7fb82a013954566d9e7da8126b2e6412e) ([PR 71](https://github.com/adamsrnmsu/ferrofire/pull/71))
+
+- _(power)_ re-solve from the schedule, not the last solved PG (#70) [_(e508d78)_](https://github.com/adamsrnmsu/ferrofire/commit/e508d780175c9bc79d4c3ac371c517e3d4d56bc5) ([PR 70](https://github.com/adamsrnmsu/ferrofire/pull/70))
+
+- _(studio)_ polish the Analyze panel for screen readers (#69) [_(eb97c09)_](https://github.com/adamsrnmsu/ferrofire/commit/eb97c0971b0e28ec0633679613c6343886f2d40a) ([PR 69](https://github.com/adamsrnmsu/ferrofire/pull/69))
+
+- _(power)_ compare N-1 violations to the base on the same terms (#68) [_(e8b6549)_](https://github.com/adamsrnmsu/ferrofire/commit/e8b654959b4e4d05384cb451d242d2934a23b003) ([PR 68](https://github.com/adamsrnmsu/ferrofire/pull/68))
+
+- _(studio)_ run one N-1 at a time and test the analyze edge cases (#67) [_(48d8139)_](https://github.com/adamsrnmsu/ferrofire/commit/48d8139c02e7c382815e0cec8ca19ed63c31313d) ([PR 67](https://github.com/adamsrnmsu/ferrofire/pull/67))
+
+- _(dnp3)_ stop restarted RTU points from showing as Good readings (#59) [_(53bff39)_](https://github.com/adamsrnmsu/ferrofire/commit/53bff39652ddeaacd51f97f6958fe34951adbf9b) ([PR 59](https://github.com/adamsrnmsu/ferrofire/pull/59))
+
+- _(fuzz)_ build fuzz targets without studio and opcua to link on arm64 (#57) [_(2f9661a)_](https://github.com/adamsrnmsu/ferrofire/commit/2f9661a1c3e013d721ac596dc08b34569a32015c) ([PR 57](https://github.com/adamsrnmsu/ferrofire/pull/57))
+
+- _(deps)_ bump serde_json to 1.0.157 (RUSTSEC-2026-0649, -0650, -0659) and yanked serde to 1.0.230 (#53) [_(efcd572)_](https://github.com/adamsrnmsu/ferrofire/commit/efcd572f9af64f99e65894c32d443eab0de1e4c3) ([PR 53](https://github.com/adamsrnmsu/ferrofire/pull/53))
+
+- _(deps)_ bump yanked pin-project-lite 0.2.17 to 0.2.19 (#50) [_(83e4e1d)_](https://github.com/adamsrnmsu/ferrofire/commit/83e4e1d3443a4efa37384dfbfbc078f182e7005e) ([PR 50](https://github.com/adamsrnmsu/ferrofire/pull/50))
+
+### ⚡ Performance
+
+- _(fd)_ park the event log writer while its queue is empty (#72) [_(1269af1)_](https://github.com/adamsrnmsu/ferrofire/commit/1269af1601bc10598335164ec5a069f247bc4b6d) ([PR 72](https://github.com/adamsrnmsu/ferrofire/pull/72))
+
+- _(fd)_ one store lock per Modbus read, event log on a writer thread, one-server device on current_thread (#54) [_(51cc682)_](https://github.com/adamsrnmsu/ferrofire/commit/51cc682b26a6f0e1e00a28ee440a7a5895829385) ([PR 54](https://github.com/adamsrnmsu/ferrofire/pull/54))
+
+### 📚 Documentation
+
+- _(opc)_ FUXA number tags cannot write before the first value (#130) [_(9833d80)_](https://github.com/adamsrnmsu/ferrofire/commit/9833d80b0eec9ab75bf8e456abdf92664bd1bec6) ([PR 130](https://github.com/adamsrnmsu/ferrofire/pull/130))
+
+- _(opc)_ add the OPC UA gateway page, protocol rows and changelog (#128) [_(0196b2d)_](https://github.com/adamsrnmsu/ferrofire/commit/0196b2d6b3b90371a3aa3def0fc750ba8f960493) ([PR 128](https://github.com/adamsrnmsu/ferrofire/pull/128))
+
+- _(studio)_ note unmerged app commit for alert in infrastructures.yaml (#127) [_(ff69cd9)_](https://github.com/adamsrnmsu/ferrofire/commit/ff69cd90085e9751a208f3845f526b3f03c47eec) ([PR 127](https://github.com/adamsrnmsu/ferrofire/pull/127))
+
+- _(hil)_ fix reconnect_on_stop scope, stop bound, safe-value log (#120) [_(417be3a)_](https://github.com/adamsrnmsu/ferrofire/commit/417be3a7fb19e1179baf8a36b9063db943d581b4) ([PR 120](https://github.com/adamsrnmsu/ferrofire/pull/120))
+
+- _(bench)_ field-device channels, one process with N Modbus servers vs N processes (#52) [_(d155a98)_](https://github.com/adamsrnmsu/ferrofire/commit/d155a986cf103eafb4428aeae6e98eb541f9a44f) ([PR 52](https://github.com/adamsrnmsu/ferrofire/pull/52))
+
+### 🧪 Testing
+
+- _(dnp3)_ pin that an RTU with output points only is always up (#139) [_(1c26ef8)_](https://github.com/adamsrnmsu/ferrofire/commit/1c26ef8ee090c768e93c27238664d6e64e025171) ([PR 139](https://github.com/adamsrnmsu/ferrofire/pull/139))
+
+- _(ladder)_ compare timers, counters and edges with firstscan (#134) [_(08bbb1b)_](https://github.com/adamsrnmsu/ferrofire/commit/08bbb1ba4191aff8fa662d2944e05844e57a041b) ([PR 134](https://github.com/adamsrnmsu/ferrofire/pull/134))
+
+- _(bench)_ check the verdict follows the rule, not that it passes (#133) [_(57ef517)_](https://github.com/adamsrnmsu/ferrofire/commit/57ef517643c00ce5b5152dd7ebeca168da6e3527) ([PR 133](https://github.com/adamsrnmsu/ferrofire/pull/133))
+
+- stop flaky helics and transport tests from hanging (#125) [_(21d221e)_](https://github.com/adamsrnmsu/ferrofire/commit/21d221e5548b6f1f418c4618502e9636ec9b973a) ([PR 125](https://github.com/adamsrnmsu/ferrofire/pull/125))
+
+- _(studio)_ e2e specs for lesson reset and the tutor panel (#109) [_(5909319)_](https://github.com/adamsrnmsu/ferrofire/commit/5909319ba1c0e86efcfe1514dba6b7354747ebcb) ([PR 109](https://github.com/adamsrnmsu/ferrofire/pull/109))
+
+- _(studio)_ add a Playwright spec for the New from template dialog (#110) [_(ebae00f)_](https://github.com/adamsrnmsu/ferrofire/commit/ebae00f44ce03435f05d1f61dd21cf38bc922394) ([PR 110](https://github.com/adamsrnmsu/ferrofire/pull/110))
+
+- _(fd)_ run the studio TC6 export on a field device (#104) [_(488b07b)_](https://github.com/adamsrnmsu/ferrofire/commit/488b07b4a3661be693cdd95d6f5a8f8fc5829979) ([PR 104](https://github.com/adamsrnmsu/ferrofire/pull/104))
+
+- _(studio)_ cover the plc node ladder button in vitest (#98) [_(bccd86b)_](https://github.com/adamsrnmsu/ferrofire/commit/bccd86bed9cac8c78ea7803d99b0b25d8ac4e289) ([PR 98](https://github.com/adamsrnmsu/ferrofire/pull/98))
+
+- _(power)_ check a phase shifter on a branch with line charging (#97) [_(8478f86)_](https://github.com/adamsrnmsu/ferrofire/commit/8478f86e45b274e708076ec20941aae2804d8017) ([PR 97](https://github.com/adamsrnmsu/ferrofire/pull/97))
+
+- _(studio)_ ladder dialog shows a failed export (#99) [_(5cbc8e1)_](https://github.com/adamsrnmsu/ferrofire/commit/5cbc8e142c11fcda9f297e22e5aa38b71b4668d1) ([PR 99](https://github.com/adamsrnmsu/ferrofire/pull/99))
+
+- _(hw)_ check decode and encode against an independent codec (#96) [_(3e73d17)_](https://github.com/adamsrnmsu/ferrofire/commit/3e73d170cf25102fc7c5be71490a4ca6e055196a) ([PR 96](https://github.com/adamsrnmsu/ferrofire/pull/96))
+
+- _(verify)_ closed-form check for single-bus islands (#95) [_(29d2280)_](https://github.com/adamsrnmsu/ferrofire/commit/29d2280841df1288f1b74991d0decc4e38596531) ([PR 95](https://github.com/adamsrnmsu/ferrofire/pull/95))
+
+- _(diagram)_ check branch p_from and q_from against the solver (#93) [_(f73fecc)_](https://github.com/adamsrnmsu/ferrofire/commit/f73fecc1dbdf32f05e149034e841c24ce4867bca) ([PR 93](https://github.com/adamsrnmsu/ferrofire/pull/93))
+
+- _(import)_ check a baseMVA 50 import against the PYPOWER golden (#92) [_(b78b809)_](https://github.com/adamsrnmsu/ferrofire/commit/b78b809a59bcd9318e6cac8506b31faedc2db168) ([PR 92](https://github.com/adamsrnmsu/ferrofire/pull/92))
+
+- fix two flaky studio range tests (#83) [_(8d88ef2)_](https://github.com/adamsrnmsu/ferrofire/commit/8d88ef2324cc1346889b405cca78907da556beb0) ([PR 83](https://github.com/adamsrnmsu/ferrofire/pull/83))
+
+- _(opc)_ resend a write the Python gateway lost to a stale echo (#76) [_(807042c)_](https://github.com/adamsrnmsu/ferrofire/commit/807042c88184ae41df6e3a8326c391f86adc2d8c) ([PR 76](https://github.com/adamsrnmsu/ferrofire/pull/76))
+
+- _(opc)_ add make opc-parity against the Python gateway (#74) [_(3e363c2)_](https://github.com/adamsrnmsu/ferrofire/commit/3e363c22c2feb1784653503e655e06bb4cfc14a1) ([PR 74](https://github.com/adamsrnmsu/ferrofire/pull/74))
+
+- _(opc)_ add make opc-e2e with an asyncua 2.1.0 client (#73) [_(b1a01aa)_](https://github.com/adamsrnmsu/ferrofire/commit/b1a01aaa051c93a23760f4a26e887876f1db47cd) ([PR 73](https://github.com/adamsrnmsu/ferrofire/pull/73))
+
+- stop flaky Rust and Studio e2e tests from failing under load (#63) [_(5e00d1d)_](https://github.com/adamsrnmsu/ferrofire/commit/5e00d1dfdd29f587a35c6c3c4098aad1c1e727b3) ([PR 63](https://github.com/adamsrnmsu/ferrofire/pull/63))
+
+- _(nextest)_ run HELICS tests one at a time in local make crap too (#62) [_(6375b7e)_](https://github.com/adamsrnmsu/ferrofire/commit/6375b7e8546401fea72e4893506dc62017dc3620) ([PR 62](https://github.com/adamsrnmsu/ferrofire/pull/62))
+
+- _(opc)_ check the gateway against the Python self-test scenarios (#61) [_(8b7f8a3)_](https://github.com/adamsrnmsu/ferrofire/commit/8b7f8a384bd3400d939c0321ab12b4c1daea35ef) ([PR 61](https://github.com/adamsrnmsu/ferrofire/pull/61))
+
+### 🧹 Chore
+
+- ignore modbus server logs left in the repo root (#80) [_(6b19cc6)_](https://github.com/adamsrnmsu/ferrofire/commit/6b19cc6e713400cab852feaf982b83df39d7d370) ([PR 80](https://github.com/adamsrnmsu/ferrofire/pull/80))
+
+### ⏩ CI/CD
+
+- _(e2e)_ keep Playwright traces of failed runs (#119) [_(06bbc97)_](https://github.com/adamsrnmsu/ferrofire/commit/06bbc97b8e8af700ab56fff92c3c18657b05a27f) ([PR 119](https://github.com/adamsrnmsu/ferrofire/pull/119))
+
+- run the studio browser tests on pull requests (#106) [_(1affc91)_](https://github.com/adamsrnmsu/ferrofire/commit/1affc912ff6409d7fdc3a1a8bab8fd76cf4ce3ba) ([PR 106](https://github.com/adamsrnmsu/ferrofire/pull/106))
+
+### ⚙️ Miscellaneous Tasks
+
+- _(docker)_ pin tree-sitter for crapper and mutator (#140) [_(fcfaafc)_](https://github.com/adamsrnmsu/ferrofire/commit/fcfaafc40a155a25a275a9cb47bd47b3303a0240) ([PR 140](https://github.com/adamsrnmsu/ferrofire/pull/140))
+
+- _(bench)_ run bench runners on the build volume (#114) [_(68bf041)_](https://github.com/adamsrnmsu/ferrofire/commit/68bf0419801b51a38224073a56e9bbe583af2adf) ([PR 114](https://github.com/adamsrnmsu/ferrofire/pull/114))
+
+- make mutate-changed mutates only changed src lines, coverage off [_(a0b6813)_](https://github.com/adamsrnmsu/ferrofire/commit/a0b68134aefa4cd7ad18a0873d6e59caa1b57b39)
+
 # Unreleased
 
 ### 🚀 Features
