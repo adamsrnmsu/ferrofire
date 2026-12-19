@@ -74,6 +74,8 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/analyze/screen` | empty or `{}` | the DC N-1 screen of the live power case, see [Analyze: DC screen and branch sensitivity](#analyze-dc-screen-and-branch-sensitivity) |
 | `POST /api/diagrams/{name}/analyze/sensitivity` | `{branch}` | the branch view of one branch, see [Analyze: DC screen and branch sensitivity](#analyze-dc-screen-and-branch-sensitivity) |
 | `POST /api/diagrams/{name}/analyze/short_circuit` | empty or `{}` | the IEC 60909 short circuit currents of the live power case, see [Analyze: Short circuit](#analyze-short-circuit) |
+| `POST /api/diagrams/{name}/analyze/pv` | empty or `{}` | the PV curve of the live power case, see [Analyze: PV and QV curves](#analyze-pv-and-qv-curves) |
+| `POST /api/diagrams/{name}/analyze/qv` | `{bus}` | the QV curve of one load bus, see [Analyze: PV and QV curves](#analyze-pv-and-qv-curves) |
 | `POST /api/diagrams/{name}/analyze/scenarios` | `{edits, tags?, seconds?}` | base, scenario and change of the live power case, or two offline traces, see [Analyze: Scenarios](#analyze-scenarios) |
 | `GET /api/diagrams/{name}/analyze/scenarios` | | `{scenarios: [{edits}]}`, the saved list, empty when there is no file, see [Analyze: Scenarios](#analyze-scenarios); 422 if the file does not parse |
 | `PUT /api/diagrams/{name}/analyze/scenarios` | `{scenarios: [{edits}]}` | the list as saved; 400 if a scenario has no edit or an edit is not valid, an empty list removes the file |
@@ -1159,6 +1161,43 @@ Errors:
 - 404: the diagram has no live run.
 - 422: the diagram has no power model, or it is a feeder, or no reference bus has a generator in service, or the
   positive sequence network is singular.
+
+## Analyze: PV and QV curves
+
+Two routes show how far the voltage is from a collapse. Both take the N-1 slot, because a curve is hundreds of power
+flows. A second request while one runs is a 409 with the busy text. Generator limits are not used. The real margin can be
+smaller.
+
+`POST /api/diagrams/{name}/analyze/pv` (the body is ignored) grows every load and every generator together until the
+voltage collapses. It ports MATPOWER 8.1 `runcpf` with its default options: a fixed step of 0.05 and a stop at the nose
+of the curve. The target case has all loads and all generator outputs at twice their base value, and `lam` is the
+fraction the load has grown. Every load keeps its power factor. A generator on a reference bus is not scaled, and the
+reference bus takes up the rest. `Q` of a generator is not scaled.
+
+The reply has these fields:
+
+- `buses`: each bus as `{name, load_bus}`, in case order. A load bus is a PQ bus with no generator in service.
+- `lam`, `load_mw`: the growth and the total load at each point. `load_mw = base_load_mw (1 + lam)`.
+- `vm`: `vm[point][bus]`, the voltage at each point, in the order of `buses`.
+- `max_lam`, `margin_mw`: the growth at the last point, and the load margin in MW (`max_lam base_load_mw`).
+- `nose`: true when the curve reached the nose. False when it ended early, and then `stop` gives the reason.
+- `weakest`: the load bus with the lowest voltage at the last point.
+- `unreached`: buses with no path to a reference bus. They are not in the curve.
+
+`POST /api/diagrams/{name}/analyze/qv` with `{"bus": "bus-5"}` holds the voltage of one load bus at each value from 0.5
+to 1.2 pu, in steps of 0.01, and gives the reactive power a source at that bus must inject. The sweep starts at the base
+voltage and goes up and then down. A point that does not converge ends its sweep. The reply has `bus`, `v0` (the base
+voltage), `v` (ascending), `q_mvar`, `q_min_mvar`, `v_at_q_min`, `min_found` and `stop`. `q_min_mvar` is the lowest reactive power the sweep needed, at the voltage `v_at_q_min`. It is the reactive margin of the bus. `min_found` is false when the
+lowest `q_mvar` is at the lowest voltage. The true minimum may be below 0.5 pu, or below the voltage where the down sweep stopped.
+
+Errors:
+
+- 404: the diagram has no live run.
+- 400: the body of `qv` has no `bus`.
+- 409: an N-1, a fix search or another curve is running.
+- 422: the diagram has no power model, or it is a feeder, or the base case does not converge, or no reference bus has
+  a generator in service. For `pv`, also when nothing grows or the island has no load. For `qv`, also when the bus is
+  not in the case, is not connected to a reference bus, or is not a load bus.
 
 ## Security
 

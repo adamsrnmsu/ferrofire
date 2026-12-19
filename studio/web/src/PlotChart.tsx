@@ -11,7 +11,7 @@ export const seriesColor = (i: number) => `var(--s${i % 6})`;
 
 /** A responsive SVG line plot of `lines` against `t`. `range` fixes the time axis. With `fill`, the plot is as tall as its box
  * (never under `height`), for the expanded drawer and the plot window. */
-export function Plot({ title, unit = "", t, lines, range, height = 190, fill = false }: { title: string; unit?: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean }) {
+export function Plot({ title, unit = "", t, lines, range, height = 190, fill = false, xLabel = "time (s)" }: { title: string; unit?: string; xLabel?: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 480, h: 0 });
   useEffect(() => {
@@ -29,7 +29,7 @@ export function Plot({ title, unit = "", t, lines, range, height = 190, fill = f
   return (
     <div className={fill ? "plot fill" : "plot"}>
       <div className="pt">
-        {title} <span className="sub">{unit && `${unit} `}vs time (s)</span>
+        {title} <span className="sub">{unit && `${unit} `}vs {xLabel}</span>
       </div>
       <div className="sub legend">
         {lines.map((l, i) => (

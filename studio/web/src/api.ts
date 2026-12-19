@@ -289,3 +289,17 @@ export interface ShortCircuit { rows: ScRow[]; unreached: string[]; zero_seq: st
 /** IEC 60909 maximum short circuit current at every bus of the grid island. A 404 or 422 carries the reason in the error. */
 export const analyzeShortCircuit = (name: string): Promise<ShortCircuit> =>
   api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/short_circuit`, {});
+
+// ---- PV and QV curves (`POST .../analyze/pv`, `.../analyze/qv`); names mirror PvCurve and QvCurve in src/power/cpf.rs ----
+export interface PvBus { name: string; load_bus: boolean }
+export interface PvCurve {
+  buses: PvBus[]; lam: number[]; load_mw: number[]; vm: number[][]; base_load_mw: number; max_lam: number; margin_mw: number;
+  nose: boolean; weakest: string | null; stop: string | null; unreached: string[];
+}
+export interface QvCurve { bus: string; v0: number; v: number[]; q_mvar: number[]; q_min_mvar: number; v_at_q_min: number; min_found: boolean; stop: string | null }
+/** Grow every load and generator until the voltage collapses. Takes the N-1 slot: a 409 means another long run holds it. */
+export const analyzePv = (name: string): Promise<PvCurve> =>
+  api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/pv`, {});
+/** The reactive power one load bus needs at each voltage. Takes the N-1 slot. */
+export const analyzeQv = (name: string, bus: string): Promise<QvCurve> =>
+  api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/qv`, { bus });
