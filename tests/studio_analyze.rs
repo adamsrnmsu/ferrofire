@@ -9,6 +9,7 @@ use ferrofire::power::analyze::{CASE_EDITS_OFFLINE, FEEDER_N1, NO_POWER};
 use ferrofire::power::case::{BR_STATUS, PD};
 use ferrofire::power::fixes::FEEDER_FIXES;
 use ferrofire::power::ptdf::FEEDER_DC;
+use ferrofire::power::sc::FEEDER_SC;
 use ferrofire::power::{Snap, Snapshot};
 use ferrofire::studio::actions::{Bases, NO_TRACE_TAG};
 use ferrofire::studio::http::{router, AppState, Config};
@@ -1306,5 +1307,71 @@ async fn screen_and_sensitivity_refuse_what_they_cannot_do() {
             "{u}"
         );
     }
+    stop(&app).await;
+}
+
+const SC: &str = "/api/diagrams/g/analyze/short_circuit";
+
+fn case9_yaml(extra: &str) -> String {
+    let case = models().join("../tests/golden/committed/case9.py");
+    format!(
+        "version: 1\ndt: 0.05\npower:\n  case: {}\n{extra}",
+        case.display()
+    )
+}
+
+#[tokio::test]
+async fn short_circuit_reports_every_bus() {
+    let app = app_of("sc-ieee9", ieee9_text());
+    live_ieee9(&app, None).await;
+    let (s, v) = call(&app, "POST", SC, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let rows = v["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 9);
+    for r in rows {
+        assert!(r["ik3_ka"].as_f64().unwrap() > 0.0, "{r}");
+        assert!(r["ik1_ka"].as_f64().unwrap() > 0.0, "{r}");
+    }
+    assert_eq!(v["assumed"]["grid"], true);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn short_circuit_uses_the_yaml() {
+    let ik3 = |extra: &'static str| async move {
+        let app = app_of("sc-yaml", case9_yaml(extra));
+        run_tags(&app).await;
+        let (s, v) = call(&app, "POST", SC, json!({})).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        stop(&app).await;
+        (
+            v["rows"][0]["ik3_pu"].as_f64().unwrap(),
+            v["assumed"]["grid"].clone(),
+        )
+    };
+    let (base, _) = ik3("").await;
+    let (low, assumed) = ik3("  short_circuit: {grid: {s_sc_mva: 1000}}\n").await;
+    assert!(low < base, "{low} {base}");
+    assert_eq!(assumed, true);
+}
+
+#[tokio::test]
+async fn short_circuit_refuses_a_feeder() {
+    let app = app_of("sc-feeder", feeder_yaml(&ieee13_path(), ""));
+    run_tags(&app).await;
+    let (s, v) = call(&app, "POST", SC, json!({})).await;
+    assert_eq!(
+        (s, &v["error"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!(FEEDER_SC))
+    );
+    stop(&app).await;
+
+    let app = app_of("sc-nopower", CONST.to_string());
+    call(&app, "POST", "/api/diagrams/g/run", json!({})).await;
+    let (s, v) = call(&app, "POST", SC, json!({})).await;
+    assert_eq!(
+        (s, &v["error"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!(NO_POWER))
+    );
     stop(&app).await;
 }

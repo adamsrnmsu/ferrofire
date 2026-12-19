@@ -13,6 +13,7 @@ pub mod fixes;
 pub mod lu;
 pub mod pf;
 pub mod ptdf;
+pub mod sc;
 
 use crate::model::Kind;
 use case::*;
@@ -105,6 +106,8 @@ pub struct Snapshot {
     pub split: bool,
     /// Bus row of the live reference island, kept as island 1 while it is energized.
     pub prefer: Option<usize>,
+    /// The `power.short_circuit` overrides.
+    pub sc: sc::Params,
 }
 
 /// `pf::runpf`, retried from a flat start when it fails on a grid that has split.
@@ -350,6 +353,7 @@ pub struct Power {
     by_name: HashMap<String, usize>,
     bus_active: Vec<bool>,
     bus_slack: Vec<bool>,
+    sc: sc::Params,
     pv_type: Vec<f64>, // type a non-slack bus takes: PV if it has a generator, else PQ (or the case's own PV/PQ)
     load_on: Vec<bool>,
     shunt_on: Vec<bool>,
@@ -485,6 +489,7 @@ impl Power {
             by_name: HashMap::new(),
             bus_active: case.bus.iter().map(|b| b[BUS_TYPE] != NONE).collect(),
             bus_slack: case.bus.iter().map(|b| b[BUS_TYPE] == REF).collect(),
+            sc: sc::Params::default(),
             pv_type: pv_types(&case, &rows),
             load_on: vec![true; nb],
             shunt_on: vec![true; nb],
@@ -1043,7 +1048,41 @@ impl Power {
             deenergize: self.islands == Islands::Deenergize,
             split: self.split,
             prefer: self.prefer(),
+            sc: self.sc.clone(),
         }
+    }
+
+    /// Keep the `power.short_circuit` overrides, each checked against the case: a device must exist, a line takes
+    /// `r0 x0 b0`, a transformer `sn_mva vector_group`.
+    pub fn set_short_circuit(
+        &mut self,
+        grid: sc::GridSc,
+        gens: &[(String, sc::GenSc)],
+        branches: &[(String, sc::BranchSc)],
+    ) -> Result<(), String> {
+        grid.check()?;
+        let mut p = sc::Params {
+            grid,
+            gens: vec![Default::default(); self.gen_dev.len()],
+            branches: vec![Default::default(); self.br_dev.len()],
+        };
+        for (name, g) in gens {
+            g.check(name)?;
+            let r = self.gen_dev.iter().position(|d| d == name);
+            p.gens[r.ok_or(format!("power.short_circuit: no generator {name}"))?] = g.clone();
+        }
+        for (name, b) in branches {
+            let r = (self.br_dev.iter().position(|d| d == name))
+                .ok_or(format!("power.short_circuit: no branch {name}"))?;
+            b.check(
+                name,
+                sc::is_transformer(&self.case, r),
+                &self.case.branch[r],
+            )?;
+            p.branches[r] = b.clone();
+        }
+        self.sc = p;
+        Ok(())
     }
 
     /// The live snapshot, and the snapshot of a copy with `writes` set at their end value (no ramp). Both de-energize islands, as N-1 does.

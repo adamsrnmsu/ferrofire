@@ -9,7 +9,7 @@ use crate::expr::{compile, Node};
 use crate::helics::HelicsDef;
 use crate::hint::did_you_mean;
 use crate::hw::{self, Device, DeviceSpec};
-use crate::power::{case, feeder, Cost, Grid, Islands, Power};
+use crate::power::{case, feeder, sc, Cost, Grid, Islands, Power};
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use std::collections::HashMap;
@@ -293,6 +293,18 @@ struct PowerDef {
     /// A feeder's voltage limits in per unit, Range A when absent.
     vmin: Option<f64>,
     vmax: Option<f64>,
+    /// Short circuit data the case lacks, by device name (a balanced case only).
+    short_circuit: Option<ScDef>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScDef {
+    grid: Option<sc::GridSc>,
+    #[serde(default)]
+    gens: Ordered<sc::GenSc>,
+    #[serde(default)]
+    branches: Ordered<sc::BranchSc>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -866,6 +878,7 @@ fn feeder_refuses(pd: &PowerDef) -> Result<(), String> {
         ("enforce_q_lims", pd.enforce_q_lims),
         ("ramp", pd.ramp.is_some()),
         ("tags", pd.tags.is_some()),
+        ("short_circuit", pd.short_circuit.is_some()),
     ];
     match set.iter().find(|s| s.1) {
         Some((key, _)) => Err(format!("power.{key} does not apply to a feeder")),
@@ -936,6 +949,9 @@ fn power_balanced(pd: &PowerDef, dir: Option<&Path>) -> Result<Box<dyn Grid>, St
     if let Some(r) = &pd.ramp {
         p.enable_ramp(r.rate, &r.gens.0)
             .map_err(|e| format!("power: {e}"))?;
+    }
+    if let Some(d) = &pd.short_circuit {
+        p.set_short_circuit(d.grid.clone().unwrap_or_default(), &d.gens.0, &d.branches.0)?;
     }
     Ok(Box::new(p))
 }

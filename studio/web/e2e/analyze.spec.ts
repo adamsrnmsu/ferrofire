@@ -290,3 +290,11 @@ test("A branch shows its sensitivity", async ({ page }) => {
   await expect(page.getByText(/^Flow [\d.]+ MW from bus \d to bus \d$/)).toBeVisible();
   for (const t of ["Buses", "Generators", "Outages"]) await expect(page.getByRole("table", { name: t })).toBeVisible();
 });
+
+test("short circuit shows every bus", async ({ page }) => {
+  await analyze(page);
+  await page.getByRole("tab", { name: "N-1" }).click();
+  await page.getByRole("button", { name: "Short circuit" }).click();
+  await expect(page.getByRole("table", { name: "Short circuit" }).locator("tbody tr")).toHaveCount(9);
+  await expect(page.getByText(/^Typical values used for/)).toBeVisible();
+});

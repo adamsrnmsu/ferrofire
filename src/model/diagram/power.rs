@@ -632,6 +632,7 @@ pub(super) fn lower(d: &Diagram, drv: &Drivers, doc: &mut Doc) -> Result<Vec<Str
         inline: Some(inline),
         vmin: None,
         vmax: None,
+        short_circuit: None,
     });
     Ok(tags)
 }
