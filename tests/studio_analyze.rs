@@ -7,6 +7,7 @@ use ferrofire::model::diagram::parse;
 use ferrofire::model::{Model, Value as MValue};
 use ferrofire::power::analyze::{CASE_EDITS_OFFLINE, FEEDER_N1, NO_POWER};
 use ferrofire::power::case::{BR_STATUS, PD};
+use ferrofire::power::cpf::FEEDER_STAB;
 use ferrofire::power::fixes::FEEDER_FIXES;
 use ferrofire::power::ptdf::FEEDER_DC;
 use ferrofire::power::sc::FEEDER_SC;
@@ -1373,5 +1374,123 @@ async fn short_circuit_refuses_a_feeder() {
         (s, &v["error"]),
         (StatusCode::UNPROCESSABLE_ENTITY, &json!(NO_POWER))
     );
+    stop(&app).await;
+}
+
+// ---- PV and QV curves --------------------------------------------------------------------------------------------
+
+const PV: &str = "/api/diagrams/g/analyze/pv";
+const QV: &str = "/api/diagrams/g/analyze/qv";
+
+#[tokio::test]
+async fn pv_route_on_ieee9() {
+    let app = app_of("pv-ieee9", ieee9_text());
+    live_ieee9(&app, None).await;
+    let (s, v) = call(&app, "POST", PV, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["nose"], true);
+    assert_eq!(v["load_mw"][0].as_f64().unwrap(), 315.0);
+    assert!(v["max_lam"].as_f64().unwrap() > 0.0);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn qv_route_on_ieee9() {
+    let app = app_of("qv-ieee9", ieee9_text());
+    live_ieee9(&app, None).await;
+    let (s, v) = call(&app, "POST", QV, json!({"bus": "bus-5"})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let vs: Vec<f64> = (v["v"].as_array().unwrap().iter())
+        .map(|x| x.as_f64().unwrap())
+        .collect();
+    assert!(
+        vs.len() > 10 && vs.windows(2).all(|w| w[0] < w[1]),
+        "{vs:?}"
+    );
+    assert_eq!(v["bus"], "bus-5");
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn qv_route_refuses_a_generator_bus() {
+    let app = app_of("qv-gen", ieee9_text());
+    live_ieee9(&app, None).await;
+    let (s, v) = call(&app, "POST", QV, json!({"bus": "bus-2"})).await;
+    assert_eq!(
+        (s, &v["error"]),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!("QV curve needs a load bus. bus-2 has a generator in service.")
+        )
+    );
+    let (s, _) = call(&app, "POST", QV, json!({})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn pv_route_refuses_a_feeder() {
+    let app = app_of("pv-feeder", feeder_yaml(&ieee13_path(), ""));
+    run_tags(&app).await;
+    for (u, b) in [(PV, json!({})), (QV, json!({"bus": "x"}))] {
+        let (s, v) = call(&app, "POST", u, b).await;
+        assert_eq!(
+            (s, &v["error"]),
+            (StatusCode::UNPROCESSABLE_ENTITY, &json!(FEEDER_STAB))
+        );
+    }
+    stop(&app).await;
+
+    let app = app_of("pv-nopower", CONST.to_string());
+    call(&app, "POST", "/api/diagrams/g/run", json!({})).await;
+    let (s, v) = call(&app, "POST", PV, json!({})).await;
+    assert_eq!(
+        (s, &v["error"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!(NO_POWER))
+    );
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn pv_route_takes_the_n1_slot() {
+    let (app, runs) = app_runs("pv-slot", &[("g", ieee9_text())]);
+    live_ieee9(&app, None).await;
+    let held = runs.n1_slot().unwrap();
+    let busy = json!("An N-1 or a fix search is already running. Try again when it ends.");
+    for (u, b) in [(PV, json!({})), (QV, json!({"bus": "bus-5"}))] {
+        let (s, v) = call(&app, "POST", u, b).await;
+        assert_eq!((s, &v["error"]), (StatusCode::CONFLICT, &busy));
+    }
+    drop(held);
+    let (s, v) = call(&app, "POST", PV, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    // The request frees the slot when it ends.
+    assert!(runs.n1_slot().is_some());
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn pv_follows_a_moved_slack() {
+    let app = app_of("pv-slack", ieee9_text());
+    live_ieee9(&app, None).await;
+    let (_, a) = call(&app, "POST", PV, json!({})).await;
+    let w = json!({"writes": [{"tag": "bus-1.slack", "value": false}, {"tag": "bus-2.slack", "value": true}]});
+    let (s, v) = call(&app, "POST", "/api/diagrams/g/run/writes", w).await;
+    assert_eq!((s, &v["refused"]), (StatusCode::OK, &json!([])), "{v}");
+    let t0 = Instant::now();
+    loop {
+        let (_, e) = call(&app, "GET", "/api/diagrams/g/run", json!(null)).await;
+        if e["values"]["bus-2.slack"] == json!(1.0) {
+            break;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "the write never showed"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (s, b) = call(&app, "POST", PV, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_ne!(a["max_lam"], b["max_lam"], "{a} {b}");
     stop(&app).await;
 }

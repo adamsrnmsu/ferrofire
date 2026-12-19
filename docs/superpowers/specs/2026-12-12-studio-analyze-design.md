@@ -224,7 +224,7 @@ The user asked for suggested fixes when the rule checks of the Power tab find a 
 2. Power tier 1: the limits and `RATE_A` wiring, the what-if entry point, the violation list, the PF report endpoint, and the Power tab.
 3. Scenarios: the edit list, the compare view, the Scenarios tab.
 4. Fix suggestions: the rule table, the candidate solve loop, the suggestion list in the Power tab, and the "try as scenario" link. It needs sub-projects 2 and 3.
-5. Tier 2: PTDF/LODF first (reuses the DC matrix `make_bdc`), then short circuit, PV/QV, OPF. Tier 2b, short circuit, is IEC 60909 maximum case for 3-phase and line-to-ground faults, with typical defaults and optional YAML overrides.
+5. Tier 2: PTDF/LODF first (reuses the DC matrix `make_bdc`), then short circuit, PV/QV, OPF. Tier 2b, short circuit, is IEC 60909 maximum case for 3-phase and line-to-ground faults, with typical defaults and optional YAML overrides. Tier 2c, PV and QV curves, is a port of MATPOWER `runcpf` (all loads and generators grow together to the nose) and a sweep of power flows at one load bus, checked against MATPOWER 8.1 run in Octave.
 
 Related beads: ferrofire-aeg (flat start) affects sub-project 2 and 3. Claim a new bead for each sub-project before work starts.
 

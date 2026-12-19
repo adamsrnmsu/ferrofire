@@ -183,7 +183,7 @@ pub(super) fn reachable(n: &Net, ref_: &[usize]) -> Vec<bool> {
 }
 
 /// Per-branch admittances (makeYbus): (yff, yft, ytf, ytt).
-fn branch_y(n: &Net) -> Vec<[C; 4]> {
+pub(super) fn branch_y(n: &Net) -> Vec<[C; 4]> {
     n.br.iter()
         .map(|b| {
             let ys = C::new(1.0, 0.0) / C::new(b[BR_R], b[BR_X]);
@@ -196,7 +196,7 @@ fn branch_y(n: &Net) -> Vec<[C; 4]> {
         .collect()
 }
 
-fn make_ybus(n: &Net, y: &[[C; 4]]) -> Vec<C> {
+pub(super) fn make_ybus(n: &Net, y: &[[C; 4]]) -> Vec<C> {
     let nb = n.bus.len();
     let mut m = vec![C::new(0.0, 0.0); nb * nb];
     for (k, a) in y.iter().enumerate() {
@@ -212,7 +212,7 @@ fn make_ybus(n: &Net, y: &[[C; 4]]) -> Vec<C> {
     m
 }
 
-fn make_sbus(n: &Net) -> Vec<C> {
+pub(super) fn make_sbus(n: &Net) -> Vec<C> {
     let mut s: Vec<C> = n
         .bus
         .iter()
@@ -226,7 +226,7 @@ fn make_sbus(n: &Net) -> Vec<C> {
     s
 }
 
-fn matvec(y: &[C], v: &[C]) -> Vec<C> {
+pub(super) fn matvec(y: &[C], v: &[C]) -> Vec<C> {
     let nb = v.len();
     (0..nb)
         .map(|i| {
@@ -245,7 +245,7 @@ pub fn lu_solve(a: Vec<f64>, n: usize, b: Vec<f64>) -> Result<Vec<f64>, String> 
 }
 
 /// Power mismatch at the unknowns: P of pv+pq, then Q of pq.
-fn mismatch(ybus: &[C], sbus: &[C], v: &[C], pv: &[usize], pq: &[usize]) -> Vec<f64> {
+pub(super) fn mismatch(ybus: &[C], sbus: &[C], v: &[C], pv: &[usize], pq: &[usize]) -> Vec<f64> {
     let ib = matvec(ybus, v);
     let m: Vec<C> = (0..v.len())
         .map(|i| v[i] * ib[i].conj() - sbus[i])
@@ -258,7 +258,7 @@ fn mismatch(ybus: &[C], sbus: &[C], v: &[C], pv: &[usize], pq: &[usize]) -> Vec<
 }
 
 /// Infinity norm; any non-finite entry makes it infinite.
-fn norm_inf(f: &[f64]) -> f64 {
+pub(super) fn norm_inf(f: &[f64]) -> f64 {
     f.iter().fold(0.0f64, |m, x| {
         if x.is_finite() {
             m.max(x.abs())
@@ -284,7 +284,7 @@ fn fill_block(
 }
 
 /// Jacobian [dP/dVa dP/dVm; dQ/dVa dQ/dVm] from dSbus_dV, evaluated only for the entries it uses.
-fn jacobian(ybus: &[C], v: &[C], pv: &[usize], pq: &[usize]) -> Vec<f64> {
+pub(super) fn jacobian(ybus: &[C], v: &[C], pv: &[usize], pq: &[usize]) -> Vec<f64> {
     let nb = v.len();
     let ib = matvec(ybus, v);
     let vn: Vec<C> = v.iter().map(|x| x / x.norm()).collect();
@@ -313,7 +313,7 @@ fn jacobian(ybus: &[C], v: &[C], pv: &[usize], pq: &[usize]) -> Vec<f64> {
 }
 
 /// Apply the Newton step `dx` (Va of pv+pq, then Vm of pq) to the voltage vector.
-fn step_voltages(v: &[C], dx: &[f64], pv: &[usize], pq: &[usize]) -> Vec<C> {
+pub(super) fn step_voltages(v: &[C], dx: &[f64], pv: &[usize], pq: &[usize]) -> Vec<C> {
     let (npv, npq) = (pv.len(), pq.len());
     let mut va: Vec<f64> = v.iter().map(|x| x.arg()).collect();
     let mut vm: Vec<f64> = v.iter().map(|x| x.norm()).collect();
@@ -328,7 +328,7 @@ fn step_voltages(v: &[C], dx: &[f64], pv: &[usize], pq: &[usize]) -> Vec<C> {
 }
 
 /// Newton's method (newtonpf). Returns (V, converged).
-fn newtonpf(
+pub(super) fn newtonpf(
     ybus: &[C],
     sbus: &[C],
     v0: &[C],
@@ -539,7 +539,7 @@ fn dc(n: &mut Net, (ref_, pv, pq): (&[usize], &[usize], &[usize])) -> Result<(),
 }
 
 /// Starting voltages from the stored VM/VA, with generator set points on non-PQ buses.
-fn initial_voltages(n: &Net, pq: &[usize]) -> Vec<C> {
+pub(super) fn initial_voltages(n: &Net, pq: &[usize]) -> Vec<C> {
     let mut v0: Vec<C> = n
         .bus
         .iter()

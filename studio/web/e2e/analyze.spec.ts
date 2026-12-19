@@ -42,11 +42,11 @@ test("Left, Right, Home and End move between the Power views", async ({ page }) 
   await expect(tab("Branches")).toHaveAttribute("tabindex", "0");
   await expect(tab("Buses")).toHaveAttribute("tabindex", "-1");
   await page.keyboard.press("End");
-  await expect(tab("N-1")).toBeFocused();
+  await expect(tab("Stability")).toBeFocused();
   await page.keyboard.press("ArrowRight"); // wraps to the first
   await expect(tab("Buses")).toBeFocused();
   await page.keyboard.press("ArrowLeft"); // wraps to the last
-  await expect(tab("N-1")).toBeFocused();
+  await expect(tab("Stability")).toBeFocused();
   await page.keyboard.press("Home");
   await expect(tab("Buses")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tabpanel", { name: "Buses" })).toBeVisible();
@@ -297,4 +297,18 @@ test("short circuit shows every bus", async ({ page }) => {
   await page.getByRole("button", { name: "Short circuit" }).click();
   await expect(page.getByRole("table", { name: "Short circuit" }).locator("tbody tr")).toHaveCount(9);
   await expect(page.getByText(/^Typical values used for/)).toBeVisible();
+});
+
+test("the Stability view draws the PV and QV curves", async ({ page }) => {
+  await analyze(page);
+  await page.getByRole("tab", { name: "Stability" }).click();
+  await expect(page.getByRole("button", { name: "QV curve" })).toBeDisabled();
+  await page.getByRole("button", { name: "PV curve" }).click();
+  await expect(page.getByText(/^Load can grow by \d+ MW \(\d+ percent\) before the voltage collapses\. The weakest bus is bus-\d+\.$/)).toBeVisible();
+  await expect(page.getByText("Generator limits are not used. The real margin can be smaller.")).toBeVisible();
+  await expect(page.getByRole("img", { name: "PV curve" })).toBeVisible();
+  await expect(page.getByLabel("QV bus").locator("option")).toHaveCount(6); // the PQ buses of ieee9
+  await page.getByRole("button", { name: "QV curve" }).click();
+  await expect(page.getByRole("img", { name: /^QV curve of bus-/ })).toBeVisible();
+  await expect(page.getByText(/before the voltage collapses\.$|needs reactive power now\.$/).last()).toBeVisible();
 });

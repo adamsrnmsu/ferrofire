@@ -8,6 +8,7 @@
 
 pub mod analyze;
 pub mod case;
+pub mod cpf;
 pub mod feeder;
 pub mod fixes;
 pub mod lu;

@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { analyzeFixes, analyzePower, analyzeScenario, analyzeScreen, analyzeShortCircuit, analyzeSensitivity, ApiError, loadScenarios, saveScenarios, type AnalyzeReply, type Edit, type FeederReport, type Fixes as FixReply, type NMinus1, type PowerReport, type ScenarioReply, type Screen, type Sens, type ShortCircuit as ScReply, type Violation } from "./api";
+import { analyzeFixes, analyzePower, analyzePv, analyzeQv, analyzeScenario, analyzeScreen, analyzeShortCircuit, analyzeSensitivity, ApiError, loadScenarios, saveScenarios, type AnalyzeReply, type Edit, type FeederReport, type Fixes as FixReply, type NMinus1, type PowerReport, type PvCurve, type QvCurve, type ScenarioReply, type Screen, type Sens, type ShortCircuit as ScReply, type Violation } from "./api";
 import { busLabel, failBanner, feederNotes, FEEDER_SUBS, fmtLoading, fmtNum, fmtRating, fmtViolation, KIND, outageBad, sortViolations, worstFirst } from "./analyze";
 import { Fixes } from "./Fixes";
 import { useTags } from "./live";
 import { defaultTags } from "./PlotChart";
 import { ShortCircuit } from "./ShortCircuit";
+import { Stability } from "./Stability";
 import { keyOf, ScenariosTab } from "./ScenariosTab";
 import { BranchSens, DcScreen } from "./Sensitivity";
 import { say, useStore } from "./store";
 
 const TOPS = ["Power", "Scenarios"] as const;
-const SUBS = ["Buses", "Branches", "Violations", "N-1"] as const;
+const SUBS = ["Buses", "Branches", "Violations", "N-1", "Stability"] as const;
 type Sub = (typeof SUBS)[number] | (typeof FEEDER_SUBS)[number];
 
 /** WAI-ARIA tabs: arrows move and select, Home and End jump, the ends wrap. */
@@ -39,11 +40,13 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
   const [rep, setRep] = useState<AnalyzeReply>();
   const [n1, setN1] = useState<NMinus1>();
   const [err, setErr] = useState<string>();
-  const [busy, setBusy] = useState<"base" | "n1" | "fix" | "screen" | "sens" | "sc">();
+  const [busy, setBusy] = useState<"base" | "n1" | "fix" | "screen" | "sens" | "sc" | "pv" | "qv">();
   const [fx, setFx] = useState<{ at: "base" | "n1"; title: string; reply: FixReply }>();
   const [screen, setScreen] = useState<Screen>();
   const [sens, setSens] = useState<Sens>();
   const [sc, setSc] = useState<ScReply>();
+  const [pv, setPv] = useState<PvCurve>();
+  const [qv, setQv] = useState<QvCurve>();
   const seq = useRef(0);
   // starts balanced. A ref, so the feeder tabs survive an error that clears rep.
   const kind = useRef<AnalyzeReply["kind"]>("balanced");
@@ -55,6 +58,8 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
     setScreen(undefined);
     setSens(undefined);
     setSc(undefined);
+    setPv(undefined);
+    setQv(undefined);
     try {
       const r = await analyzePower(name, withN1);
       if (my !== seq.current) return;
@@ -91,13 +96,15 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
       if (my === seq.current) setBusy(undefined);
     }
   };
-  /** Run one DC call (the screen or one branch view) and keep its reply. */
-  const dc = async (kind: "screen" | "sens" | "sc", call: () => Promise<void>) => {
+  /** Run one call (the DC screen, a branch view, the short circuit, PV or QV) and keep its reply, unless a newer run started. */
+  const dc = async <T,>(kind: "screen" | "sens" | "sc" | "pv" | "qv", call: () => Promise<T>, keep: (r: T) => void) => {
     const my = ++seq.current;
     setBusy(kind);
     try {
-      await call();
-      if (my === seq.current) setErr(undefined);
+      const r = await call();
+      if (my !== seq.current) return;
+      keep(r);
+      setErr(undefined);
     } catch (e) {
       if (my === seq.current) setErr(say(e));
     } finally {
@@ -166,7 +173,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
             <button key={s} className="btn" role="tab" id={`analyze-tab-${s}`} tabIndex={sub === s ? 0 : -1} aria-selected={sub === s} aria-controls={sub === s ? `analyze-${s}` : undefined} onClick={() => setSub(s)}>{s}</button>
           ))}
         </div>
-        <p className="sub" role="status" aria-live="polite" style={busy ? undefined : { margin: 0 }}>{busy === "n1" ? "Running N-1..." : busy === "fix" ? "Searching for fixes..." : busy === "screen" ? "Running the DC screen..." : busy === "sc" ? "Running the short circuit..." : busy === "sens" ? "Finding the sensitivity..." : busy === "base" ? "Analyzing..." : ""}</p>
+        <p className="sub" role="status" aria-live="polite" style={busy ? undefined : { margin: 0 }}>{busy === "n1" ? "Running N-1..." : busy === "fix" ? "Searching for fixes..." : busy === "screen" ? "Running the DC screen..." : busy === "sc" ? "Running the short circuit..." : busy === "pv" ? "Growing the load..." : busy === "qv" ? "Sweeping the bus voltage..." : busy === "sens" ? "Finding the sensitivity..." : busy === "base" ? "Analyzing..." : ""}</p>
         {err !== undefined && <p className="err" role="alert">{err}</p>}
         {rep !== undefined && !rep.converged && <p className="err" role="alert">{failBanner(rep.error)}</p>}
         {rep?.kind === "feeder" && feederNotes(rep).map((t) => <p key={t} className="sub">{t}</p>)}
@@ -177,7 +184,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
         )}
         <div role="tabpanel" id={`analyze-${sub}`} aria-labelledby={`analyze-tab-${sub}`} className={rep !== undefined && !rep.converged ? "dim" : ""}>
           {rep?.kind === "balanced" && sub === "Buses" && <Buses rep={rep} />}
-          {rep?.kind === "balanced" && sub === "Branches" && <Branches rep={rep} busy={busy !== undefined} sens={sens} pick={(b) => void dc("sens", async () => { const s = await analyzeSensitivity(name, b); setSens(s); })} />}
+          {rep?.kind === "balanced" && sub === "Branches" && <Branches rep={rep} busy={busy !== undefined} sens={sens} pick={(b) => void dc("sens", () => analyzeSensitivity(name, b), setSens)} />}
           {rep?.kind === "feeder" && sub === "Nodes" && <Nodes rep={rep} />}
           {rep?.kind === "feeder" && sub === "Elements" && <Elements rep={rep} />}
           {rep !== undefined && sub === "Violations" && <Violations rep={rep} plot={plot} />}
@@ -185,7 +192,8 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
             <p><button className="btn" disabled={busy !== undefined} onClick={() => void suggest("base", "Fixes", [])}>Suggest fixes</button></p>
           )}
           {fx?.at === "base" && sub === "Violations" && <Fixes reply={fx.reply} title={fx.title} tryIt={runScenario} plot={plot} />}
-          {rep?.kind === "balanced" && sub === "N-1" && <Outages n1={n1} busy={busy !== undefined} run={() => void go(true)} screen={screen} runScreen={() => void dc("screen", async () => { const s = await analyzeScreen(name); setScreen(s); })} sc={sc} runSc={() => void dc("sc", async () => { const s = await analyzeShortCircuit(name); setSc(s); })} scen={runScenario} fix={(e) => void suggest("n1", `Fixes with ${e} out`, [{ kind: "outage", element: e }])} />}
+          {rep?.kind === "balanced" && sub === "N-1" && <Outages n1={n1} busy={busy !== undefined} run={() => void go(true)} screen={screen} runScreen={() => void dc("screen", () => analyzeScreen(name), setScreen)} sc={sc} runSc={() => void dc("sc", () => analyzeShortCircuit(name), setSc)} scen={runScenario} fix={(e) => void suggest("n1", `Fixes with ${e} out`, [{ kind: "outage", element: e }])} />}
+          {rep?.kind === "balanced" && sub === "Stability" && <Stability pv={pv} qv={qv} busy={busy !== undefined} runPv={() => void dc("pv", () => analyzePv(name), setPv)} runQv={(b) => void dc("qv", () => analyzeQv(name, b), setQv)} />}
           {fx?.at === "n1" && sub === "N-1" && <Fixes reply={fx.reply} title={fx.title} tryIt={runScenario} plot={plot} />}
         </div>
       </div>

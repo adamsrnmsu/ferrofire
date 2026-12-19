@@ -43,6 +43,7 @@ tool's minor release fails loudly instead of moving a gate):
   committed; `tests/golden/gen_pypower.py`, `tests/golden/gen_pandapower.py`). A small set (case9, case14, MATPOWER's case9
   solution, Kundur) is committed under `tests/golden/committed/` so `make check` runs offline.
 - MATPOWER 8.1 `lib/t/soln9_pf.mat` at commit 1a828c7af590, SHA-256 `ffa8e28c...126d` (`tests/golden/gen_matpower.py`).
+- MATPOWER 8.1 `runcpf` (legacy core) and a power flow sweep, run in GNU Octave from Debian trixie. `make golden-cpf-committed` makes `tests/golden/committed/cpf_case9.json` and `cpf_case14.json` again (`tests/golden/gen_cpf.m`, `tools/golden-cpf.sh`, `docker/octave`). They are committed, and `tests/verify_cpf.rs` reads them.
 - scipy 1.15.3 `solve_ivp` (DOP853) and python-control 0.10.2 (`tests/golden/gen_ode.py`, `tests/golden/ode/`).
 - EPANET 2.2.0 through wntr 1.5.0 (`tests/golden/gen_epanet.py`, `tests/golden/epanet/`).
 - scipy 1.13.1 `splu` with PYPOWER 5.1.19 (`tests/golden/gen_lu.py`, `tests/golden/lu/case300.json`).

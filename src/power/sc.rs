@@ -29,7 +29,6 @@ pub const SI0_HV: f64 = 0.9;
 pub const FEEDER_SC: &str =
     "Short circuit covers balanced cases. A feeder report has voltage and current only.";
 const MBASE: usize = 6;
-const NO_GRID: &str = "Short circuit needs a reference bus with a generator in service";
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -312,8 +311,8 @@ fn grid_gens(n: &Net) -> Vec<bool> {
         .collect()
 }
 
-/// The in-service buses a grid bus reaches: the island, and the names of the rest.
-fn island(case: &Case) -> Result<(Net, Vec<String>), String> {
+/// The in-service buses a grid bus reaches: the island, and the names of the rest. `what` names the calculation in the error.
+pub(super) fn island(case: &Case, what: &str) -> Result<(Net, Vec<String>), String> {
     let whole = ext2int(case, &vec![false; case.bus.len()])?;
     let grid = grid_gens(&whole);
     let roots: Vec<usize> = (0..whole.gen.len())
@@ -321,7 +320,9 @@ fn island(case: &Case) -> Result<(Net, Vec<String>), String> {
         .map(|k| whole.gbus[k])
         .collect();
     if roots.is_empty() {
-        return Err(NO_GRID.into());
+        return Err(format!(
+            "{what} needs a reference bus with a generator in service"
+        ));
     }
     let mut off = vec![true; case.bus.len()];
     let mut unreached = vec![];
@@ -334,7 +335,7 @@ fn island(case: &Case) -> Result<(Net, Vec<String>), String> {
     Ok((ext2int(case, &off)?, unreached))
 }
 
-fn bus_name(case: &Case, r: usize) -> String {
+pub(super) fn bus_name(case: &Case, r: usize) -> String {
     format!("bus-{}", case.bus[r][BUS_I] as i64)
 }
 
@@ -444,7 +445,7 @@ pub fn short_circuit(
     gen_dev: &[String],
     branch_dev: &[String],
 ) -> Result<ShortCircuit, String> {
-    let (n, unreached) = island(case)?;
+    let (n, unreached) = island(case, "Short circuit")?;
     let nb = n.bus.len();
     let (mut s, sources) = build(case, &n, p);
     let all: Vec<Option<usize>> = (0..nb).map(Some).collect();
