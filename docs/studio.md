@@ -73,6 +73,7 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/analyze/fixes` | `{edits?, budget_s?}` | ranked fixes for each problem of the live power case, see [Analyze: Fix suggestions](#analyze-fix-suggestions) |
 | `POST /api/diagrams/{name}/analyze/screen` | empty or `{}` | the DC N-1 screen of the live power case, see [Analyze: DC screen and branch sensitivity](#analyze-dc-screen-and-branch-sensitivity) |
 | `POST /api/diagrams/{name}/analyze/sensitivity` | `{branch}` | the branch view of one branch, see [Analyze: DC screen and branch sensitivity](#analyze-dc-screen-and-branch-sensitivity) |
+| `POST /api/diagrams/{name}/analyze/short_circuit` | empty or `{}` | the IEC 60909 short circuit currents of the live power case, see [Analyze: Short circuit](#analyze-short-circuit) |
 | `POST /api/diagrams/{name}/analyze/scenarios` | `{edits, tags?, seconds?}` | base, scenario and change of the live power case, or two offline traces, see [Analyze: Scenarios](#analyze-scenarios) |
 | `GET /api/diagrams/{name}/analyze/scenarios` | | `{scenarios: [{edits}]}`, the saved list, empty when there is no file, see [Analyze: Scenarios](#analyze-scenarios); 422 if the file does not parse |
 | `PUT /api/diagrams/{name}/analyze/scenarios` | `{scenarios: [{edits}]}` | the list as saved; 400 if a scenario has no edit or an edit is not valid, an empty list removes the file |
@@ -1101,6 +1102,63 @@ Errors:
 - 400: the body of `sensitivity` has no `branch`.
 - 422: the diagram has no power model, or it is a feeder, or the base solve does not converge, or the branch is not in
   service in the reference island.
+
+## Analyze: Short circuit
+
+The route `POST /api/diagrams/{name}/analyze/short_circuit` finds the largest short circuit current at each bus. It
+follows IEC 60909 and checks against pandapower `calc_sc` with `case="max"`. The body is ignored. It covers a 3-phase
+fault and a line-to-ground fault, with voltage factor `c = 1.1` and a flat 1.0 pu voltage before the fault. It has no
+fault impedance, no minimum case, no peak current and no thermal current.
+
+The grid is the first generator in service on each reference bus. It is a source with a short circuit power. Every other
+generator in service is a source too. A branch is a transformer when its tap is not 0 and not 1, or it has a phase
+shift, or its two buses have different `BASE_KV`. Every other branch is a line. Loads, shunts and line charging in the
+positive sequence are not used.
+
+The reply is `{rows, unreached, zero_seq, assumed}`. A row has `bus`, `kv`, `ik3_pu`, `ik3_ka`, `sk3_mva`, `ik1_pu`,
+`ik1_ka`, `z1` and `z0`. `z1` and `z0` are `[re, im]`, the diagonal of the impedance matrices in per unit. The kA
+values and `kv` are `null` when `BASE_KV` is 0. `unreached` lists the buses with no path to a grid bus. `zero_seq`
+names the buses with no path to ground in the zero sequence network. Their `ik1_pu`, `ik1_ka` and `z0` are `null`.
+`assumed` lists what still uses a default value: `grid`, and the names of the generators and branches.
+
+A case has no sequence data, so each missing value has a default.
+
+| Item | Key | Default |
+|---|---|---|
+| Grid | `s_sc_mva`, `rx`, `x0x`, `r0x0` | 10000, 0.1, 1.0, 0.1 |
+| Generator | `xdss`, `rdss`, `sn_mva`, `cos_phi` | 0.2 pu, 0.05 `xdss`, `MBASE` (else `baseMVA`), 0.85 |
+| Line | `r0`, `x0`, `b0` | 3 `r`, 3 `x`, `b` (system per unit) |
+| Transformer | `vector_group`, `sn_mva` | `YNyn`, `baseMVA` |
+
+The key `power.short_circuit` in a model file replaces the defaults. It works for a balanced case in a version 1 model.
+A diagram has no such key. Every field is optional. Unknown fields and unknown device names stop the model from loading.
+
+```yaml
+power:
+  case: case14.m
+  short_circuit:
+    grid: {s_sc_mva: 5000, rx: 0.2, x0x: 2.0, r0x0: 0.2}
+    gens:
+      generator-1_bus-2: {xdss: 0.15, rdss: 0.01, sn_mva: 250, cos_phi: 0.9}
+    branches:
+      branch-1_1-2: {r0: 0.05, x0: 0.3, b0: 0.1}
+      branch-1_4-7: {vector_group: Dyn, sn_mva: 200}
+```
+
+A line takes `r0`, `x0` and `b0`. A transformer takes `vector_group` (`YNyn`, `Dyn` or `YNd`) and `sn_mva`. A feeder
+refuses the key.
+
+Limits:
+
+- A transformer rating defaults to `baseMVA`, not `RATE_A`, because `RATE_A` is often a placeholder.
+- A second generator on a bus, and a generator on a PQ bus, are sources. pandapower makes them `sgen` elements.
+- A branch with different `BASE_KV`, no tap and no shift is a transformer here. pandapower makes it an `impedance`.
+
+Errors:
+
+- 404: the diagram has no live run.
+- 422: the diagram has no power model, or it is a feeder, or no reference bus has a generator in service, or the
+  positive sequence network is singular.
 
 ## Security
 

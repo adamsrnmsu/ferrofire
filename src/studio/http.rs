@@ -14,7 +14,7 @@ use crate::model::{Model, Value as MValue};
 use crate::power::analyze;
 use crate::power::feeder;
 use crate::power::fixes;
-use crate::power::ptdf;
+use crate::power::{ptdf, sc};
 use crate::power::{Power, Snap, Snapshot};
 use crate::templates::{self, DataMode, Template};
 use axum::body::Bytes;
@@ -96,6 +96,10 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
         .route("/api/diagrams/{name}/analyze/power", post(analyze_power))
         .route("/api/diagrams/{name}/analyze/fixes", post(analyze_fixes))
         .route("/api/diagrams/{name}/analyze/screen", post(analyze_screen))
+        .route(
+            "/api/diagrams/{name}/analyze/short_circuit",
+            post(analyze_short_circuit),
+        )
         .route(
             "/api/diagrams/{name}/analyze/sensitivity",
             post(analyze_sensitivity),
@@ -646,12 +650,13 @@ async fn analyze_power(State(st): State<AppState>, Path(name): Path<String>, b: 
 async fn dc_reply<T: Serialize + Send + 'static>(
     st: AppState,
     name: String,
+    feeder: &'static str,
     f: impl FnOnce(&Snapshot) -> Result<T, String> + Send + 'static,
 ) -> Res {
     let unp = |m: &str| refuse(StatusCode::UNPROCESSABLE_ENTITY, m);
     let v = blocking(
         move || match (st.runs.power_snapshot(&name)?).map_err(unp)? {
-            Snap::Feeder(_) => Err(unp(ptdf::FEEDER_DC)),
+            Snap::Feeder(_) => Err(unp(feeder)),
             Snap::Balanced(s) => f(&s).map(|v| json!(v)).map_err(|m| unp(&m)),
         },
     )
@@ -661,7 +666,15 @@ async fn dc_reply<T: Serialize + Send + 'static>(
 
 /// The DC N-1 screen of the live power case. The body is ignored.
 async fn analyze_screen(State(st): State<AppState>, Path(name): Path<String>) -> Res {
-    dc_reply(st, name, ptdf::screen).await
+    dc_reply(st, name, ptdf::FEEDER_DC, ptdf::screen).await
+}
+
+/// The IEC 60909 short circuit currents of the live power case. The body is ignored.
+async fn analyze_short_circuit(State(st): State<AppState>, Path(name): Path<String>) -> Res {
+    dc_reply(st, name, sc::FEEDER_SC, |s| {
+        sc::short_circuit(&s.case, &s.sc, &s.gen_dev, &s.branch_dev)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -676,7 +689,10 @@ async fn analyze_sensitivity(
     b: Bytes,
 ) -> Res {
     let r: SensReq = body(&b)?;
-    dc_reply(st, name, move |s| ptdf::sensitivity(s, &r.branch)).await
+    dc_reply(st, name, ptdf::FEEDER_DC, move |s| {
+        ptdf::sensitivity(s, &r.branch)
+    })
+    .await
 }
 
 #[derive(Deserialize, Default)]

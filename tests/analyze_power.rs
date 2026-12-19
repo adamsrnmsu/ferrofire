@@ -1,4 +1,5 @@
 //! Studio Analyze, power: the base report of a snapshot (limits, loading, losses, violations).
+use ferrofire::model::Model;
 use ferrofire::power::analyze::{self, BusStatus, OutageKind, ViolationKind};
 use ferrofire::power::case;
 use ferrofire::power::{Islands, Power};
@@ -830,4 +831,75 @@ fn pool_runs_every_index_once_in_order() {
 #[test]
 fn pool_with_no_budget_runs_nothing() {
     assert!(analyze::pool(20, Duration::ZERO, 4, |i| i).is_empty());
+}
+
+fn sc_model(block: &str) -> Result<Model, String> {
+    let case = "tests/golden/committed/case14.py";
+    Model::load(&format!(
+        "version: 1\ndt: 0.1\npower:\n  case: {case}\n  short_circuit:\n{block}"
+    ))
+}
+
+#[test]
+fn short_circuit_overrides_are_checked() {
+    let ok = [
+        "    grid: {s_sc_mva: 5000, rx: 0, x0x: 2.0, r0x0: 0}\n",
+        "    gens: {generator-1_bus-2: {xdss: 0.15, rdss: 0, sn_mva: 250, cos_phi: 1}}\n",
+        "    branches: {branch-1_1-2: {r0: 0, x0: 0.3, b0: -0.1}, branch-1_4-7: {vector_group: Dyn, sn_mva: 200}}\n",
+        "    branches: {branch-1_1-2: {r0: 0.1, x0: 0}}\n",
+    ];
+    for b in ok {
+        assert!(sc_model(b).is_ok(), "{b}: {:?}", sc_model(b).err());
+    }
+    let bad = [
+        (
+            "    gens: {generator-9_bus-9: {xdss: 0.1}}\n",
+            "generator-9_bus-9",
+        ),
+        ("    branches: {branch-1_9-9: {r0: 0.1}}\n", "branch-1_9-9"),
+        (
+            "    branches: {branch-1_1-2: {vector_group: Dyn}}\n",
+            "vector_group",
+        ),
+        ("    branches: {branch-1_1-2: {sn_mva: 5}}\n", "sn_mva"),
+        ("    branches: {branch-1_4-7: {r0: 0.1}}\n", "r0"),
+        ("    branches: {branch-1_4-7: {x0: 0.1}}\n", "x0"),
+        ("    branches: {branch-1_4-7: {b0: 0.1}}\n", "b0"),
+        ("    gens: {generator-1_bus-2: {cos_phi: 1.5}}\n", "cos_phi"),
+        ("    gens: {generator-1_bus-2: {cos_phi: 0}}\n", "cos_phi"),
+        ("    gens: {generator-1_bus-2: {xdss: 0}}\n", "xdss"),
+        ("    gens: {generator-1_bus-2: {rdss: -1}}\n", "rdss"),
+        ("    gens: {generator-1_bus-2: {sn_mva: 0}}\n", "sn_mva"),
+        ("    grid: {s_sc_mva: 0}\n", "s_sc_mva"),
+        ("    grid: {rx: -1}\n", "grid rx"),
+        ("    grid: {x0x: 0}\n", "x0x"),
+        ("    grid: {r0x0: -1}\n", "r0x0"),
+        ("    grid: {rx: .nan}\n", "grid rx"),
+        ("    branches: {branch-1_1-2: {r0: 0, x0: 0}}\n", "both 0"),
+        ("    branches: {branch-1_7-9: {x0: 0}}\n", "both 0"),
+        ("    branches: {branch-1_1-2: {r0: -1}}\n", "r0"),
+        ("    branches: {branch-1_1-2: {x0: -1}}\n", "x0"),
+        ("    branches: {branch-1_1-2: {b0: .inf}}\n", "b0"),
+        ("    branches: {branch-1_4-7: {sn_mva: 0}}\n", "sn_mva"),
+        ("    grid: {typo: 1}\n", "typo"),
+        ("    typo: {}\n", "typo"),
+    ];
+    for (b, what) in bad {
+        let e = sc_model(b).err().unwrap_or_else(|| panic!("{b} loaded"));
+        assert!(e.contains(what), "{b}: {e}");
+        if !b.contains("typo") {
+            assert!(e.starts_with("power.short_circuit:"), "{b}: {e}");
+        }
+    }
+}
+
+#[test]
+fn a_feeder_refuses_short_circuit() {
+    let f = "tests/fixtures/feeder/ieee13.feeder.json";
+    let e = Model::load(&format!(
+        "version: 1\ndt: 0.1\npower:\n  feeder: {f}\n  short_circuit: {{grid: {{rx: 0.1}}}}\n"
+    ))
+    .err()
+    .unwrap();
+    assert_eq!(e, "power.short_circuit does not apply to a feeder");
 }
