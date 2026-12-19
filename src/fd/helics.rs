@@ -256,6 +256,7 @@ const END_OF_TIME: f64 = 9.0e9;
 const MAX_TIME: f64 = 9_223_372_036.854_774;
 /// The `input_delay` ferrofire sets under `latest` when the HELICS config has no delay (spec, "Spike result": the device sees
 /// physics values this much older; 0 on both sides deadlocks against a physics that also waits on the device).
+#[cfg_attr(not(feature = "helics"), allow(dead_code))]
 const LATEST_INPUT_DELAY: f64 = 0.1;
 
 /// True (and `last` set) when a warning is due at `now`.
@@ -286,6 +287,7 @@ fn next_target(pace: Pace, granted: f64, period: f64) -> f64 {
 /// The input delay `latest` needs set, given the config's text and the delays the federate reports: `None` when the config
 /// has a positive delay already, `Some(default)` when it names none, an error when it sets them all to 0 (candidate 1 of the
 /// spike deadlocks with no delay on either side; it hangs rather than errors).
+#[cfg_attr(not(feature = "helics"), allow(dead_code))]
 fn latest_delay(config: &str, input: f64, output: f64) -> Result<Option<f64>, String> {
     if input > 0.0 || output > 0.0 {
         return Ok(None);
@@ -519,6 +521,7 @@ pub fn spawn_with<F: Federate + Send + 'static>(
 }
 
 /// A private copy of the HELICS JSON with the `--helics-name` and `--helics-broker` flags applied.
+#[cfg_attr(not(feature = "helics"), allow(dead_code))]
 fn private_config(cfg: &HelicsCfg, flags: &crate::helics::Cli) -> Result<PathBuf, String> {
     patched_config(&cfg.config, flags.name.as_deref(), flags.broker.as_deref())
 }

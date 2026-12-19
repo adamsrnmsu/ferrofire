@@ -6,8 +6,9 @@ objects and of the device sees, at the price of an override layer over a library
 
 The spike's `server.py`, its `run.sh` and `wirediff.sh` are gone: the server became `../module.py` (Task 7), and the comparison with
 stock is now `conformance/bacnet/` (the real module through ferrofire, `DUT=rust make conformance PROTO=bacnet`, with a provider so
-that nonzero values are compared too) and `conformance/bacnet-client/` (the client both ways). `out/` keeps what the spike recorded
-(`spike.txt` transcript, `diff.txt` against the golden, `nmap.txt`, `bacnet-spike.pcap.gz`, `server.log`) as the record of this note.
+that nonzero values are compared too) and `conformance/bacnet-client/` (the client both ways). What the spike recorded
+(`spike.txt` transcript, `diff.txt` against the golden, `nmap.txt`, `bacnet-spike.pcap.gz`, `server.log`) was in `out/`. It is now only in
+git history: `git show b6f0c167:modules/bacnet/spike/out/<file>`.
 What follows is the record of the spike as it was run.
 
 ## The golden (new, `conformance/stock/`)
@@ -39,7 +40,7 @@ initiation, duration, Who-Is while disabled), unconfigured outputs (AO/BO 500: e
 
 ## What matched
 
-The transcript of the spike equals the golden except for the differences below (28 diff lines of 499; `out/diff.txt`). On the wire, of 6724
+The transcript of the spike equals the golden except for the differences below (28 diff lines of 499; `diff.txt`). On the wire, of 6724
 server-sent BACnet frames the spike's differ only in the sweep of non-configured types and the trend-log ReadRange. Specifically equal, byte for byte
 where a frame was captured: I-Am (fields and the broadcast form), RP/RPM values, error classes and codes, aborts and rejects, WP/WPM effects incl.
 the AO wrap, the priority arrays after each write, the 4074-entry object list in stock's order, DCC, and `nmap --script bacnet-info`.

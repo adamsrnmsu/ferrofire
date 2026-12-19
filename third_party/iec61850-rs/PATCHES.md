@@ -22,3 +22,8 @@ Not patched here, corrected in ferrofire (`src/fd/mms.rs`, `encode`): `Answer::N
 `access` class, where object-non-existent is 2.
 
 The `fuzz/` crate is its own workspace, so it carries the same `[patch.crates-io]` entry in `fuzz/Cargo.toml`.
+
+Removed from the upstream tree (ferrofire dead-code sweep): `examples/` and `tests/`, except `tests/fixtures/relay.icd`, plus their
+`[[example]]` and `[[test]]` entries in `Cargo.toml`. ferrofire builds only the library, so cargo never compiles them. The unit tests in
+`src/server/log.rs` read `relay.icd`, so it stays. `Cargo.toml.orig` is the unchanged upstream file. On a rebase onto upstream, remove
+these files again.

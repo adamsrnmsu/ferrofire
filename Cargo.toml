@@ -73,7 +73,6 @@ elastic = ["dep:rustls", "dep:rustls-native-certs", "dep:base64"]
 helics = []
 # default-on for the same reason: `ferrofire studio` (src/studio), the diagram workspace, JSON API and MCP server
 studio = ["dep:axum", "dep:tokio-stream", "dep:rmcp", "proto-opcua"]
-all-protocols = ["default", "proto-iec61850", "proto-iccp"]
 
 [profile.release]
 opt-level = 2

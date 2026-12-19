@@ -26,7 +26,7 @@ and the harness in [bench/profile/](../bench/profile/). Date: 2026-11-13.
   ([rec.sh](../bench/profile/rec.sh)). `perf_event_paranoid` was set to -1 for the runs and restored to 2.
 - **Build.** In `ff-rust:22.04` with `CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0`, `CARGO_TARGET_DIR=/src/target-prof`,
   `CARGO_PROFILE_RELEASE_DEBUG=true CARGO_PROFILE_RELEASE_STRIP=false RUSTFLAGS='-C force-frame-pointers=yes'`,
-  `cargo build --release --features all-protocols --bin ferrofire`, plus `bench/client` (ffbench) and `bench/control`
+  `cargo build --release --bin ferrofire`, plus `bench/client` (ffbench) and `bench/control`
   (ffcontrol). opt-level stays 2 as in `Cargo.toml`. `target-prof` is excluded via `.git/info/exclude` only.
 - **Workloads** run the same binary in `ffprof-perf:22.04` (glibc 2.35, same ABI as `ff-rust:22.04`) on a docker network
   `ffprof`, repo mounted at `/src`. Steady-state windows were 40-46 s (25 s for the sweep).

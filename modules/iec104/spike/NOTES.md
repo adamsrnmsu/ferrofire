@@ -6,7 +6,8 @@ stock `bennu-field-device` (spec "Fidelity bar", field-device-spec.md 4.3)? Answ
 Run: `./run.sh stock|c104 single|double` (containers `ff-sdd-t0-*`, removed on exit; `PROBE=<file>` swaps the probe; `KEEP=1`
 keeps the container). `server.py` is the c104 server with the stock sample map (`ep/iec60870-5-104-server.xml`, `<subtype>` added
 as in conformance/stock/iec104-server.xml): binary-output 0,1; analog-output 2,3; binary-input 100,101; analog-input 102,103; CA 1.
-`probe_ext.py` is a wider master probe (acks with N(R), decodes COT; periodic COT 1 frames are summarised). Transcripts in `out/`.
+`probe_ext.py` is a wider master probe (acks with N(R), decodes COT; periodic COT 1 frames are summarised). The transcripts
+were in `out/` and are now only in git history: `git show b6f0c167:modules/iec104/spike/out/<file>`.
 `control_only.py` is the isolated check for the control-point-only case.
 
 ## The blocker: outputs cannot be both in the GI and commandable at one IOA
@@ -30,7 +31,7 @@ Stock has an output at IOA 0 that (a) appears in the GI as `M_SP_NA_1`/`M_ME_NC_
 So at least one of {GI content incl. outputs, command handling, IOA from `address`} cannot be matched. That is the stop condition
 the design names. No Task 1 work started.
 
-## What matched (monitor points only, `out/*-single.txt`, `out/*-probe104.txt`)
+## What matched (monitor points only, `*-single.txt`, `*-probe104.txt`)
 
 - STARTDT con, CA 1, IOA 3 bytes.
 - GI QOI 20: ACT_CON (COT 7), `M_SP_NA_1` vsq 4 COT 20 (IOA 0,1,100,101), `M_ME_NC_1` vsq 4 COT 20 (2,3,102,103, QDS 0), ACT_TERM

@@ -11,7 +11,7 @@ use crate::pull::{read_chunk, requests, update_msg, validate_tries};
 use crate::transport::{self, Requester, DEFAULT_PUBLISH};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
-use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::net::{IpAddr, UdpSocket};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -491,14 +491,6 @@ fn print_lines(lines: impl Iterator<Item = String>) {
 
 fn print(rows: &[Row], json: bool) {
     print_lines(rows.iter().map(|r| if json { r.json() } else { r.text() }));
-}
-
-/// The interface to join a group on: `*` or none is the default one.
-pub fn nic(iface: Option<String>) -> Result<Ipv4Addr, String> {
-    iface.map_or(Ok(Ipv4Addr::UNSPECIFIED), |i| {
-        i.parse()
-            .map_err(|_| format!("interface `{i}`: only IPv4 addresses are supported"))
-    })
 }
 
 /// The socket `watch` listens on. A multicast group is joined on a socket bound with SO_REUSEADDR/SO_REUSEPORT like a field
