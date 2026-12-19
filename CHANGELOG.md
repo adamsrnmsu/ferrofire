@@ -1,3 +1,11 @@
+# [2026.12.19](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.18...v2026.12.19) - 2026-12-19
+
+### 🚀 Features
+
+- _(studio)_ PV and QV voltage stability curves in the Power tab (#147) [_(6e8371a)_](https://github.com/adamsrnmsu/ferrofire/commit/6e8371a235d1ca10ea01b16473df7c92807bce27) ([PR 147](https://github.com/adamsrnmsu/ferrofire/pull/147))
+
+- _(studio)_ IEC 60909 short circuit in the Power tab (#145) [_(f51b6cd)_](https://github.com/adamsrnmsu/ferrofire/commit/f51b6cde8b94379b45ba61e02344e8f40cee551c) ([PR 145](https://github.com/adamsrnmsu/ferrofire/pull/145))
+
 # [2026.12.18](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.2...v2026.12.18) - 2026-12-18
 
 ### 🚀 Features
