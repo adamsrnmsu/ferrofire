@@ -69,7 +69,10 @@ pub enum Bound {
 }
 
 /// Bind a server endpoint that may be a serial device path (`<modbus-server>`, `<dnp3-server>`). A failure is the caller's to log.
-pub async fn bind(ep: &str, cfg: &Serial) -> Result<Bound, String> {
+pub async fn bind(
+    ep: &str,
+    #[cfg_attr(not(feature = "proto-serial"), allow(unused_variables))] cfg: &Serial,
+) -> Result<Bound, String> {
     match parse(ep)? {
         Endpoint::Tcp(_) => listen(ep).await.map(Bound::Tcp),
         Endpoint::Udp(a) => UdpSocket::bind(a)
@@ -358,7 +361,10 @@ pub async fn connect(ep: &str) -> Result<Conn, String> {
 }
 
 /// `connect`, a serial device opened with `cfg`.
-pub async fn connect_with(ep: &str, cfg: &Serial) -> Result<Conn, String> {
+pub async fn connect_with(
+    ep: &str,
+    #[cfg_attr(not(feature = "proto-serial"), allow(unused_variables))] cfg: &Serial,
+) -> Result<Conn, String> {
     if let Some(name) = tcp_name(ep) {
         return connect_name(name).await;
     }

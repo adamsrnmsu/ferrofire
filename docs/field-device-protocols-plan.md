@@ -105,7 +105,7 @@ pub static REGISTRY: &[(&str, Start)] = &[            // Start = fn(Node, &mut T
   connector or `tokio-serial` path, feature `proto-serial`), `command_interface::serve(endpoint, store, tags)` (ZMTP REP, same code as the REQ
   client of ww-otj.34), `Range` scaling, a fuzz-target template for frame parsers.
 - **Enable by feature and by config.** Cargo features `proto-modbus`, `proto-dnp3`, `proto-iec104`, `proto-bacnet`, `proto-serial` are default
-  (the parity set); extras (`proto-s7`, `proto-mqtt`, `proto-opcua`, `proto-fins`, ...) default-off, `all-protocols` for the fat build. A module
+  (the parity set); extras (`proto-s7`, `proto-mqtt`, `proto-opcua`, `proto-fins`, ...) default-off. A module
   runs only if its tag is in `<comms>`; a tag whose feature is off is a load error naming the feature; `ferrofire field-device --list-protocols`
   prints the compiled registry. No tag ever needs a string kind (SunSpec is out), so the datastore stays `bool | f64`.
 - **Loader requirements this surfaces:** (a) one `str::replace("</modbus-tcp-client>", "</modbus-client>")` before `roxmltree`, because stock

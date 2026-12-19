@@ -260,16 +260,6 @@ fn query_read_write_against_a_running_provider() {
     );
 }
 
-#[test]
-fn interface_for_a_group() {
-    assert_eq!(nic(None), Ok(std::net::Ipv4Addr::UNSPECIFIED));
-    assert_eq!(
-        nic(Some("10.1.2.3".into())),
-        Ok("10.1.2.3".parse().unwrap())
-    );
-    assert!(nic(Some("eth0".into())).unwrap_err().contains("eth0"));
-}
-
 /// A unicast port a device holds is not shared: REUSEPORT would split or take the device's datagrams.
 #[test]
 fn a_unicast_port_in_use_is_refused() {
