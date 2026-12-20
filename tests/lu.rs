@@ -22,7 +22,7 @@ fn matvec(a: &[f64], n: usize, x: &[f64]) -> Vec<f64> {
 fn assert_solves(a: &[f64], n: usize, tol: f64) {
     let mut r = Rng(0x9e3779b97f4a7c15 ^ n as u64);
     let want: Vec<f64> = (0..n).map(|_| r.next() * 10.0).collect();
-    let got = lu_solve(a.to_vec(), n, matvec(a, n, &want)).unwrap();
+    let got = lu_solve(a, n, matvec(a, n, &want)).unwrap();
     for (w, g) in want.iter().zip(&got) {
         assert!((w - g).abs() < tol, "n={n}: want {w} got {g}");
     }
@@ -71,7 +71,7 @@ fn pivots_when_the_diagonal_is_zero() {
 fn solves_a_kkt_matrix_with_a_zero_block() {
     // [M A'; A 0], the shape of the MIPS Newton step (power::mips)
     let a = [2.0, 0.0, 1.0, 0.0, 2.0, 1.0, 1.0, 1.0, 0.0];
-    let x = lu_solve(a.to_vec(), 3, vec![0.0, 0.0, 1.0]).unwrap();
+    let x = lu_solve(&a, 3, vec![0.0, 0.0, 1.0]).unwrap();
     for (g, w) in x.iter().zip([0.5, 0.5, -1.0]) {
         assert!((g - w).abs() < 1e-12, "{x:?}");
     }
@@ -81,7 +81,7 @@ fn solves_a_kkt_matrix_with_a_zero_block() {
 fn lu_solve_exact_takes_a_tiny_pivot() {
     // a pivot of 1e-15 of the largest entry: below the 1e-13 of `lu_solve`
     let a = [1e3, 0.0, 0.0, 1e-12];
-    assert!(lu_solve(a.to_vec(), 2, vec![1.0, 1.0]).is_err());
+    assert!(lu_solve(&a, 2, vec![1.0, 1.0]).is_err());
     let x = ferrofire::power::lu::lu_solve_exact(&a, 2, vec![1.0, 1.0]).unwrap();
     assert_eq!(x, [1e-3, 1e12]);
     // a zero pivot is still singular
@@ -116,14 +116,14 @@ fn solves_a_network_like_matrix() {
 
 #[test]
 fn nothing_to_solve() {
-    assert_eq!(lu_solve(vec![], 0, vec![]).unwrap(), Vec::<f64>::new());
-    assert_eq!(lu_solve(vec![4.0], 1, vec![2.0]).unwrap(), vec![0.5]);
+    assert_eq!(lu_solve(&[], 0, vec![]).unwrap(), Vec::<f64>::new());
+    assert_eq!(lu_solve(&[4.0], 1, vec![2.0]).unwrap(), vec![0.5]);
 }
 
 #[test]
 fn singular_matrices_fail() {
     let sing = |a: Vec<f64>, n: usize| {
-        let e = lu_solve(a, n, vec![1.0; n]).unwrap_err();
+        let e = lu_solve(&a, n, vec![1.0; n]).unwrap_err();
         assert_eq!(e, "singular matrix");
     };
     sing(vec![0.0; 9], 3); // all zero
@@ -142,7 +142,7 @@ fn singular_matrices_fail() {
 #[test]
 fn a_pivot_just_above_the_threshold_solves() {
     // the second pivot is 1e-12 of the scale: above 1e-13, so no error
-    assert!(lu_solve(vec![1.0, 1.0, 1.0, 1.0 + 1e-12], 2, vec![1.0, 1.0]).is_ok());
+    assert!(lu_solve(&[1.0, 1.0, 1.0, 1.0 + 1e-12], 2, vec![1.0, 1.0]).is_ok());
 }
 
 fn solve_sparse(c: &Csc, b: Vec<f64>) -> Result<Vec<f64>, String> {
@@ -156,7 +156,7 @@ fn sparse_matches_dense() {
         let a = sparse(n, 3, 1000 + k as u64, true);
         let c = Csc::from_dense(&a, n);
         let b: Vec<f64> = (0..n).map(|i| (i % 5) as f64 - 2.0).collect();
-        let want = lu_solve(a.clone(), n, b.clone()).unwrap();
+        let want = lu_solve(&a, n, b.clone()).unwrap();
         let got = solve_sparse(&c, b).unwrap();
         for (w, g) in want.iter().zip(&got) {
             assert!((w - g).abs() < 1e-12, "n={n}: want {w} got {g}");

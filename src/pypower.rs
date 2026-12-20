@@ -76,12 +76,7 @@ impl Rng {
         Rng(seed | 1)
     }
     pub fn seeded() -> Rng {
-        Rng::from_seed(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or_default(),
-        )
+        Rng::from_seed(crate::clock::now().as_nanos() as u64)
     }
     pub fn uniform(&mut self, lo: f64, hi: f64) -> f64 {
         self.0 ^= self.0 << 13;

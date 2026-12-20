@@ -595,10 +595,7 @@ mod tests {
     }
 
     fn tags() -> Tags {
-        let mut t = Tags::default();
-        t.add_internal("bi", Kind::Binary).unwrap();
-        t.add_internal("an", Kind::Analog).unwrap();
-        t
+        crate::fd::proto::testkit::tags(&[("bi", Kind::Binary), ("an", Kind::Analog)])
     }
 
     fn parse(inner: &str, opts: &Opts) -> Result<Outstation, ConfigError> {
@@ -611,7 +608,7 @@ mod tests {
     const HEAD: &str = "<endpoint>tcp://127.0.0.1:1</endpoint><address>10</address>";
 
     fn err(inner: &str) -> String {
-        parse(inner, &Opts::default()).err().expect("an error").0
+        crate::fd::proto::testkit::err_of(parse(inner, &Opts::default()))
     }
 
     #[test]

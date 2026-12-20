@@ -5,7 +5,6 @@ use crate::hint::lock;
 use std::fmt::{Display, Write as _};
 use std::io::Write;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Lines are queued under a short lock and written by a thread of its own, so no request runtime worker ever waits in write(2).
 pub struct EventLog {
@@ -60,12 +59,6 @@ pub fn stamp(local_secs: i64) -> String {
         rem % 3600 / 60,
         rem % 60
     )
-}
-
-fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
 }
 
 impl EventLog {
@@ -140,7 +133,7 @@ impl EventLog {
         if !self.enabled {
             return;
         }
-        let now = now_secs();
+        let now = crate::clock::now().as_secs() as i64;
         let mut p = lock(&self.shared.pending);
         if p.at.is_empty() || p.sec != now {
             (p.sec, p.at) = (now, stamp(now + crate::sys::utc_offset(now)));

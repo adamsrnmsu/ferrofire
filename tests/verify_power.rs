@@ -784,7 +784,7 @@ fn lu_matches_scipy_splu_on_the_case300_jacobian() {
         a[*r as usize * n + *c as usize] += v;
     }
     let want = vec("x");
-    let got = pf::lu_solve(a, n, vec("b")).unwrap();
+    let got = pf::lu_solve(&a, n, vec("b")).unwrap();
     let scale = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
     let err = want
         .iter()

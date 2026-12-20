@@ -353,7 +353,7 @@ fn read_subs(cfg: &HelicsCfg, store: &Store, fed: &mut dyn Federate) -> Result<(
                 Value::Analog(x) => x,
                 Value::Binary(b) => f64::from(u8::from(b)),
             };
-            store.publish(&s.name, x, super::input::unix_now());
+            store.publish(&s.name, x, crate::clock::now().as_secs());
         }
     }
     Ok(())

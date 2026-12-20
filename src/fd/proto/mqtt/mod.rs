@@ -21,7 +21,7 @@ use rumqttc::{
     Transport,
 };
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 /// How often the session looks at the store for changes.
@@ -230,13 +230,6 @@ fn qos(q: u8) -> QoS {
     }
 }
 
-fn unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
 impl Client {
     fn options(&self, will: Out) -> Result<MqttOptions, String> {
         let b = &self.link.broker;
@@ -314,7 +307,7 @@ impl Client {
                 }
                 _ = tick.tick(), if up => {
                     let now = start.elapsed().as_millis() as u64;
-                    let outs = self.engine.tick(store, now, unix_ms());
+                    let outs = self.engine.tick(store, now, crate::clock::now().as_millis() as u64);
                     self.send_all(&client, outs);
                 }
                 ev = events.poll() => match ev {
@@ -370,10 +363,7 @@ mod tests {
     use crate::model::Kind;
 
     fn tags() -> Tags {
-        let mut t = Tags::default();
-        t.add_internal("lvl", Kind::Analog).unwrap();
-        t.add_internal("pump", Kind::Binary).unwrap();
-        t
+        crate::fd::proto::testkit::tags(&[("lvl", Kind::Analog), ("pump", Kind::Binary)])
     }
 
     fn parse_in(device: &str, inner: &str, opts: &Opts) -> Result<Client, ConfigError> {
@@ -393,7 +383,7 @@ mod tests {
     }
 
     fn err(inner: &str) -> String {
-        parse(inner).err().expect("an error").0
+        crate::fd::proto::testkit::err_of(parse(inner))
     }
 
     #[test]
@@ -633,11 +623,6 @@ mod tests {
             .err()
             .unwrap();
         assert!(e.0.contains("cannot be a topic level"), "{e}");
-    }
-
-    #[test]
-    fn the_clock_is_unix_milliseconds() {
-        assert!(unix_ms() > 1_700_000_000_000, "{}", unix_ms());
     }
 
     #[test]

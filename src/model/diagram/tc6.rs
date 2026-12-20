@@ -13,6 +13,7 @@ use super::ladder::{
     address_ok, Coil, CoilMode, Compare, Contact, Counter, CounterKind, Edge, Math, MathOp, Move,
     Node, Operand, Parallel, Program, Rung, Timer, TimerKind, Var, VarType,
 };
+use crate::gt::escape as esc;
 use roxmltree::Document;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
@@ -1018,20 +1019,6 @@ fn parallel(g: &mut G) -> bool {
 
 const HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!-- written by ferrofire; the namespace and element names are unverified against a file OpenPLC Editor saved -->\n";
-
-fn esc(s: &str) -> String {
-    let mut o = String::new();
-    for c in s.chars() {
-        match c {
-            '&' => o.push_str("&amp;"),
-            '<' => o.push_str("&lt;"),
-            '>' => o.push_str("&gt;"),
-            '"' => o.push_str("&quot;"),
-            c => o.push(c),
-        }
-    }
-    o
-}
 
 fn text(o: &Operand) -> String {
     match o {

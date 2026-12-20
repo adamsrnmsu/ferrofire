@@ -426,16 +426,12 @@ mod tests {
     use std::sync::mpsc;
 
     fn tags() -> Tags {
-        let mut t = Tags::default();
-        for (n, k) in [
+        crate::fd::proto::testkit::tags(&[
             ("bi", Kind::Binary),
             ("an", Kind::Analog),
             ("bo", Kind::Binary),
             ("ao", Kind::Analog),
-        ] {
-            t.add_internal(n, k).unwrap();
-        }
-        t
+        ])
     }
 
     fn parse(inner: &str, opts: &Opts) -> Result<Server, ConfigError> {
@@ -445,7 +441,7 @@ mod tests {
     }
 
     fn err(inner: &str) -> String {
-        parse(inner, &Opts::default()).err().expect("an error").0
+        crate::fd::proto::testkit::err_of(parse(inner, &Opts::default()))
     }
 
     const POINTS: &str = "<binary-input><tag>bi</tag></binary-input><analog-input><tag>an</tag></analog-input><binary-output><tag>bo</tag></binary-output><analog-output><tag>ao</tag><sbo>1</sbo></analog-output>";

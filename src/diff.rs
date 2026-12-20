@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, clap::Args)]
 pub struct DiffArgs {
@@ -285,12 +285,6 @@ fn truth(req: &mut dyn Requester, rigs: &[Rig]) -> Result<HashMap<String, f64>, 
     Ok(out)
 }
 
-fn now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
-}
-
 fn rigs(path: &str, timeout: Duration) -> Result<Vec<Rig>, String> {
     let yaml = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     Ok(parse_map(&yaml)?
@@ -305,7 +299,7 @@ fn rigs(path: &str, timeout: Duration) -> Result<Vec<Rig>, String> {
 
 /// One comparison of every RTU with the provider; prints the findings and returns how many there were.
 fn cycle(req: &mut dyn Requester, rigs: &mut [Rig], tol: f64, json: bool) -> Result<u64, String> {
-    let (t, want) = (now(), truth(req, rigs)?);
+    let (t, want) = (crate::clock::now().as_secs_f64(), truth(req, rigs)?);
     let found: Vec<Finding> = rigs.iter_mut().flat_map(|r| r.check(&want, tol)).collect();
     for f in &found {
         println!("{}", if json { f.json(t) } else { f.text(t) });

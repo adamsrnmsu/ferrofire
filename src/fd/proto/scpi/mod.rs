@@ -465,12 +465,12 @@ mod tests {
     use crate::model::Kind;
 
     fn tags() -> Tags {
-        let mut t = Tags::default();
-        t.add_internal("level", Kind::Analog).unwrap();
-        t.add_internal("pump.run", Kind::Binary).unwrap();
-        t.add_internal("1st-stage", Kind::Analog).unwrap();
-        t.add_internal("Pump_Run", Kind::Binary).unwrap();
-        t
+        crate::fd::proto::testkit::tags(&[
+            ("level", Kind::Analog),
+            ("pump.run", Kind::Binary),
+            ("1st-stage", Kind::Analog),
+            ("Pump_Run", Kind::Binary),
+        ])
     }
 
     fn parse(inner: &str, opts: &Opts) -> Result<Server, ConfigError> {
@@ -484,7 +484,7 @@ mod tests {
     }
 
     fn err(inner: &str) -> String {
-        parse(inner, &Opts::default()).err().expect("an error").0
+        crate::fd::proto::testkit::err_of(parse(inner, &Opts::default()))
     }
 
     fn point(tag: &str, extra: &str) -> String {

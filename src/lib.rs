@@ -6,6 +6,7 @@
 pub mod bench;
 pub mod bennu;
 pub mod bundle;
+pub mod clock;
 pub mod datagram;
 pub mod diff;
 pub mod doctor;

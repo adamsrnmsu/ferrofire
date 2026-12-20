@@ -11,7 +11,7 @@ use crate::fd::store::{Store, WriteError};
 use crate::model::Value;
 use roxmltree::Node;
 use std::net::{SocketAddr, UdpSocket};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{interval, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
@@ -85,8 +85,7 @@ fn open(group: &str) -> Result<(UdpSocket, SocketAddr), String> {
 
 /// The datagrams for `points`, numbered from `seq` as cycle `cyc`.
 fn datagrams(group: &str, points: &[&(String, Value)], seq: u64, cyc: u64) -> Vec<Vec<u8>> {
-    let t = SystemTime::now().duration_since(UNIX_EPOCH);
-    let t = t.map_or(0, |d| d.as_nanos() as u64);
+    let t = crate::clock::now().as_nanos() as u64;
     datagrams_msg(&group_for(group), &message(points), seq, cyc, t)
 }
 

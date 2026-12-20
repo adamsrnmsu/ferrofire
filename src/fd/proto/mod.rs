@@ -40,6 +40,22 @@ pub trait Module: Send + 'static {
     fn run(self, store: Store, stop: CancellationToken) -> impl Future<Output = ()> + Send;
 }
 
+/// A bitwise reflected CRC-16 (Modbus RTU, DNP3 link): `poly` is the reflected polynomial. The caller complements the result if its CRC does.
+#[cfg(any(feature = "proto-modbus", feature = "proto-dnp3"))]
+pub fn crc16_reflected(poly: u16, init: u16, data: &[u8]) -> u16 {
+    data.iter().fold(init, |mut crc, b| {
+        crc ^= u16::from(*b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                crc >> 1 ^ poly
+            } else {
+                crc >> 1
+            };
+        }
+        crc
+    })
+}
+
 /// The text of child `key` (or `default`), which must satisfy `ok`; `rule` says what a name is, for the error.
 pub fn name_in(
     n: Node,
@@ -202,6 +218,27 @@ pub fn list(registry: &[(&str, Start)]) -> String {
         out.push_str(&format!("  {tag} (feature {feature})\n"));
     }
     out
+}
+
+/// Shared by the protocol modules' unit tests.
+#[cfg(test)]
+pub(crate) mod testkit {
+    use super::*;
+    use crate::model::Kind;
+
+    /// A tag table holding these internal tags.
+    pub fn tags(list: &[(&str, Kind)]) -> Tags {
+        let mut t = Tags::default();
+        for &(n, k) in list {
+            t.add_internal(n, k).unwrap();
+        }
+        t
+    }
+
+    /// The message of a config error; the result must be an error.
+    pub fn err_of<T>(r: Result<T, ConfigError>) -> String {
+        r.err().expect("expected a config error").0
+    }
 }
 
 #[cfg(test)]

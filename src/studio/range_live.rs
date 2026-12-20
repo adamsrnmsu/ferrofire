@@ -453,7 +453,7 @@ impl RangeHub {
             conn,
             tx: broadcast::channel(256).0,
             t0: Instant::now(),
-            wall0_ms: unix_ms(),
+            wall0_ms: crate::clock::now().as_millis() as u64,
             skew_ms: AtomicU64::new(0),
             clients: AtomicUsize::new(0),
             connected: AtomicBool::new(false),
@@ -885,11 +885,6 @@ fn all_values(l: &Live) -> BTreeMap<String, f64> {
     let mut all = l.gateway.clone();
     all.extend(l.values.clone());
     all
-}
-
-fn unix_ms() -> u64 {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    since.unwrap_or_default().as_millis() as u64
 }
 
 /// What one read of the provider brought, and when.

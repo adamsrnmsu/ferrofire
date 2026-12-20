@@ -240,9 +240,7 @@ pub(super) fn matvec(y: &[C], v: &[C]) -> Vec<C> {
 }
 
 /// Solve A x = b (sparse LU with partial pivoting, see `lu`); Err when singular.
-pub fn lu_solve(a: Vec<f64>, n: usize, b: Vec<f64>) -> Result<Vec<f64>, String> {
-    super::lu::lu_solve(&a, n, b)
-}
+pub use super::lu::lu_solve;
 
 /// Power mismatch at the unknowns: P of pv+pq, then Q of pq.
 pub(super) fn mismatch(ybus: &[C], sbus: &[C], v: &[C], pv: &[usize], pq: &[usize]) -> Vec<f64> {
@@ -342,7 +340,7 @@ pub(super) fn newtonpf(
     while !converged && i < o.max_it && norm_inf(&f).is_finite() {
         i += 1;
         let j = jacobian(ybus, &v, pv, pq);
-        let dx = lu_solve(j, f.len(), f.iter().map(|x| -x).collect())?;
+        let dx = lu_solve(&j, f.len(), f.iter().map(|x| -x).collect())?;
         v = step_voltages(&v, &dx, pv, pq);
         f = mismatch(ybus, sbus, &v, pv, pq);
         converged = norm_inf(&f) < o.tol;
@@ -489,7 +487,7 @@ fn dc_angles(
         .iter()
         .map(|&r| pbus[r] - ref_.iter().map(|&c| d.bm[r * nb + c] * va0[c]).sum::<f64>())
         .collect();
-    let x = if m > 0 { lu_solve(a, m, rhs)? } else { vec![] };
+    let x = lu_solve(&a, m, rhs)?;
     let mut va = va0.clone();
     for (i, &r) in pvpq.iter().enumerate() {
         va[r] = x[i];
