@@ -1,7 +1,7 @@
 //! `<iec60870-5-104-server>` over real sockets: a master that frames APDUs by hand. The rules are stock's
 //! (`qa/conformance/iec104/STOCK.md`); `qa/conformance/iec104` checks the same against the stock transcript.
 
-mod common;
+use crate::common;
 use common::ports::free_port;
 
 use ferrofire::fd::proto::iec104::Server;

@@ -21,16 +21,16 @@ Modbus uses MBAP framing on the port by default: no slave byte and no CRC, as st
 
 With `<framing>rtu</framing>`, `<unit-id>` is required on a `<modbus-connection>` and on a `<modbus-server>`. It must be from 1 to 247, or the config does not load. Address 0 is broadcast, and no slave answers it, so a client with unit id 0 would never get a reply. An RTU server answers only its own unit id. It never replies to a broadcast frame.
 
-`tests/serial_rtu.rs` puts our client and our server on a pty pair in `rtu` and in `mbap` framing. A pty has no parity bit, so the parity setting is tested only as a mapping.
+`tests/it_fd/serial_rtu.rs` puts our client and our server on a pty pair in `rtu` and in `mbap` framing. A pty has no parity bit, so the parity setting is tested only as a mapping.
 
 DNP3 uses opendnp3's `SerialSettings` defaults. The client address is 1, and the link, transport and application layers are as on TCP. The `asyncOpenDelay` (500 ms) is declared in `SerialSettings.h` and the library never reads it, so there is no delay after open. A port that cannot be opened is retried as a refused connection is.
 
-`tests/serial_clients.rs` puts a pty pair between our client and our TCP server. `tests/serial_servers.rs` puts one between our TCP client and our server on the pty. Against stock, `qa/conformance/stock/ptyrelay.py` runs both clients and both servers on a pty in the stock image (`SERIAL=`, qa/conformance/README.md "Serial endpoints"). Ours equals stock there too.
+`tests/it_fd/serial_clients.rs` puts a pty pair between our client and our TCP server. `tests/it_fd/serial_servers.rs` puts one between our TCP client and our server on the pty. Against stock, `qa/conformance/stock/ptyrelay.py` runs both clients and both servers on a pty in the stock image (`SERIAL=`, qa/conformance/README.md "Serial endpoints"). Ours equals stock there too.
 
 **UDP endpoints (DNP3 master).** A `<dnp3-connection>` endpoint `udp://ip:port` is a UDP socket on an ephemeral port, connected to the outstation
 (`net::connect`, `Conn::Udp`): one write is one datagram (a request's link frames go out together), one read one whole datagram (the master reads into a 64 KiB
 buffer, so nothing is cut). Connecting always succeeds. A datagram to a port where nothing listens comes back as ICMP port unreachable, which Linux reports on the
-next send, so the master's next request or keep-alive fails and the connection is made anew with the usual backoff. `tests/dnp3_udp.rs` runs our master
+next send, so the master's next request or keep-alive fails and the connection is made anew with the usual backoff. `tests/it_proto/dnp3_udp.rs` runs our master
 against our outstation over UDP. The Modbus client refuses `udp://`.
 
 ## Config
@@ -205,8 +205,8 @@ configuration as one field device, and [Hardware in the loop](hil.md) says how t
 
 ## Tests
 
-`tests/modbus_client.rs`, `tests/dnp3_master.rs` and `tests/iec104_master.rs` (the stock transcripts replayed in one process, the framing
+`tests/it_fd/modbus_client.rs`, `tests/dnp3_master.rs` and `tests/iec104_master.rs` (the stock transcripts replayed in one process, the framing
 rules a transcript cannot show), `tests/iec104_fep.rs` (the 104 FEP against our server; by hand against the stock server image),
 `tests/fd_fep.rs` (whole devices: gateway, write-down without echo, a peer that is down or silent, a write while it is down, NaN and
-range ends, exception 2), `tests/cmdif_net.rs`, unit tests beside the code, fuzz targets `fd_cmdif`, `fd_modbus_client` and `fd_dnp3_master`, and
+range ends, exception 2), `tests/it_proto/cmdif_net.rs`, unit tests beside the code, fuzz targets `fd_cmdif`, `fd_modbus_client` and `fd_dnp3_master`, and
 against stock bennu: `make conformance PROTO=modbus-client`, `PROTO=dnp3-client` and `PROTO=iec104-client` ([the conformance README](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/conformance/README.md#field-device-clients)).

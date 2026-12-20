@@ -2,7 +2,7 @@
 //! finding the core channel, a link's life (create, write, read, readstb, clear, destroy), links dying with their connection, and the
 //! status system shared with the raw socket.
 
-mod common;
+use crate::common;
 
 use common::scpi::{free_port, load};
 use ferrofire::fd::proto::scpi::vxi11::{record, CORE_PROG, PMAP_PROG};

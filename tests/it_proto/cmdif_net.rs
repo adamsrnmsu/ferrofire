@@ -1,8 +1,7 @@
 //! The command interface over a real ZMTP socket: a REQ client (what bennu-probe is) gets one NUL-terminated reply per request,
 //! a request is read up to its NUL, and the socket stops with the device.
 
-#[path = "common/ports.rs"]
-mod ports;
+use crate::common::ports;
 use ports::free_port;
 
 use ferrofire::fd::cmdif::{serve, Points};

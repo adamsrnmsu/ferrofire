@@ -2,7 +2,7 @@
 //! whatever bytes arrive, in whatever chunks, nothing panics, memory stays bounded and a violation is a `Close`.
 //! Seeds are the requests of the recorded stock transcripts, mutated.
 
-mod common;
+use crate::common;
 
 use ferrofire::fd::proto::dnp3::outstation::{Close, Conn, Device, Sink};
 use std::time::Duration;

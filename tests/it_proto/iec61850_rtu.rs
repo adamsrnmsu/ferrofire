@@ -3,7 +3,7 @@
 //! runs as root); without it the subscriber says so and the test is skipped.
 #![cfg(feature = "proto-iec61850")]
 
-mod common;
+use crate::common;
 
 use common::clients::*;
 use ferrofire::model::Value;

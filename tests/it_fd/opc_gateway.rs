@@ -2,7 +2,7 @@
 //! section 11): the gateway is the translated field device, the RTUs are our own Modbus server and DNP3 outstation in the same
 //! process, the client is async-opcua. A tap between gateway and RTU shows the bytes on the wire.
 
-mod common;
+use crate::common;
 
 use common::clients::*;
 use common::modbus::{frame, good};

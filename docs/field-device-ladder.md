@@ -88,8 +88,8 @@ writes; that is the config author's job.
    ladder file hashes as absent; the restart waits for it to be stable, and a restart onto a missing file fails with
    the file name and backs off like any failed start.
 
-An OpenPLC Editor project exported as PLCopen XML takes the same path (a studio export loads and runs on the real binary, checked by hand, but `tests/fd_ladder.rs` deploys only JSON and the hand-written fixture). Modbus clients then read the `%Q` coils the device
-serves (`tests/fd_ladder.rs` drives start, high and stop over Modbus and compares the changes with a plc block).
+An OpenPLC Editor project exported as PLCopen XML takes the same path (a studio export loads and runs on the real binary, checked by hand, but `tests/it_fd/fd_ladder.rs` deploys only JSON and the hand-written fixture). Modbus clients then read the `%Q` coils the device
+serves (`tests/it_fd/fd_ladder.rs` drives start, high and stop over Modbus and compares the changes with a plc block).
 
 ## Not supported
 

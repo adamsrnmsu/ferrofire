@@ -2,7 +2,7 @@
 //! machines are the same ones `dnp3_golden.rs` replays against stock); what is new is the socket: one datagram per request and
 //! per response, the reply to whoever sent, no master slot, and a master that takes a refused datagram for a lost connection.
 
-mod common;
+use crate::common;
 use common::ports::free_port;
 
 use common::clients::*;
@@ -13,9 +13,9 @@ use ferrofire::fd::proto::REGISTRY;
 use std::time::Duration;
 use tokio::net::UdpSocket;
 
-const SERVER: &str = include_str!("../qa/conformance/stock/server-dnp3.xml");
-const CLIENT: &str = include_str!("../qa/conformance/stock/client-dnp3.xml");
-const MODBUS_CLIENT: &str = include_str!("../qa/conformance/stock/client-modbus.xml");
+const SERVER: &str = include_str!("../../qa/conformance/stock/server-dnp3.xml");
+const CLIENT: &str = include_str!("../../qa/conformance/stock/client-dnp3.xml");
+const MODBUS_CLIENT: &str = include_str!("../../qa/conformance/stock/client-modbus.xml");
 
 /// The stock master's first frame (qa/conformance/stock/client-dnp3-raw.golden): a class 0 read from master 1 to outstation 10.
 const CLASS0: &str = "05640bc40a000100acd1c0c0013c0106ff50";

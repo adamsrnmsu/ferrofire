@@ -59,7 +59,7 @@ fn fixture(name: &str) -> std::path::PathBuf {
 }
 
 #[test]
-#[ignore]
+#[ignore = "manual recorder: run with --ignored to rewrite tests/fixtures/islands/unsplit"]
 fn record_unsplit_fixtures() {
     for (name, text) in unsplit() {
         std::fs::write(fixture(name), text).unwrap();
@@ -672,7 +672,7 @@ fn no_system_frequency_means_zero() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "wall-clock timing: too slow under coverage instrumentation in CI; run with cargo test --release -- --ignored"]
 fn two_hundred_generators_step_fits() {
     let mut m = Model::load(&ring(200, false)).unwrap();
     let t = std::time::Instant::now();

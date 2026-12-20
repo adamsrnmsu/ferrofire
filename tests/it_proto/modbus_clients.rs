@@ -1,7 +1,7 @@
 //! An independent Modbus client library (tokio-modbus, not ours, not bennu's) against our server: what it reads and writes must
 //! agree with the datastore. The same is done with pymodbus and libmodbus' mbpoll in `make conformance PROTO=modbus`.
 
-mod common;
+use crate::common;
 
 use common::modbus::*;
 use ferrofire::model::Value;

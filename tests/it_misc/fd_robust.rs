@@ -6,7 +6,7 @@ use ferrofire::fd::input;
 use ferrofire::fd::store::{Layout, Store};
 use ferrofire::model::Kind;
 
-const RTU1: &str = include_str!("conformance/rtu-1.xml");
+const RTU1: &str = include_str!("../conformance/rtu-1.xml");
 
 /// xorshift64*: a seeded generator, so a failure repeats.
 struct Rng(u64);

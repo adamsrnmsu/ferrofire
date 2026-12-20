@@ -81,7 +81,7 @@ Judged three ways, all against the same server: byte for byte against stock, by 
     make diff-modbus                    # our binary vs the recorded stock transcripts, live in containers (rebuilds target-linux/debug/ferrofire first)
     make differential PROTO=modbus WHO=stock SET=edges   # re-record one set from the stock image (also: diff, waterway, q4, divergent)
     make conformance PROTO=modbus       # pymodbus, mbpoll and nmap modbus-discover vs the stock oracle; DUT=rust for ours
-    cargo test --test modbus_golden --test modbus_net --test modbus_clients --test modbus_emfile
+    cargo test --test modbus_golden --test modbus_net --test it_proto --test modbus_emfile
 
 **Differential sets** (`qa/conformance/modbus/`, helpers in `modbusprobe.py`; every request is one `#T` trace record, replayed with no sockets by
 `tests/modbus_golden.rs`, which also compares the provider payloads and the event log, and whether the connection was closed):
@@ -126,7 +126,7 @@ Runs of `differential.sh` must not overlap, for the reason given under DNP3. Sto
 | with the provider down, a write (and a logic-driven output) the provider never acknowledged is applied to the datastore about 15 s later (a coil or a discrete input sharing its name then flips; seen with `diff-server.xml`, no write sent) | never applied: with no provider the read-back never changes (SPEC 3.2) | the abandoned-write apply is a side effect of stock's retry timeout; with a provider that answers the two agree |
 | a second write to a tag during the first one's round trip with the provider can be lost (the ACK erases it) | compare-and-erase: the newer write survives | a race, not a behaviour |
 
-**Independent clients.** `tests/modbus_clients.rs`: tokio-modbus 0.17 (dev-dependency). `make conformance PROTO=modbus`: pymodbus and libmodbus' `mbpoll` read and write
+**Independent clients.** `tests/it_proto/modbus_clients.rs`: tokio-modbus 0.17 (dev-dependency). `make conformance PROTO=modbus`: pymodbus and libmodbus' `mbpoll` read and write
 over port 502, nmap's `modbus-discover` runs, tshark must find 0 malformed frames and 0 expert warnings in the capture (`mbtcp`), and Zeek's icsnpp-modbus must log the
 function codes. **Hostile input and descriptors**: `tests/modbus_net.rs` (2000 connect/close cycles with answered, cut-short, refused and silent connections:
 `/proc/self/fd` must not grow; 300 concurrent clients; bad frames get no answer and the next client is served), `tests/modbus_emfile.rs` (descriptor limit lowered: the
@@ -152,7 +152,7 @@ The goldens were recorded from `ffc-stock-2026.11.03:22.04` (bennu v2026.11.03);
 and `<` from the server: payload bytes, and `SYN`, `FIN`, `RST`. For Modbus that is every byte. For DNP3 a clock decides where a periodic scan falls, so the
 compared transcript shows each frame as link control, addresses and the application fragment with CRCs, the transport octet and the sequence number taken out, and
 leaves out the all-classes scans and refused connection attempts; `client-dnp3-raw.golden` has every frame as sent, and `check.sh` notes whether ours equals that
-too (it has, frame for frame). `tests/modbus_client.rs` and `tests/dnp3_master.rs` replay the commands in one process and check the exact startup and command bytes.
+too (it has, frame for frame). `tests/it_fd/modbus_client.rs` and `tests/dnp3_master.rs` replay the commands in one process and check the exact startup and command bytes.
 
 **What stock does** (recorded; rows 7 to 9 of [the protocol plan](../../docs/field-device-protocols-plan.md) carry the detail):
 - Command interface: the op is `QUERY`/`READ`/`WRITE` in upper or lower case only; a `WRITE` is a binary write for `true`/`false` and otherwise whatever `stod`

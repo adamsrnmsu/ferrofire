@@ -126,18 +126,6 @@ fn scan_must_be_a_whole_number_of_one_or_more() {
 }
 
 #[test]
-fn duplicate_variable() {
-    let e = err(&mutated(
-        "{name: seal, type: BOOL}",
-        "{name: stop, type: BOOL}",
-    ));
-    assert!(
-        e.contains("plc1.start_stop") && e.contains("`stop`") && e.contains("twice"),
-        "{e}"
-    );
-}
-
-#[test]
 fn unsupported_addresses() {
     for a in [
         "%MD0", "%ML4", "%IX0", "%IX128.0", "%IX0.8", "%IW1024", "%QW-1", "x",
@@ -184,15 +172,6 @@ programs:
 }
 
 #[test]
-fn invalid_name_is_refused_not_renamed() {
-    let e = err(&mutated(
-        "{name: seal, type: BOOL}",
-        "{name: 1x, type: BOOL}",
-    ));
-    assert!(e.contains("plc1.start_stop") && e.contains("`1x`"), "{e}");
-}
-
-#[test]
 fn wire_into_a_q_port_is_refused() {
     let y = good().replace(
         "  - {from: c1.out, to: o.in}",
@@ -219,15 +198,6 @@ fn rung_errors_name_the_rung() {
     let e = err(&plc_doc(&p, "program: start_stop"));
     assert!(
         e.contains("plc1.start_stop.rung 2") && e.contains("`ghost`"),
-        "{e}"
-    );
-}
-
-#[test]
-fn rung_errors_inside_a_branch_name_the_top_rung() {
-    let e = err(&mutated("[{contact: seal}]", "[{contact: nowhere}]"));
-    assert!(
-        e.contains("plc1.start_stop.rung 1") && e.contains("`nowhere`"),
         "{e}"
     );
 }
@@ -285,18 +255,6 @@ fn unused_program_is_a_warning_not_an_error() {
 }
 
 #[test]
-fn inputs_are_read_only() {
-    for n in [
-        "{coil: start}",
-        "{move: 1, to: start}",
-        "{math: ADD, a: 1, b: 1, to: start}",
-    ] {
-        let e = err(&mutated("{coil: motor}", n));
-        assert!(e.contains("`start`") && e.contains("input"), "{n}: {e}");
-    }
-}
-
-#[test]
 fn init_must_fit_the_type() {
     let v = |ty: &str, addr: &str, init: &str| {
         mutated(
@@ -346,43 +304,90 @@ fn address_letter_must_fit_the_type() {
     .unwrap();
 }
 
+/// Each row replaces `from` in the program with `to`; the load must fail, and the error must hold every text.
 #[test]
-fn counter_preset_must_not_be_negative() {
-    let ctr = |p: &str| {
-        mutated(
-            "{coil: motor}",
-            &format!("{{counter: CTU, instance: c1, preset: {p}}} ;; {{coil: motor}}"),
-        )
-    };
-    assert!(err(&ctr("-1")).contains("negative"));
-    checks_pass(&ctr("0"));
-}
-
-#[test]
-fn counter_preset_must_be_a_whole_count_up_to_32767() {
-    let ctr = |p: &str| {
-        mutated(
-            "{coil: motor}",
-            &format!("{{counter: CTU, instance: c1, preset: {p}}} ;; {{coil: motor}}"),
-        )
-    };
-    for bad in ["2.5", "32768", "1e9"] {
-        assert!(err(&ctr(bad)).contains("whole number"), "{bad}");
+fn bad_program_edits_are_refused() {
+    let seal = "{name: seal, type: BOOL}";
+    let motor = "{coil: motor}";
+    let ctr = |p: &str| format!("{{counter: CTU, instance: c1, preset: {p}}} ;; {{coil: motor}}");
+    let rows: Vec<(&str, &str, String, Vec<&str>)> = vec![
+        (
+            "duplicate-variable",
+            seal,
+            "{name: stop, type: BOOL}".into(),
+            vec!["plc1.start_stop", "`stop`", "twice"],
+        ),
+        (
+            "invalid-name",
+            seal,
+            "{name: 1x, type: BOOL}".into(),
+            vec!["plc1.start_stop", "`1x`"],
+        ),
+        (
+            "rung-error-in-a-branch",
+            "[{contact: seal}]",
+            "[{contact: nowhere}]".into(),
+            vec!["plc1.start_stop.rung 1", "`nowhere`"],
+        ),
+        (
+            "input-as-coil",
+            motor,
+            "{coil: start}".into(),
+            vec!["`start`", "input"],
+        ),
+        (
+            "input-as-move-target",
+            motor,
+            "{move: 1, to: start}".into(),
+            vec!["`start`", "input"],
+        ),
+        (
+            "input-as-math-target",
+            motor,
+            "{math: ADD, a: 1, b: 1, to: start}".into(),
+            vec!["`start`", "input"],
+        ),
+        ("negative-preset", motor, ctr("-1"), vec!["negative"]),
+        ("fraction-preset", motor, ctr("2.5"), vec!["whole number"]),
+        ("big-preset", motor, ctr("32768"), vec!["whole number"]),
+        ("huge-preset", motor, ctr("1e9"), vec!["whole number"]),
+        (
+            "unknown-key",
+            motor,
+            "{bogus: motor}".into(),
+            vec!["`bogus`"],
+        ),
+        (
+            "extra-key",
+            motor,
+            "{coil: motor, extra: 1}".into(),
+            vec!["`coil` element", "extra"],
+        ),
+        (
+            "timer-without-preset",
+            motor,
+            "{timer: TON, instance: t1}".into(),
+            vec!["`timer` element", "preset_ms"],
+        ),
+    ];
+    for (case, from, to, wants) in rows {
+        let e = err(&mutated(from, &to));
+        for want in wants {
+            assert!(e.contains(want), "{case}: {e} lacks {want}");
+        }
     }
-    checks_pass(&ctr("32767"));
 }
 
 #[test]
-fn malformed_node_names_its_key() {
-    let e = err(&mutated("{coil: motor}", "{bogus: motor}"));
-    assert!(e.contains("`bogus`"), "{e}");
-    let e = err(&mutated("{coil: motor}", "{coil: motor, extra: 1}"));
-    assert!(e.contains("`coil` element") && e.contains("extra"), "{e}");
-    let e = err(&mutated("{coil: motor}", "{timer: TON, instance: t1}"));
-    assert!(
-        e.contains("`timer` element") && e.contains("preset_ms"),
-        "{e}"
-    );
+fn counter_presets_at_the_edges_load() {
+    let ctr = |p: &str| {
+        mutated(
+            "{coil: motor}",
+            &format!("{{counter: CTU, instance: c1, preset: {p}}} ;; {{coil: motor}}"),
+        )
+    };
+    checks_pass(&ctr("0"));
+    checks_pass(&ctr("32767"));
 }
 
 // ---- scan engine (plan task 2) ----------------------------------------------------------------------------------
@@ -1324,7 +1329,7 @@ blocks:
 /// Cost of the per-element power outputs: compile and per-step time on the tank example and on 200 rungs of
 /// contact, contact, coil. Run with `--ignored --nocapture`; the numbers go in the commit body.
 #[test]
-#[ignore]
+#[ignore = "manual measurement: make test-one T=ladder ARGS=\"-- --ignored --nocapture\""]
 fn power_outputs_cost() {
     use std::time::Instant;
     let tank = std::fs::read_to_string("data/models/tank-start-stop.yaml").unwrap();

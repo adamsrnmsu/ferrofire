@@ -683,7 +683,7 @@ fn dead_bus_freezes_gates() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "manual: make lock-and-dam-bench"]
 fn one_hour_in_real_time() {
     let mut m = lad();
     let mut t: Vec<f64> = (0..36_000)

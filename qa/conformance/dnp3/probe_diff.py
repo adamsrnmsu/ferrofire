@@ -163,7 +163,7 @@ send("no FIR/FIN", bytes([0xC0 | 7, 1, 60, 1, 6]), raw_tp=bytes([0x00 | 9, 0xC7,
 send("empty tp", b"", raw_tp=b"")
 print("== one master at a time (CloseNew), and state outlives a connection")
 if os.environ.get("UDP"):
-    # no master slot on UDP: a second master is answered, which moves the shared sequences (tests/dnp3_udp.rs covers it)
+    # no master slot on UDP: a second master is answered, which moves the shared sequences (tests/it_proto/dnp3_udp.rs covers it)
     print("second connection: skipped on udp")
 else:
     second = socket.create_connection((host, port), timeout=3)

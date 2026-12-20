@@ -164,7 +164,7 @@ range; they are not repeated in CI. `doctor` was shown on the three faults above
 
 The core is the config loader, datastore, logic, provider link and module registry (`src/fd`), shared by all protocol modules.
 
-**Checked.** `tests/fielddevice.rs`, `tests/fd_robust.rs` (hostile configs and inputs), `tests/fd_flap.rs` (a stale datagram after the provider's ACK must not flap the Modbus read-back), fuzz targets `fd_config` and `fd_datagram`,
+**Checked.** `tests/it_misc/fielddevice.rs`, `tests/it_misc/fd_robust.rs` (hostile configs and inputs), `tests/it_misc/fd_flap.rs` (a stale datagram after the provider's ACK must not flap the Modbus read-back), fuzz targets `fd_config` and `fd_datagram`,
 and the gates below. Semantics come from [the field-device specification](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/field-device-spec.md), which records what the stock bennu field
 device does, with probes in `qa/conformance/stock/` (`probe_modbus.py`, `probe_modbus_overflow.py`, `probe_dnp3.py`, `probe_104.py`,
 `logic_corpus.xml`) run against `ffc-stock-2026.11.03:22.04` (`STOCK_IMAGE` overrides) on Docker Desktop by `qa/conformance/stock/run-stock.sh`.
@@ -187,7 +187,7 @@ datastore after each step, as the DNP3 transcripts do for the wire.
   NEED_TIME.
 - Real sockets (`tests/dnp3_net.rs`): CROB and analog commands reach the write queue, CloseNew, bad CRC closes, 300-connection
   churn leaves descriptors flat, bind failure, serial endpoints. `tests/dnp3_accept.rs`: `accept()` failing with EMFILE is
-  retried. `tests/dnp3_robust.rs` and fuzz target `fd_dnp3`: mutated transcripts, random bytes, random fragments.
+  retried. `tests/it_proto/dnp3_robust.rs` and fuzz target `fd_dnp3`: mutated transcripts, random bytes, random fragments.
 - Acceptance, `qa/conformance/dnp3/`: opendnp3's master (and our scriptable `ff-dnp3-master`) does an integrity poll, a CROB, an
   SBO analog output and a direct analog output against stock and against ours; tshark must find 0 malformed frames and no
   expert Error or Warn (a bad checksum is only a Warn, so Warns count); Zeek's ICSNPP `dnp3.log` and `dnp3_control.log` rows are
@@ -233,7 +233,7 @@ stock goldens cannot.
 
 ## IEC 61850 (MMS and GOOSE)
 
-**Checked.** `tests/iec61850_net.rs` (in-process and socket clients), `tests/iec61850_robust.rs` (mutated transcripts),
+**Checked.** `tests/iec61850_net.rs` (in-process and socket clients), `tests/it_proto/iec61850_robust.rs` (mutated transcripts),
 `tests/iec61850_accept.rs` (`accept()` failure), fuzz target `fd_iec61850` (bytes through the OSI stack and the ACSI server).
 `qa/conformance/iec61850/`: libiec61850's unmodified example clients (read, control, reporting) and GOOSE subscriber run against
 our server on `lo`; `check.sh` asserts tshark's `mms` Initiate, GetNameList, Read, Write, InformationReport and `goose` fields
@@ -455,8 +455,8 @@ frame format and the ONC RPC/XDR code, shared, and the client with its HiSLIP an
 **Strategy.** The syntax (`syntax.rs`) and the instrument (`device.rs`: line framing, status registers, error queue, routes) are pure and
 need no socket. `tests/scpi_golden.rs` replays a transcript (`tests/golden/scpi.transcript`: request lines, exact responses, the write queue,
 a new connection, a second session of the same instrument) with no sockets; `tests/scpi_net.rs` runs the raw socket on real sockets,
-`tests/scpi_transport_golden.rs` replays the HiSLIP and VXI-11 transcripts with no sockets; `tests/scpi_hislip.rs` and `tests/scpi_vxi11.rs` run the other two (HiSLIP frames and ONC RPC records built by hand, so a wrong header is a
-test and not a client's guess); `tests/scpi_client.rs` runs the real `ferrofire scpi` binary against all three; `tests/scpi_controller.rs`
+`tests/scpi_transport_golden.rs` replays the HiSLIP and VXI-11 transcripts with no sockets; `tests/scpi_hislip.rs` and `tests/it_proto/scpi_vxi11.rs` run the other two (HiSLIP frames and ONC RPC records built by hand, so a wrong header is a
+test and not a client's guess); `tests/scpi_client.rs` runs the real `ferrofire scpi` binary against all three; `tests/it_proto/scpi_controller.rs`
 runs a `<scpi-client>` field device against a `<scpi-server>` field device in one process over all three; `make conformance
 PROTO=scpi` runs the independent client stacks, and `make conformance PROTO=scpi-client` runs a `<scpi-client>` against an independent
 instrument (scpi-parser, below).
@@ -500,7 +500,7 @@ instrument (scpi-parser, below).
   all again after a reconnect), the template's NR2/NR3 numbers read back by the server's own parser, answer parsing per kind, when an
   answer is written to the store (only when it differs or a write is queued; an external tag ACKed, refused or overwritten by the
   provider), whole polls against a scripted wire, a stop between commands, and the reconnect pause (2 s, 4 s, then 1 s after a
-  connection, the pause injected so no test sleeps) (unit tests in `client.rs`). `tests/scpi_controller.rs`: `<logic>` on a controller
+  connection, the pause injected so no test sleeps) (unit tests in `client.rs`). `tests/it_proto/scpi_controller.rs`: `<logic>` on a controller
   device drives a ferrofire instrument device from a value read there over the raw socket (explicit commands), HiSLIP (default
   commands, paired by tag name) and VXI-11 (`TCPIP::127.0.0.1::INSTR` with `<portmapper>` at the instrument's unprivileged
   portmapper port); a restarted instrument gets every set again; the documented example loads. Against an instrument we did not
@@ -509,7 +509,7 @@ instrument (scpi-parser, below).
   rpcbind; its missing rpcgen output is generated from liblxi's VXI-11 IDL, BSD-3-Clause; the instrument logic is scpi-parser's); `<logic>` sets `*ESE` to two values given at
   run time and the controller reads each back with `*ESE?` from each, every query goes out as `QUERY;*OPC?` and comes back `;`-joined, the error
   queue stays empty, and `MEAS:VOLT:DC?` is read as a number. Passed on 2026-11-17 (28 checks, 234 packets on 5025 and the portmapper, the VXI-11 core channel decoded from it, 0 malformed).
-  Mutation of `client.rs` (`mutator --max-workers 2 --no-coverage --mutate-all --test-command 'cargo test --lib --test scpi_controller'
+  Mutation of `client.rs` (`mutator --max-workers 2 --no-coverage --mutate-all --test-command 'cargo test --lib --test it_proto'
   src/fd/proto/scpi/client.rs`, one cargo invocation so no shell is needed): **23 sites, 23 killed**. The first run left one survivor,
   `quiet = false` after a connect (a later outage would never be logged); the reconnect test now counts one line per outage.
 - Wire (conformance run): 15,804 packets on port 5025, at least 2000 handshakes, 0 malformed, `expert,warn` empty after allowing connection
@@ -518,7 +518,7 @@ instrument (scpi-parser, below).
   the connections (no analyzer exists).
 - Mutation, scoped to the SCPI code (the whole-tree `make mutate` relinks every test binary per mutant, which took over 3 minutes a
   mutant here): `mutator --max-workers 2 --no-coverage --test-command 'cargo test --lib scpi && cargo test --test scpi_golden --test
-  scpi_transport_golden --test scpi_hislip --test scpi_vxi11 --test scpi_net --test scpi_client' src/scpi src/fd/proto/scpi` with
+  scpi_transport_golden --test scpi_hislip --test it_proto --test scpi_net --test scpi_client' src/scpi src/fd/proto/scpi` with
   `CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_DEV_DEBUG=0` (a separate target dir; the tests do not need the optimized build):
   **482 sites, 482 killed, 0 survived, 0 uncovered** (device.rs, hislip.rs, vxi11.rs, mod.rs, syntax.rs, rpc.rs, client.rs, transport.rs).
   Things the survivors taught: `cargo test --lib scpi` filters by name every target it is given, so the integration tests have to

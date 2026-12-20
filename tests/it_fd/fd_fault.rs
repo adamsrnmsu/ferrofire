@@ -2,7 +2,7 @@
 //! device forwards it over the bennu write path to a real `ferrofire run` provider, and the block's output follows. All on
 //! 127.0.0.1. The fault tag is not in QUERY and so not published: read back over Modbus is the device's own copy of the write.
 
-mod common;
+use crate::common;
 
 use common::modbus::{ask, free_port, good};
 use ferrofire::fd::config::{Config, Opts};

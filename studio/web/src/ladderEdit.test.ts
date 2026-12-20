@@ -201,40 +201,45 @@ describe("proposals", () => {
   });
 });
 
+const c = (rungs: Node[][], v = vars) => mirrorCheck({ vars: v, rungs });
+
 describe("mirrorCheck", () => {
-  it("accepts the shapes the editor offers and names what the server would refuse", () => {
+  it("accepts the shapes the editor offers", () => {
     expect(mirrorCheck(seal)).toEqual([]);
     expect(mirrorCheck(empty)).toEqual([]);
-    const c = (rungs: Node[][], v = vars) => mirrorCheck({ vars: v, rungs });
-    expect(c([[{ coil: "motor" }, { contact: "start" }]])[0]).toMatch(/follow a coil/);
-    expect(c([[{ parallel: [[{ coil: "motor" }], []] }, { contact: "start" }]])[0]).toMatch(/follow a coil/);
-    expect(c([[{ coil: "start" }]])[0]).toMatch(/input/);
-    expect(c([[{ contact: "zz" }]])[0]).toMatch(/not a variable/);
-    expect(c([[{ counter: "CTU", instance: "c1", preset: -1 }]])[0]).toMatch(/preset/);
-    expect(c([[{ counter: "CTU", instance: "c1", preset: 40000 }]])[0]).toMatch(/preset/);
-    expect(c([[{ counter: "CTU", instance: "c1", preset: 1, reset: "zz" }]])[0]).toMatch(/not a variable/);
-    expect(c([[{ timer: "TON", instance: "pw", preset_ms: 5 }]])[0]).toMatch(/pw/);
-    expect(c([[{ timer: "TON", instance: "start", preset_ms: 5 }]])[0]).toMatch(/instance/);
-    expect(c([[{ timer: "TON", instance: "Bad", preset_ms: 5 }]])[0]).toMatch(/instance/);
-    expect(c([[{ timer: "TON", instance: "t", preset_ms: Infinity }]])[0]).toMatch(/finite/);
-    expect(c([[{ compare: "=>", a: 1, b: 2 }]])[0]).toMatch(/compare/);
-    expect(c([[{ compare: ">", a: "zz", b: 2 }]])[0]).toMatch(/not a variable/);
-    expect(c([[{ move: "zz", to: "mem" }]])[0]).toMatch(/not a variable/);
-    expect(c([[{ move: 1, to: "zz" }]])[0]).toMatch(/not a variable/);
-    expect(c([[{ math: "ADD", a: 1, b: "zz", to: "mem" }]])[0]).toMatch(/not a variable/);
-    expect(c([[{ math: "ADD", a: Number.NaN, b: 1, to: "mem" }]])[0]).toMatch(/finite/);
-    expect(c([], [{ name: "a", type: "BOOL", init: 2 }])[0]).toMatch(/init/);
-    expect(c([], [{ name: "a", type: "INT", init: 1.5 }])[0]).toMatch(/init/);
-    expect(c([], [{ name: "a", type: "INT", init: 40000 }])[0]).toMatch(/init/);
     expect(c([], [{ name: "a", type: "INT", init: -32768 }, { name: "b", type: "BOOL", init: 1 }])).toEqual([]);
-    expect(c([], [{ name: "a", address: "%MD0", type: "BOOL" }])[0]).toMatch(/address/);
-    expect(c([], [{ name: "a", address: "%IX128.0", type: "BOOL" }])[0]).toMatch(/address/);
-    expect(c([], [{ name: "a", address: "%IX0.8", type: "BOOL" }])[0]).toMatch(/address/);
-    expect(c([], [{ name: "a", address: "%IW1024", type: "INT" }])[0]).toMatch(/address/);
     expect(c([], [{ name: "a", address: "%IW1023", type: "INT" }, { name: "b", address: "%MX127.7", type: "BOOL" }, { name: "c", address: "%QW0", type: "INT" }])).toEqual([]);
-    expect(c([], [{ name: "a", address: "%IW1", type: "BOOL" }])[0]).toMatch(/fit/);
-    expect(c([], [{ name: "a", address: "%IX1.0", type: "INT" }])[0]).toMatch(/fit/);
-    expect(c([], [{ name: "a", type: "BOOL" }, { name: "a", type: "BOOL" }])[0]).toMatch(/twice/);
+  });
+  it.each<[string, () => string[], RegExp]>([
+    ["[[{ coil: \"motor\" }, { contact: \"start\" }]]", () => c([[{ coil: "motor" }, { contact: "start" }]]), /follow a coil/],
+    ["[[{ parallel: [[{ coil: \"motor\" }], []] }, { contact: \"start\" }]]", () => c([[{ parallel: [[{ coil: "motor" }], []] }, { contact: "start" }]]), /follow a coil/],
+    ["[[{ coil: \"start\" }]]", () => c([[{ coil: "start" }]]), /input/],
+    ["[[{ contact: \"zz\" }]]", () => c([[{ contact: "zz" }]]), /not a variable/],
+    ["[[{ counter: \"CTU\", instance: \"c1\", preset: -1 }]]", () => c([[{ counter: "CTU", instance: "c1", preset: -1 }]]), /preset/],
+    ["[[{ counter: \"CTU\", instance: \"c1\", preset: 40000 }]]", () => c([[{ counter: "CTU", instance: "c1", preset: 40000 }]]), /preset/],
+    ["[[{ counter: \"CTU\", instance: \"c1\", preset: 1, reset: \"zz\" }]]", () => c([[{ counter: "CTU", instance: "c1", preset: 1, reset: "zz" }]]), /not a variable/],
+    ["[[{ timer: \"TON\", instance: \"pw\", preset_ms: 5 }]]", () => c([[{ timer: "TON", instance: "pw", preset_ms: 5 }]]), /pw/],
+    ["[[{ timer: \"TON\", instance: \"start\", preset_ms: 5 }]]", () => c([[{ timer: "TON", instance: "start", preset_ms: 5 }]]), /instance/],
+    ["[[{ timer: \"TON\", instance: \"Bad\", preset_ms: 5 }]]", () => c([[{ timer: "TON", instance: "Bad", preset_ms: 5 }]]), /instance/],
+    ["[[{ timer: \"TON\", instance: \"t\", preset_ms: Infinity }]]", () => c([[{ timer: "TON", instance: "t", preset_ms: Infinity }]]), /finite/],
+    ["[[{ compare: \"=>\", a: 1, b: 2 }]]", () => c([[{ compare: "=>", a: 1, b: 2 }]]), /compare/],
+    ["[[{ compare: \">\", a: \"zz\", b: 2 }]]", () => c([[{ compare: ">", a: "zz", b: 2 }]]), /not a variable/],
+    ["[[{ move: \"zz\", to: \"mem\" }]]", () => c([[{ move: "zz", to: "mem" }]]), /not a variable/],
+    ["[[{ move: 1, to: \"zz\" }]]", () => c([[{ move: 1, to: "zz" }]]), /not a variable/],
+    ["[[{ math: \"ADD\", a: 1, b: \"zz\", to: \"mem\" }]]", () => c([[{ math: "ADD", a: 1, b: "zz", to: "mem" }]]), /not a variable/],
+    ["[[{ math: \"ADD\", a: Number.NaN, b: 1, to: \"mem\" }]]", () => c([[{ math: "ADD", a: Number.NaN, b: 1, to: "mem" }]]), /finite/],
+    ["[], [{ name: \"a\", type: \"BOOL\", init: 2 }]", () => c([], [{ name: "a", type: "BOOL", init: 2 }]), /init/],
+    ["[], [{ name: \"a\", type: \"INT\", init: 1.5 }]", () => c([], [{ name: "a", type: "INT", init: 1.5 }]), /init/],
+    ["[], [{ name: \"a\", type: \"INT\", init: 40000 }]", () => c([], [{ name: "a", type: "INT", init: 40000 }]), /init/],
+    ["[], [{ name: \"a\", address: \"%MD0\", type: \"BOOL\" }]", () => c([], [{ name: "a", address: "%MD0", type: "BOOL" }]), /address/],
+    ["[], [{ name: \"a\", address: \"%IX128.0\", type: \"BOOL\" }]", () => c([], [{ name: "a", address: "%IX128.0", type: "BOOL" }]), /address/],
+    ["[], [{ name: \"a\", address: \"%IX0.8\", type: \"BOOL\" }]", () => c([], [{ name: "a", address: "%IX0.8", type: "BOOL" }]), /address/],
+    ["[], [{ name: \"a\", address: \"%IW1024\", type: \"INT\" }]", () => c([], [{ name: "a", address: "%IW1024", type: "INT" }]), /address/],
+    ["[], [{ name: \"a\", address: \"%IW1\", type: \"BOOL\" }]", () => c([], [{ name: "a", address: "%IW1", type: "BOOL" }]), /fit/],
+    ["[], [{ name: \"a\", address: \"%IX1.0\", type: \"INT\" }]", () => c([], [{ name: "a", address: "%IX1.0", type: "INT" }]), /fit/],
+    ["[], [{ name: \"a\", type: \"BOOL\" }, { name: \"a\", type: \"BOOL\" }]", () => c([], [{ name: "a", type: "BOOL" }, { name: "a", type: "BOOL" }]), /twice/],
+  ])("mirrorCheck refuses %s", (name, run, re) => {
+    expect(run()[0], name).toMatch(re);
   });
 });
 

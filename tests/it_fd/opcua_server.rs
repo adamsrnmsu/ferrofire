@@ -2,7 +2,7 @@
 //! crate's own client over None: namespace index 2, quality, the write path into the store and its ledger, and what a subscriber
 //! sees after a write. The server binds 0.0.0.0 and the client comes in through 127.0.0.1, as on the range.
 
-mod common;
+use crate::common;
 use common::clients::until;
 use common::opcua::{bye, connect, gateway, node, read, until_shows, write};
 use common::ports::free_port;
