@@ -1,4 +1,4 @@
-//! The thin ICCP test client as a command, for the acceptance harness (conformance/iccp/peer.sh): no open ICCP peer exists.
+//! The thin ICCP test client as a command, for the acceptance harness (qa/conformance/iccp/peer.sh): no open ICCP peer exists.
 //!   [ICCP_CALLING_AP_TITLE=1.3.9999.1] iccp-client HOST:PORT DOMAIN READ_ITEM,... WRITE_ITEM [DATA_SET_MEMBER,...]
 //! Associates, browses, reads, writes WRITE_ITEM (Data_Real 1.0, Data_State on, Data_Discrete as read), defines a data set of
 //! the members (default: the read items), arms a transfer set (interval 1 s + object change) and prints the first reports.
@@ -19,7 +19,7 @@ fn main() {
         std::process::exit(2);
     }
     // ICCP_STEPS=1: against another vendor's server, run each check on its own and report `step NAME: ok|FAIL detail` instead of
-    // stopping at the first failure; conformance/iccp/check.sh decides which of them that peer is expected to pass.
+    // stopping at the first failure; qa/conformance/iccp/check.sh decides which of them that peer is expected to pass.
     if std::env::var("ICCP_STEPS").is_ok() {
         if let Err(e) = steps(&a) {
             println!("step associate: FAIL {e}");

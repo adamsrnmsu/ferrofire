@@ -6,7 +6,7 @@ engine itself is the federate: one engine tick is one slice of a granted time st
 datagram publishing keep working beside it (one engine feeds both worlds).
 
 This is not what bennu's pybennu HELICS provider does: that provider is a separate process that bridges HELICS to a *provider's*
-REP socket (`bench/physics` runs it in front of the field device). Here ferrofire's own model is the federate. With `config:` (see
+REP socket (`qa/bench/physics` runs it in front of the field device). Here ferrofire's own model is the federate. With `config:` (see
 "Endpoints and filters") the model is a combination federate that also receives messages; iterative time is not supported (see
 "Not yet").
 
@@ -55,7 +55,7 @@ grant `ferrofire run`:
 4. asks for the next grant and blocks until every federate is ready.
 
 HELICS delivers a value at the receiver's next grant, so there is one grant of latency each way: the level a controller reads at
-`t` is the state published at `t - period`, and its valve command acts on the step after it arrives. `bench/helics` asserts this.
+`t` is the state published at `t - period`, and its valve command acts on the step after it arrives. `qa/bench/helics` asserts this.
 
 `SIGINT`/`SIGTERM` end the run even while it waits for peers or a grant. HELICS does not tell a federate that its peers have left
 (it free-runs once it is alone), so a federate run ends on a signal, or on the federation closing down. If a signal interrupts a
@@ -81,7 +81,7 @@ a scripted fake federate.
 
 ## Worked example
 
-`bench/helics` (`make helics`, see [its README](https://github.com/adamsrnmsu/ferrofire/blob/main/bench/helics/README.md)): `helics_broker`, `ferrofire run example.yaml` as the
+`qa/bench/helics` (`make helics`, see [its README](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/bench/helics/README.md)): `helics_broker`, `ferrofire run example.yaml` as the
 federate `tank`, and a Python federate `ctl` that runs a bang-bang controller on `tank/level`. It prints the values each side
 exchanges and checks that the level followed the valve command, and that a `READ` over REP equals the value the controller
 receives next.
@@ -127,7 +127,7 @@ defines (field-device-spec.md, 3.1.1):
   `input_delay` nor `output_delay` in the JSON ferrofire sets `input_delay` 0.1 s itself; a device then sees physics values that
   much older, and commands reach the physics at its next grant. A config that sets both to 0 (JSON, or TOML found by its key names) is an error raised when the
   device's federate starts, not when the map is parsed: with no delay the physics and the device
-  wait on each other and never start (spec, "Spike result"). `bench/helics` (`make helics`, scenario
+  wait on each other and never start (spec, "Spike result"). `qa/bench/helics` (`make helics`, scenario
   `latest`) measures the speed against the physics federate. One federate and one JSON per device, so the broker count is
   unchanged. Not run against it: a delay under 0.1 s, or a physics period other than 0.1 (unverified).
 - **Broker count.** `helics_broker -f N` counts every federate: the physics plus each device (`-f 3` for the bench's two RTUs).
@@ -165,9 +165,9 @@ helics:
   the REP knows a tag only if it is published, and an unpublished input is refused as "unknown or read-only".
 - **Order.** Messages apply after the values of the same tick, in arrival order, each read once. `commands` endpoints drain in the
   listed order.
-- **Targeted or default endpoints.** `destinationTarget` (as in `bench/helics/rtu1.json`) and a default `destination` both work,
+- **Targeted or default endpoints.** `destinationTarget` (as in `qa/bench/helics/rtu1.json`) and a default `destination` both work,
   and ferrofire reads whatever endpoints the JSON defines. The physics endpoint is global (`"global": true`, here `tank/cmd`).
-- **Filters** are HELICS's, on the sending endpoint, in the JSON. A fixed delay (`bench/helics/rtu1-delay.json`):
+- **Filters** are HELICS's, on the sending endpoint, in the JSON. A fixed delay (`qa/bench/helics/rtu1-delay.json`):
 
   ```json
   "filters":[{"name":"d1","operation":"delay","properties":{"name":"delay","value":0.5},"sourcetargets":["rtu1/out"]}]
@@ -182,7 +182,7 @@ helics:
 
   Filters work on messages only, never on values, and act one way (the command path; values come back unfiltered).
 
-`bench/helics/run.sh` (`make helics`) runs the original controller scenario, then the physics `tank-fed.yaml` (`physics.json`) with two
+`qa/bench/helics/run.sh` (`make helics`) runs the original controller scenario, then the physics `tank-fed.yaml` (`physics.json`) with two
 RTUs (`rtu.xml`, `rtu1.json`, `rtu2.json`): a physics value served over Modbus, a Modbus write reaching the physics as a message, and
 the same with `rtu1-delay.json`, where the write lands about 0.5 s later.
 

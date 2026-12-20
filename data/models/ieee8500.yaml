@@ -1,0 +1,16 @@
+# IEEE 8500-node feeder, solved natively on the sparse LU (tools/dss-export writes the feeder file; `make ieee8500-export`).
+# Every device slice goes out each 50 ms step; the full set of 367,921 tags goes out spread over 2 s.
+version: 1
+dt: 0.05
+publish_rate: 0.05
+publish_full_rate: 2
+power:
+  feeder: ../../target/ieee8500/ieee8500.feeder.json
+# one example slice: a regulator's tap and a three-phase bus's voltages, for an RTU that only needs those
+publish_slices:
+  - endpoint: udp://*;239.0.0.1:40001
+    tags:
+      - transformer_feeder_rega.tap_setting_wdg2
+      - bus_sourcebus.voltage_mag_p1
+      - bus_sourcebus.voltage_mag_p2
+      - bus_sourcebus.voltage_mag_p3

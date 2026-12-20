@@ -54,7 +54,7 @@ fn mutated(from: &str, to: &str) -> String {
 #[test]
 fn no_programs_keeps_bytes() {
     // shipped v2 models without programs: to_yaml never writes `programs`, and its output is a fixed point
-    for f in ["models/ieee9.yaml", "models/lock-and-dam.yaml"] {
+    for f in ["data/models/ieee9.yaml", "data/models/lock-and-dam.yaml"] {
         let text = std::fs::read_to_string(f).unwrap();
         let d = parse(&text).unwrap();
         assert!(d.programs.is_empty(), "{f}");
@@ -1069,7 +1069,7 @@ fn math_runs_only_with_power_and_passes_it_on() {
 
 // ---- the tank start/stop example, worked by hand (plan task 5) ----------------------------------------------------
 //
-// models/tank-start-stop.yaml, dt 0.1, scan 5 (scan n runs on step 5 * (n - 1), steps counted from 0, so a scan
+// data/models/tank-start-stop.yaml, dt 0.1, scan 5 (scan n runs on step 5 * (n - 1), steps counted from 0, so a scan
 // period is 0.5 s). A write made "before step k" is what scan k sees; an output a scan writes shows once that step is
 // done. Rung 1: (start OR motor) AND NOT stop -> motor (motor read before its own write: last scan's value, which is
 // the seal-in). Rung 2: high -> TON PT 3000 ms (500 ms per scan, so Q on the 7th true scan) -> alarm.
@@ -1097,7 +1097,7 @@ fn math_runs_only_with_power_and_passes_it_on() {
 // Step 6 onward the valve follows motor (stroke 5 s), so the level does not move until step 7.
 #[test]
 fn example_matches_hand_trace() {
-    let yaml = std::fs::read_to_string("models/tank-start-stop.yaml").unwrap();
+    let yaml = std::fs::read_to_string("data/models/tank-start-stop.yaml").unwrap();
     let mut m = Model::load(&yaml).unwrap();
     let flag = |m: &Model, t: &str| m.get(t) == Some(Value::Binary(true));
     let level = |m: &Model| val(m, "tank.level");
@@ -1136,7 +1136,7 @@ fn example_matches_hand_trace() {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_ferrofire"))
         .args([
             "check",
-            "models/tank-start-stop.yaml",
+            "data/models/tank-start-stop.yaml",
             "--steps",
             "600",
             "--write",
@@ -1205,7 +1205,7 @@ fn pw(m: &Model, path: &str) -> f64 {
 /// solved scan and must not move between scans (steps 6..9 below reuse the scan at step 5).
 #[test]
 fn power_follows_the_hand_trace() {
-    let yaml = std::fs::read_to_string("models/tank-start-stop.yaml").unwrap();
+    let yaml = std::fs::read_to_string("data/models/tank-start-stop.yaml").unwrap();
     let mut m = Model::load(&yaml).unwrap();
     let on = |m: &mut Model, t: &str, v: bool| {
         assert!(m.apply_writes(&[(t.into(), Value::Binary(v))]).is_empty());
@@ -1327,7 +1327,7 @@ blocks:
 #[ignore]
 fn power_outputs_cost() {
     use std::time::Instant;
-    let tank = std::fs::read_to_string("models/tank-start-stop.yaml").unwrap();
+    let tank = std::fs::read_to_string("data/models/tank-start-stop.yaml").unwrap();
     let vars = (0..200).map(|i| format!("{{name: v{i}, type: BOOL}}"));
     let rungs = (0..200)
         .map(|i| format!("[{{contact: v{i}}}, {{contact: v{i}, nc: true}}, {{coil: v{i}}}]"));
@@ -1412,7 +1412,7 @@ fn force_tags_only_for_a_run() {
         ]
     );
     // published bytes of the shipped plc model are unchanged by check/bundle compile
-    let y = std::fs::read_to_string("models/tank-start-stop.yaml").unwrap();
+    let y = std::fs::read_to_string("data/models/tank-start-stop.yaml").unwrap();
     assert!(!Model::load(&y)
         .unwrap()
         .input_tags()

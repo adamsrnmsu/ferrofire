@@ -1,6 +1,6 @@
 # Templates
 
-Ten starter models, each with a manifest naming its source, licence and what to try first (`templates/<name>/template.yaml` in the repository).
+Ten starter models, each with a manifest naming its source, licence and what to try first (`data/templates/<name>/template.yaml` in the repository).
 They ship inside the binary; data whose terms are unclear is fetched, never bundled.
 
 | Template | Category | Form | Title | Data |
@@ -39,7 +39,7 @@ Load one with any of:
 - the MCP tool `create_from_template {template, name}`
 
 The three feeder templates need their data fetched before they run: `make ieee13-export ieee123-export ieee8500-export`
-(these need Docker and the `ff-physics:22.04` image, which you build from `bench/physics/Dockerfile` in the repository; see `bench/physics/README.md`). Creating the template works without the data: it writes the model and prints the command to run.
+(these need Docker and the `ff-physics:22.04` image, which you build from `qa/bench/physics/Dockerfile` in the repository; see `qa/bench/physics/README.md`). Creating the template works without the data: it writes the model and prints the command to run.
 Studio refuses to run a model over 50,000 tags (the 8500 has 367,921); use `ferrofire run` or `ferrofire top`.
 
 Not here yet: EPANET Net1, which needs a pressurized pipe network solver, and the Kundur two-area system.

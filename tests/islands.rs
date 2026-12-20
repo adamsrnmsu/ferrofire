@@ -2,9 +2,9 @@
 use ferrofire::model::{Model, Value};
 use std::fmt::Write as _;
 
-const IEEE9: &str = include_str!("../models/ieee9.yaml");
-const WATERWAY: &str = include_str!("../models/waterway.yaml");
-const LOCK: &str = include_str!("../models/lock-and-dam.yaml");
+const IEEE9: &str = include_str!("../data/models/ieee9.yaml");
+const WATERWAY: &str = include_str!("../data/models/waterway.yaml");
+const LOCK: &str = include_str!("../data/models/lock-and-dam.yaml");
 
 fn fnv(s: &str) -> u64 {
     s.bytes().fold(0xcbf29ce484222325, |h, b| {

@@ -57,7 +57,7 @@ fn framing_and_chunking() {
 }
 
 fn setup() -> (Arc<Meta>, Arc<Mutex<Shared>>) {
-    let m = Model::load(include_str!("../models/waterway.yaml")).unwrap();
+    let m = Model::load(include_str!("../data/models/waterway.yaml")).unwrap();
     let sh = Shared {
         snap: m
             .snapshot()
@@ -112,8 +112,8 @@ fn query_reply_is_the_tag_list_of_its_model() {
         let sh = Mutex::new(Shared::default());
         String::from_utf8(handle(b"QUERY=\0", meta, &sh)).unwrap()
     };
-    let wat = Model::load(include_str!("../models/waterway.yaml")).unwrap();
-    let pump = Model::load(include_str!("../models/pump-station.yaml")).unwrap();
+    let wat = Model::load(include_str!("../data/models/waterway.yaml")).unwrap();
+    let pump = Model::load(include_str!("../data/models/pump-station.yaml")).unwrap();
     let (mw, mp) = (Meta::of(&wat), Meta::of(&pump));
     assert_eq!(q(&mw), old(&wat));
     assert_eq!(q(&mp), old(&pump));
@@ -410,7 +410,7 @@ fn names(snap: &[(String, Value)]) -> Vec<String> {
 
 #[test]
 fn publish_happens_once_per_tick_and_every_nth_tick() {
-    let mut m = Model::load(include_str!("../models/waterway.yaml")).unwrap();
+    let mut m = Model::load(include_str!("../data/models/waterway.yaml")).unwrap();
     let (meta, sh) = setup();
     let _ = meta;
     let (all, log) = sink(None, &[]);
@@ -672,8 +672,8 @@ fn nudges(m: &Model, round: u64) -> Vec<(String, Value)> {
 #[test]
 fn engine_ticks_publish_and_store_what_a_fresh_snapshot_per_tick_did() {
     for yaml in [
-        include_str!("../models/waterway.yaml"),
-        include_str!("../models/pump-station.yaml"),
+        include_str!("../data/models/waterway.yaml"),
+        include_str!("../data/models/pump-station.yaml"),
     ] {
         let stale = vec![("not.a.tag".to_string(), Value::Analog(7.0)); 3];
         let n = Model::load(yaml).unwrap().snapshot().len();
@@ -728,8 +728,8 @@ fn tick(
 #[test]
 fn the_engines_snapshot_is_in_meta_tag_order() {
     for yaml in [
-        include_str!("../models/waterway.yaml"),
-        include_str!("../models/pump-station.yaml"),
+        include_str!("../data/models/waterway.yaml"),
+        include_str!("../data/models/pump-station.yaml"),
     ] {
         let mut m = Model::load(yaml).unwrap();
         let meta = Meta::of(&m);
@@ -1091,7 +1091,7 @@ wires:
 
 #[test]
 fn v1_drive_unchanged() {
-    let m = Model::load(include_str!("../models/pump-station.yaml")).unwrap();
+    let m = Model::load(include_str!("../data/models/pump-station.yaml")).unwrap();
     assert!(m.write_refusal("load-1_bus-3.mw").is_none());
     let before = m.writable("load-1_bus-3.mw");
     let meta = Meta::of(&m);
@@ -1140,7 +1140,7 @@ mod health_run {
 
     #[test]
     fn run_serves_health_tags() {
-        let (c, server) = start(&format!("{DIR}/models/ieee9.yaml"), &[]);
+        let (c, server) = start(&format!("{DIR}/data/models/ieee9.yaml"), &[]);
         let q = req(&server, "QUERY=");
         let tags: Vec<&str> = q.trim_start_matches("ACK=").split(',').collect();
         let n = tags.len();
@@ -1169,7 +1169,7 @@ mod health_run {
 
     #[test]
     fn no_health_tags_restores_the_stock_set() {
-        let model = format!("{DIR}/models/waterway.yaml");
+        let model = format!("{DIR}/data/models/waterway.yaml");
         let (c, server) = start(&model, &["--no-health-tags"]);
         let q = req(&server, "QUERY=");
         assert_eq!(q.matches(',').count(), 15, "{q}");
@@ -1186,7 +1186,7 @@ mod health_run {
         let dir = std::env::temp_dir().join(format!("ff-reserved-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let yaml = dir.join("m.yaml");
-        let src = std::fs::read_to_string(format!("{DIR}/models/waterway.yaml")).unwrap();
+        let src = std::fs::read_to_string(format!("{DIR}/data/models/waterway.yaml")).unwrap();
         std::fs::write(
             &yaml,
             src.replace("  lock.height:           {type: analog}\n", "  ferrofire.overruns:    {type: analog, expr: lowerpool}\n  lock.height:           {type: analog}\n"),

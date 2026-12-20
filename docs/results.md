@@ -8,7 +8,7 @@ numbers behind it, and one line on what they mean.
   [Transport comparison](bench/transport-comparison.md) (historical).
 - **Live range**: the `waterway-arm64` phēnix range (aarch64 KVM guests on the same Mac): `ferrofire` as the provider, two stock `bennu-field-device` RTUs, one
   OVS bridge. Section G of [Datagram v1 benchmark](bench/datagram-v1-bench.md#g-live-range-waterway-arm64-across-ovs).
-- Charts are SVG, drawn by [bench/charts.py](https://github.com/adamsrnmsu/ferrofire/blob/main/bench/charts.py) (`make charts`) from the raw files under [docs/bench/results/](https://github.com/adamsrnmsu/ferrofire/tree/main/docs/bench/results); the numbers
+- Charts are SVG, drawn by [qa/bench/charts.py](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/bench/charts.py) (`make charts`) from the raw files under [docs/bench/results/](https://github.com/adamsrnmsu/ferrofire/tree/main/docs/bench/results); the numbers
   under each chart are the plotted values, also saved as a CSV next to each SVG in [docs/img/charts/](https://github.com/adamsrnmsu/ferrofire/tree/main/docs/img/charts). Three repetitions per bench point unless
   stated; values are means over the repetitions.
 - Colour follows the thing measured: grey is "before" or stock; blue is the fixed or new code and the multicast stream; orange is the pull-bridge; green is
@@ -166,7 +166,7 @@ NNG sends 1.5-2x the packets (each TCP message is acknowledged); the payload byt
 ## 6. Live range, one hour: datagrams sent vs received
 
 Datagram v1 whole-model stream, 10 Hz, 3 600 s, from the provider to two stock bennu RTUs across one OVS bridge (snooping off, the default). Datagrams counted from `tcpdump` at each
-NIC by `_ff.seq` ([bench/live/seqgap.py](https://github.com/adamsrnmsu/ferrofire/blob/main/bench/live/seqgap.py)). Raw: [live/*/cap-dg1h-*.txt](https://github.com/adamsrnmsu/ferrofire/tree/main/docs/bench/results/live).
+NIC by `_ff.seq` ([qa/bench/live/seqgap.py](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/bench/live/seqgap.py)). Raw: [live/*/cap-dg1h-*.txt](https://github.com/adamsrnmsu/ferrofire/tree/main/docs/bench/results/live).
 
 ![Datagrams sent and received in one hour](img/charts/06a-live-datagrams.svg)
 

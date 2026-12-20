@@ -412,7 +412,7 @@ fn bundle_errors_name_no_server_paths() {
 }
 
 fn ieee9() -> (Diagram, PathBuf) {
-    let m = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models");
+    let m = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/models");
     (
         dg(&std::fs::read_to_string(m.join("ieee9.yaml")).unwrap()),
         m,

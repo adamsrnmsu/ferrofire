@@ -20,7 +20,7 @@ fn dg(y: &str) -> Diagram {
 }
 
 fn ieee9() -> (Diagram, PathBuf) {
-    let m = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models");
+    let m = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/models");
     (
         dg(&std::fs::read_to_string(m.join("ieee9.yaml")).unwrap()),
         m,
@@ -501,7 +501,7 @@ fn refuses_a_model_over_50000_tags() {
 fn a_run_only_model_runs() {
     use ferrofire::studio::actions::Source;
     let (r, _rx) = runs();
-    let m = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models");
+    let m = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/models");
     let text = std::fs::read_to_string(m.join("waterway.yaml")).unwrap();
     let src = Source::Model {
         name: "w".into(),
@@ -526,7 +526,7 @@ fn a_run_only_model_runs() {
 #[test]
 fn run_event_carries_ladder_map() {
     let (r, _rx) = runs();
-    let m = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models");
+    let m = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/models");
     let d = dg(&std::fs::read_to_string(m.join("tank-start-stop.yaml")).unwrap());
     r.start("t", &d, 1, &m, pub100(), false, || true).unwrap();
     nap(0.3);
@@ -603,7 +603,7 @@ wires:
 }
 
 fn tank() -> (Diagram, PathBuf) {
-    let m = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models");
+    let m = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/models");
     (
         dg(&std::fs::read_to_string(m.join("tank-start-stop.yaml")).unwrap()),
         m,

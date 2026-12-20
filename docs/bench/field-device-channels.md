@@ -1,7 +1,7 @@
 # Field-device channels: one process with N Modbus servers vs N processes
 
 *Raw runs: [results/fdchan/](https://github.com/adamsrnmsu/ferrofire/tree/main/docs/bench/results/fdchan) (summary in `summary.md` / `summary.csv` there). Harness, matrix and how to rerun:
-[the fdchan README](https://github.com/adamsrnmsu/ferrofire/blob/main/bench/fdchan/README.md). Chart data: [13-fd-channels.csv](../img/charts/13-fd-channels.csv).*
+[the fdchan README](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/bench/fdchan/README.md). Chart data: [13-fd-channels.csv](../img/charts/13-fd-channels.csv).*
 
 A field device often has to serve the same values on more than one channel: two control centres, a SCADA master and a historian, a
 primary and a backup. ferrofire starts every `<comms>` child of `config.xml` (`start_comms`, `src/fd/config.rs`), so one process can run
@@ -18,11 +18,11 @@ This bench measures what each way costs.
 - **Stacks.** `ferrofire-1p`: one `ferrofire field-device` with N `<modbus-server>`s. `ferrofire-np`: N `ferrofire field-device`
   processes with one server each (a control: the same code split the way stock has to be, which separates the effect of the process
   count from the effect of the implementation). `stock-np`: N `bennu-field-deviced` v2026.11.03 processes with one server each
-  (`ffc-stock-2026.11.03:22.04`, `bench/stock_image.sh`).
+  (`ffc-stock-2026.11.03:22.04`, `qa/bench/stock_image.sh`).
 - **Matrix.** 10, 50, 100 and 1000 tags x 2, 5 and 10 channels x 3 stacks x 3 reps = 108 runs; the stack that goes first rotates with the
   rep. Every channel maps every tag the same way. The tag layout is fdmicro's (a probe bit, one counter per datagram, then one binary in
   four and the rest analog input registers scaled 0..1000).
-- **Provider.** The fdmicro scripted provider, copied into `bench/fdchan`: the whole tag set every cycle as RADIO-framed UDP to
+- **Provider.** The fdmicro scripted provider, copied into `qa/bench/fdchan`: the whole tag set every cycle as RADIO-framed UDP to
   `239.0.0.1:40000` (datagram v1 framing), every `WRITE=` answered `ACK=`. Main rate 10 Hz.
 - **One container per device.** All N processes of a device run in one container; the harness shares its PID namespace and sums
   `utime+stime` and VmRSS over every process of the device. CPU is in percent of one core.

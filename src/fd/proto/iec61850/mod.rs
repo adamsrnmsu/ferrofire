@@ -1,5 +1,5 @@
 //! IEC 61850 server (`<iec61850-server>`, not part of stock bennu, so there is no oracle: the proof is libiec61850 and
-//! tshark, `conformance/iec61850/`). An MMS server over the OSI stack (`fd::mms`) whose namespace is generated from the
+//! tshark, `qa/conformance/iec61850/`). An MMS server over the OSI stack (`fd::mms`) whose namespace is generated from the
 //! point map (`scl`), plus a GOOSE publisher on a raw Ethernet interface.
 //!
 //! Reads come from the datastore (a 4 Hz refresh pushes changes into the model, which reports them to subscribed clients

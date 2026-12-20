@@ -389,7 +389,7 @@ async fn a_refused_reconnect_after_a_good_session_backs_off() {
 
 #[test]
 fn bennu_mode_scan_rate_is_a_warning_and_an_error_under_strict() {
-    let sample = include_str!("../conformance/stock/client-iec104.xml");
+    let sample = include_str!("../qa/conformance/stock/client-iec104.xml");
     let strict = Opts {
         strict: true,
         ..Opts::default()
@@ -421,7 +421,7 @@ fn bennu_mode_scan_rate_is_a_warning_and_an_error_under_strict() {
 /// By hand, against the stock server image (the conformance sample in double-point mode, its provider feeding it):
 ///
 /// ```sh
-/// docker run -d --rm --name ff-104-stock -v $PWD/conformance:/c:ro ffc-stock-2026.11.03:22.04 bash -c \
+/// docker run -d --rm --name ff-104-stock -v $PWD/qa/conformance:/c:ro ffc-stock-2026.11.03:22.04 bash -c \
 ///   "cd /tmp && { python3 /c/bacnet/feed.py /tmp/provider.log 'bus-1.gen_mw:300.7,load-1_bus-1.mw:250.5,generator-1_bus-1.active:true,load-1_bus-1.active:false,' & } \
 ///    && LD_LIBRARY_PATH=/usr/local/lib bennu-field-device --f /c/stock/server-iec104.xml"
 /// docker run --rm --network container:ff-104-stock -v $PWD:/src -w /src -e CARGO_TARGET_DIR=/src/target-linux ff-rust:22.04 \
@@ -432,7 +432,7 @@ fn bennu_mode_scan_rate_is_a_warning_and_an_error_under_strict() {
 #[ignore = "needs the stock server image beside it (see the doc comment)"]
 async fn against_the_stock_server() {
     let t = tap(2404).await;
-    let xml = include_str!("../conformance/stock/client-iec104.xml")
+    let xml = include_str!("../qa/conformance/stock/client-iec104.xml")
         .replace(
             "tcp://127.0.0.1:2404",
             &format!("tcp://127.0.0.1:{}", t.port),

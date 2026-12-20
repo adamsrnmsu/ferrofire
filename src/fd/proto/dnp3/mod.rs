@@ -1,5 +1,5 @@
 //! DNP3 outstation (SPEC 4.2, `<dnp3-server>`): our own implementation of the stock opendnp3 behaviour, differential-tested
-//! against bennu (`conformance/dnp3/`). Layers, bottom up, are shared with the later master: `link` (FT3 frames and CRCs),
+//! against bennu (`qa/conformance/dnp3/`). Layers, bottom up, are shared with the later master: `link` (FT3 frames and CRCs),
 //! `transport` (segments), `app` (headers and indications). The outstation itself is a state machine without I/O
 //! (`outstation`, with `read` and `command`); this file is the config, the sockets and the 1 Hz refresh around it.
 
@@ -648,7 +648,7 @@ mod tests {
         parse(&xml, &Opts::default()).unwrap().device()
     }
 
-    /// Stock v2026.11.03 (probed, conformance/dnp3/stock-cfg.golden): an input takes class, sgvar, egvar and (analog) deadband, an
+    /// Stock v2026.11.03 (probed, qa/conformance/dnp3/stock-cfg.golden): an input takes class, sgvar, egvar and (analog) deadband, an
     /// output only class; the defaults are class 0 and g1v2 / g2v2, g30v6 / g32v6, g10v2 / g11v1, g40v1 / g42v1.
     #[test]
     fn class_variations_and_deadband_are_read() {

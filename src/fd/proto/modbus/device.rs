@@ -1,5 +1,5 @@
 //! The Modbus server without I/O: the four tables, the scaling, and one request PDU in, one reply PDU out. `Conn` (below) adds the
-//! framing of one connection on top. Behaviour is stock bennu's, recorded in `conformance/modbus/` and replayed by
+//! framing of one connection on top. Behaviour is stock bennu's, recorded in `qa/conformance/modbus/` and replayed by
 //! `tests/modbus_golden.rs`; the SPEC 3.6 quirks Q1-Q4 and Q9 are explained there.
 
 use super::codec::{self, Parse};
@@ -926,7 +926,7 @@ mod tests {
             min: 0.0,
             max: 1000.0,
         };
-        // the values of conformance/modbus/stock-q4.golden for this range
+        // the values of qa/conformance/modbus/stock-q4.golden for this range
         assert_eq!(r.scale_wrap(1000.5), 31);
         assert_eq!(r.scale_wrap(1e10), 0xFFFF);
         assert_eq!(r.scale_wrap(f64::INFINITY), 0xFFFF);

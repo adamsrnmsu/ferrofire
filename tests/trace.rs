@@ -44,7 +44,7 @@ fn run_logs_a_refused_write_on_stderr() {
     use std::process::{Command, Stdio};
     let port = free_port();
     let ep = format!("tcp://127.0.0.1:{port}");
-    let model = concat!(env!("CARGO_MANIFEST_DIR"), "/models/waterway.yaml");
+    let model = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models/waterway.yaml");
     let mut p = Command::new(env!("CARGO_BIN_EXE_ferrofire"))
         .args([
             "run",

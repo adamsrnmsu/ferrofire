@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Build the Spicy analyzer and run the btest suite in the ff-zeek container (Zeek + Spicy + g++; docker/Dockerfile.zeek).
+# Build the Spicy analyzer and run the btest suite in the ff-zeek container (Zeek + Spicy + g++; infra/docker/Dockerfile.zeek).
 # test.sh            compare against tests/Baseline
 # test.sh --update   rewrite tests/Baseline from the current output (review the git diff before committing)
 # The Lima docker VM shares only $HOME, so sources go in and baselines come out as tar streams, not bind mounts.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
-docker image inspect ff-zeek >/dev/null 2>&1 || docker build -q -t ff-zeek -f "$repo/docker/Dockerfile.zeek" "$repo/docker" >/dev/null
+docker image inspect ff-zeek >/dev/null 2>&1 || docker build -q -t ff-zeek -f "$repo/infra/docker/Dockerfile.zeek" "$repo/infra/docker" >/dev/null
 flag=""; [ "${1:-}" = "--update" ] && flag="-U"
 tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
 tar -C "$repo" -c tools/zeek/iccp tests/pcaps/iccp | docker run --rm -i ff-zeek bash -c "

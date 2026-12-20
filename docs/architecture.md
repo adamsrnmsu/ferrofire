@@ -5,7 +5,7 @@ How a model reaches a SCEPTRE range.
 ```mermaid
 flowchart LR
   subgraph model["Model (YAML)"]
-    M["models/*.yaml<br/>inputs, states, bodies,<br/>outputs, power"]
+    M["data/models/*.yaml<br/>inputs, states, bodies,<br/>outputs, power"]
     C["power case<br/>PYPOWER .py / MATPOWER .m / inline"]
   end
   subgraph core["ferrofire engine core"]

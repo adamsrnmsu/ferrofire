@@ -1,4 +1,4 @@
-# The e2e provider: models/tank-start-stop.yaml plus an output that echoes the start and stop inputs, so a write to start is accepted.
+# The e2e provider: data/models/tank-start-stop.yaml plus an output that echoes the start and stop inputs, so a write to start is accepted.
 version: 2
 dt: 0.1
 programs:

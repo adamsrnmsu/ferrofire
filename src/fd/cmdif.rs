@@ -1,6 +1,6 @@
 //! The bennu command interface (protocol plan row 7): a ZMTP REP socket at a client's `<command-interface>` that `bennu-probe` and
 //! the SCEPTRE apps query, read and write tags through. `reply` is the stock `CommandInterface::messageHandler`, reply for reply
-//! (conformance/stock/client-*.golden), except where stock dies; `serve` is the socket around it.
+//! (qa/conformance/stock/client-*.golden), except where stock dies; `serve` is the socket around it.
 
 use crate::model::Value;
 use std::future::Future;

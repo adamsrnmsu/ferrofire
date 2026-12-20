@@ -1,6 +1,6 @@
 # Authoring a lesson
 
-This is a prompt. Follow it end to end, in order, to add one lesson under `lessons/<name>/lesson.yaml`. Do not skip
+This is a prompt. Follow it end to end, in order, to add one lesson under `data/lessons/<name>/lesson.yaml`. Do not skip
 the checks at the end. A lesson that was not run is not finished.
 
 ## Rules that never bend
@@ -12,7 +12,7 @@ the checks at the end. A lesson that was not run is not finished.
   not read.
 - **Fails before, passes after.** Each `build` step's checks must fail on the step's starting diagram and pass on the
   reference. `observe` steps are exempt from the first half (the learner runs and reads, nothing to build).
-- **Never change a published model.** `models/*.yaml` and the bytes of a template stay as they are. A lesson changes a
+- **Never change a published model.** `data/models/*.yaml` and the bytes of a template stay as they are. A lesson changes a
   template only by `ops` over a copy.
 - **No outputs driven, no devices.** Lessons run simulations only.
 
@@ -53,7 +53,7 @@ learner runs the model and reads numbers.
 
 ## Schema
 
-`lessons/<name>/lesson.yaml` rejects unknown keys. Top level:
+`data/lessons/<name>/lesson.yaml` rejects unknown keys. Top level:
 
 - `name` : `^[a-z0-9][a-z0-9_-]{0,63}$`, equal to the directory name.
 - `title`, `goal` : plain language.

@@ -3,7 +3,7 @@
 The gates come from [ub-mode](https://github.com/unclebob/ub-mode): [crapper](https://github.com/unclebob/crapper)
 (CRAP per function), [dryer](https://github.com/unclebob/dryer) (duplication) and
 [mutator](https://github.com/unclebob/mutator) (mutation testing). They run in the `ff-rust:22.04` container at the
-commits pinned in `docker/Dockerfile`, scoped to `src` (the Python conformance probes are not Rust code).
+commits pinned in `infra/docker/Dockerfile`, scoped to `src` (the Python conformance probes are not Rust code).
 
 ```
 make check    # fmt-check, clippy -D warnings, tests, crap (< 10 per function), dry (< 0.8), deny (cargo-deny)

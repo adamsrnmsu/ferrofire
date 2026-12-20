@@ -1,7 +1,7 @@
 # Tank start/stop (ladder task 5): a plc seals in a start/stop rung that opens a valve from a supply reservoir into a
 # tank, and raises a high-level alarm after the level has stayed above the limit for 3 s. The plc scans every 5 steps
 # (0.5 s). Try:
-#   ferrofire check models/tank-start-stop.yaml --steps 600 --write start=true@5 --write start=false@6
+#   ferrofire check data/models/tank-start-stop.yaml --steps 600 --write start=true@5 --write start=false@6
 version: 2
 dt: 0.1
 programs:

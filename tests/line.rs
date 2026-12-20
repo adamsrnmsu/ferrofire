@@ -347,7 +347,7 @@ fn no_lines_section_same_tags_and_100_steps() {
     // taken from this template at the base commit dac4bcd6, before `lines:` existed: 6 published values, FNV-1a of
     // their sorted names and bit patterns after 100 steps
     let mut m = Model::load(include_str!(
-        "../templates/quadruple-tank/quadruple-tank.yaml"
+        "../data/templates/quadruple-tank/quadruple-tank.yaml"
     ))
     .unwrap();
     for _ in 0..100 {

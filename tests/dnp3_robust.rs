@@ -30,7 +30,7 @@ impl Rng {
 fn device() -> Device {
     let xml = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/conformance/dnp3/diff-server.xml"
+        "/qa/conformance/dnp3/diff-server.xml"
     ))
     .unwrap();
     common::load(&xml.replace("dnp3-diff.log", "/dev/null"))
@@ -41,7 +41,7 @@ fn device() -> Device {
 fn seeds() -> Vec<Vec<u8>> {
     let text = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/conformance/dnp3/stock-diff.trace"
+        "/qa/conformance/dnp3/stock-diff.trace"
     ))
     .unwrap();
     text.lines()

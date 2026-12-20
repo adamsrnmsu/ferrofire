@@ -995,12 +995,12 @@ fn start_with_a_bad_range_dir_fails_fast() {
     assert_eq!(code, 1);
 }
 
-/// Run `models/soap.yaml` as a provider and `studio range check --dir <dir>` against it until the check settles.
+/// Run `data/models/soap.yaml` as a provider and `studio range check --dir <dir>` against it until the check settles.
 fn check_soap_provider(dir: &str, want: impl Fn(i32, &str) -> bool) -> (i32, String) {
     let port = ports::free_port();
     let server = format!("tcp://127.0.0.1:{port}");
     let mut p = std::process::Command::new(env!("CARGO_BIN_EXE_ferrofire"))
-        .args(["run", "models/soap.yaml", "--server", &server])
+        .args(["run", "data/models/soap.yaml", "--server", &server])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -1020,7 +1020,7 @@ fn check_soap_provider(dir: &str, want: impl Fn(i32, &str) -> bool) -> (i32, Str
     (code, out)
 }
 
-/// The soap fixture has no drift: the provider of models/soap.yaml serves every tag all four RTU configs name.
+/// The soap fixture has no drift: the provider of data/models/soap.yaml serves every tag all four RTU configs name.
 #[test]
 fn cli_check_of_the_soap_range_against_its_provider_is_clean() {
     let (code, out) = check_soap_provider(SOAP, |c, _| c == 0);
@@ -1064,7 +1064,7 @@ fn soap_files_diff_against_bennu() {
     use ferrofire::bennu::{handle, Meta, Shared};
     use ferrofire::model::Model;
     use std::sync::Mutex;
-    let m = Model::load(include_str!("../models/soap.yaml")).unwrap();
+    let m = Model::load(include_str!("../data/models/soap.yaml")).unwrap();
     let (meta, sh) = (Meta::of(&m), Mutex::new(Shared::default()));
     let tags = ferrofire::probe::tag_list(&handle(b"QUERY=", &meta, &sh)).unwrap();
     let q = Query {

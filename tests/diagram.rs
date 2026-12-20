@@ -623,7 +623,7 @@ fn shaping_blocks_saturation_and_deadband() {
 
 // ---- task 3: power blocks ------------------------------------------------------------------------------------
 
-/// The 3-bus feeder of models/pump-station.yaml with its 0.4 MW load, as a diagram.
+/// The 3-bus feeder of data/models/pump-station.yaml with its 0.4 MW load, as a diagram.
 const FEEDER: &str = "
 version: 2
 dt: 0.1

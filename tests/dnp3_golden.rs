@@ -1,5 +1,5 @@
-//! Replays what the stock bennu outstation did (conformance/dnp3/stock-*.trace, recorded by probe_diff.py / probe_big.py
-//! through `conformance/differential.sh`) against our state machine, with a virtual clock and no sockets. Every response must
+//! Replays what the stock bennu outstation did (qa/conformance/dnp3/stock-*.trace, recorded by probe_diff.py / probe_big.py
+//! through `qa/conformance/differential.sh`) against our state machine, with a virtual clock and no sockets. Every response must
 //! be the same link frames and the same application bytes; the event log must be the same lines. Two things a wall clock decides
 //! are masked on both sides: the 6-byte provider time inside time-bearing objects, and IIN1.4 NEED_TIME (its 30 s rule has
 //! its own unit test).
@@ -209,7 +209,7 @@ fn replay(config: &str, trace: &str, stock_logs: &str, name: &str) {
 }
 
 fn replay_with(config: &str, trace: &str, stock_logs: &str, name: &str, prov: Prov) {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("conformance/dnp3");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("qa/conformance/dnp3");
     let read =
         |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
     let xml = read(config)

@@ -2,7 +2,7 @@
 use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ferrofire");
-const PUMP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/models/pump-station.yaml");
+const PUMP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models/pump-station.yaml");
 
 fn explain(model: &str, tag: &str) -> (bool, String) {
     let o = Command::new(BIN)
@@ -84,7 +84,7 @@ fn power_tags_show_drive_expression_or_the_solver() {
 #[test]
 fn body_fields_show_speed_and_barriers() {
     let (ok, out) = explain(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/models/waterway.yaml"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/data/models/waterway.yaml"),
         "boat.x",
     );
     assert!(ok, "{out}");

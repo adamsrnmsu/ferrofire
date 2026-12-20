@@ -21,7 +21,7 @@ impl Rng {
 }
 
 fn load(name: &str) -> Model {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("models");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/models");
     let text = std::fs::read_to_string(dir.join(name)).unwrap();
     Model::load_in(&text, Some(&dir)).unwrap()
 }

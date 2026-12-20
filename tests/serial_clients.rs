@@ -9,10 +9,10 @@ use common::clients::*;
 use common::unhex;
 use std::time::Duration;
 
-const MODBUS_SERVER: &str = include_str!("../conformance/stock/server-modbus.xml");
-const MODBUS_CLIENT: &str = include_str!("../conformance/stock/client-modbus.xml");
-const DNP3_SERVER: &str = include_str!("../conformance/stock/server-dnp3.xml");
-const DNP3_CLIENT: &str = include_str!("../conformance/stock/client-dnp3.xml");
+const MODBUS_SERVER: &str = include_str!("../qa/conformance/stock/server-modbus.xml");
+const MODBUS_CLIENT: &str = include_str!("../qa/conformance/stock/client-modbus.xml");
+const DNP3_SERVER: &str = include_str!("../qa/conformance/stock/server-dnp3.xml");
+const DNP3_CLIENT: &str = include_str!("../qa/conformance/stock/client-dnp3.xml");
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_modbus_client_talks_mbap_over_a_serial_port() {
@@ -73,7 +73,7 @@ async fn the_dnp3_master_talks_the_same_frames_over_a_serial_port() {
             .replace("tcp://127.0.0.1:1330", &format!("tcp://127.0.0.1:{cmdif}"))
             .replace("<scan-rate>5</scan-rate>", "<scan-rate>1</scan-rate>"),
     );
-    // the stock master's first frame (conformance/stock/client-dnp3-raw.golden): a class 0 read
+    // the stock master's first frame (qa/conformance/stock/client-dnp3-raw.golden): a class 0 read
     let first = unhex("05640bc40a000100acd1c0c0013c0106ff50");
     until("the first frame", Duration::from_secs(5), || {
         t.sent().concat().starts_with(&first)

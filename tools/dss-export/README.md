@@ -10,7 +10,7 @@ make ieee123-export    # target/ieee123/ieee123.{feeder,events}.json, the same f
 make ieee8500-export   # target/ieee8500/ieee8500.{feeder,events}.json from Master-unbal.dss (26 MB + 45 MB, never committed)
 ```
 
-`export.sh` fetches the data first (`bench/ieee8500/fetch.sh`, pinned commit). By hand:
+`export.sh` fetches the data first (`qa/bench/ieee8500/fetch.sh`, pinned commit). By hand:
 `python3 export.py MASTER_DSS OUT.feeder.json [--load-model1]` then `python3 events.py MASTER_DSS OUT.feeder.json OUT.events.json [--load-model1]`
 (same flag for both). Committed sizes: IEEE 13 110 kB feeder + 17 kB events, IEEE 123 693 kB + 426 kB.
 

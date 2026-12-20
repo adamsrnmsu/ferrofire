@@ -8,7 +8,7 @@ use ports::free_port;
 use std::process::{Child, Command, Stdio};
 
 const BIN: &str = env!("CARGO_BIN_EXE_ferrofire");
-const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/models/waterway.yaml");
+const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models/waterway.yaml");
 const LISTEN: &str = "udp://239.0.0.1:40000";
 
 fn tags() -> Vec<String> {

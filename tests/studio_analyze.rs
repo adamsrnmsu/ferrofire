@@ -32,7 +32,7 @@ fn runs() -> (Runs, broadcast::Receiver<RunEvent>) {
 }
 
 fn models() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/models")
 }
 
 fn start_ieee9(r: &Runs) {
@@ -496,7 +496,7 @@ fn feeder_yaml(path: &std::path::Path, extra: &str) -> String {
 }
 
 fn ieee13_path() -> PathBuf {
-    models().join("../tests/fixtures/feeder/ieee13.feeder.json")
+    models().join("../../tests/fixtures/feeder/ieee13.feeder.json")
 }
 
 /// Press Analyze until the feeder has converged (5 s at most), and return the reply.
@@ -1315,7 +1315,7 @@ async fn screen_and_sensitivity_refuse_what_they_cannot_do() {
 const SC: &str = "/api/diagrams/g/analyze/short_circuit";
 
 fn case9_yaml(extra: &str) -> String {
-    let case = models().join("../tests/golden/committed/case9.py");
+    let case = models().join("../../tests/golden/committed/case9.py");
     format!(
         "version: 1\ndt: 0.05\npower:\n  case: {}\n{extra}",
         case.display()

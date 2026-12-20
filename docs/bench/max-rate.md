@@ -1,7 +1,7 @@
 # Maximum publish rate: ferrofire provider to ferrofire field device
 
 How fast can `ferrofire run` publish to `ferrofire field-device`, where is the knee, what limits it, and what is a safe rate? A real provider and real devices, nothing scripted;
-Docker (one VM, 18 vCPU, Apple Silicon). Raw: [results/maxrate/](https://github.com/adamsrnmsu/ferrofire/tree/main/docs/bench/results/maxrate); harness: [bench/maxrate/](https://github.com/adamsrnmsu/ferrofire/blob/main/bench/maxrate/README.md); the numbers behind every chart are CSVs next to the SVGs in [docs/img/charts/](https://github.com/adamsrnmsu/ferrofire/tree/main/docs/img/charts).
+Docker (one VM, 18 vCPU, Apple Silicon). Raw: [results/maxrate/](https://github.com/adamsrnmsu/ferrofire/tree/main/docs/bench/results/maxrate); harness: [qa/bench/maxrate/](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/bench/maxrate/README.md); the numbers behind every chart are CSVs next to the SVGs in [docs/img/charts/](https://github.com/adamsrnmsu/ferrofire/tree/main/docs/img/charts).
 Findings page: [Findings](../findings.md#10-how-fast-can-it-publish).
 
 ## Answer
@@ -30,7 +30,7 @@ Findings page: [Findings](../findings.md#10-how-fast-can-it-publish).
 ## Method
 
 Per cell (model, number of devices R, engine tick `dt`, publish period; `dt` = period unless said otherwise) a fresh provider container, R device containers and the observer `ffmaxrate` start on one bridge network.
-Models: **15, 800 and 8 112 tags** (generated, [bench/maxrate/gen.py](https://github.com/adamsrnmsu/ferrofire/blob/main/bench/maxrate/gen.py); each tag is `(bench.k * 0.1 + n * 0.37) % 1000`, so every value changes every tick) and the **control grid** of
+Models: **15, 800 and 8 112 tags** (generated, [qa/bench/maxrate/gen.py](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/bench/maxrate/gen.py); each tag is `(bench.k * 0.1 + n * 0.37) % 1000`, so every value changes every tick) and the **control grid** of
 [Control latency](control-latency.md) (250 buses, 1 250 breakers, 10 generators, about 1 300 published tags; it ticks at the engine dt and publishes the status of breakers and generators). The tags are dealt over R publish slices, one multicast group per device, so with R = 10 each device carries a tenth.
 Sweep: `dt` = publish period 50, 20, 10, 5, 2, 1 ms (20 Hz to 1 kHz) x R = 1 and 10 x 4 models x 3 reps = 144 cells, plus decoupled cells (tick 1 ms, publish 5 or 10 ms) for 8 112 tags and the grid, 12 more. Each cell: 3 s warm-up, then
 
@@ -39,7 +39,7 @@ Sweep: `dt` = publish period 50, 20, 10, 5, 2, 1 ms (20 Hz to 1 kHz) x R = 1 and
 - **window B, 10 s, a tight Modbus poll of device 1** (about 30 us a read): stream to register = the poll that first shows counter value c minus the `_ff.t` of the datagram that carried c (one clock: the VM's). A poll that never stops costs the device 38 to 89 % of a core, which is why window A has none:
   device cpu in the tables is window A, the stream alone.
 
-Breaker flips on the grid use the control-latency harness ([bench/run_control.py](https://github.com/adamsrnmsu/ferrofire/blob/main/bench/run_control.py) with `DT_MS`, cells `breaker:seq:100` and `breaker:sim:100`, 3 reps), engine tick and publish period both at `dt`.
+Breaker flips on the grid use the control-latency harness ([qa/bench/run_control.py](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/bench/run_control.py) with `DT_MS`, cells `breaker:seq:100` and `breaker:sim:100`, 3 reps), engine tick and publish period both at `dt`.
 The VM's `net.core.rmem_max` is 4 194 304; the device asks for an 8 MiB receive buffer and gets 4 MiB (doubled by the kernel). Nothing else was running (checked before each cell: `contended_at_start` in every `env.txt`).
 
 ## 1. Is the target rate achieved?

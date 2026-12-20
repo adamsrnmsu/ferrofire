@@ -15,14 +15,14 @@ outputs:
   lock.height: {type: analog}
 ```
 
-Full examples: `models/waterway.yaml` and `models/pump-station.yaml` in the repository. Models can also be drawn as block diagrams in
+Full examples: `data/models/waterway.yaml` and `data/models/pump-station.yaml` in the repository. Models can also be drawn as block diagrams in
 [Studio](studio.md).
 
 ## What a model can hold
 
 - **States**: integrated with RK4 (`ode:`) or a rate-limited approach (`toward:`); `min`/`max` clamps.
 - **Bodies**: 1-D movers with gate `barriers` and end `bounce` (the waterway boat).
-- **Water blocks**: tank, valve, gates, weir, turbine and vessel on a fluid port kind, as in `models/lock-and-dam.yaml`. The default
+- **Water blocks**: tank, valve, gates, weir, turbine and vessel on a fluid port kind, as in `data/models/lock-and-dam.yaml`. The default
   coefficients are cited in [Water coefficients](water-coefficients.md). Models run on a release before v2026.12.1 publish different spillway and weir flows (see the [changelog](https://github.com/adamsrnmsu/ferrofire/blob/main/CHANGELOG.md)).
 - **Expressions**: `+ - * / % ^`, comparisons (1/0), `&& ||`, `c ? a : b`, `if()`, and the functions `min max abs sqrt exp ln pow clamp sign step floor sin cos gauss`. `gauss(seed, n)` is an approximately standard normal number (sum of 12 uniforms minus 6, so never beyond 6 sigma), a pure function of the floored integers `seed` and `n`: the same pair gives the same bits on every platform.
 - **Power**: AC Newton-Raphson and DC power flow, ported from PYPOWER 5.1.19 (see [verification](verification.md)).
@@ -126,7 +126,7 @@ Devices are driven only by `ferrofire run` (add `--no-hardware` to leave them al
 
 `power.vmin` and `power.vmax` set the voltage limits in per unit for the feeder report in Studio. Each key is optional. The defaults are ANSI C84.1 Range A: `vmin` 0.95 and `vmax` 1.05. Both must be finite after the defaults fill in, and `0 < vmin < vmax`. A balanced case refuses both keys, because it uses the VMIN and VMAX of each bus.
 
-`models/ieee8500.yaml` is the IEEE 8500 feeder: dt 50 ms, slices every step, and the full set of 367,921 tags (pybennu's 367,792 numeric fields plus 129 switch `active_p*` tags) spread over 2 s. `ferrofire bundle` carries the feeder file like a case file. The 8500 data is fetched by `bench/ieee8500/fetch.sh` and never committed. To run the 8500 gate and its report, see [Development](development.md#the-ieee-8500-gate).
+`data/models/ieee8500.yaml` is the IEEE 8500 feeder: dt 50 ms, slices every step, and the full set of 367,921 tags (pybennu's 367,792 numeric fields plus 129 switch `active_p*` tags) spread over 2 s. `ferrofire bundle` carries the feeder file like a case file. The 8500 data is fetched by `qa/bench/ieee8500/fetch.sh` and never committed. To run the 8500 gate and its report, see [Development](development.md#the-ieee-8500-gate).
 
 ## Health tags
 

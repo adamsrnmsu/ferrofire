@@ -987,11 +987,11 @@ mod tests {
         assert!(e.contains("tag `t` is defined twice"), "{e}");
     }
 
-    /// `conformance/stock/bacnet-server.xml` repeats `generator-1_bus-1.active` and `bus-1.gen_mw`. BACnet itself is served by an
+    /// `qa/conformance/stock/bacnet-server.xml` repeats `generator-1_bus-1.active` and `bus-1.gen_mw`. BACnet itself is served by an
     /// installed module, so the `<comms>` section is swapped for the fake module; the `<tags>` are what this checks.
     #[test]
     fn stock_bacnet_sample_loads() {
-        let xml = include_str!("../../conformance/stock/bacnet-server.xml");
+        let xml = include_str!("../../qa/conformance/stock/bacnet-server.xml");
         let (head, rest) = xml.split_once("<comms>").unwrap();
         let tail = rest.split_once("</comms>").unwrap().1;
         let c = parse(&format!(

@@ -317,7 +317,7 @@ writable `mw`, a write to it is acknowledged, and the solver then overrides it w
 
 The machine equations are RK4 (measured order 3.86 on a damped oscillator, `tests/verify_dynamics.rs`), but the network is
 solved once per step and the `toward` states (rate limits) are held at their start-of-step value inside the RK stages, so
-the coupling to the power flow is first order in `dt`. Measured on `models/ieee9.yaml` with unit 3 tripped at 1 s and
+the coupling to the power flow is first order in `dt`. Measured on `data/models/ieee9.yaml` with unit 3 tripped at 1 s and
 run to 20 s against a run at dt 0.003125: the largest frequency error on a 0.1 s grid is 3.93e-4 Hz at dt 0.1, 1.90e-4
 at 0.05, 8.85e-5 at 0.025 and 3.79e-5 at 0.0125 (fitted order 1.12); the nadir (59.439 Hz) is off by 3.81e-4 Hz at dt 0.1 (the test pins both below 4.33e-4 Hz). First order is the measured end-to-end order of the whole run, which also includes the zero-order-hold and the time-constant blocks; the rate-limit part is isolated by the separate `toward` test.
 
@@ -399,7 +399,7 @@ Tags exist only for blocks you publish with an `output` block, and every inverte
 `<inv>.p`, `.q`, `.p_avail`, `.p_curt`, `.status`, and `.hz` and `.v`, which are not published unless an `output`
 block is wired to them; `<battery>.soc`; `<pv>.p_dc` and `<wind_turbine>.p_dc`.
 
-`models/ibr-plant.yaml` is the worked example: a slack bus and three `pq` buses over lines, a 5 MW solar farm (`env.g`,
+`data/models/ibr-plant.yaml` is the worked example: a slack bus and three `pq` buses over lines, a 5 MW solar farm (`env.g`,
 `env.t_cell` inputs), a 3 MW wind farm (`env.v` input) and a 2 MW / 10 MWh battery (`bess.cmd` input, MW, discharge
 positive) each behind an inverter, two more inputs to try curtailment (`pv.cap`, a MW cap wired to the solar inverter's
 `p_set`, default 6 so nothing is held back; `wind.en`, 1 on and 0 trips the wind inverter), a 4 MW town load and a `system_frequency` block, with `output` blocks republishing
@@ -423,7 +423,7 @@ in the directory by hand is picked up the same way. A model with more than 50,00
 367,921) is refused at run start, 422, with a message naming `ferrofire run` and `ferrofire top`: its event stream
 would stall the browser. `GET .../tags` and `.../simulate` are not limited: the 8500 feeder's tag list is a 43 MB reply. `notice` in the create reply names data that must be fetched first, when a template has such.
 
-The set (sources and licences are in [templates](templates.md) and each `templates/<name>/template.yaml`):
+The set (sources and licences are in [templates](templates.md) and each `data/templates/<name>/template.yaml`):
 
 | Category | Diagram | Run-only model |
 |---|---|---|
@@ -433,7 +433,7 @@ The set (sources and licences are in [templates](templates.md) and each `templat
 
 ## Lesson files
 
-A lesson is `lessons/<name>/lesson.yaml`, compiled into the binary (`src/lessons.rs`, registered in its `TABLE`; a test
+A lesson is `data/lessons/<name>/lesson.yaml`, compiled into the binary (`src/lessons.rs`, registered in its `TABLE`; a test
 fails when a directory is not registered). Unknown fields are refused. `ferrofire lesson check [name|path] [--json]`
 runs every step's checks on the lesson's reference solution and exits 1 on a red check; a path checks a draft that is
 not registered yet. `cargo test --test lessons` is the same walk plus the rules below.
@@ -485,7 +485,7 @@ benchmark is within its `tol` of the reference; `improved` beats the reference b
 
 ## Lessons
 
-Five guided lessons in studio (`lessons/<name>/lesson.yaml`, embedded in the binary). Each step has checks the server
+Five guided lessons in studio (`data/lessons/<name>/lesson.yaml`, embedded in the binary). Each step has checks the server
 evaluates, three hints and a short "what you learned"; every cited number names its source, and numbers not found in
 one are marked unverified.
 
@@ -602,7 +602,7 @@ over the links touching it (a weir or spillway only counts on its upstream tank;
 below the bound is refused at load, for example `tank chamber needs substeps >= 4 at dt 0.1 (has 1)`; set `substeps`
 in the diagram.
 
-**Example.** `models/lock-and-dam.yaml` is the whole plant: a river into an upper pool, a spillway gate, a weir and a
+**Example.** `data/models/lock-and-dam.yaml` is the whole plant: a river into an upper pool, a spillway gate, a weir and a
 turbine to the lower pool, a lock with two miter gates, two valves and a vessel, and a 3-bus grid where the turbine's
 `p_mw` sets a generator on bus 2. Every actuator's `powered` is bus 3's voltage above 0.9, so opening `br23.closed`
 freezes the gates and valves. Inputs: `river.inflow`, `fill_valve.cmd`, `empty_valve.cmd`, `upper_gate.cmd`,
@@ -713,7 +713,7 @@ before the process exits; a SIGKILL or a crash cannot, and a device without a wa
 `hardware/check` opens its own connection to each device, even while a run is armed on it; a device that allows one
 connection only may refuse the check or drop the run, so check before arming.
 
-**Example.** `models/hil-loopback.yaml` wires DAC0 to A2 and D6 to D2 on an `arduino_modbus` block (jumper the pins on the board). On the UNO Q, `arduino_modbus` `a0` and `a1` always read 0: those pins are the DAC outputs and are not sampled.
+**Example.** `data/models/hil-loopback.yaml` wires DAC0 to A2 and D6 to D2 on an `arduino_modbus` block (jumper the pins on the board). On the UNO Q, `arduino_modbus` `a0` and `a1` always read 0: those pins are the DAC outputs and are not sampled.
 
 ## Expressions
 
@@ -1258,5 +1258,5 @@ editor in Chrome against a studio in a container, one spec per UI path in `studi
 agent, issues, import, simulate, bundle, palette search, inspector edits, the Arrange layouts, the theme, keyboard and accessibility checks,
 live runs and writes, the ladder dialog, hardware mode with a fake LabJack T4, the Range view against a small range in the container). It needs Node and Chrome on the host, so it is outside
 `make check`. `make gallery` starts the same studio and writes 2x screenshots (3200x2000) of the six main views, in dark and light, to
-`target/gallery/`. It works on scratch copies, so `models/` is untouched. Both use the container `ff-e2e` and port 17654, so they cannot run
+`target/gallery/`. It works on scratch copies, so `data/models/` is untouched. Both use the container `ff-e2e` and port 17654, so they cannot run
 together. CI runs `make web-e2e` in the `e2e` job on every pull request. It uses the Chromium that Playwright installs, because the runner has no Chrome for arm64.

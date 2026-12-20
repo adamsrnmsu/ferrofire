@@ -1,5 +1,5 @@
 //! Modbus/TCP server (SPEC 4.1, `<modbus-server>`): hand-rolled MBAP, our own implementation of the stock bennu behaviour,
-//! differential-tested against it (`conformance/modbus/`). `codec` frames, `device` is the I/O-free state machine (tables, scaling,
+//! differential-tested against it (`qa/conformance/modbus/`). `codec` frames, `device` is the I/O-free state machine (tables, scaling,
 //! one connection's buffer); this file is the config and the sockets around them.
 
 pub mod client;

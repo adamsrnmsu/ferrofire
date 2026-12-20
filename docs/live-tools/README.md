@@ -24,7 +24,7 @@ Binary: `dist/ferrofire` md5 `ab37b842fd4ae783eb7609f3bff13de7` (main at 03e97ee
 
 ## Tools
 
-- `on.sh HOST SECS CMD` / `cap.sh NAME HOST SECS CMD` : run a command on a range VM through minimega `cc` (uses `bench/live/rng.sh`) and save it to `captures/`.
+- `on.sh HOST SECS CMD` / `cap.sh NAME HOST SECS CMD` : run a command on a range VM through minimega `cc` (uses `qa/bench/live/rng.sh`) and save it to `captures/`.
 - `prov.sh` : start `ferrofire run` as the provider. `mbq.py` : minimal Modbus/TCP client (FC3/4/6, 50 ms `watch`). `rtus.yaml` : register map for `probe diff`.
 - `doctor-ovs.sh` : the snooping off/on/re-join run (Mac side, restores the bridge). `restart-rtu.sh` : restart a stock device the way the image's startup script does.
   Do not `pkill -f bennu-field-deviced`: it also kills the watcher (its arguments name the binary) and leaves a stale `/run/default-bennu-field-deviced.pid` that stops the next one starting.

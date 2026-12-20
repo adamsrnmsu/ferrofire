@@ -1,6 +1,6 @@
 //! IEC 60870-5-104 APCI layer: framing, 15-bit sequence numbers, the k/w windows and the t1/t2/t3 timers. Sans-IO like
 //! `dnp3::link`: bytes and `Instant`s go in, `Action`s come out, and the caller owns the socket and the clock. Behaviour
-//! follows `conformance/iec104/STOCK.md` (lib60870); where it is silent this follows IEC 60870-5-104.
+//! follows `qa/conformance/iec104/STOCK.md` (lib60870); where it is silent this follows IEC 60870-5-104.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};

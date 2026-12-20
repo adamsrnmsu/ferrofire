@@ -6,15 +6,15 @@ does not have. To write a config and read a value through it, start with [Field 
 
 | Protocol | Role | Notes |
 |---|---|---|
-| Modbus/TCP, also serial | server, client | The server is byte-equal to stock on the recorded transcripts ([notes](https://github.com/adamsrnmsu/ferrofire/blob/main/conformance/README.md#modbustcp)). The client runs in `bennu` or `fep` mode: [Clients and gateways](field-device-clients.md). |
+| Modbus/TCP, also serial | server, client | The server is byte-equal to stock on the recorded transcripts ([notes](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/conformance/README.md#modbustcp)). The client runs in `bennu` or `fep` mode: [Clients and gateways](field-device-clients.md). |
 | DNP3, also serial and UDP (`udp://ip:port`, which stock does not have) | outstation, master | [Clients and gateways](field-device-clients.md) |
 | IEC 61850 | MMS server, GOOSE publisher and subscriber | [IEC 61850](field-device-iec61850.md); no stock device to compare with |
-| IEC 60870-5-104 | server, client | Probe transcripts equal to stock's in single- and double-point mode ([notes](https://github.com/adamsrnmsu/ferrofire/blob/main/conformance/README.md#iec-60870-5-104)). |
+| IEC 60870-5-104 | server, client | Probe transcripts equal to stock's in single- and double-point mode ([notes](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/conformance/README.md#iec-60870-5-104)). |
 | MQTT with Sparkplug B | client | [MQTT and Sparkplug B](field-device-mqtt.md); tested against Mosquitto, Paho and an Eclipse Tahu host; no stock device to compare with |
 | ICCP / TASE.2 | server, conformance blocks 1 and 2 | [ICCP / TASE.2](field-device-iccp.md); tested against two independent peers and two real captures, not against the standard. The TASE.2 object layouts are not yet verified against IEC 60870-6-503 and -802. Parsers: [ICCP parsers](iccp-parsers.md). |
 | SCPI | instrument server on raw TCP 5025, HiSLIP 4880 and VXI-11; `ferrofire scpi` client | [SCPI](field-device-scpi.md); PyVISA and lxi-tools as peers; no stock device to compare with |
 | OPC UA | server, in `ferrofire opc` or a field device `<opcua-server>` | [OPC UA gateway](opc-gateway.md); security None only; checked against `asyncua` 2.1.0 and the Python gateway it replaces |
-| BACnet/IP | server, client, through an external [module](modules.md) | Stock `<bacnet-server>` and `<bacnet-client>` elements unchanged ([notes](https://github.com/adamsrnmsu/ferrofire/blob/main/conformance/README.md#bacnetip)). |
+| BACnet/IP | server, client, through an external [module](modules.md) | Stock `<bacnet-server>` and `<bacnet-client>` elements unchanged ([notes](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/conformance/README.md#bacnetip)). |
 
 ## Protocol limits
 
@@ -37,7 +37,7 @@ The gaps in the tests themselves are in [Testing](testing.md).
 ## Also
 
 - A protocol can be a separate program in any language, started and fed by the field device over ffmod/1: see [External modules](modules.md).
-- The field device runs behind bennu's own physics providers, OpenDSS and HELICS among them, with the same registers as stock ([physics benchmark](https://github.com/adamsrnmsu/ferrofire/blob/main/bench/physics/README.md)).
+- The field device runs behind bennu's own physics providers, OpenDSS and HELICS among them, with the same registers as stock ([physics benchmark](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/bench/physics/README.md)).
 - A field device can join a HELICS federation: [HELICS](helics.md#field-device).
 - `ferrofire field-device --list-protocols` lists the protocols the binary was built with.
 - How each protocol is tested, and what is not checked: [Testing](testing.md).

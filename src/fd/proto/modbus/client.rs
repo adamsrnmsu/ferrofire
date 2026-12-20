@@ -1,5 +1,5 @@
 //! Modbus/TCP client (`<modbus-client>`, protocol plan row 8). In `bennu` mode it is the stock fd-client as captured
-//! (conformance/stock/client-modbus.golden): nothing is polled, a command-interface READ is one live request and a WRITE one FC5 or
+//! (qa/conformance/stock/client-modbus.golden): nothing is polled, a command-interface READ is one live request and a WRITE one FC5 or
 //! FC6. `fep` mode polls every connection into tags and writes local changes down (docs/field-device-clients.md).
 
 use super::super::super::cmdif::{self, Points};
@@ -23,7 +23,7 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 /// How long a connect or a response may take. Stock has no limit (a silent server blocks it for good); a divergence
-/// conformance/README.md lists.
+/// qa/conformance/README.md lists.
 pub const DEADLINE: Duration = Duration::from_millis(1000);
 /// The transaction id of a connection's first request, as stock counts.
 const FIRST_TID: u16 = 3;
@@ -1311,7 +1311,7 @@ mod tests {
             min: 0.0,
             max: 1000.0,
         };
-        // conformance/stock/client-modbus.golden: WRITE=load-mw-setpoint:<v> and the FC6 value that left
+        // qa/conformance/stock/client-modbus.golden: WRITE=load-mw-setpoint:<v> and the FC6 value that left
         for (v, raw) in [
             (500.0, 0x7fff),
             (250.5, 0x4020),

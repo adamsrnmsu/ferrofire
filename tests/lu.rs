@@ -332,11 +332,11 @@ fn trial(name: &str, nc: usize, e: &[(usize, usize, f64, f64)]) {
 #[ignore]
 fn lu_feeder_scale() {
     trial("synthetic 8531", 8531, &feeder(8531));
-    // made by bench/ieee8500/export_y.sh; a missing file fails the trial instead of skipping the real 8500
+    // made by qa/bench/ieee8500/export_y.sh; a missing file fails the trial instead of skipping the real 8500
     let path = std::env::var("FF_Y8500").unwrap_or("target/ieee8500/Y.txt".into());
     {
         let t = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("{path}: {e}; run bench/ieee8500/export_y.sh"));
+            .unwrap_or_else(|e| panic!("{path}: {e}; run qa/bench/ieee8500/export_y.sh"));
         let mut l = t.lines();
         let nc: usize = l
             .next()

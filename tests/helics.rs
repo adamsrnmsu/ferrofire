@@ -270,7 +270,7 @@ fn sigterm_ends_a_run_still_waiting_for_its_peers() {
 #[test]
 fn helics_flags_need_a_helics_section() {
     let server = format!("tcp://127.0.0.1:{}", free_port_pair());
-    let model = concat!(env!("CARGO_MANIFEST_DIR"), "/models/waterway.yaml");
+    let model = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models/waterway.yaml");
     let out = Command::new(BIN)
         .args([
             "run",

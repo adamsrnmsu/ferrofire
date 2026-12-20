@@ -3,7 +3,7 @@ target-linux*/
 target-bench/
 dist/
 .metrics/
-bench/models/
+qa/bench/models/
 __pycache__/
 .mutate.lock
 fuzz/target/
@@ -19,7 +19,7 @@ tests/pcaps/public/data/
 target-mut/
 
 # Buildroot RTU image output
-image/out/
+infra/image/out/
 studio/web/node_modules/
 studio/web/test-results/
 studio/web/playwright-report/

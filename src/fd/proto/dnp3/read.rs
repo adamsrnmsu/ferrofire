@@ -51,7 +51,7 @@ enum Action {
     Static(Table, u8, Sel),
 }
 
-/// Variations of groups that have no points here and answer a READ with nothing (stock v2026.11.03, conformance/dnp3/stock-grp.golden).
+/// Variations of groups that have no points here and answer a READ with nothing (stock v2026.11.03, qa/conformance/dnp3/stock-grp.golden).
 const EMPTY: &[(u8, &[u8])] = &[
     (3, &[0, 2]),
     (4, &[0, 1, 2, 3]),

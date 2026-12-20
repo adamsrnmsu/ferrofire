@@ -1,5 +1,5 @@
 //! Shared by the client tests (modbus_client, dnp3_master, fd_fep): whole devices loaded as `ferrofire field-device` loads them,
-//! a command-interface client, and the transcript format of conformance/stock/probe_cmdif.py.
+//! a command-interface client, and the transcript format of qa/conformance/stock/probe_cmdif.py.
 #![allow(dead_code)]
 
 use ferrofire::fd::config::{Config, Opts};

@@ -63,7 +63,7 @@ fn every_manifest_parses_and_matches_its_directory() {
     assert!(ts.len() >= 4);
     for t in &ts {
         let m = &t.manifest;
-        let dir = root.join("templates").join(&m.name);
+        let dir = root.join("data/templates").join(&m.name);
         let on_disk = std::fs::read_to_string(dir.join("template.yaml")).unwrap();
         let again = Template::parse(&on_disk, &files_of(t)).unwrap();
         assert_eq!(again.manifest.name, m.name);
@@ -83,7 +83,7 @@ fn every_manifest_parses_and_matches_its_directory() {
 /// The contents each manifest file points at, read from disk (so a stale `include_str!` shows up above).
 fn files_of(t: &Template) -> Vec<(&'static str, &'static str)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("templates")
+        .join("data/templates")
         .join(&t.manifest.name);
     t.manifest
         .files
@@ -97,7 +97,7 @@ fn files_of(t: &Template) -> Vec<(&'static str, &'static str)> {
 
 #[test]
 fn every_template_directory_is_registered() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/templates");
     let mut on_disk: Vec<String> = std::fs::read_dir(root)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -610,7 +610,7 @@ fn ieee123_try_first_switch_opens_and_bus_149_loses_its_voltage() {
     assert!(after < 0.01 * before, "{before} -> {after}");
 }
 
-/// The 8500 template is a copy of models/ieee8500.yaml: the same but for the comment header and the feeder path.
+/// The 8500 template is a copy of data/models/ieee8500.yaml: the same but for the comment header and the feeder path.
 #[test]
 fn ieee8500_template_matches_the_model_but_for_the_feeder_line() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -628,10 +628,13 @@ fn ieee8500_template_matches_the_model_but_for_the_feeder_line() {
             })
             .collect()
     };
-    let t = body("templates/ieee8500/ieee8500.yaml", "\"{name}.feeder.json\"");
+    let t = body(
+        "data/templates/ieee8500/ieee8500.yaml",
+        "\"{name}.feeder.json\"",
+    );
     let m = body(
-        "models/ieee8500.yaml",
-        "../target/ieee8500/ieee8500.feeder.json",
+        "data/models/ieee8500.yaml",
+        "../../target/ieee8500/ieee8500.feeder.json",
     );
     assert!(t.iter().any(|l| l.contains("FEEDER")));
     assert_eq!(t, m);

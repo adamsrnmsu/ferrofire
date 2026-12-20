@@ -5,7 +5,7 @@ speak **ffmod/1**: JSON lines over the program's stdin and stdout, or over a soc
 channels (a command interface and datagrams). Nothing in the device changes for a new module: drop it in a directory with a
 `module.json` and a stock `<comms>` element names it.
 
-The first module is BACnet/IP, server and client, in Python on bacpypes3: [the BACnet module README](https://github.com/adamsrnmsu/ferrofire/blob/main/modules/bacnet/README.md). The module is built with the `external` Cargo feature (default).
+The first module is BACnet/IP, server and client, in Python on bacpypes3: [the BACnet module README](https://github.com/adamsrnmsu/ferrofire/blob/main/data/modules/bacnet/README.md). The module is built with the `external` Cargo feature (default).
 
 ## Configuring a module
 
@@ -147,7 +147,7 @@ writes come in through `WRITE`. No `hello`, no per-write ack beyond the reply.
     docker run -d --name bacnet-rtu ff-modbac:22.04 sleep infinity
     make dut   # builds on the volume and copies the binary to the host's target-linux/
     docker cp target-linux/debug/ferrofire bacnet-rtu:/usr/local/bin/ferrofire
-    docker cp conformance/stock/bacnet-server.xml bacnet-rtu:/tmp/cfg.xml
+    docker cp qa/conformance/stock/bacnet-server.xml bacnet-rtu:/tmp/cfg.xml
     docker exec bacnet-rtu ferrofire field-device --file /tmp/cfg.xml
 
     Info: module bacnet-server: starting ["python3", "module.py"]
@@ -162,7 +162,7 @@ The module binds the address of `BACNET_IFACE` (default `eth0`) at `BACNET_IP_PO
 
 Both run bennu's sample `<bacnet-client>` unchanged. Our client's scan and requests are stock's byte for byte; the command
 interface's `WRITE=` is a synchronous ffmod/1 `put`/`done` (answered with the WriteProperty's outcome, as stock answers it). See
-[the conformance README](https://github.com/adamsrnmsu/ferrofire/blob/main/conformance/README.md#bacnetip) for what the runs compare and the divergences.
+[the conformance README](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/conformance/README.md#bacnetip) for what the runs compare and the divergences.
 
 ## Write your own
 

@@ -1,4 +1,4 @@
-//! simulinksolver frontend: speaks the modelHooks.c shm/semaphore contract (see CONTRACT.md) and drives a `Model`.
+//! simulinksolver frontend: speaks the modelHooks.c shm/semaphore contract (see docs/contract.md) and drives a `Model`.
 //! Args (-tf inf, -v, ...) are accepted and ignored, except `--model <file>` and `--gt-addr HOST:PORT` (the ground-truth page that
 //! replaces `simulinkgt`, docs in the README).
 

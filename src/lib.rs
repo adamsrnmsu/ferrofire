@@ -43,4 +43,4 @@ pub mod tui;
 pub mod watch;
 
 /// The waterway lock, used by the simulink adapter when no `--model` / `./model.yaml` is given.
-pub const WATERWAY_YAML: &str = include_str!("../models/waterway.yaml");
+pub const WATERWAY_YAML: &str = include_str!("../data/models/waterway.yaml");

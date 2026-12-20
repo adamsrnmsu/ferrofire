@@ -12,7 +12,7 @@ fn load() -> Case {
         concat!(env!("CARGO_MANIFEST_DIR"), "/target/tamu/case_ACTIVSg200.m").into()
     });
     load_file(std::path::Path::new(&p))
-        .unwrap_or_else(|e| panic!("{p}: {e} (run bench/tamu/fetch.sh)"))
+        .unwrap_or_else(|e| panic!("{p}: {e} (run qa/bench/tamu/fetch.sh)"))
 }
 
 /// Worst |a - b| over a column and the row it sits at.
