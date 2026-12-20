@@ -14,7 +14,7 @@ use crate::model::{Model, Value as MValue};
 use crate::power::analyze;
 use crate::power::feeder;
 use crate::power::fixes;
-use crate::power::{cpf, ptdf, sc};
+use crate::power::{cpf, opf, ptdf, sc};
 use crate::power::{Power, Snap, Snapshot};
 use crate::templates::{self, DataMode, Template};
 use axum::body::Bytes;
@@ -102,6 +102,7 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
         )
         .route("/api/diagrams/{name}/analyze/pv", post(analyze_pv))
         .route("/api/diagrams/{name}/analyze/qv", post(analyze_qv))
+        .route("/api/diagrams/{name}/analyze/opf", post(analyze_opf))
         .route(
             "/api/diagrams/{name}/analyze/sensitivity",
             post(analyze_sensitivity),
@@ -686,6 +687,15 @@ async fn analyze_short_circuit(State(st): State<AppState>, Path(name): Path<Stri
 async fn analyze_pv(State(st): State<AppState>, Path(name): Path<String>) -> Res {
     let slot = n1_slot(&st.runs, true)?;
     dc_reply(st, name, slot, cpf::FEEDER_STAB, |s| cpf::pv_curve(&s.case)).await
+}
+
+/// The DC optimal power flow of the live power case. The body is ignored. It takes the N-1 slot.
+async fn analyze_opf(State(st): State<AppState>, Path(name): Path<String>) -> Res {
+    let slot = n1_slot(&st.runs, true)?;
+    dc_reply(st, name, slot, opf::FEEDER_OPF, |s| {
+        opf::dc_opf(&s.case, &s.gen_dev, &s.branch_dev)
+    })
+    .await
 }
 
 #[derive(Deserialize)]

@@ -156,7 +156,12 @@ fn buses(case: &Case, out: &mut Out) -> Pos {
 }
 
 fn generators(case: &Case, pos: &Pos, out: &mut Out) {
-    for g in case.gen.iter().filter(|g| g[case::GEN_STATUS] > 0.0) {
+    for (i, g) in case
+        .gen
+        .iter()
+        .enumerate()
+        .filter(|g| g.1[case::GEN_STATUS] > 0.0)
+    {
         let bus = g[case::GEN_BUS] as i64;
         let Some(at) = pos.get(&bus) else { continue };
         let id = unique(&mut out.seen, format!("gen_{bus}"));
@@ -164,11 +169,20 @@ fn generators(case: &Case, pos: &Pos, out: &mut Out) {
             ("pg", g[case::PG]),
             ("qg", g[case::QG]),
             ("pmin", g[case::PMIN]),
-            ("pmax", g[case::PMAX]),
             ("qmin", g[case::QMIN]),
             ("qmax", g[case::QMAX]),
         ]);
+        // a zero PMAX is a real limit (a condenser), so it is always written
+        p.push(("pmax", n(g[case::PMAX])));
         p.push(("vg", n(g[case::VG])));
+        // a polynomial cost row: [MODEL, STARTUP, SHUTDOWN, NCOST, c(n-1) .. c0]
+        // MATPOWER pads short rows with zeros, so only NCOST coefficients are kept
+        let cost = (case.gencost.get(i))
+            .filter(|c| c.len() > case::COST && c[case::MODEL] == case::POLYNOMIAL)
+            .and_then(|c| c.get(case::COST..case::COST + c[case::NCOST] as usize));
+        if let Some(c) = cost {
+            p.push(("cost", Param::List(c.to_vec())));
+        }
         let b = block(&id, "generator", [at[0] - 80.0, at[1] + 90.0], &p);
         out.add(b, Some((bus, "t")));
     }

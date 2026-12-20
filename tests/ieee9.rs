@@ -1,5 +1,5 @@
 //! The IEEE 9-bus grid as a block diagram (plan task 4). Needs target/golden/case9.py from `make golden`.
-use ferrofire::model::diagram::{import::import_case, to_yaml};
+use ferrofire::model::diagram::{import::import_case, to_yaml, Param};
 use ferrofire::model::{Model, Value};
 use ferrofire::power::{case, Islands, Power};
 
@@ -432,4 +432,33 @@ fn branch_flow_ports_match_the_solver_with_taps_shifts_and_charging() {
             assert!((analog(&m, &tag) - br[col]).abs() < 1e-4, "{tag}");
         }
     }
+}
+
+#[test]
+fn import_case_writes_the_cost() {
+    let p =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/committed/case9.py");
+    let d = import_case(&case::load_file(&p).unwrap());
+    let g = d.blocks.iter().find(|b| b.id == "gen_1").unwrap();
+    assert_eq!(
+        g.params.get("cost"),
+        Some(&ferrofire::model::diagram::Param::List(vec![
+            0.11, 5.0, 150.0
+        ]))
+    );
+}
+
+#[test]
+fn padded_cost_rows_and_zero_pmax_are_imported() {
+    let mut c = case9();
+    // MATPOWER pads a short row with zeros: NCOST 2 stays [c1, c0]
+    c.gencost[0] = vec![2.0, 0.0, 0.0, 2.0, 24.0, -403.0, 0.0, 0.0, 0.0];
+    c.gen[1][case::PMAX] = 0.0;
+    let d = import_case(&c);
+    let p = |id: &str, k: &str| {
+        let b = d.blocks.iter().find(|b| b.id == id).unwrap();
+        b.params.get(k).cloned()
+    };
+    assert_eq!(p("gen_1", "cost"), Some(Param::List(vec![24.0, -403.0])));
+    assert_eq!(p("gen_2", "pmax"), Some(Param::Num(0.0)));
 }

@@ -43,10 +43,17 @@ pub const RATE_C: usize = 7;
 pub const TAP: usize = 8;
 pub const SHIFT: usize = 9;
 pub const BR_STATUS: usize = 10;
+pub const ANGMIN: usize = 11;
+pub const ANGMAX: usize = 12;
 pub const PF: usize = 13;
 pub const QF: usize = 14;
 pub const PT: usize = 15;
 pub const QT: usize = 16;
+// gencost columns
+pub const MODEL: usize = 0;
+pub const NCOST: usize = 3;
+pub const COST: usize = 4;
+pub const POLYNOMIAL: f64 = 2.0;
 
 pub type BusRow = [f64; 13];
 pub type GenRow = [f64; 21];
@@ -58,6 +65,10 @@ pub struct Case {
     pub bus: Vec<BusRow>,
     pub gen: Vec<GenRow>,
     pub branch: Vec<BranchRow>,
+    /// MATPOWER gencost rows as read, empty when the case has none.
+    pub gencost: Vec<Vec<f64>>,
+    /// Generator rows whose diagram block has no `pmax` (PMAX is then 0). Empty for every other source.
+    pub pmax_unset: Vec<bool>,
 }
 
 fn pad<const N: usize>(
@@ -90,12 +101,15 @@ impl Case {
         bus: Vec<Vec<f64>>,
         gen: Vec<Vec<f64>>,
         branch: Vec<Vec<f64>>,
+        gencost: Vec<Vec<f64>>,
     ) -> Result<Case, String> {
         Ok(Case {
             base_mva: base,
             bus: pad(bus, "bus", 10)?,
             gen: pad(gen, "gen", 10)?,
             branch: pad(branch, "branch", 11)?,
+            gencost,
+            pmax_unset: vec![],
         })
     }
 }
@@ -225,7 +239,11 @@ pub fn parse_py(src: &str) -> Result<Case, String> {
     let at = py_key(&src, "baseMVA").ok_or("case: no ppc[\"baseMVA\"] assignment")?;
     let base = Cur { s: &src, i: at }.num()?;
     let mat = |key| py_matrix(&src, key);
-    Case::from_parts(base, mat("bus")?, mat("gen")?, mat("branch")?)
+    let gencost = match py_key(&src, "gencost") {
+        Some(_) => mat("gencost")?,
+        None => vec![],
+    };
+    Case::from_parts(base, mat("bus")?, mat("gen")?, mat("branch")?, gencost)
 }
 
 // ---- MATPOWER .m ---------------------------------------------------------------------------------------------
@@ -278,7 +296,11 @@ pub fn parse_m(src: &str) -> Result<Case, String> {
     }
     .num()?;
     let mat = |key| m_matrix(&src, key);
-    Case::from_parts(base, mat("bus")?, mat("gen")?, mat("branch")?)
+    let gencost = match m_find(&src, "gencost") {
+        Ok(_) => mat("gencost")?,
+        Err(_) => vec![],
+    };
+    Case::from_parts(base, mat("bus")?, mat("gen")?, mat("branch")?, gencost)
 }
 
 // ---- inline YAML ---------------------------------------------------------------------------------------------
@@ -378,6 +400,11 @@ pub(crate) struct IGen {
     pub(crate) pmin: f64,
     #[serde(default = "d_one")]
     pub(crate) status: f64,
+    /// Polynomial cost, highest power first, in $/h with P in MW.
+    #[serde(default)]
+    pub(crate) cost: Vec<f64>,
+    #[serde(skip)]
+    pub(crate) pmax_unset: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -469,6 +496,13 @@ impl Inline {
                 .collect::<Result<_, _>>()?,
             gen: self.gens.iter().map(|g| g.row(self.base_mva)).collect(),
             branch: self.branches.iter().map(IBranch::row).collect(),
+            gencost: (self.gens.iter())
+                .map(|g| match g.cost.len() {
+                    0 => vec![],
+                    n => [&[POLYNOMIAL, 0.0, 0.0, n as f64][..], &g.cost].concat(),
+                })
+                .collect(),
+            pmax_unset: self.gens.iter().map(|g| g.pmax_unset).collect(),
         })
     }
 }

@@ -231,6 +231,8 @@ fn two_bus_shifter(r: f64, x: f64, tau: f64, shift: f64, pd: f64) -> Case {
         bus: bus.to_vec(),
         gen: vec![gen],
         branch: vec![br],
+        gencost: vec![],
+        pmax_unset: vec![],
     }
 }
 

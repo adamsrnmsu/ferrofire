@@ -226,6 +226,11 @@ fn load_and_solve(a: &Csc, c: usize, lu: (&Cols, &mut Cols, &[usize]), w: &mut W
 
 /// Factor `a` in the order `o`, no ordering inside (singular when a pivot is at most 1e-13 of the largest entry).
 pub fn refactor(o: &Order, a: &Csc) -> Result<Factors, String> {
+    refactor_tol(o, a, 1e-13)
+}
+
+/// `refactor`, singular when a pivot is at most `tol` of the largest entry.
+fn refactor_tol(o: &Order, a: &Csc, tol: f64) -> Result<Factors, String> {
     let n = a.n;
     let scale = a.val.iter().fold(0.0f64, |m, x| m.max(x.abs()));
     let mut lu = Factors {
@@ -246,7 +251,8 @@ pub fn refactor(o: &Order, a: &Csc) -> Result<Factors, String> {
         let c = lu.q[k];
         load_and_solve(a, c, (&lu.l, &mut lu.u, &pinv), &mut w, k);
         let (p, pv) = pick_pivot(&w, &pinv, n);
-        if pv <= 1e-13 * scale {
+        // max: an infinite entry makes 0 * scale NaN, and a column with no pivot left (pv -1) must still fail
+        if pv <= (tol * scale).max(0.0) {
             return Err("singular matrix".into());
         }
         let d = w.x[p];
@@ -293,8 +299,18 @@ impl Factors {
 
 /// Solve A x = b for dense row-major `a` (n x n). Err when singular.
 pub fn lu_solve(a: &[f64], n: usize, b: Vec<f64>) -> Result<Vec<f64>, String> {
+    dense_solve(a, n, b, 1e-13)
+}
+
+/// `lu_solve` that refuses only a zero pivot. A KKT matrix near the optimum has true pivots far below 1e-13 of its
+/// largest entry (MIPS: `mu / z` of a binding limit is 1e8 or more).
+pub fn lu_solve_exact(a: &[f64], n: usize, b: Vec<f64>) -> Result<Vec<f64>, String> {
+    dense_solve(a, n, b, 0.0)
+}
+
+fn dense_solve(a: &[f64], n: usize, b: Vec<f64>, tol: f64) -> Result<Vec<f64>, String> {
     let c = Csc::from_dense(a, n);
-    Ok(refactor(&order(&c), &c)?.solve(b))
+    Ok(refactor_tol(&order(&c), &c, tol)?.solve(b))
 }
 
 #[cfg(test)]

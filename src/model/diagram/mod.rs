@@ -505,6 +505,7 @@ static REGISTRY: [BlockType; 50] = [
             opt_const("qmin"),
             opt_const("qmax"),
             opt_const("h_s"),
+            spec("cost", false, ParamKind::List),
         ],
     ),
     block(

@@ -68,6 +68,32 @@ fn pivots_when_the_diagonal_is_zero() {
 }
 
 #[test]
+fn solves_a_kkt_matrix_with_a_zero_block() {
+    // [M A'; A 0], the shape of the MIPS Newton step (power::mips)
+    let a = [2.0, 0.0, 1.0, 0.0, 2.0, 1.0, 1.0, 1.0, 0.0];
+    let x = lu_solve(a.to_vec(), 3, vec![0.0, 0.0, 1.0]).unwrap();
+    for (g, w) in x.iter().zip([0.5, 0.5, -1.0]) {
+        assert!((g - w).abs() < 1e-12, "{x:?}");
+    }
+}
+
+#[test]
+fn lu_solve_exact_takes_a_tiny_pivot() {
+    // a pivot of 1e-15 of the largest entry: below the 1e-13 of `lu_solve`
+    let a = [1e3, 0.0, 0.0, 1e-12];
+    assert!(lu_solve(a.to_vec(), 2, vec![1.0, 1.0]).is_err());
+    let x = ferrofire::power::lu::lu_solve_exact(&a, 2, vec![1.0, 1.0]).unwrap();
+    assert_eq!(x, [1e-3, 1e12]);
+    // a zero pivot is still singular
+    let e = ferrofire::power::lu::lu_solve_exact(&[1.0, 1.0, 1.0, 1.0], 2, vec![1.0, 1.0]);
+    assert_eq!(e.unwrap_err(), "singular matrix");
+    // an infinite entry and an empty column: an error, not a panic
+    let e =
+        ferrofire::power::lu::lu_solve_exact(&[f64::INFINITY, 0.0, 0.0, 0.0], 2, vec![1.0, 1.0]);
+    assert_eq!(e.unwrap_err(), "singular matrix");
+}
+
+#[test]
 fn solves_a_network_like_matrix() {
     // laplacian of a 20 x 20 grid plus a shift: the shape of the reduced B matrix
     let w = 20;

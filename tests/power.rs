@@ -199,6 +199,30 @@ fn matpower_m_and_inline_yaml_agree() {
 }
 
 #[test]
+fn parse_m_reads_gencost() {
+    assert_eq!(
+        parse_m(M3).unwrap().gencost,
+        vec![vec![2.0, 0.0, 0.0, 2.0, 1.0, 0.0]]
+    );
+}
+
+#[test]
+fn parse_py_reads_gencost() {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/committed/case9.py");
+    let c = load_file(&p).unwrap();
+    assert_eq!(c.gencost.len(), 3);
+    assert_eq!(c.gencost[0], vec![2.0, 1500.0, 0.0, 3.0, 0.11, 5.0, 150.0]);
+}
+
+#[test]
+fn a_case_without_gencost_has_none() {
+    let m = M3.replace("mpc.gencost = [ 2 0 0 2 1 0; ];\n", "");
+    assert!(parse_m(&m).unwrap().gencost.is_empty());
+    let py = "ppc[\"baseMVA\"] = 100\nppc[\"bus\"] = [[1, 3, 0, 0, 0, 0, 1, 1, 0, 345, 1, 1.1, 0.9]]\nppc[\"gen\"] = []\nppc[\"branch\"] = []\n";
+    assert!(parse_py(py).unwrap().gencost.is_empty());
+}
+
+#[test]
 fn py_parser_rejects_non_literals_with_the_line() {
     let src = "ppc[\"baseMVA\"] = 100.0\nppc[\"bus\"] = array([[1, 3, 0, 0, 0, 0, 1, 1, 0, 345, 1, 1.1, 0.9]])\nppc[\"gen\"] = np.zeros((3, 21))\nppc[\"branch\"] = array([])\n";
     let e = parse_py(src).unwrap_err();
@@ -908,4 +932,15 @@ fn writing_back_the_shown_mw_of_the_q_limit_handoff_gen_sets_its_schedule() {
     p.set(mw, shown);
     p.solve();
     assert_eq!(p.snapshot().case.gen[1][PG], shown);
+}
+
+#[test]
+fn inline_gen_cost_reaches_the_case() {
+    let y = "baseMVA: 100\nbuses:\n  - {id: 1, type: slack}\ngens:\n  - {bus: 1, cost: [0.11, 5, 150]}\n  - {bus: 1}\n";
+    let i: Inline = serde_saphyr::from_str(y).unwrap();
+    let c = i.to_case().unwrap();
+    assert_eq!(
+        c.gencost,
+        vec![vec![2.0, 0.0, 0.0, 3.0, 0.11, 5.0, 150.0], vec![]]
+    );
 }
