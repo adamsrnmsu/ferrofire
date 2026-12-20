@@ -9,6 +9,7 @@ use ferrofire::power::analyze::{CASE_EDITS_OFFLINE, FEEDER_N1, NO_POWER};
 use ferrofire::power::case::{BR_STATUS, PD};
 use ferrofire::power::cpf::FEEDER_STAB;
 use ferrofire::power::fixes::FEEDER_FIXES;
+use ferrofire::power::opf::FEEDER_OPF;
 use ferrofire::power::ptdf::FEEDER_DC;
 use ferrofire::power::sc::FEEDER_SC;
 use ferrofire::power::{Snap, Snapshot};
@@ -1492,5 +1493,108 @@ async fn pv_follows_a_moved_slack() {
     let (s, b) = call(&app, "POST", PV, json!({})).await;
     assert_eq!(s, StatusCode::OK, "{b}");
     assert_ne!(a["max_lam"], b["max_lam"], "{a} {b}");
+    stop(&app).await;
+}
+
+// ---- OPF ---------------------------------------------------------------------------------------------------------
+
+const OPF: &str = "/api/diagrams/g/analyze/opf";
+
+fn opf_case9() -> Value {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/committed/opf_case9.json");
+    serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn opf_route_on_ieee9() {
+    let app = app_of("opf-ieee9", ieee9_text());
+    live_ieee9(&app, None).await;
+    let (s, v) = call(&app, "POST", OPF, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["gens"].as_array().unwrap().len(), 3);
+    // The ieee9 diagram has the DC data of MATPOWER case9, so the cost is the golden one and no limit binds.
+    let f = opf_case9()["f"].as_f64().unwrap();
+    assert!((v["cost"].as_f64().unwrap() / f - 1.0).abs() < 1e-6, "{v}");
+    let lmp: Vec<f64> = (v["buses"].as_array().unwrap().iter())
+        .map(|b| b["lmp"].as_f64().unwrap())
+        .collect();
+    assert!(
+        lmp.iter().all(|l| (l / lmp[0] - 1.0).abs() < 1e-6),
+        "{lmp:?}"
+    );
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn opf_route_refuses_a_feeder() {
+    let app = app_of("opf-feeder", feeder_yaml(&ieee13_path(), ""));
+    run_tags(&app).await;
+    let (s, v) = call(&app, "POST", OPF, json!({})).await;
+    assert_eq!(
+        (s, &v["error"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!(FEEDER_OPF))
+    );
+    stop(&app).await;
+}
+
+/// The ieee9 diagram without one parameter of `gen_2` (and the list items under it).
+fn without(param: &str) -> String {
+    let t = ieee9_text();
+    let i = t.find("- id: gen_2\n").unwrap();
+    let j = i + t[i..].find(&format!("    {param}:")).unwrap();
+    let rest = &t[j..];
+    let mut k = rest.find('\n').unwrap() + 1;
+    while rest[k..].starts_with("    - ") {
+        k += rest[k..].find('\n').unwrap() + 1;
+    }
+    format!("{}{}", &t[..j], &rest[k..])
+}
+
+#[tokio::test]
+async fn opf_route_needs_costs() {
+    let app = app_of("opf-cost", without("cost"));
+    live_ieee9(&app, None).await;
+    let (s, v) = call(&app, "POST", OPF, json!({})).await;
+    assert_eq!(
+        (s, &v["error"]),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!("OPF needs a cost for every generator in service. generator-1_bus-2 has none.")
+        )
+    );
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn opf_needs_pmax_on_a_diagram_generator() {
+    let app = app_of("opf-pmax", without("pmax"));
+    live_ieee9(&app, None).await;
+    let (s, v) = call(&app, "POST", OPF, json!({})).await;
+    assert_eq!(
+        (s, &v["error"]),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!("OPF needs PMAX for every generator in service. generator-1_bus-2 has none.")
+        )
+    );
+    stop(&app).await;
+}
+
+#[tokio::test]
+async fn opf_route_takes_the_n1_slot() {
+    let (app, runs) = app_runs("opf-slot", &[("g", ieee9_text())]);
+    live_ieee9(&app, None).await;
+    let held = runs.n1_slot().unwrap();
+    let (s, v) = call(&app, "POST", OPF, json!({})).await;
+    assert_eq!(
+        (s, &v["error"]),
+        (
+            StatusCode::CONFLICT,
+            &json!("An N-1 or a fix search is already running. Try again when it ends.")
+        )
+    );
+    drop(held);
+    let (s, v) = call(&app, "POST", OPF, json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
     stop(&app).await;
 }

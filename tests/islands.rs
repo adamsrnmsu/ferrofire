@@ -119,6 +119,8 @@ fn split() -> Case {
         ],
         gen: vec![unit(1.0, 0.0, 100.0, 300.0), unit(3.0, 20.0, 50.0, 300.0)],
         branch: vec![line(1.0, 2.0), line(3.0, 4.0)],
+        gencost: vec![],
+        pmax_unset: vec![],
     }
 }
 
@@ -197,6 +199,8 @@ fn each_island_solves_as_if_alone() {
             bus: buses.iter().map(|&b| c.bus[b]).collect(),
             gen: vec![c.gen[gen]],
             branch: vec![c.branch[gen]],
+            gencost: vec![],
+            pmax_unset: vec![],
         }
     };
     for (rows, gen) in [([0, 1], 0), ([2, 3], 1)] {

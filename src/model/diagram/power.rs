@@ -2,7 +2,9 @@
 //! case (`power:` of the lowered doc). A wired input becomes a `power.drive` entry on the bennu tag; each output
 //! port is an expression over the bennu tags, so the lowered signal `block.port` reads like any other.
 
-use super::{end, freq, num, signal, text, Block, Diagram, Dir, Doc, Drivers, PortKind, Wire};
+use super::{
+    end, freq, num, signal, text, Block, Diagram, Dir, Doc, Drivers, Param, PortKind, Wire,
+};
 use crate::model::{Kind, Ordered, PowerDef, Src};
 use crate::power::case::{BusType, IBranch, IBus, IGen, Inline};
 use crate::power::{Islands, Power};
@@ -189,6 +191,11 @@ fn gen_row(b: &Block, bus: i64) -> IGen {
         pmax: opt(b, "pmax", 0.0),
         pmin: opt(b, "pmin", 0.0),
         status: 1.0,
+        cost: match b.params.get("cost") {
+            Some(Param::List(c)) => c.clone(),
+            _ => vec![],
+        },
+        pmax_unset: num(b, "pmax").is_none(),
     }
 }
 

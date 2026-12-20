@@ -1,0 +1,126 @@
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError, type OpfResult } from "./api";
+import { AnalyzePanel } from "./AnalyzePanel";
+import { Opf } from "./Opf";
+import { StoreProvider } from "./store";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const h = vi.hoisted(() => ({ power: vi.fn(), opf: vi.fn() }));
+vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), analyzePower: h.power, analyzeOpf: h.opf }));
+vi.mock("./events", () => ({ connect: () => () => {} }));
+
+const opf = (over: Partial<OpfResult> = {}): OpfResult => ({
+  converged: true, iterations: 12, cost: 5216.026, unreached: [],
+  buses: [{ name: "bus-1", va_deg: 0, lmp: 17.1 }, { name: "bus-2", va_deg: 5.5, lmp: 17.25 }],
+  gens: [
+    { name: "gen_1", bus: "bus-1", pg_mw: 89.8, pmin_mw: 10, pmax_mw: 250, mu_pmin: 0, mu_pmax: 0 },
+    { name: "gen_2", bus: "bus-2", pg_mw: 134.3, pmin_mw: 10, pmax_mw: 134.3, mu_pmin: 0, mu_pmax: 2.5 },
+  ],
+  branches: [], binding: [{ name: "gen_2", limit: "pmax", mu: 2.5 }], ...over,
+});
+
+let host: HTMLElement;
+let root: ReturnType<typeof createRoot>;
+beforeEach(() => {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(() => root.unmount());
+});
+const show = (o?: OpfResult, busy = false) => act(async () => root.render(createElement(Opf, { opf: o, busy, run() {} })));
+const text = () => [...host.querySelectorAll(".sub")].map((p) => p.textContent);
+const rows = (label: string) => [...host.querySelectorAll(`table[aria-label='${label}'] tbody tr`)].map((r) => [...r.children].map((c) => c.textContent));
+
+describe("Opf", () => {
+  it("shows the cost, the iterations and the note", async () => {
+    await show(opf());
+    expect(text()).toContain("Total cost: 5216.03 $/h. Solved in 12 iterations.");
+    expect(text()).toContain("DC OPF: no losses, no reactive power, no voltage limits.");
+  });
+
+  it("lists each generator and names the limit that binds", async () => {
+    await show(opf());
+    expect(rows("Dispatch")).toEqual([
+      ["gen_1", "bus-1", "89.8", "10.0", "250.0", ""],
+      ["gen_2", "bus-2", "134.3", "10.0", "134.3", "Pmax"],
+    ]);
+  });
+
+  it("lists the price and the angle of each bus", async () => {
+    await show(opf());
+    expect(rows("Prices")).toEqual([["bus-1", "17.10", "0.00"], ["bus-2", "17.25", "5.50"]]);
+  });
+
+  it("lists the binding limits with their units, or says that none binds", async () => {
+    await show(opf({ binding: [{ name: "gen_2", limit: "pmax", mu: 2.5 }, { name: "b3", limit: "ang_min", mu: 1 }] }));
+    expect(rows("Binding limits")).toEqual([["gen_2", "Pmax", "2.50 $/MWh"], ["b3", "Angle min", "1.00 $/h per degree"]]);
+    await show(opf({ binding: [] }));
+    expect(text()).toContain("No limit binds.");
+    expect(host.querySelector("table[aria-label='Binding limits']")).toBeNull();
+  });
+
+  it("names the buses that are not connected", async () => {
+    await show(opf({ unreached: ["bus-5"] }));
+    expect(text()).toContain("Not connected to the grid: bus-5");
+    await show(opf());
+    expect(text().join()).not.toContain("Not connected");
+  });
+
+  it("asks for a run first, and busy turns the button off", async () => {
+    await show();
+    expect(text()).toContain(" Run the OPF to see the cheapest dispatch.");
+    expect(host.querySelector("button")!.disabled).toBe(false);
+    await show(undefined, true);
+    expect(host.querySelector("button")!.disabled).toBe(true);
+  });
+});
+
+const report = { kind: "balanced", converged: true, error: null, buses: [], branches: [], totals: { gen_mw: 1, load_mw: 1, loss_mw: 0, shunt_mw: 0 }, violations: [] };
+const panel = (name: string) => act(async () => root.render(createElement(StoreProvider, null, createElement(AnalyzePanel, { name, onClose() {} }))));
+const tab = () => act(async () => void (host.querySelector("#analyze-tab-OPF") as HTMLElement).click());
+const runBtn = () => act(async () => void [...host.querySelectorAll("button")].find((b) => b.textContent === "Run OPF")!.click());
+
+describe("AnalyzePanel OPF", () => {
+  let call: { resolve(r: OpfResult): void; reject(e: unknown): void };
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    h.power.mockReset().mockResolvedValue(report);
+    h.opf.mockReset().mockImplementation(() => new Promise((resolve, reject) => (call = { resolve, reject })));
+  });
+
+  it("a late opf reply after a new run is dropped", async () => {
+    await panel("a");
+    await tab();
+    await runBtn();
+    expect(host.textContent).toContain("Solving the OPF...");
+    await panel("b");
+    await act(async () => {});
+    await tab();
+    await act(async () => call.resolve(opf()));
+    expect(host.textContent).not.toContain("Total cost");
+    expect(host.textContent).not.toContain("Solving the OPF...");
+  });
+
+  it("shows the text of a 422 in the view", async () => {
+    await panel("a");
+    await tab();
+    await runBtn();
+    await act(async () => call.reject(new ApiError(422, "OPF needs a cost for every generator in service. gen_1 has none.")));
+    expect(host.querySelector("[role=alert]")?.textContent).toBe("OPF needs a cost for every generator in service. gen_1 has none.");
+  });
+
+  it("a new Analyze run clears the result", async () => {
+    await panel("a");
+    await tab();
+    await runBtn();
+    await act(async () => call.resolve(opf()));
+    expect(host.textContent).toContain("Total cost");
+    await act(async () => void [...host.querySelectorAll("button")].find((b) => b.textContent === "Analyze again")!.click());
+    expect(host.textContent).not.toContain("Total cost");
+  });
+});

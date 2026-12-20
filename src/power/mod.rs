@@ -12,6 +12,8 @@ pub mod cpf;
 pub mod feeder;
 pub mod fixes;
 pub mod lu;
+pub mod mips;
+pub mod opf;
 pub mod pf;
 pub mod ptdf;
 pub mod sc;

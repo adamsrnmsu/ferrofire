@@ -303,3 +303,13 @@ export const analyzePv = (name: string): Promise<PvCurve> =>
 /** The reactive power one load bus needs at each voltage. Takes the N-1 slot. */
 export const analyzeQv = (name: string, bus: string): Promise<QvCurve> =>
   api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/qv`, { bus });
+
+// ---- DC OPF (`POST .../analyze/opf`); names mirror OpfResult in src/power/opf.rs ----
+export interface OpfBus { name: string; va_deg: number; lmp: number }
+export interface OpfGen { name: string; bus: string; pg_mw: number; pmin_mw: number; pmax_mw: number; mu_pmin: number; mu_pmax: number }
+export interface OpfBranch { name: string; pf_mw: number; rate_a_mw: number | null; mu_sf: number; mu_st: number; mu_angmin: number; mu_angmax: number }
+export interface Binding { name: string; limit: "pmin" | "pmax" | "flow_from" | "flow_to" | "ang_min" | "ang_max"; mu: number }
+export interface OpfResult { converged: boolean; iterations: number; cost: number; buses: OpfBus[]; gens: OpfGen[]; branches: OpfBranch[]; binding: Binding[]; unreached: string[] }
+/** The cheapest dispatch that meets the load inside every limit. Takes the N-1 slot: a 409 means another long run holds it. */
+export const analyzeOpf = (name: string): Promise<OpfResult> =>
+  api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/opf`, {});

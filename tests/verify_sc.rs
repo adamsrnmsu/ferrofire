@@ -274,6 +274,8 @@ fn two_bus(kv1: f64, kv2: f64) -> Case {
         bus: bus.to_vec(),
         gen: vec![gen],
         branch: vec![br],
+        gencost: vec![],
+        pmax_unset: vec![],
     }
 }
 fn with_vg(vg: Vg) -> Params {

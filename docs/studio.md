@@ -76,6 +76,7 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/analyze/short_circuit` | empty or `{}` | the IEC 60909 short circuit currents of the live power case, see [Analyze: Short circuit](#analyze-short-circuit) |
 | `POST /api/diagrams/{name}/analyze/pv` | empty or `{}` | the PV curve of the live power case, see [Analyze: PV and QV curves](#analyze-pv-and-qv-curves) |
 | `POST /api/diagrams/{name}/analyze/qv` | `{bus}` | the QV curve of one load bus, see [Analyze: PV and QV curves](#analyze-pv-and-qv-curves) |
+| `POST /api/diagrams/{name}/analyze/opf` | empty or `{}` | the DC optimal power flow of the live power case, see [Analyze: OPF](#analyze-opf) |
 | `POST /api/diagrams/{name}/analyze/scenarios` | `{edits, tags?, seconds?}` | base, scenario and change of the live power case, or two offline traces, see [Analyze: Scenarios](#analyze-scenarios) |
 | `GET /api/diagrams/{name}/analyze/scenarios` | | `{scenarios: [{edits}]}`, the saved list, empty when there is no file, see [Analyze: Scenarios](#analyze-scenarios); 422 if the file does not parse |
 | `PUT /api/diagrams/{name}/analyze/scenarios` | `{scenarios: [{edits}]}` | the list as saved; 400 if a scenario has no edit or an edit is not valid, an empty list removes the file |
@@ -1198,6 +1199,44 @@ Errors:
 - 422: the diagram has no power model, or it is a feeder, or the base case does not converge, or no reference bus has
   a generator in service. For `pv`, also when nothing grows or the island has no load. For `qv`, also when the bus is
   not in the case, is not connected to a reference bus, or is not a load bus.
+
+## Analyze: OPF
+
+`POST /api/diagrams/{name}/analyze/opf` (the body is ignored) finds the generator dispatch with the lowest cost that
+meets the load and keeps every generator and branch inside its limits. It is a DC OPF: no losses, no reactive power,
+no voltage limits. It ports the legacy MATPOWER 8.1 path (`rundcopf`) on a Rust port of the MATPOWER Interior Point
+Solver (MIPS). It takes the N-1 slot, because a large case can run for seconds. A second request while one runs is a 409
+with the busy text.
+
+The solver works on the island of the reference bus. Other buses have no flow in it and go in `unreached`. The island
+must have a generator in service on its reference bus.
+
+A generator block takes the parameter `cost`: the coefficients of a polynomial, highest power first, in $/h with the
+power in MW. For example `cost: [0.11, 5, 150]` is `0.11 P^2 + 5 P + 150`. The degree must be 2 or less. Every
+generator in service needs a cost and a `pmax`. A missing `pmin` is 0. Imported cases get the `cost` of each generator.
+A generator with no `pmax` is an error, because it would stay at 0 MW. The inline `power:` form takes `cost` on each
+entry of `gens`.
+
+The reply has these fields:
+
+- `converged`: true in every reply. A run that does not converge is a 422 with the reason.
+- `iterations`, `cost`: the solver iterations and the total cost in $/h.
+- `buses`: each bus as `{name, va_deg, lmp}`. `lmp` is the price of power at the bus in $/MWh.
+- `gens`: each generator as `{name, bus, pg_mw, pmin_mw, pmax_mw, mu_pmin, mu_pmax}`.
+- `branches`: each branch as `{name, pf_mw, rate_a_mw, mu_sf, mu_st, mu_angmin, mu_angmax}`. `rate_a_mw` is `null` for a
+  branch with no flow limit (`rate` 0). The `mu` values are the prices of the limits.
+- `binding`: the limits that bind, largest `mu` first, as `{name, limit, mu}`. `limit` is `pmin`, `pmax`, `flow_from`,
+  `flow_to`, `ang_min` or `ang_max`. A limit binds when its `mu` is above 0.0001, as in MATPOWER `printpf`. `mu` is in
+  $/MWh, or $/h per degree for an angle limit.
+- `unreached`: buses outside the island.
+
+Errors:
+
+- 404: the diagram has no live run.
+- 409: an N-1, a fix search, a curve or another OPF is running.
+- 422: the diagram has no power model, or it is a feeder (OPF covers balanced cases), or a generator in service has no
+  cost or no `pmax`, or a cost has a degree above 2, or the generators cannot meet the load inside their limits, or
+  every generator in service has `pmin` equal to `pmax`, or the solver does not converge.
 
 ## Security
 

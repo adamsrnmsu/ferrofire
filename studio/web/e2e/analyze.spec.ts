@@ -42,11 +42,11 @@ test("Left, Right, Home and End move between the Power views", async ({ page }) 
   await expect(tab("Branches")).toHaveAttribute("tabindex", "0");
   await expect(tab("Buses")).toHaveAttribute("tabindex", "-1");
   await page.keyboard.press("End");
-  await expect(tab("Stability")).toBeFocused();
+  await expect(tab("OPF")).toBeFocused();
   await page.keyboard.press("ArrowRight"); // wraps to the first
   await expect(tab("Buses")).toBeFocused();
   await page.keyboard.press("ArrowLeft"); // wraps to the last
-  await expect(tab("Stability")).toBeFocused();
+  await expect(tab("OPF")).toBeFocused();
   await page.keyboard.press("Home");
   await expect(tab("Buses")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tabpanel", { name: "Buses" })).toBeVisible();
@@ -311,4 +311,12 @@ test("the Stability view draws the PV and QV curves", async ({ page }) => {
   await page.getByRole("button", { name: "QV curve" }).click();
   await expect(page.getByRole("img", { name: /^QV curve of bus-/ })).toBeVisible();
   await expect(page.getByText(/before the voltage collapses\.$|needs reactive power now\.$/).last()).toBeVisible();
+});
+
+test("the OPF view runs the cheapest dispatch", async ({ page }) => {
+  await analyze(page);
+  await page.getByRole("tab", { name: "OPF" }).click();
+  await page.getByRole("button", { name: "Run OPF" }).click();
+  await expect(page.getByText(/^Total cost: \d+\.\d\d \$\/h\. Solved in \d+ iterations\.$/)).toBeVisible();
+  await expect(page.getByRole("table", { name: "Dispatch" }).locator("tbody tr")).toHaveCount(3);
 });
