@@ -5,7 +5,7 @@
 
 #![cfg(feature = "proto-scpi")]
 
-mod common;
+use crate::common;
 
 use common::scpi::free_port;
 use ferrofire::fd::config::{Config, Opts};
@@ -233,7 +233,7 @@ fn a_restarted_instrument_gets_every_set_again() {
 
 #[test]
 fn the_documented_example_loads() {
-    let doc = include_str!("../docs/field-device-scpi.md");
+    let doc = include_str!("../../docs/field-device-scpi.md");
     let section = &doc[doc.find("## The controller").unwrap()..];
     let xml = section
         .split("```xml\n")

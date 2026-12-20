@@ -423,7 +423,7 @@ fn n1_rows_serialize_as_numbers_or_null() {
 
 /// `make test-one T=analyze_power ARGS="--ignored --nocapture"`: how long a whole N-1 takes on case300 (needs `make golden`).
 #[test]
-#[ignore]
+#[ignore = "manual measurement: make golden, then make test-one T=analyze_power ARGS=\"-- --ignored --nocapture\""]
 fn case300_n1_time() {
     let c = case::load_file(std::path::Path::new("target/golden/case300.py")).unwrap();
     let mut p = Power::new_with(c, Islands::Fail, (false, true), &[], &[]).unwrap();

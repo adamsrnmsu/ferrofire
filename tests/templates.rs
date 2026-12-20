@@ -573,7 +573,7 @@ fn ieee8500_template_missing_data_names_make_ieee8500_export() {
 }
 
 #[test]
-#[ignore] // needs `make ieee8500-export` (about a minute, network on the first run)
+#[ignore = "manual: needs make ieee8500-export (about a minute, network on the first run)"]
 fn ieee8500_template_runs_with_exported_data() {
     let dir = scratch("e8500run");
     write_to(&find("ieee8500").unwrap(), "ieee8500", &dir).unwrap();

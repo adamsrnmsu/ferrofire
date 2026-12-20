@@ -2,7 +2,7 @@
 //! next tick, so a datagram published in between still carries the old value. The device keeps the ACKed value until the stream
 //! confirms it (or the hold runs out).
 
-mod common;
+use crate::common;
 
 use common::modbus::{ask, free_port, good};
 use ferrofire::bennu::{frame, group_for};

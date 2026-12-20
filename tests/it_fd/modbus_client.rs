@@ -3,16 +3,16 @@
 //! The bytes on the wire are compared in `make conformance PROTO=modbus-client`; here a scripted server checks the framing rules
 //! that transcript cannot show: a response with another transaction id, and a server that never answers.
 
-mod common;
+use crate::common;
 
 use common::clients::*;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-const GOLDEN: &str = include_str!("../qa/conformance/stock/client-modbus.golden");
-const SERVER: &str = include_str!("../qa/conformance/stock/server-modbus.xml");
-const CLIENT: &str = include_str!("../qa/conformance/stock/client-modbus.xml");
+const GOLDEN: &str = include_str!("../../qa/conformance/stock/client-modbus.golden");
+const SERVER: &str = include_str!("../../qa/conformance/stock/server-modbus.xml");
+const CLIENT: &str = include_str!("../../qa/conformance/stock/client-modbus.xml");
 
 fn server_xml(port: u16) -> String {
     SERVER

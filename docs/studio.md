@@ -654,7 +654,7 @@ shows the mode name as a red badge on its top edge.
 
 **Over the probe, Modbus and DNP3.** A model input with `modes:` (a device's `<id>.fault`) is writable over the bennu REP
 (`ferrofire probe write sens.fault=2`, the same write the Modbus and DNP3 front ends send), range checked, without an
-`input` block; tested for the probe and, end to end, for Modbus (`tests/fd_fault.rs`: a field device maps a holding
+`input` block; tested for the probe and, end to end, for Modbus (`tests/it_fd/fd_fault.rs`: a field device maps a holding
 register to `sens.fault` and `valve.fault`, a client writes a mode, the provider's sensor and actuator outputs follow).
 A DNP3 analog output reaches the provider through the same device write path, but has no test of its own. The tag is not
 listed in `QUERY` and the provider does not publish it, because the tag list stays the published outputs so every

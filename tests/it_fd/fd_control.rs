@@ -1,8 +1,7 @@
 //! The fd control port end to end: a `WRITE=` on `--control` reaches the provider as an ordinary `WRITE=`, and `LOG=` and `STATUS`
 //! show where it went. The provider is a fake REP socket that records what it gets.
 
-#[path = "common/ports.rs"]
-mod ports;
+use crate::common::ports;
 use ports::free_port;
 
 use ferrofire::fd::config::{Config, Opts};

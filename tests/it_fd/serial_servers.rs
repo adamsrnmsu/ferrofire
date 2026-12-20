@@ -2,15 +2,15 @@
 //! own TCP client reaches it through a bridge on the pty's master side, so the bytes on the port are the ones on the socket.
 #![cfg(feature = "proto-serial")]
 
-mod common;
+use crate::common;
 
 use common::clients::*;
 use std::time::Duration;
 
-const MODBUS_SERVER: &str = include_str!("../qa/conformance/stock/server-modbus.xml");
-const MODBUS_CLIENT: &str = include_str!("../qa/conformance/stock/client-modbus.xml");
-const DNP3_SERVER: &str = include_str!("../qa/conformance/stock/server-dnp3.xml");
-const DNP3_CLIENT: &str = include_str!("../qa/conformance/stock/client-dnp3.xml");
+const MODBUS_SERVER: &str = include_str!("../../qa/conformance/stock/server-modbus.xml");
+const MODBUS_CLIENT: &str = include_str!("../../qa/conformance/stock/client-modbus.xml");
+const DNP3_SERVER: &str = include_str!("../../qa/conformance/stock/server-dnp3.xml");
+const DNP3_CLIENT: &str = include_str!("../../qa/conformance/stock/client-dnp3.xml");
 
 /// Poll `READ=<point>` on the client's command interface until it answers `want`.
 async fn reads(cmdif: u16, cmd: &str, want: &str) {

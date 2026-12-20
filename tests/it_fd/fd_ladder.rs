@@ -2,7 +2,7 @@
 //! block. The device's cycle is wall time, so the comparison is by the order of the changes the device sends the provider
 //! (motor on, alarm on, motor off, alarm off), not by a clock; the scan-for-scan pin is `fd::ladder::tests`.
 
-mod common;
+use crate::common;
 
 use common::modbus::{ask, free_port, good};
 use ferrofire::bennu::{frame, group_for};

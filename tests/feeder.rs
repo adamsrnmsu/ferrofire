@@ -384,7 +384,7 @@ fn load8500() -> FeederFile {
 }
 
 #[test]
-#[ignore]
+#[ignore = "manual: make ieee8500 (needs make ieee8500-export)"]
 fn assembled_y_matches_opendss_8500() {
     let t = Instant::now();
     let f = load8500();
@@ -486,16 +486,30 @@ fn a_diverged_step_is_not_converged() {
     }
 }
 
+/// Each row changes the ieee13 file; `Network::new` must refuse it with the text.
 #[test]
-fn a_regulator_naming_no_transformer_is_an_error() {
-    let mut f = load("ieee13");
-    f.regulators[0].transformer = "nope".into();
-    let e = Network::new(&f).err().unwrap();
-    assert!(e.contains("regulator on nope: no such transformer"), "{e}");
-    let mut f = load("ieee13");
-    f.regulators[0].winding = 9;
-    let e = Network::new(&f).err().unwrap();
-    assert!(e.contains("winding out of range"), "{e}");
+fn a_regulator_that_does_not_fit_the_network_is_an_error() {
+    type Edit = fn(&mut FeederFile);
+    let rows: [(&str, Edit, &str); 2] = [
+        (
+            "no-transformer",
+            |f| f.regulators[0].transformer = "nope".into(),
+            "regulator on nope: no such transformer",
+        ),
+        (
+            "winding-9",
+            |f| f.regulators[0].winding = 9,
+            "winding out of range",
+        ),
+    ];
+    for (case, edit, want) in rows {
+        let mut f = load("ieee13");
+        edit(&mut f);
+        let e = Network::new(&f)
+            .err()
+            .unwrap_or_else(|| panic!("{case}: accepted"));
+        assert!(e.contains(want), "{case}: {e} lacks {want}");
+    }
 }
 
 #[test]
@@ -614,7 +628,7 @@ fn load_model_1_regions() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "manual: make ieee8500 (needs make ieee8500-export)"]
 fn base_matches_opendss_8500() {
     let f = load8500();
     let t = Instant::now();
@@ -1068,48 +1082,68 @@ fn the_network_reports_what_it_stamps() {
     assert_eq!(net.conductor_scale(e, 0), 0.0);
 }
 
+/// Each row changes the ieee13 file; `Feeder::new` must refuse it, and the error must hold every text.
 #[test]
-fn a_transformer_without_num_windings_is_refused() {
-    let mut f = load("ieee13");
-    let t = f
-        .elements
-        .iter()
-        .position(|e| {
-            e.class == ferrofire::power::feeder::file::Class::Transformer
-                && !f.regulators.iter().any(|r| r.transformer == e.name)
-        })
-        .unwrap();
-    f.elements[t].static_fields.remove("num_windings");
-    let e = Feeder::new(f).err().unwrap();
-    assert!(e.contains("has no num_windings"), "{e}");
+fn a_feeder_file_the_tags_cannot_use_is_refused() {
+    type Edit = fn(&mut FeederFile);
+    let rows: [(&str, Edit, &[&str]); 4] = [
+        (
+            "transformer-without-num-windings",
+            |f| {
+                let t = f
+                    .elements
+                    .iter()
+                    .position(|e| {
+                        e.class == Class::Transformer
+                            && !f.regulators.iter().any(|r| r.transformer == e.name)
+                    })
+                    .unwrap();
+                f.elements[t].static_fields.remove("num_windings");
+            },
+            &["has no num_windings"],
+        ),
+        (
+            "transformer-with-no-windings",
+            |f| {
+                let t = f
+                    .elements
+                    .iter()
+                    .position(|e| e.class == Class::Transformer)
+                    .unwrap();
+                f.elements[t]
+                    .static_fields
+                    .insert("num_windings".into(), 0.0);
+            },
+            &["needs at least 1"],
+        ),
+        (
+            "load-on-unnumbered-node",
+            |f| {
+                let n = f.loads[0].a as usize;
+                f.nodes[n] = "nonumber".into();
+            },
+            &["no node number"],
+        ),
+        (
+            "regulator-with-no-step",
+            |f| f.regulators[0].step = 0.0,
+            &["regulator on reg1", "step"],
+        ),
+    ];
+    for (case, edit, wants) in rows {
+        let mut f = load("ieee13");
+        edit(&mut f);
+        let e = Feeder::new(f)
+            .err()
+            .unwrap_or_else(|| panic!("{case}: accepted"));
+        for want in wants {
+            assert!(e.contains(want), "{case}: {e} lacks {want}");
+        }
+    }
 }
 
 #[test]
-fn a_transformer_with_no_windings_is_refused() {
-    let mut f = load("ieee13");
-    let t = f
-        .elements
-        .iter()
-        .position(|e| e.class == ferrofire::power::feeder::file::Class::Transformer)
-        .unwrap();
-    f.elements[t]
-        .static_fields
-        .insert("num_windings".into(), 0.0);
-    let e = Feeder::new(f).err().unwrap();
-    assert!(e.contains("needs at least 1"), "{e}");
-}
-
-#[test]
-fn a_load_on_an_unnumbered_node_is_refused() {
-    let mut f = load("ieee13");
-    let n = f.loads[0].a as usize;
-    f.nodes[n] = "nonumber".into();
-    let e = Feeder::new(f).err().unwrap();
-    assert!(e.contains("no node number"), "{e}");
-}
-
-#[test]
-#[ignore]
+#[ignore = "manual: make ieee8500 (needs make ieee8500-export)"]
 fn tags_match_opendss_8500() {
     let f = load8500();
     let mut fd = Feeder::new(f.clone()).unwrap();
@@ -1245,7 +1279,7 @@ fn events_match_opendss_13_123() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "manual: make ieee8500 (needs make ieee8500-export)"]
 fn events_match_opendss_8500() {
     let f = load8500();
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/ieee8500/ieee8500.events.json");
@@ -1491,41 +1525,46 @@ fn writes_reach_the_active_tags() {
 }
 
 #[test]
-fn a_regulator_with_no_step_is_refused() {
-    let mut f = load("ieee13");
-    f.regulators[0].step = 0.0;
-    let e = Feeder::new(f).err().unwrap();
-    assert!(e.contains("regulator on reg1") && e.contains("step"), "{e}");
-}
-
-#[test]
 fn bad_regulator_ranges_and_duplicates_are_refused() {
-    let refused = |edit: &dyn Fn(&mut FeederFile), want: &str| {
+    type Edit = fn(&mut FeederFile);
+    let rows: [(&str, Edit, &str); 5] = [
+        (
+            "winding-3",
+            |f| f.regulators[0].winding = 3,
+            "has no tap tag",
+        ),
+        (
+            "min-0",
+            |f| f.regulators[0].min = 0.0,
+            "positive, finite and ordered",
+        ),
+        (
+            "tap-0",
+            |f| f.regulators[0].tap = 0.0,
+            "positive, finite and ordered",
+        ),
+        (
+            "max-below-min",
+            |f| f.regulators[0].max = f.regulators[0].min - 0.1,
+            "ordered",
+        ),
+        (
+            "duplicate",
+            |f| {
+                let r = f.regulators[0].clone();
+                f.regulators.push(r)
+            },
+            "regulated twice",
+        ),
+    ];
+    for (case, edit, want) in rows {
         let mut f = load("ieee123");
         edit(&mut f);
-        let e = Feeder::new(f).err().unwrap();
-        assert!(e.contains(want), "{e}");
-    };
-    refused(&|f| f.regulators[0].winding = 3, "has no tap tag");
-    refused(
-        &|f| f.regulators[0].min = 0.0,
-        "positive, finite and ordered",
-    );
-    refused(
-        &|f| f.regulators[0].tap = 0.0,
-        "positive, finite and ordered",
-    );
-    refused(
-        &|f| f.regulators[0].max = f.regulators[0].min - 0.1,
-        "ordered",
-    );
-    refused(
-        &|f| {
-            let r = f.regulators[0].clone();
-            f.regulators.push(r)
-        },
-        "regulated twice",
-    );
+        let e = Feeder::new(f)
+            .err()
+            .unwrap_or_else(|| panic!("{case}: accepted"));
+        assert!(e.contains(want), "{case}: {e} lacks {want}");
+    }
 }
 
 #[test]
@@ -1746,7 +1785,7 @@ fn the_worst_tick_adds_up() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "manual: make ieee8500 (needs make ieee8500-export)"]
 fn ieee8500_model_scans_and_runs() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/models/ieee8500.yaml");
     let yaml = std::fs::read_to_string(&path).unwrap();
@@ -2201,7 +2240,7 @@ fn report_matches_opendss_13_123() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "manual: make ieee8500 (needs make ieee8500-export)"]
 fn snapshot_and_report_time_8500() {
     let fd = solved(load8500());
     let t = Instant::now();

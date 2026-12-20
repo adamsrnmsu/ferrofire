@@ -4,7 +4,7 @@ Build, test and release notes for working on ferrofire itself. To just run it, s
 
 ## Toolchain and build
 
-- The compiler is pinned in `rust-toolchain.toml` (exact version, with `rust-version` in `Cargo.toml` and `infra/docker/Dockerfile` kept in step; `tests/toolchain.rs` checks it). To bump: change all three, then `docker build -t ff-rust:22.04 infra/docker`.
+- The compiler is pinned in `rust-toolchain.toml` (exact version, with `rust-version` in `Cargo.toml` and `infra/docker/Dockerfile` kept in step; `tests/it_misc/toolchain.rs` checks it). To bump: change all three, then `docker build -t ff-rust:22.04 infra/docker`.
 - Requirements: Docker. Cargo is **not** needed on the host. `make golden` and `make docs` need [uv](https://docs.astral.sh/uv/); `make web` (the Studio editor) needs Node.
 - `make test`: builds the `ff-rust:22.04` container and runs every unit and integration test.
 - `make docs`: builds this site (MkDocs Material, strict) into `target/site`. Open `target/site/index.html`.

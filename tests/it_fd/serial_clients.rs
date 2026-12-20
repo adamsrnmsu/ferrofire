@@ -3,16 +3,16 @@
 //! byte or CRC for Modbus, the same link frames for DNP3. `tests/serial_servers.rs` is the other way round.
 #![cfg(feature = "proto-serial")]
 
-mod common;
+use crate::common;
 
 use common::clients::*;
 use common::unhex;
 use std::time::Duration;
 
-const MODBUS_SERVER: &str = include_str!("../qa/conformance/stock/server-modbus.xml");
-const MODBUS_CLIENT: &str = include_str!("../qa/conformance/stock/client-modbus.xml");
-const DNP3_SERVER: &str = include_str!("../qa/conformance/stock/server-dnp3.xml");
-const DNP3_CLIENT: &str = include_str!("../qa/conformance/stock/client-dnp3.xml");
+const MODBUS_SERVER: &str = include_str!("../../qa/conformance/stock/server-modbus.xml");
+const MODBUS_CLIENT: &str = include_str!("../../qa/conformance/stock/client-modbus.xml");
+const DNP3_SERVER: &str = include_str!("../../qa/conformance/stock/server-dnp3.xml");
+const DNP3_CLIENT: &str = include_str!("../../qa/conformance/stock/client-dnp3.xml");
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_modbus_client_talks_mbap_over_a_serial_port() {

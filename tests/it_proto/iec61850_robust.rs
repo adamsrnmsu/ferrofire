@@ -3,7 +3,7 @@
 //! client (the `iec61850-rs` one: browse, read, write, report, control) sends through a recording proxy, then mutated.
 #![cfg(feature = "proto-iec61850")]
 
-mod common;
+use crate::common;
 use common::ports::free_port;
 
 use ferrofire::fd::mms::step;

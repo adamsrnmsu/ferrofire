@@ -1230,7 +1230,7 @@ fn every_layout_handles_tiny_diagrams() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "wall-clock timing: too slow under coverage instrumentation in CI; run with cargo test --release -- --ignored"]
 fn ten_thousand_blocks_under_two_seconds() {
     let mut blocks = vec![];
     let mut wires = vec![];
@@ -1281,7 +1281,7 @@ fn ten_thousand_blocks_under_two_seconds() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "wall-clock timing: too slow under coverage instrumentation in CI; run with cargo test --release -- --ignored"]
 fn ten_thousand_fluid_blocks_flow_under_two_seconds() {
     // a cascade of pools, each pair joined by three parallel weirs: every stage exercises the staircase chaining
     let mut blocks: Vec<(String, &str)> = vec![];
@@ -1312,7 +1312,7 @@ fn ten_thousand_fluid_blocks_flow_under_two_seconds() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "wall-clock timing: too slow under coverage instrumentation in CI; run with cargo test --release -- --ignored"]
 fn ten_thousand_blocks_with_long_edges_under_two_seconds() {
     // a chain of sums with the first one also feeding every other: 10,000 edges that span up to 10,000 layers
     let n = 10_000;

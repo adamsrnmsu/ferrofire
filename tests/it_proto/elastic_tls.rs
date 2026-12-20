@@ -3,7 +3,7 @@
 //! tests/mqtt_net.rs does).
 #![cfg(feature = "elastic")]
 
-mod common;
+use crate::common;
 
 use common::es::{pki, FakeEs};
 use ferrofire::elastic::http::Http;

@@ -329,7 +329,7 @@ fn trial(name: &str, nc: usize, e: &[(usize, usize, f64, f64)]) {
 }
 
 #[test]
-#[ignore]
+#[ignore = "manual measurement: needs target/ieee8500/Y.txt from qa/bench/ieee8500/export_y.sh"]
 fn lu_feeder_scale() {
     trial("synthetic 8531", 8531, &feeder(8531));
     // made by qa/bench/ieee8500/export_y.sh; a missing file fails the trial instead of skipping the real 8500
