@@ -1,3 +1,15 @@
+# [2026.12.20](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.19...v2026.12.20) - 2026-12-20
+
+### 🚀 Features
+
+- _(studio)_ DC optimal power flow in the Power tab (#149) [_(2ef5118)_](https://github.com/adamsrnmsu/ferrofire/commit/2ef5118eb05995eea7f08a9c4416d2e4608f4c6e) ([PR 149](https://github.com/adamsrnmsu/ferrofire/pull/149))
+
+### 🚜 Refactor
+
+- cut the top level from 37 to 27 entries (#151) [_(4aa22d8)_](https://github.com/adamsrnmsu/ferrofire/commit/4aa22d8e39683c01b1fbc92ef68f55635b97d74e) ([PR 151](https://github.com/adamsrnmsu/ferrofire/pull/151))
+
+- remove dead code (#148) [_(906584f)_](https://github.com/adamsrnmsu/ferrofire/commit/906584f09b6cadff201aa032122c3d46daf887b3) ([PR 148](https://github.com/adamsrnmsu/ferrofire/pull/148))
+
 # [2026.12.19](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.18...v2026.12.19) - 2026-12-19
 
 ### 🚀 Features
