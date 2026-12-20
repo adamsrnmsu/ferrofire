@@ -485,11 +485,7 @@ mod tests {
     ];
 
     fn tags() -> Tags {
-        let mut t = Tags::default();
-        for (n, k) in KINDS {
-            t.add_internal(n, k).unwrap();
-        }
-        t
+        crate::fd::proto::testkit::tags(&KINDS)
     }
 
     fn store() -> Store {

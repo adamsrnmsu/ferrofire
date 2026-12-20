@@ -7,7 +7,7 @@ use crate::bennu::{group_for, parse_udp};
 use crate::datagram::Receiver;
 use socket2::{Domain, Socket, Type};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 /// How long a read waits before the stop flag is looked at again.
@@ -65,12 +65,6 @@ fn interface(iface: Option<String>) -> std::io::Result<Ipv4Addr> {
     })
 }
 
-pub(super) fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
 /// Publish what one datagram carries; a datagram the receiver rejects changes nothing.
 pub fn apply(rx: &mut Receiver, store: &Store, datagram: &[u8], now: u64) {
     for (point, x) in rx.accept(datagram).unwrap_or_default() {
@@ -107,7 +101,7 @@ pub fn serve(sock: &UdpSocket, mut rx: Receiver, store: &Store, stop: &Cancellat
             spans.push((end, n));
             end += n;
         }
-        let now = unix_now();
+        let now = crate::clock::now().as_secs();
         for (at, n) in spans.drain(..) {
             apply(&mut rx, store, &arena[at..at + n], now);
         }

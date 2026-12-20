@@ -452,9 +452,7 @@ pub struct Device {
 }
 
 fn unix_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+    crate::clock::now().as_secs() as i64
 }
 
 fn failure(class: u32, code: i64) -> Answer {
@@ -1202,15 +1200,11 @@ mod tests {
     use iec61850_rs::proto::mms::association::{Association, AssociationConfig};
 
     fn tags() -> Tags {
-        let mut t = Tags::default();
-        for (n, k) in [
+        crate::fd::proto::testkit::tags(&[
             ("bi", Kind::Binary),
             ("an", Kind::Analog),
             ("bo", Kind::Binary),
-        ] {
-            t.add_internal(n, k).unwrap();
-        }
-        t
+        ])
     }
 
     fn parse(inner: &str, opts: &Opts) -> Result<Server, ConfigError> {
@@ -1220,7 +1214,7 @@ mod tests {
     }
 
     fn err(inner: &str) -> String {
-        parse(inner, &Opts::default()).err().expect("an error").0
+        crate::fd::proto::testkit::err_of(parse(inner, &Opts::default()))
     }
 
     const OBJ: &str = "<data-state><tag>bi</tag></data-state><data-real><tag>an</tag><name>MW</name><variant>plain</variant></data-real>";

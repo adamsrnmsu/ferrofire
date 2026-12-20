@@ -239,7 +239,7 @@ impl<T> Worker<T> {
                 continue;
             }
             self.install_template();
-            let ingested = super::now();
+            let ingested = crate::clock::now();
             let docs: Vec<Doc> = items
                 .into_iter()
                 .flat_map(|i| (self.build)(i, ingested))

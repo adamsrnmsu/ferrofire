@@ -13,7 +13,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
 use std::net::{IpAddr, UdpSocket};
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const USAGE: &str = "ferrofire probe [--server tcp://127.0.0.1:5555] [--json] (query | read a,b | write a=1,b=2 [--confirm] [--dry-run] [--model m.yaml] | play script.yaml [--confirm] [--dry-run] [--keep-going] [--model m.yaml] | record --out run.csv [--tags a,b] [--duration s] | diff --map rtus.yaml [--tolerance 0.01] [--cycles 1] [--every s] | watch [--listen udp://*;239.0.0.1:40000] [--tags a,b])";
 
@@ -698,9 +698,7 @@ fn send_write(
     points: &[String],
 ) -> Result<(), String> {
     let res = req.call(r).and_then(|reply| update_msg(&reply));
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis());
+    let now = crate::clock::now().as_millis();
     let user = std::env::var("USER").unwrap_or_else(|_| "?".into());
     let shown = res.as_ref().map_or_else(|e| e.clone(), |_| "ACK".into());
     eprintln!(

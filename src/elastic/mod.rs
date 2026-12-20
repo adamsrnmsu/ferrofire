@@ -12,7 +12,7 @@ pub use sink::{Build, Queue, Sink, Stats};
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 // ---- configuration -------------------------------------------------------------------------------------------
 
@@ -162,13 +162,6 @@ pub fn node_name() -> String {
 }
 
 // ---- time (UTC) ----------------------------------------------------------------------------------------------
-
-/// Wall clock as the time since the Unix epoch.
-pub fn now() -> Duration {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-}
 
 /// `(year, month, day)` of a day count since 1970-01-01 (proleptic Gregorian; Howard Hinnant's civil_from_days).
 fn civil(days: i64) -> (i64, u32, u32) {

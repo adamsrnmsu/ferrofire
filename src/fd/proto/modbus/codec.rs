@@ -67,17 +67,7 @@ pub enum Framing {
 
 /// The Modbus CRC-16 (polynomial 0xA001 reflected, start 0xFFFF).
 pub fn crc16(bytes: &[u8]) -> u16 {
-    bytes.iter().fold(0xFFFF, |mut crc, b| {
-        crc ^= u16::from(*b);
-        for _ in 0..8 {
-            crc = if crc & 1 == 1 {
-                crc >> 1 ^ 0xA001
-            } else {
-                crc >> 1
-            };
-        }
-        crc
-    })
+    crate::fd::proto::crc16_reflected(0xA001, 0xFFFF, bytes)
 }
 
 /// An RTU frame: `uid pdu crc(lo hi)`.

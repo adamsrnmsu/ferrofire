@@ -331,7 +331,7 @@ mod tests {
     }
 
     fn err(inner: &str) -> String {
-        parse(inner).err().expect("an error").0
+        crate::fd::proto::testkit::err_of(parse(inner))
     }
 
     fn item(tag: &str, kind: Kind, command: &str) -> Item {

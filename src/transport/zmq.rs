@@ -9,7 +9,7 @@ use ::zeromq::{Socket, SocketRecv, SocketSend};
 use std::net::{SocketAddr, UdpSocket};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tokio::time::timeout;
 
 /// Wait this long for a request or a reply send before looking at `STOP` again / giving up on a vanished peer.
@@ -181,9 +181,7 @@ impl Requester for Req {
 
 impl Publisher for Radio {
     fn publish(&self, msg: &str) {
-        let t_ns = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64);
+        let t_ns = crate::clock::now().as_nanos() as u64;
         let cyc = self.cyc.fetch_add(1, Ordering::SeqCst);
         let seq0 = self.seq.load(Ordering::SeqCst);
         let ds = datagrams_msg(&self.group, msg, seq0, cyc, t_ns);

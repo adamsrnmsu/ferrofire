@@ -3,7 +3,6 @@
 
 use crate::model::Value;
 use std::collections::VecDeque;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const RING: usize = 256;
 
@@ -49,9 +48,7 @@ impl Ledger {
         if self.ring.len() == RING {
             self.ring.pop_front();
         }
-        let t_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
+        let t_ms = crate::clock::now().as_millis() as u64;
         self.ring.push_back(Entry {
             seq: self.last,
             t_ms,

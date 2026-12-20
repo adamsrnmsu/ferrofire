@@ -190,7 +190,7 @@ pub fn from_file(path: &str, server: &str, publish: &str) -> Result<Option<Publi
 
 impl transport::Publisher for Publisher {
     fn publish(&self, msg: &str) {
-        let wall = super::now();
+        let wall = crate::clock::now();
         let simulator = simulator_time(&mut crate::hint::lock(&self.anchor), wall, sim_time());
         self.sink.push(Stamped {
             msg: msg.to_string(),

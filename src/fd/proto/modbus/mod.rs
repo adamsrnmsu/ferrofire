@@ -315,10 +315,7 @@ mod tests {
     use super::*;
 
     fn tags() -> Tags {
-        let mut t = Tags::default();
-        t.add_internal("bi", Kind::Binary).unwrap();
-        t.add_internal("an", Kind::Analog).unwrap();
-        t
+        crate::fd::proto::testkit::tags(&[("bi", Kind::Binary), ("an", Kind::Analog)])
     }
 
     fn parse(inner: &str, opts: &Opts) -> Result<Server, ConfigError> {
@@ -330,7 +327,7 @@ mod tests {
     }
 
     fn err(inner: &str) -> String {
-        parse(inner, &Opts::default()).err().expect("an error").0
+        crate::fd::proto::testkit::err_of(parse(inner, &Opts::default()))
     }
 
     fn reg(addr: u16, extra: &str) -> String {

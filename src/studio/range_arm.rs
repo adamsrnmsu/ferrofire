@@ -14,7 +14,6 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_MINUTES: u64 = 15;
 /// Lines `GET /api/range/audit` returns.
@@ -45,12 +44,6 @@ impl Drop for Claim {
     }
 }
 
-fn unix_ms() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis())
-}
-
 impl ArmGate {
     /// A gate that writes its audit lines to `audit`. Without a file nothing can arm.
     pub fn new(audit: PathBuf) -> ArmGate {
@@ -70,7 +63,7 @@ impl ArmGate {
         result: &str,
     ) -> Result<(), String> {
         let path = self.audit.as_ref().ok_or("Studio has no audit file")?;
-        let now = unix_ms();
+        let now = crate::clock::now().as_millis();
         let line =
             json!({ "t_ms": now as u64, "line": audit_line(now, source, server, points, result) });
         let mut f = std::fs::OpenOptions::new()

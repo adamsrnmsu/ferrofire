@@ -8,7 +8,6 @@ use crate::bennu::{exit_on_err, group_for};
 use crate::datagram::{Quality, Receiver, Reject};
 use crate::probe::{fetch_tags, follow, json_str};
 use crate::transport::{self, DEFAULT_PUBLISH};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "ferrofire doctor [--server tcp://127.0.0.1:5555] [--listen udp://*;239.0.0.1:40000] [--seconds 3] [--json]";
 
@@ -258,12 +257,6 @@ fn stale(o: &Obs) -> Option<Check> {
     })
 }
 
-fn now_ns() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as i64)
-}
-
 /// Print the findings; exit status 1 if any failed.
 fn report(checks: &[Check], json: bool) -> bool {
     for c in checks {
@@ -276,7 +269,9 @@ fn run(a: DoctorArgs) -> Result<bool, String> {
     let tags = transport::requester(&a.server, a.timeout_ms).and_then(|mut r| fetch_tags(&mut *r));
     let names = tags.clone().unwrap_or_default();
     let mut heard = Heard::new(&group_for(&a.listen), names);
-    let joined = follow(&a.listen, Some(a.seconds), |d| heard.feed(d, now_ns()));
+    let joined = follow(&a.listen, Some(a.seconds), |d| {
+        heard.feed(d, crate::clock::now().as_nanos() as i64)
+    });
     let obs = Obs {
         tags: tags.map(|t| t.len()),
         listen: &a.listen,

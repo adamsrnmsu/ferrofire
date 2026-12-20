@@ -250,7 +250,7 @@ fn serve(s: Setup) -> Result<(), String> {
             &filter,
             &mut limiter,
             Instant::now(),
-            elastic::now(),
+            crate::clock::now(),
         ) {
             sink.push(d);
         }

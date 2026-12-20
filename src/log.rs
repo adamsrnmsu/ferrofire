@@ -15,7 +15,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
 pub enum Level {
@@ -228,9 +228,7 @@ impl State {
         if lvl > self.level {
             return None;
         }
-        let secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64());
+        let secs = crate::clock::now().as_secs_f64();
         let stamped = format!("{secs:.3} {msg}");
         let wrote = self
             .sink

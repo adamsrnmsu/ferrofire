@@ -7,18 +7,7 @@ const START: [u8; 2] = [0x05, 0x64];
 
 /// CRC-16/DNP: polynomial 0x3D65 reflected, initial 0, complemented.
 pub fn crc(data: &[u8]) -> u16 {
-    let mut c: u16 = 0;
-    for &b in data {
-        c ^= u16::from(b);
-        for _ in 0..8 {
-            c = if c & 1 == 1 {
-                (c >> 1) ^ 0xA6BC
-            } else {
-                c >> 1
-            };
-        }
-    }
-    !c
+    !crate::fd::proto::crc16_reflected(0xA6BC, 0, data)
 }
 
 /// Bytes a frame with `user` data octets occupies on the wire.

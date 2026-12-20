@@ -23,7 +23,7 @@ use roxmltree::Node;
 use server::{Point, Slave, Subtype};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_util::sync::CancellationToken;
@@ -357,12 +357,6 @@ impl Drop for Session {
     }
 }
 
-fn unix_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
-
 /// Serve one master until it goes, the session closes it, a write stalls or the device stops.
 async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     mut s: S,
@@ -379,7 +373,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         let out = tokio::select! {
             _ = stop.cancelled() => return,
             _ = tick.tick() => session.tick(Instant::now()),
-            _ = poll.tick() => session.report(Instant::now(), unix_ms()),
+            _ = poll.tick() => session.report(Instant::now(), crate::clock::now().as_millis() as i64),
             r = s.read(&mut buf) => match r {
                 Ok(0) | Err(_) => return,
                 Ok(n) => session.on_bytes(&buf[..n], Instant::now()),
@@ -457,16 +451,12 @@ mod tests {
     use crate::model::{Kind, Value};
 
     fn tags() -> Tags {
-        let mut t = Tags::default();
-        for (n, k) in [
+        crate::fd::proto::testkit::tags(&[
             ("bi", Kind::Binary),
             ("bo", Kind::Binary),
             ("bo2", Kind::Binary),
             ("ai", Kind::Analog),
-        ] {
-            t.add_internal(n, k).unwrap();
-        }
-        t
+        ])
     }
 
     const HEAD: &str =
@@ -479,7 +469,7 @@ mod tests {
     }
 
     fn err(inner: &str) -> String {
-        parse(inner).err().expect("an error").0
+        crate::fd::proto::testkit::err_of(parse(inner))
     }
 
     #[test]

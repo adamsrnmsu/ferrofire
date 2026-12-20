@@ -682,6 +682,7 @@ fn local_tag(
 mod tests {
     use super::*;
     use crate::fd::proto::fake;
+    use crate::fd::proto::testkit::err_of as err;
 
     const RTU1: &str = include_str!("../../tests/conformance/rtu-1.xml");
 
@@ -703,10 +704,6 @@ mod tests {
     /// A device around `body`.
     fn device(body: &str) -> String {
         format!("<SCEPTRE><field-device><name>d</name>{body}</field-device></SCEPTRE>")
-    }
-
-    fn err(r: Result<Config, ConfigError>) -> String {
-        r.err().expect("expected a load error").0
     }
 
     /// The stock fd-client samples load unchanged, under `--strict` too (ww-7mw.1).

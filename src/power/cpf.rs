@@ -177,7 +177,7 @@ impl Cpf {
         let m = prev.len();
         let mut e = vec![0.0; m];
         e[m - 1] = 1.0;
-        let w = lu_solve(self.augmented(v, prev), m, e)?;
+        let w = lu_solve(&self.augmented(v, prev), m, e)?;
         let norm = w.iter().map(|x| x * x).sum::<f64>().sqrt();
         Ok(w.iter().map(|x| x / norm).collect())
     }
@@ -207,7 +207,7 @@ impl Cpf {
             if norm_inf(&f) < o.tol {
                 return Some((v, lam));
             }
-            let dx = lu_solve(self.augmented(&v, &p.z), m, f.iter().map(|x| -x).collect()).ok()?;
+            let dx = lu_solve(&self.augmented(&v, &p.z), m, f.iter().map(|x| -x).collect()).ok()?;
             v = step_voltages(&v, &dx, &self.g.pv, &self.g.pq);
             lam += dx[m - 1];
         }

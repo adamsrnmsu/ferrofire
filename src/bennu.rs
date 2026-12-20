@@ -867,12 +867,6 @@ static STAMP: AtomicBool = AtomicBool::new(false);
 static HEALTH_ON: AtomicBool = AtomicBool::new(false);
 static HEALTH: Mutex<crate::health::Health> = Mutex::new(crate::health::Health::new());
 
-fn unix_ns() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as u64)
-}
-
 /// One `Applied:` line per accepted write (`rejected` tags are left out): the wall clock (unix ns) after the engine applied the
 /// batch and after the step that re-solved it, then the tag and value. A bench joins these to its own send times (one clock when
 /// it shares the host).
@@ -905,7 +899,7 @@ fn engine_tick(
 ) {
     let writes = std::mem::take(&mut lock(sh).queue);
     let rejected = model.apply_writes(&writes);
-    let applied = unix_ns();
+    let applied = crate::clock::now().as_nanos() as u64;
     for tag in &rejected {
         println!("Warn: write to {tag} rejected");
     }
@@ -919,7 +913,12 @@ fn engine_tick(
     }
     model.step(model.dt);
     if STAMP.load(Ordering::Relaxed) {
-        for l in stamp_lines(applied, unix_ns(), &writes, &rejected) {
+        for l in stamp_lines(
+            applied,
+            crate::clock::now().as_nanos() as u64,
+            &writes,
+            &rejected,
+        ) {
             println!("{l}");
         }
     }

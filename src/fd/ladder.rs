@@ -256,6 +256,7 @@ fn refuse(var: &str, why: &str) -> ConfigError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fd::proto::testkit::err_of as err;
 
     const SEAL: &str = "vars:
   - {name: start, address: '%IX0.0', type: BOOL}
@@ -317,10 +318,6 @@ rungs:
 
     fn load(d: &Path, s: &LadderSpec, t: &Tags) -> Result<Ladder, ConfigError> {
         load_with(d, s, t, &Backing::default(), &[])
-    }
-
-    fn err(r: Result<Ladder, ConfigError>) -> String {
-        r.err().expect("expected a refusal").0
     }
 
     fn seal_in(test: &str) -> std::path::PathBuf {
