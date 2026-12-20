@@ -21,11 +21,11 @@ named. Numbers come from [Results at a glance](results.md) and the raw data unde
 | IEC 61850 MMS + GOOSE | libiec61850 client examples and GOOSE subscriber; tshark `mms`/`goose`; in-process client; fuzz | libiec61850 (GPL, test peers only), tshark. No stock oracle: bennu has no 61850 server | Covered against one independent stack; the server library is young |
 | ICCP / TASE.2 server | `mms_utility` browse and read; our thin ICCP client; tshark `mms`; fuzz; igs-iec-tase2 and telcon-tase2 as clients and as servers | Two independent, young TASE.2 stacks (igs, telcon) plus two real captures (checked by the parsers); libiec61850 and tshark for the MMS layer | Better: three readings of the standard agree on most of block 1; known disagreements are marked (below). Still no oracle |
 | ICCP parsers (Zeek, Wireshark) | btest baselines and field goldens over `tests/pcaps/iccp`; the two real captures when fetched | tshark's own MMS dissector underneath; the Wireshark wiki `mms.pcap` and the chaugan capture (real ICCP) | Tested on synthetic captures and, locally, on two real ones |
-| Modbus client and DNP3 master (`bennu` and `fep` modes) | Stock transcripts (command-interface replies and wire bytes) recorded from the stock fd-clients and replayed in-process; conformance with our client against the stock server (`modbus-client`, `dnp3-client`); whole-device FEP tests (gateway, echo rule, peer down or silent); fuzz of the response decoders | Stock bennu fd-client and servers (v2026.11.03), tshark and Zeek as observers | `bennu` mode: transcript equal to stock's, divergences listed in [the conformance README](https://github.com/adamsrnmsu/ferrofire/blob/main/conformance/README.md#field-device-clients). `fep` mode has no oracle: tested against our own servers only |
+| Modbus client and DNP3 master (`bennu` and `fep` modes) | Stock transcripts (command-interface replies and wire bytes) recorded from the stock fd-clients and replayed in-process; conformance with our client against the stock server (`modbus-client`, `dnp3-client`); whole-device FEP tests (gateway, echo rule, peer down or silent); fuzz of the response decoders | Stock bennu fd-client and servers (v2026.11.03), tshark and Zeek as observers | `bennu` mode: transcript equal to stock's, divergences listed in [the conformance README](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/conformance/README.md#field-device-clients). `fep` mode has no oracle: tested against our own servers only |
 | MQTT client + Sparkplug B | Unit tests of the engine and the payload codec; integration tests against a real Mosquitto child process; conformance with mosquitto_pub/sub, Eclipse Paho, an Eclipse Tahu host, tshark and Zeek; fuzz of the NCMD decoder | Mosquitto (broker), Paho and mosquitto clients (MQTT), Tahu (Sparkplug payload codec), tshark `mqtt`, Zeek `mqtt_*` logs. No stock oracle: bennu has no MQTT | Covered for the subset in [MQTT and Sparkplug B](field-device-mqtt.md); Sparkplug host behaviour is only as good as one Tahu run |
 | SCPI instrument server (raw socket, HiSLIP, VXI-11) + `ferrofire scpi` client | Unit tests of the syntax, the status model, the routes, the HiSLIP state machine and the XDR/RPC service; transcript goldens (`tests/golden/scpi.transcript`, `hislip.transcript` frame by frame, `vxi11.transcript` XDR word by word); socket tests per transport (`scpi_net`, `scpi_hislip`, `scpi_vxi11`); the client binary against all three; conformance with PyVISA (socket, HiSLIP, VXI-11), lxi-tools (raw and VXI-11) and our client; fuzz of the line buffer and parser, the HiSLIP header and state machine, the RPC record reader and XDR decoder | PyVISA 1.16.2 + pyvisa-py 0.8.1 and lxi-tools 2.8-1 (independent clients, and independent HiSLIP and ONC RPC implementations), tshark (its HiSLIP, portmap and VXI-11 dissectors judge the framing) and Zeek as observers. No stock oracle: bennu has no SCPI, and the expected texts are our reading of SCPI-99 and IEEE 488.2 | Covered for the subset in [SCPI](field-device-scpi.md); the standards are not independently executable, so the transcript is consistency with our reading, plus what two client stacks accept |
 | Ground truth to Elasticsearch/OpenSearch (`ferrofire groundtruth`, the provider `[elastic]` export) | Unit tests of every pure piece; a fake-server test file; real Elasticsearch 8, OpenSearch 2 and a secured Elasticsearch 8 in containers; a field-by-field differential against the stock `groundtruth_monitor.py`; the SCORCH `providerdata` check | Stock pybennu (monitor, mapping), the servers themselves, the SCORCH component's own code | Covered for the documented subset; see [Ground truth in Elasticsearch](ground-truth-elastic.md); the stock side runs with two shims (below) |
-| Studio (API, MCP, live runs, ladder, lessons, templates, tutor) | Rust tests `tests/studio_*.rs`, `tests/ladder.rs`, `tests/tc6.rs`, `tests/lessons.rs`, `tests/templates.rs`; Playwright in a browser (`make web-e2e`) | None for the editor; lessons cite their sources Covered; see [studio](studio.md) and [verification](verification.md). The range view has a Docker demo (`deploy/range-demo/demo.sh`) and a Playwright spec (`studio/web/e2e/range.spec.ts`) on the small range `tests/fixtures/range/e2e` |
+| Studio (API, MCP, live runs, ladder, lessons, templates, tutor) | Rust tests `tests/studio_*.rs`, `tests/ladder.rs`, `tests/tc6.rs`, `tests/lessons.rs`, `tests/templates.rs`; Playwright in a browser (`make web-e2e`) | None for the editor; lessons cite their sources Covered; see [studio](studio.md) and [verification](verification.md). The range view has a Docker demo (`infra/deploy/range-demo/demo.sh`) and a Playwright spec (`studio/web/e2e/range.spec.ts`) on the small range `tests/fixtures/range/e2e` |
 | HELICS, islands, IBR, hardware in the loop | `tests/helics.rs`, `tests/fd_helics.rs`, `tests/islands.rs`, `tests/ibr.rs`, `tests/hil_model.rs`, `tests/hil_fd.rs`; `make hil-arduino-fake` | HELICS broker; closed forms and PYPOWER for islands; see [verification](verification.md) | Covered by tests; hardware runs are manual ([hil](hil.md)) |
 | Whole system | Burger range boards, live range runs | Stock bennu, phēnix, OVS | Covers stock bennu fixes and ferrofire runs; see below |
 
@@ -166,19 +166,19 @@ The core is the config loader, datastore, logic, provider link and module regist
 
 **Checked.** `tests/fielddevice.rs`, `tests/fd_robust.rs` (hostile configs and inputs), `tests/fd_flap.rs` (a stale datagram after the provider's ACK must not flap the Modbus read-back), fuzz targets `fd_config` and `fd_datagram`,
 and the gates below. Semantics come from [the field-device specification](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/field-device-spec.md), which records what the stock bennu field
-device does, with probes in `conformance/stock/` (`probe_modbus.py`, `probe_modbus_overflow.py`, `probe_dnp3.py`, `probe_104.py`,
-`logic_corpus.xml`) run against `ffc-stock-2026.11.03:22.04` (`STOCK_IMAGE` overrides) on Docker Desktop by `conformance/stock/run-stock.sh`.
+device does, with probes in `qa/conformance/stock/` (`probe_modbus.py`, `probe_modbus_overflow.py`, `probe_dnp3.py`, `probe_104.py`,
+`logic_corpus.xml`) run against `ffc-stock-2026.11.03:22.04` (`STOCK_IMAGE` overrides) on Docker Desktop by `qa/conformance/stock/run-stock.sh`.
 
 **Gaps.** The core has no byte-level differential of its own; its stock comparison is through the DNP3 transcripts. The IEC 104
-server is run against stock by `conformance/iec104` (`probe_104x.py`); `probe_104.py` only records stock.
+server is run against stock by `qa/conformance/iec104` (`probe_104x.py`); `probe_104.py` only records stock.
 
-**Ideas.** Run the logic corpus (`conformance/stock/logic_corpus.xml`) through the stock device and ours and compare the
+**Ideas.** Run the logic corpus (`qa/conformance/stock/logic_corpus.xml`) through the stock device and ours and compare the
 datastore after each step, as the DNP3 transcripts do for the wire.
 
 ## DNP3 outstation
 
 **Checked.**
-- Differential, `conformance/dnp3/`: about 230 requests (`probe_diff.py`: link layer, reads by group and variation, events and
+- Differential, `qa/conformance/dnp3/`: about 230 requests (`probe_diff.py`: link layer, reads by group and variation, events and
   their order, IIN, every control function, routing, CloseNew) and 130 + 130 + 450 points (`probe_big.py`: event overflow,
   multi-fragment responses, two-octet ranges) were recorded against the stock bennu outstation: transcript, machine-readable
   trace and event log (`stock-*.golden`, `.trace`, `.logs`). `tests/dnp3_golden.rs` replays the traces against our state machine
@@ -188,12 +188,12 @@ datastore after each step, as the DNP3 transcripts do for the wire.
 - Real sockets (`tests/dnp3_net.rs`): CROB and analog commands reach the write queue, CloseNew, bad CRC closes, 300-connection
   churn leaves descriptors flat, bind failure, serial endpoints. `tests/dnp3_accept.rs`: `accept()` failing with EMFILE is
   retried. `tests/dnp3_robust.rs` and fuzz target `fd_dnp3`: mutated transcripts, random bytes, random fragments.
-- Acceptance, `conformance/dnp3/`: opendnp3's master (and our scriptable `ff-dnp3-master`) does an integrity poll, a CROB, an
+- Acceptance, `qa/conformance/dnp3/`: opendnp3's master (and our scriptable `ff-dnp3-master`) does an integrity poll, a CROB, an
   SBO analog output and a direct analog output against stock and against ours; tshark must find 0 malformed frames and no
   expert Error or Warn (a bad checksum is only a Warn, so Warns count); Zeek's ICSNPP `dnp3.log` and `dnp3_control.log` rows are
-  asserted. `conformance/dnp3/smoke.sh` runs the stock `dnp3-client` against ours and reads `brkr:true` and `load-power:400.5`.
+  asserted. `qa/conformance/dnp3/smoke.sh` runs the stock `dnp3-client` against ours and reads `brkr:true` and `load-power:400.5`.
 - **dnp3py 0.6.0** ([craigpnnl/dnp3py](https://github.com/craigpnnl/dnp3py), PNNL, MIT, pure Python, 2026), a master written independently
-  of opendnp3: `conformance/dnp3/dnp3py_master.py` does an integrity poll, a class poll, a direct operate (g41 idx 2), a
+  of opendnp3: `qa/conformance/dnp3/dnp3py_master.py` does an integrity poll, a class poll, a direct operate (g41 idx 2), a
   select + operate (g41 idx 1) and a direct CROB (g12 idx 5), and asserts the point sets it decoded (binary inputs 2 and 5, analog inputs
   0 to 2). It exposes no control statuses, so `check.sh` reads them off the wire: four responses, all status 0 (SUCCESS). Result: it
   passes against the stock device and against ours, with tshark expert info clean. No disagreement found.
@@ -235,7 +235,7 @@ stock goldens cannot.
 
 **Checked.** `tests/iec61850_net.rs` (in-process and socket clients), `tests/iec61850_robust.rs` (mutated transcripts),
 `tests/iec61850_accept.rs` (`accept()` failure), fuzz target `fd_iec61850` (bytes through the OSI stack and the ACSI server).
-`conformance/iec61850/`: libiec61850's unmodified example clients (read, control, reporting) and GOOSE subscriber run against
+`qa/conformance/iec61850/`: libiec61850's unmodified example clients (read, control, reporting) and GOOSE subscriber run against
 our server on `lo`; `check.sh` asserts tshark's `mms` Initiate, GetNameList, Read, Write, InformationReport and `goose` fields
 (appid, gocbRef, data set, entries) and what the peers printed. Values are not asserted, because the device's inputs come from
 whatever publishes on the multicast group. 0 malformed frames and no expert warnings.
@@ -245,7 +245,7 @@ Two further clients, independent of libiec61850 and of `iec61850-rs`, run in the
   sha256-pinned in the Dockerfile; last commit 2023-06, stable). `ConsoleClient` with `m` and `ga`: association, GetNameList and
   GetVariableAccessAttributes for the whole model, the `LLN0.Events` data set, and a read of all data. `check.sh` fails on a missing model,
   data set, quality fields, an incomplete `ga`, or any exception. Result: no disagreement.
-- **otfabric/go-iec61850 v1.16.2** ([otfabric/go-iec61850](https://github.com/otfabric/go-iec61850), MIT, Go; `docker/testpeers/goiec/` is our
+- **otfabric/go-iec61850 v1.16.2** ([otfabric/go-iec61850](https://github.com/otfabric/go-iec61850), MIT, Go; `infra/docker/testpeers/goiec/` is our
   ~100-line client over it): browse of logical devices, nodes and data objects, the data set (12 members), the GoCB read back
   (GoEna true, confRev 1), a typed read of `AnIn1.mag.f[MX]`, and a GOOSE subscriber on `lo` that decodes gocbRef, datSet, appid 1000,
   confRev and 12 entries. Result: no disagreement. Cosmetic: its browse lists the `LLN0` control blocks as data objects.
@@ -284,7 +284,7 @@ Group runs them) and bring the server.
 ## ICCP / TASE.2 server
 
 **Checked.** `tests/iccp_net.rs` (socket tests with our thin client, `tests/common/iccp_client.rs`, also `examples/iccp-client`),
-a hostile-bytes test, fuzz target `fd_iccp`. `make conformance PROTO=iccp` (`conformance/iccp/`) runs four legs against our server and the
+a hostile-bytes test, fuzz target `fd_iccp`. `make conformance PROTO=iccp` (`qa/conformance/iccp/`) runs four legs against our server and the
 peers' servers in one capture, then judges it with tshark (0 malformed, expert info clean apart from the allow-list in `proto.env`, MMS
 decodes), `tools/wireshark/iccp.lua` and the Zeek analyzer:
 
@@ -317,7 +317,7 @@ bits and `TASE2_Version` {2000;8} on every read.
 
 Skipped with a reason: igs writing a `Data_State` (its CLI sends a boolean), telcon reading `TASE2_Version` / `Supported_Features` (no
 command). igs `start` (interval and RBE) now passes: igs neither defines a data set nor reads `Next_DSTransfer_Set` and each CLI call is its own
-association, so `conformance/iccp/server.xml` presets `PRESET_DS` and two transfer sets in the partner row. The Transfer_Set_Name
+association, so `qa/conformance/iccp/server.xml` presets `PRESET_DS` and two transfer sets in the partner row. The Transfer_Set_Name
 scope is `unsigned` on our side now (igstase2-server still refuses an unsigned scope in a *write*, DataAccessError 7, so our thin
 client writes an integer; our server takes both). The 12- and 13-member DSTransferSet, Buffer_Time and data sets that list
 `Transfer_Set_Name` / `DSConditions_Detected` with `variableListName` reports are proved by two unit tests in
@@ -403,7 +403,7 @@ bug in a layout. Compare the Wireshark script's output with a vendor tool's deco
 
 **Strategy.** The module is split so that most of it needs no socket: `engine.rs` (what to publish when, command validation),
 `sparkplug.rs` (payload encode and decode) and the config parser are unit tested; `tests/mqtt_net.rs` runs the real client against
-a real Mosquitto started as a child process (`mosquitto` and `openssl` are in the `ff-rust` image (an image built before Mosquitto was added to it must be rebuilt: `docker build -t ff-rust:22.04 docker`, because `make image` only builds when the image is missing), so it runs under `make test` and
+a real Mosquitto started as a child process (`mosquitto` and `openssl` are in the `ff-rust` image (an image built before Mosquitto was added to it must be rebuilt: `docker build -t ff-rust:22.04 infra/docker`, because `make image` only builds when the image is missing), so it runs under `make test` and
 under the mutator); `make conformance PROTO=mqtt` runs two `<mqtt-client>` elements (plain and Sparkplug) on one device against
 Mosquitto inside the `ferrofire-testpeers` image with the peers below.
 
@@ -504,7 +504,7 @@ instrument (scpi-parser, below).
   device drives a ferrofire instrument device from a value read there over the raw socket (explicit commands), HiSLIP (default
   commands, paired by tag name) and VXI-11 (`TCPIP::127.0.0.1::INSTR` with `<portmapper>` at the instrument's unprivileged
   portmapper port); a restarted instrument gets every set again; the documented example loads. Against an instrument we did not
-  write (`make conformance PROTO=scpi-client`, conformance/README.md): scpi-parser's `examples/test-tcp` (scpi-parser at commit 8866159,
+  write (`make conformance PROTO=scpi-client`, qa/conformance/README.md): scpi-parser's `examples/test-tcp` (scpi-parser at commit 8866159,
   2026-03-20, BSD-2-Clause, C, a library real instrument firmwares embed), over the raw socket and over VXI-11 (`examples/test-vxi11` behind
   rpcbind; its missing rpcgen output is generated from liblxi's VXI-11 IDL, BSD-3-Clause; the instrument logic is scpi-parser's); `<logic>` sets `*ESE` to two values given at
   run time and the controller reads each back with `*ESE?` from each, every query goes out as `QUERY;*OPC?` and comes back `;`-joined, the error
@@ -568,7 +568,7 @@ What it is: [Ground truth in Elasticsearch](ground-truth-elastic.md).
   as refused), a dead server with 20 000 items pushed in well under 2 s and the oldest dropped, and the binaries end to end: `ferrofire run --config` with
   the pybennu fields on every document, no export without `enabled = true`, `ferrofire groundtruth` with a filter and the stock document shape, the
   alert limit skipping only alert points, and bad invocations.
-- `make conformance PROTO=elastic` (`conformance/elastic/`): real servers, brought up by `run.sh` on Docker Desktop (`DOCKER_HOST` defaults to its socket), `ff-conf-*` names, no bind mounts.
+- `make conformance PROTO=elastic` (`qa/conformance/elastic/`): real servers, brought up by `run.sh` on Docker Desktop (`DOCKER_HOST` defaults to its socket), `ff-conf-*` names, no bind mounts.
   - Per server (Elasticsearch 8.19.3 with security off, OpenSearch 2, Elasticsearch 8.19.3 with TLS and basic auth, the same with an API key): the
     provider export (template installed, daily index mapping, fields, `measurement.frequency` on every document, `time_drift` in range, every tag, a
     binary tag typed bool) and `ferrofire groundtruth` on the same stream (fields, no trailer, UTC `@timestamp`, `bennu-<UTC day>`), both
@@ -579,7 +579,7 @@ What it is: [Ground truth in Elasticsearch](ground-truth-elastic.md).
     the alert/batch limit (stock keeps `gt.before` only, ferrofire all five points of the message), UTC (stock under `TZ=NZT-13` writes `@timestamp` 13 h ahead,
     ferrofire does not).
   - TLS and auth are enforced: no CA file, a wrong password and no credentials each index nothing and log the failure.
-  - The SCORCH `providerdata` component (`conformance/elastic/scorch_check.py`, in a Python 3.12 container with the phenix_apps source copied in):
+  - The SCORCH `providerdata` component (`qa/conformance/elastic/scorch_check.py`, in a Python 3.12 container with the phenix_apps source copied in):
     `ProviderData.start()` itself, with `elasticsearch.verify`, `min_documents`, `min_new_documents` and `expected_frequency`, against each of the four
     servers; negative controls (a wrong frequency, too few documents, too few new documents, a stopped provider, nothing in the last 5 s) each fail
     with the component's own message.
@@ -593,7 +593,7 @@ the SCORCH component's own code for the queries.
 `KEEP=1` leaves the containers up between runs.
 
 **Shims on the stock side, and why.** The stock image (recorded against the old `bennu:arm64`; not re-checked on `ffc-stock-2026.11.03:22.04`) has a `_Endpoint.so` for the wrong architecture (it cannot be loaded) and a pyzmq built without
-draft support (no DISH socket). `conformance/elastic/stock_monitor.py` therefore stands in Python for the three-function Endpoint wrapper (libstdc++'s `std::hash`
+draft support (no DISH socket). `qa/conformance/elastic/stock_monitor.py` therefore stands in Python for the three-function Endpoint wrapper (libstdc++'s `std::hash`
 for the group, the same hash ferrofire implements) and for the `Subscriber` base class (a DISH socket on the wire is a UDP socket and RADIO framing). It also adds the
 `scheme` and an integer port to the node dict the stock script gives the `elasticsearch-py` 8 client. The stock handler, filter, rate limit, document building and
 bulk push run as shipped. What this does not prove: that the real DISH socket and the real wrapper behave as the shims do.
@@ -622,10 +622,10 @@ code and not libiec61850, then ran the ones that built. Dates, licences and acti
 
 | Peer | Licence | Protocol | Check | Result |
 |---|---|---|---|---|
-| iec61850bean 1.9.0 | Apache-2.0 | IEC 61850 MMS client | `conformance/iec61850` (6 assertions) | agrees |
-| otfabric/go-iec61850 1.16.2 via `ffgoiec` | MIT | MMS client, GOOSE subscriber | `conformance/iec61850` (5 assertions) | agrees; replaces the libiec61850 GOOSE step |
-| dnp3py 0.6.0 | MIT | DNP3 master | `conformance/dnp3` (8 + 2 assertions) | agrees, against stock and against ours |
-| igs-iec-tase2, telcon-tase2 | Apache-2.0; MIT OR Apache-2.0 | ICCP client and server | `conformance/iccp` (section above) | found F1 to F3 and F8, fixed; see below |
+| iec61850bean 1.9.0 | Apache-2.0 | IEC 61850 MMS client | `qa/conformance/iec61850` (6 assertions) | agrees |
+| otfabric/go-iec61850 1.16.2 via `ffgoiec` | MIT | MMS client, GOOSE subscriber | `qa/conformance/iec61850` (5 assertions) | agrees; replaces the libiec61850 GOOSE step |
+| dnp3py 0.6.0 | MIT | DNP3 master | `qa/conformance/dnp3` (8 + 2 assertions) | agrees, against stock and against ours |
+| igs-iec-tase2, telcon-tase2 | Apache-2.0; MIT OR Apache-2.0 | ICCP client and server | `qa/conformance/iccp` (section above) | found F1 to F3 and F8, fixed; see below |
 
 **ICCP smoke findings** (all fixed except where noted): nesting level and service-error access code (F1, F7); 12-bit `Supported_Features` (F2); `TASE2_Version` 2000.8 (F3); Transfer_Set_Name scope as `unsigned` (F4); 12- and 13-member `DSTransferSet`, Buffer_Time, data sets with `Transfer_Set_Name` members and `variableListName` reports (F5, F6); calling AP-title (F8); preset data sets. Still open: the QTimeTag field order and the 2-member `Transfer_Set_Name` (the table above).
 
@@ -659,7 +659,7 @@ two above turned up. The Brno traffic generator paper and the other literature b
 | ICCP | FreeTase2, fcovatti/iccp, fledge-south/north-tase2 | GPL-3.0 / GPL-3.0 / Apache-2.0 with commercial MZ libtase2 | **no**: all wrap libiec61850 or libtase2 | nothing independent (FreeTase2 is a Python wrapper over libiec61850, dormant since 2020) |
 | ICCP | Triangle MicroWorks IEC 60870-6, MZ libtase2, SISCO, Ipesoft D2000 | commercial | yes | no free evaluation terms found |
 | IEC 104 | [j60870](https://github.com/gythialy/j60870) (OpenMUC lineage) | GPL-3.0 (commercial too), Java, 2026-11 | yes (separate from lib60870) | APCI state machine, ASDU codec, interrogation, SBO; not yet run against ferrofire's 104 server |
-| IEC 104 | [mz-automation/lib60870](https://github.com/mz-automation/lib60870) | GPL-3.0, C, 2026-08 | the reference stack; c104 and the Rust `lib60870` crate wrap it | same; stock bennu runs it, so it is the oracle `conformance/iec104` compares ours with |
+| IEC 104 | [mz-automation/lib60870](https://github.com/mz-automation/lib60870) | GPL-3.0, C, 2026-08 | the reference stack; c104 and the Rust `lib60870` crate wrap it | same; stock bennu runs it, so it is the oracle `qa/conformance/iec104` compares ours with |
 | IEC 104 | [otfabric/go-iec104](https://github.com/otfabric/go-iec104) + `iec104ctl`; wendy512/iec104; cB-Sigma/iec60870 | MIT; Apache-2.0; Apache-2.0, Go | yes | scripted clients; go-iec104 CI cross-tests j60870 and lib60870 |
 | DNP3 | dnp3-interop images, cB-Sigma/dnp3, go-dnp3 | see the DNP3 section | yes | Secure Authentication v5, file transfer |
 | BACnet/IP | [bacnet-stack](https://github.com/bacnet-stack/bacnet-stack) apps (`bacwi`, `bacrp`, `bacrpm`, `bacwp`) | GPL-2.0 with GCC exception, C, v1.5.10 2026-10 | yes | Who-Is, ReadProperty(Multiple), WriteProperty; Tier 2, no BACnet server module exists yet |

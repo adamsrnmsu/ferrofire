@@ -484,7 +484,7 @@ fn a_nan_step_stops_at_the_last_point() {
 fn the_goldens_come_from_the_legacy_core() {
     let g = golden();
     let root = env!("CARGO_MANIFEST_DIR");
-    let docker = std::fs::read_to_string(format!("{root}/docker/octave/Dockerfile")).unwrap();
+    let docker = std::fs::read_to_string(format!("{root}/infra/docker/octave/Dockerfile")).unwrap();
     let from = docker
         .lines()
         .find_map(|l| l.strip_prefix("FROM "))

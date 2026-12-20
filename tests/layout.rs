@@ -822,7 +822,7 @@ fn unplaced(mut d: Diagram) -> Diagram {
 
 #[test]
 fn flow_runs_upstream_to_downstream() {
-    let y = std::fs::read_to_string("models/lock-and-dam.yaml").unwrap();
+    let y = std::fs::read_to_string("data/models/lock-and-dam.yaml").unwrap();
     let d = unplaced(parse(&y).unwrap());
     let at = run(&d, Layout::Flow);
     assert_eq!(at.len(), d.blocks.len());
@@ -854,7 +854,7 @@ fn flow_runs_upstream_to_downstream() {
 
 #[test]
 fn flow_gives_each_water_block_room_for_its_signals_and_keeps_the_grid_apart() {
-    let y = std::fs::read_to_string("models/lock-and-dam.yaml").unwrap();
+    let y = std::fs::read_to_string("data/models/lock-and-dam.yaml").unwrap();
     let d = unplaced(parse(&y).unwrap());
     let at = run(&d, Layout::Flow);
     let ty = |id: &str| d.blocks.iter().find(|b| b.id == id).unwrap().ty.clone();
@@ -896,7 +896,7 @@ fn flow_gives_each_water_block_room_for_its_signals_and_keeps_the_grid_apart() {
 
 #[test]
 fn flow_lock_and_dam_is_a_wide_river_not_a_tall_column() {
-    let y = std::fs::read_to_string("models/lock-and-dam.yaml").unwrap();
+    let y = std::fs::read_to_string("data/models/lock-and-dam.yaml").unwrap();
     let d = unplaced(parse(&y).unwrap());
     let at = run(&d, Layout::Flow);
     assert!(at["upper_pool"][0] < at["chamber"][0] && at["chamber"][0] < at["lower_pool"][0]);

@@ -139,7 +139,7 @@ fn a_bad_address_is_an_error_naming_the_flag() {
 }
 
 const BIN: &str = env!("CARGO_BIN_EXE_ferrofire");
-const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/models/waterway.yaml");
+const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models/waterway.yaml");
 
 #[test]
 fn run_serves_its_own_tags_on_the_page_only_when_asked() {

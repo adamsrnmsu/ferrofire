@@ -13,7 +13,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ferrofire");
-const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/models/waterway.yaml");
+const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models/waterway.yaml");
 
 fn ff(args: &[&str]) -> Output {
     Command::new(BIN).args(args).output().unwrap()
@@ -531,7 +531,7 @@ fn check_warns_on_tag_count() {
     // ieee9 is far below the limit: no warning
     let o = ff(&[
         "check",
-        &format!("{}/models/ieee9.yaml", env!("CARGO_MANIFEST_DIR")),
+        &format!("{}/data/models/ieee9.yaml", env!("CARGO_MANIFEST_DIR")),
         "--steps",
         "0",
     ]);
@@ -591,7 +591,7 @@ fn check_predicts_the_worst_tick() {
 
 #[test]
 fn ibr_plant_checks_offline() {
-    let m = concat!(env!("CARGO_MANIFEST_DIR"), "/models/ibr-plant.yaml");
+    let m = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models/ibr-plant.yaml");
     let o = ff(&["check", m, "--steps", "50", "--write", "bess.cmd=2@0"]);
     assert!(o.status.success(), "{}", text(&o.stderr));
     let out = text(&o.stdout);
@@ -733,7 +733,7 @@ fn lesson_check_passes_for_shipped_lessons_and_fails_for_a_broken_one() {
     std::fs::create_dir_all(&dir).unwrap();
     let src = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/lessons/tank-to-quadruple/lesson.yaml"
+        "/data/lessons/tank-to-quadruple/lesson.yaml"
     ))
     .unwrap();
     // the closed-form level of step 1 is 10.09 cm; 11.5 is wrong

@@ -1,5 +1,5 @@
 //! `<modbus-client>` in bennu mode, in one process with our own `<modbus-server>`: every command of the stock transcript
-//! (conformance/stock/client-modbus.golden, recorded from the stock client against the stock server) must get the stock reply.
+//! (qa/conformance/stock/client-modbus.golden, recorded from the stock client against the stock server) must get the stock reply.
 //! The bytes on the wire are compared in `make conformance PROTO=modbus-client`; here a scripted server checks the framing rules
 //! that transcript cannot show: a response with another transaction id, and a server that never answers.
 
@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-const GOLDEN: &str = include_str!("../conformance/stock/client-modbus.golden");
-const SERVER: &str = include_str!("../conformance/stock/server-modbus.xml");
-const CLIENT: &str = include_str!("../conformance/stock/client-modbus.xml");
+const GOLDEN: &str = include_str!("../qa/conformance/stock/client-modbus.golden");
+const SERVER: &str = include_str!("../qa/conformance/stock/server-modbus.xml");
+const CLIENT: &str = include_str!("../qa/conformance/stock/client-modbus.xml");
 
 fn server_xml(port: u16) -> String {
     SERVER

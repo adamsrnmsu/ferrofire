@@ -118,7 +118,7 @@ You do not need Rust on the host. Every build and test runs in a container, and 
 ```sh
 git clone https://github.com/adamsrnmsu/ferrofire && cd ferrofire
 make web      # the studio editor (Node)
-make linux    # glibc aarch64 binaries into dist/ (x86_64: PLATFORM=linux/amd64 ./build-linux.sh)
+make linux    # glibc aarch64 binaries into dist/ (x86_64: PLATFORM=linux/amd64 tools/build-linux.sh)
 ```
 
 Other targets, and the test gates, are in [Development](development.md).

@@ -1080,7 +1080,7 @@ fn a_right_rail_must_be_fed_by_power_elements() {
 /// Snapshot taken before `desc` existed: the tank example's program exports to the same bytes (task 4).
 #[test]
 fn no_desc_keeps_bytes() {
-    let text = std::fs::read_to_string("models/tank-start-stop.yaml").unwrap();
+    let text = std::fs::read_to_string("data/models/tank-start-stop.yaml").unwrap();
     let d = ferrofire::model::diagram::parse(&text).unwrap();
     let want = std::fs::read_to_string("tests/fixtures/tc6/export_tank.xml").unwrap();
     assert_eq!(export("start_stop", &d.programs["start_stop"]), want);

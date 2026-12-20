@@ -5,7 +5,7 @@
 #   fixtures:       tests/fixtures/feeder/{ieee13,ieee123}.{feeder,events}.json (committed; both with --load-model1)
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
-sh "$root/bench/ieee8500/fetch.sh" "$root/target/ieee8500"
+sh "$root/qa/bench/ieee8500/fetch.sh" "$root/target/ieee8500"
 cases=target/ieee8500/IEEETestCases
 phys() { docker run --rm --platform linux/arm64 -v "$root:/src" -w /src ff-physics:22.04 python3 "$@"; }
 export_one() { # master out-prefix flags...

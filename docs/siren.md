@@ -6,7 +6,7 @@ Siren (`pybennu-siren`, the hardware-in-the-loop bridge in pybennu) talks to a p
 
 **Result: it works unchanged.** No Rust change, no new REP command, no payload quirk, no tag-name change. `make siren-check` runs
 bennu's own Siren (pybennu 6.0.0 from the `ff-physics:22.04` image, its `labjack_t4` device, its scaling and polling) against
-`ferrofire run models/soap.yaml` and passes both directions.
+`ferrofire run data/models/soap.yaml` and passes both directions.
 
 ## Pointing the real SOAP rig at ferrofire
 
@@ -14,13 +14,13 @@ The topology is `sceptre-phenix-topologies/soap`. Three VMs matter:
 
 | VM | address | what changes |
 |---|---|---|
-| `power-provider` (bennu, PyPower, `case300.py`) | 172.16.1.2 | **replace this one**: run `ferrofire run models/soap.yaml --server tcp://0.0.0.0:5555 --publish 'udp://*;239.0.0.1:40000'` (the model is the same case; the scenario's `publish_endpoint` is already `udp://*;239.0.0.1:40000`) |
+| `power-provider` (bennu, PyPower, `case300.py`) | 172.16.1.2 | **replace this one**: run `ferrofire run data/models/soap.yaml --server tcp://0.0.0.0:5555 --publish 'udp://*;239.0.0.1:40000'` (the model is the same case; the scenario's `publish_endpoint` is already `udp://*;239.0.0.1:40000`) |
 | `siren` (bennu image, LabJack T4 on USB) | 172.16.1.10 | nothing: keep `siren.json` and `s7-labjack.json` as they are; its `server-endpoint` (`tcp://172.16.1.2:5555`) and `publish-endpoint` (`udp://172.16.1.10;239.0.0.1:40000`) already point at the provider |
 | `rtu-*` (bennu field devices) and `ignition` | | nothing for Siren; the RTUs read the same publish group |
 
 Give the ferrofire VM the provider's address (172.16.1.2) and the model file, and start it there.
 The tags Siren uses exist in the model and are writable: `branch-1_243-244.active` (binary) and `generator-1_bus-243.mw` (MW).
-`ferrofire explain models/soap.yaml <tag>` shows how each is solved.
+`ferrofire explain data/models/soap.yaml <tag>` shows how each is solved.
 
 Two behaviours of Siren (its code, not ferrofire's) to know on the rig:
 
@@ -31,14 +31,14 @@ Two behaviours of Siren (its code, not ferrofire's) to know on the rig:
 
 ## What `make siren-check` runs
 
-`bench/siren/run.sh` starts one `ff-physics:22.04` container with the release `ferrofire` binary and `models/soap.yaml`, then:
+`qa/bench/siren/run.sh` starts one `ff-physics:22.04` container with the release `ferrofire` binary and `data/models/soap.yaml`, then:
 
 1. `ferrofire run` serves the model on `tcp://127.0.0.1:5555` and publishes to `239.0.0.1:40000`.
-2. `pybennu-siren -c siren.json` runs with `bench/siren/siren.json` and `s7-labjack.json`, which are the SOAP files (same tags, same
+2. `pybennu-siren -c siren.json` runs with `qa/bench/siren/siren.json` and `s7-labjack.json`, which are the SOAP files (same tags, same
    pins, same 0-100 to 0-5 V scaling, polling 0.5 s); only the two endpoints differ.
-3. `bench/siren/check.py` plays the wires and judges: it writes the input pins and reads what Siren drove on the output pins.
+3. `qa/bench/siren/check.py` plays the wires and judges: it writes the input pins and reads what Siren drove on the output pins.
 
-The device is software: `bench/siren/ljm_shim/labjack/ljm.py` answers the six `ljm` calls `labjack_t4.py` makes (`openS`,
+The device is software: `qa/bench/siren/ljm_shim/labjack/ljm.py` answers the six `ljm` calls `labjack_t4.py` makes (`openS`,
 `eReadName`, `eWriteName`, `eStreamStop`, `getHandleInfo`, `close`) from files in a directory, so another process can set `AIN0`
 and `FIO6` and read the `DAC0` and `FIO4` writes with a timestamp. Siren and its T4 device class are bennu's, untouched. The real
 LJM library installs without an account (`files.labjack.com/installers/LJM/Linux/AArch64/release/`, `--noexec` unpacks `libLabJackM.so`),

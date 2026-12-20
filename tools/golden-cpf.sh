@@ -6,4 +6,4 @@ set -eu
 cd "$(dirname "$0")/.."
 . tools/matpower-cases.sh
 docker run --rm -v "$PWD/$SRC:/mp:ro" -v "$PWD/tests/golden:/job:ro" -v "$PWD/target/cpf-cases:/cases:ro" -v "$PWD/tests/golden/committed:/out" \
-  -e COMMIT="$COMMIT" -e IMAGE_FROM="$(sed -n 's/^FROM //p' docker/octave/Dockerfile)" "$IMAGE" octave-cli --no-gui --eval 'run("/job/gen_cpf.m")'
+  -e COMMIT="$COMMIT" -e IMAGE_FROM="$(sed -n 's/^FROM //p' infra/docker/octave/Dockerfile)" "$IMAGE" octave-cli --no-gui --eval 'run("/job/gen_cpf.m")'

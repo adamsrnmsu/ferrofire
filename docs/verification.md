@@ -43,8 +43,8 @@ tool's minor release fails loudly instead of moving a gate):
   committed; `tests/golden/gen_pypower.py`, `tests/golden/gen_pandapower.py`). A small set (case9, case14, MATPOWER's case9
   solution, Kundur) is committed under `tests/golden/committed/` so `make check` runs offline.
 - MATPOWER 8.1 `lib/t/soln9_pf.mat` at commit 1a828c7af590, SHA-256 `ffa8e28c...126d` (`tests/golden/gen_matpower.py`).
-- MATPOWER 8.1 `runcpf` (legacy core) and a power flow sweep, run in GNU Octave from Debian trixie. `make golden-cpf-committed` makes `tests/golden/committed/cpf_case9.json` and `cpf_case14.json` again (`tests/golden/gen_cpf.m`, `tools/golden-cpf.sh`, `docker/octave`). They are committed, and `tests/verify_cpf.rs` reads them.
-- MATPOWER 8.1 `rundcopf` (legacy core, MIPS solver) on case9, case14, a congested case9 and a case9 with an angle limit, and the `mips` and `qps_mips` test problems, run in GNU Octave from Debian trixie. `make golden-opf-committed` makes `tests/golden/committed/opf_*.json` again (`tests/golden/gen_opf.m`, `tools/golden-opf.sh`, `docker/octave`). They are committed, and `tests/verify_opf.rs` and `tests/verify_mips.rs` read them.
+- MATPOWER 8.1 `runcpf` (legacy core) and a power flow sweep, run in GNU Octave from Debian trixie. `make golden-cpf-committed` makes `tests/golden/committed/cpf_case9.json` and `cpf_case14.json` again (`tests/golden/gen_cpf.m`, `tools/golden-cpf.sh`, `infra/docker/octave`). They are committed, and `tests/verify_cpf.rs` reads them.
+- MATPOWER 8.1 `rundcopf` (legacy core, MIPS solver) on case9, case14, a congested case9 and a case9 with an angle limit, and the `mips` and `qps_mips` test problems, run in GNU Octave from Debian trixie. `make golden-opf-committed` makes `tests/golden/committed/opf_*.json` again (`tests/golden/gen_opf.m`, `tools/golden-opf.sh`, `infra/docker/octave`). They are committed, and `tests/verify_opf.rs` and `tests/verify_mips.rs` read them.
 - scipy 1.15.3 `solve_ivp` (DOP853) and python-control 0.10.2 (`tests/golden/gen_ode.py`, `tests/golden/ode/`).
 - EPANET 2.2.0 through wntr 1.5.0 (`tests/golden/gen_epanet.py`, `tests/golden/epanet/`).
 - scipy 1.13.1 `splu` with PYPOWER 5.1.19 (`tests/golden/gen_lu.py`, `tests/golden/lu/case300.json`).
@@ -89,7 +89,7 @@ The pre-existing gates of `tests/power.rs` (VM 1e-6, others 1e-4, PYPOWER at its
 | Study | Kind | Reference | Result | Test |
 |---|---|---|---|---|
 | Kundur two-area system, load flow (Kundur 1994, Example 12.6) | published result | values as tabulated at https://colib.net/testCases/kundur_two_area_system/ (colib.net Tables 9 and 10: a Dynawo run beside Kundur's printed values; the page gives no book table or page numbers, **book table and page unverified**), with a Dynawo run printed beside them | voltages, unit powers and the 400 MW transfer match the book at the printed precision (half a printed unit), except the G2..G4 angles, gated at 0.1 deg (see Known differences 6); the Dynawo run matches to its 3 printed decimals (0.5e-3) | `tests/verify_power.rs::kundur_two_area_load_flow_matches_the_book` |
-| TAMU ACTIVSg200, manual | independent reference (PowerWorld's stored solve) | MATPOWER 8.1 `data/case_ACTIVSg200.m` (CC BY 4.0, SHA-256 in `bench/tamu/fetch.sh`); origin Birchfield et al., IEEE Trans. Power Syst. 32(4), 2017, doi 10.1109/TPWRS.2016.2616385. The TAMU page sits behind a personal-details form, so `bench/tamu/fetch.sh` takes the file from the MATPOWER release. Never committed | gates (Q limits enforced) VM 1.4e-4, VA 1e-2 deg, PG 0.3, QG 0.07, each 10x the measured gap (VM 1.4e-5, VA 9.3e-4, PG 2.9e-2, QG 6.2e-3); results in [the dated file](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/bench/results/tamu-activsg200-2026-11-29.md) | `tests/verify_tamu.rs::activsg200_matches_its_stored_powerworld_state` (`#[ignore]`, `make tamu`), `tests/verify_tamu.rs::parse_m_skips_the_fields_activsg_files_carry` |
+| TAMU ACTIVSg200, manual | independent reference (PowerWorld's stored solve) | MATPOWER 8.1 `data/case_ACTIVSg200.m` (CC BY 4.0, SHA-256 in `qa/bench/tamu/fetch.sh`); origin Birchfield et al., IEEE Trans. Power Syst. 32(4), 2017, doi 10.1109/TPWRS.2016.2616385. The TAMU page sits behind a personal-details form, so `qa/bench/tamu/fetch.sh` takes the file from the MATPOWER release. Never committed | gates (Q limits enforced) VM 1.4e-4, VA 1e-2 deg, PG 0.3, QG 0.07, each 10x the measured gap (VM 1.4e-5, VA 9.3e-4, PG 2.9e-2, QG 6.2e-3); results in [the dated file](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/bench/results/tamu-activsg200-2026-11-29.md) | `tests/verify_tamu.rs::activsg200_matches_its_stored_powerworld_state` (`#[ignore]`, `make tamu`), `tests/verify_tamu.rs::parse_m_skips_the_fields_activsg_files_carry` |
 
 The ACTIVSg200 gap is 4 to 5 digits short of the file's print precision (Vm to 1e-7, Va to 1e-6 deg) and is consistent with the two-decimal rounding, not
 hidden: see known differences (a), (b), (c) under Task 14 below.
@@ -144,7 +144,7 @@ fit is not noise.
 | `Model::step` interleave: power flow, RK4, bounds, resets, angle feed | convergence order (the interleave's one visible effect), invariant | order tests above; no NaN with every generator tripped | see the coupling row | `tests/ieee9.rs::tripping_every_generator_leaves_no_nan`, `tests/ieee9.rs::ieee9_steady_state_matches_case9` |
 
 !!! note "Known limit"
-    The ieee9 RoCoF is not pinned to a number. The H basis (100 MVA system base, `models/ieee9.yaml`; H 23.64, 6.40,
+    The ieee9 RoCoF is not pinned to a number. The H basis (100 MVA system base, `data/models/ieee9.yaml`; H 23.64, 6.40,
     3.01 s on ratings 247.5, 192, 128 MVA, arXiv 2608.18318 Table I) is inferred, not confirmed from Anderson & Fouad. A confirmed H basis would let the RoCoF be pinned.
 
 ## Water
@@ -225,7 +225,7 @@ block. A lock-filling benchmark with full geometry and printed results was not f
 
 ## IEEE 8500 feeder
 
-The 8500 feeder is in the tree (`models/ieee8500.yaml`, `tests/feeder.rs`), but its data cannot be committed, so the OpenDSS
+The 8500 feeder is in the tree (`data/models/ieee8500.yaml`, `tests/feeder.rs`), but its data cannot be committed, so the OpenDSS
 comparisons below were run by hand on the 8500 branch and are not re-run by `make test`. The 8500 manual target against the
 IEEE published `Solutions.zip` and PNNL-33471 sample points, and a stock-controls OpenDSS run, are not done. The published 8500 solution comes from a different run than the fixture (the fixture is taken with controls
 off after control-chosen taps).

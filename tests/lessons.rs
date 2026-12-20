@@ -16,7 +16,7 @@ fn dir() -> &'static Path {
 
 #[test]
 fn every_lesson_directory_is_registered() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("lessons");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/lessons");
     let mut on_disk: Vec<String> = std::fs::read_dir(&root)
         .unwrap()
         .map(|e| e.unwrap())
@@ -30,7 +30,7 @@ fn every_lesson_directory_is_registered() {
 
 #[test]
 fn every_lesson_parses_and_matches_its_directory() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("lessons");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/lessons");
     for l in lessons::all() {
         let text = std::fs::read_to_string(root.join(&l.name).join("lesson.yaml")).unwrap();
         let again = Lesson::parse(&text).unwrap();
@@ -719,7 +719,7 @@ fn pump_station_trip_lesson_observes_the_run_only_model() {
 
 #[test]
 fn a_run_only_lesson_refuses_ops_and_structural_checks_are_red_on_a_model() {
-    let text = std::fs::read_to_string("lessons/pump-station-trip/lesson.yaml").unwrap();
+    let text = std::fs::read_to_string("data/lessons/pump-station-trip/lesson.yaml").unwrap();
     let with_show = text.replacen("    show: []", "    show: [{op: remove_block, id: x}]", 1);
     assert!(Lesson::parse(&with_show).unwrap_err().contains("run-only"));
     let mut l = lessons::find("pump-station-trip").unwrap();

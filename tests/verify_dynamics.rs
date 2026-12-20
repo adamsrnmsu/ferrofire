@@ -124,7 +124,7 @@ fn toward_states_frozen_in_rk_stages_are_first_order() {
 
 // ---- the power-flow coupling --------------------------------------------------------------------------------------
 
-const IEEE9: &str = include_str!("../models/ieee9.yaml");
+const IEEE9: &str = include_str!("../data/models/ieee9.yaml");
 const REF_DT: f64 = 0.003125;
 
 /// The frequency trace `freq.hz` on a 0.1 s grid after unit 3 trips at t = 1 s, run to 20 s at `dt`.

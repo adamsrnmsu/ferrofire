@@ -114,7 +114,10 @@ fn spawn_solver(dir: &std::path::Path) -> Solver {
 fn spawn_child(dir: &std::path::Path) -> std::process::Child {
     Command::new(env!("CARGO_BIN_EXE_ferrofire"))
         .args(["simulink", "--model"])
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/models/waterway.yaml"))
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/data/models/waterway.yaml"
+        ))
         .current_dir(dir)
         .stdout(Stdio::piped())
         .spawn()

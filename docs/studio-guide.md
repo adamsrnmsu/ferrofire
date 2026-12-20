@@ -110,7 +110,7 @@ The Range view shows a SCEPTRE range and checks it. Try it with the Docker demo,
 
 ```sh
 make build
-docker compose -f deploy/range-demo/docker-compose.yml up -d
+docker compose -f infra/deploy/range-demo/docker-compose.yml up -d
 ```
 
 1. Open `http://127.0.0.1:7654/?token=dev` and press `Range` in the header. The providers and field devices appear as nodes. Other hosts of the topology are not drawn: a line under the graph counts them. Each node shows `not connected`.
@@ -127,7 +127,7 @@ docker compose -f deploy/range-demo/docker-compose.yml up -d
 
 To try the same-value test, open the Arm tab and press `Arm range writes`. Pick the hosts, press `Check`, type the range name and press `Arm`.
 A red bar counts down the arming time. The test reads one tag and writes the same value back. Studio never sets a new value.
-Arming ends at once with `Disarm`, or after 15 minutes at most. Stop the demo with `docker compose -f deploy/range-demo/docker-compose.yml down`.
+Arming ends at once with `Disarm`, or after 15 minutes at most. Stop the demo with `docker compose -f infra/deploy/range-demo/docker-compose.yml down`.
 
 An `acked` write means that the provider took it into its queue. The feed shows `applied` only when another tag moved after it.
 For the rules and the routes, see [Range](studio.md#range) in the reference.

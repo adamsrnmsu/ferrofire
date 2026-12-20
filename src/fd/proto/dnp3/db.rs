@@ -494,7 +494,7 @@ mod tests {
         assert_eq!(binary_static(2, 0x81), vec![0x81]);
     }
 
-    /// Stock bytes (conformance/dnp3/stock-diff.golden) for pa2 = 70000.25 and pa7 = 1e10, read as every variation.
+    /// Stock bytes (qa/conformance/dnp3/stock-diff.golden) for pa2 = 70000.25 and pa7 = 1e10, read as every variation.
     #[test]
     fn analog_static_variations_match_the_stock_device() {
         let o = |var, v| analog_object(var, v, ONLINE, None, false);

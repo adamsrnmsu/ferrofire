@@ -6,7 +6,7 @@
 module ICCP;
 
 # A GetNameList or a report of a real EMS can list thousands of names: the default of 500 elements per log field container made Zeek
-# raise log_container_field_truncated (a weird.log row) on the chaugan capture (conformance/iccp).
+# raise log_container_field_truncated (a weird.log row) on the chaugan capture (qa/conformance/iccp).
 redef Log::default_max_field_container_elements = 10000;
 # ... and the same for a long string (a structure value in iccp.log): log_string_field_truncated
 redef Log::default_max_field_string_bytes = 100000;

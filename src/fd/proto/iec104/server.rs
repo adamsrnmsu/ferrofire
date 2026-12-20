@@ -1,5 +1,5 @@
 //! IEC 60870-5-104 slave (server) state machine, no I/O: an ASDU in, the ASDUs to send, the store writes and the event-log lines
-//! out, plus the periodic report. The behaviour is stock's (bennu tag v2026.11.03) as `conformance/iec104/STOCK.md` records it.
+//! out, plus the periodic report. The behaviour is stock's (bennu tag v2026.11.03) as `qa/conformance/iec104/STOCK.md` records it.
 
 use super::asdu::{
     cp56time2a, Asdu, Header, Item, Undecoded, ACT, ACT_CON, ACT_TERM, DEACT, DEACT_CON, PERIODIC,
@@ -338,9 +338,9 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    const G: &str = include_str!("../../../../conformance/stock/iec104-server.golden");
-    const GD: &str = include_str!("../../../../conformance/stock/iec104-server-double.golden");
-    const GB: &str = include_str!("../../../../conformance/stock/iec104-server-big.golden");
+    const G: &str = include_str!("../../../../qa/conformance/stock/iec104-server.golden");
+    const GD: &str = include_str!("../../../../qa/conformance/stock/iec104-server-double.golden");
+    const GB: &str = include_str!("../../../../qa/conformance/stock/iec104-server-big.golden");
 
     /// A request ASDU as `probe_104x.py`'s `a()` builds it: VSQ 1, originator 0, CA 1.
     fn a(typ: u8, cot: u8, ioa: u32, body: &[u8]) -> Vec<u8> {
@@ -404,7 +404,7 @@ mod tests {
         }
     }
 
-    /// The points of `conformance/stock/iec104-server.xml`, in its order.
+    /// The points of `qa/conformance/stock/iec104-server.xml`, in its order.
     fn sample() -> Vec<Point> {
         vec![
             pt(100, "I_generator-1_bus-1.active", Kind::Binary, false),
@@ -765,7 +765,7 @@ mod tests {
             .all(|a| a.encode()[10..17] == cp56time2a(ms, 0)));
     }
 
-    /// The points of `conformance/iec104/server-big.xml`: the sample plus 130 binary and 70 analog inputs.
+    /// The points of `qa/conformance/iec104/server-big.xml`: the sample plus 130 binary and 70 analog inputs.
     fn big() -> Vec<Point> {
         let mut v = sample();
         v.extend((1000..1130).map(|a| pt(a, "I_generator-1_bus-1.active", Kind::Binary, false)));

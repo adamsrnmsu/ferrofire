@@ -5,7 +5,7 @@ One setting per element, `<mode>`, picks what it is:
 
 - **`bennu`** (the default; this is the config value, the mode that matches the stock SCEPTRE client): a drop-in for the stock bennu fd-client. A config that sceptre generates (`fd_client.mako`) loads unchanged
   and the device behaves as stock on the wire and on the command interface, quirks included
-  ([what stock does, and where we differ](https://github.com/adamsrnmsu/ferrofire/blob/main/conformance/README.md#field-device-clients)).
+  ([what stock does, and where we differ](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/conformance/README.md#field-device-clients)).
 - **`fep`**: a front-end processor or gateway. The client polls the remote devices into ferrofire tags, so `<logic>` and the device's own
   servers use and re-serve them, and a local change to an output tag is written down to the remote device.
 
@@ -25,7 +25,7 @@ With `<framing>rtu</framing>`, `<unit-id>` is required on a `<modbus-connection>
 
 DNP3 uses opendnp3's `SerialSettings` defaults. The client address is 1, and the link, transport and application layers are as on TCP. The `asyncOpenDelay` (500 ms) is declared in `SerialSettings.h` and the library never reads it, so there is no delay after open. A port that cannot be opened is retried as a refused connection is.
 
-`tests/serial_clients.rs` puts a pty pair between our client and our TCP server. `tests/serial_servers.rs` puts one between our TCP client and our server on the pty. Against stock, `conformance/stock/ptyrelay.py` runs both clients and both servers on a pty in the stock image (`SERIAL=`, conformance/README.md "Serial endpoints"). Ours equals stock there too.
+`tests/serial_clients.rs` puts a pty pair between our client and our TCP server. `tests/serial_servers.rs` puts one between our TCP client and our server on the pty. Against stock, `qa/conformance/stock/ptyrelay.py` runs both clients and both servers on a pty in the stock image (`SERIAL=`, qa/conformance/README.md "Serial endpoints"). Ours equals stock there too.
 
 **UDP endpoints (DNP3 master).** A `<dnp3-connection>` endpoint `udp://ip:port` is a UDP socket on an ephemeral port, connected to the outstation
 (`net::connect`, `Conn::Udp`): one write is one datagram (a request's link frames go out together), one read one whole datagram (the master reads into a 64 KiB
@@ -109,7 +109,7 @@ left out with a WARN (an error under `--strict`). In `fep` mode `<min-value>` eq
   (`true`/`false`) or an AnalogOutputFloat32 (a number).
 - **IEC 104.** At connect STARTDT and one GI, back to back; the connection is made once and never again. `WRITE` updates the cache at
   once and sends a `C_DC_NA_1` (`true`/`false`) or a `C_SE_NC_1` (a number), direct execute, ACKed whatever the server answers
-  ([the conformance README](https://github.com/adamsrnmsu/ferrofire/blob/main/conformance/README.md#iec-60870-5-104)).
+  ([the conformance README](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/conformance/README.md#iec-60870-5-104)).
 - **Tags** hold what stock's client holds (the last value read or written; for DNP3 the cache), from the end of the next scan cycle.
 
 ## `fep` mode
@@ -209,4 +209,4 @@ configuration as one field device, and [Hardware in the loop](hil.md) says how t
 rules a transcript cannot show), `tests/iec104_fep.rs` (the 104 FEP against our server; by hand against the stock server image),
 `tests/fd_fep.rs` (whole devices: gateway, write-down without echo, a peer that is down or silent, a write while it is down, NaN and
 range ends, exception 2), `tests/cmdif_net.rs`, unit tests beside the code, fuzz targets `fd_cmdif`, `fd_modbus_client` and `fd_dnp3_master`, and
-against stock bennu: `make conformance PROTO=modbus-client`, `PROTO=dnp3-client` and `PROTO=iec104-client` ([the conformance README](https://github.com/adamsrnmsu/ferrofire/blob/main/conformance/README.md#field-device-clients)).
+against stock bennu: `make conformance PROTO=modbus-client`, `PROTO=dnp3-client` and `PROTO=iec104-client` ([the conformance README](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/conformance/README.md#field-device-clients)).

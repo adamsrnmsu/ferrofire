@@ -76,9 +76,9 @@ fn import_case_subcommand_prints_a_loadable_diagram() {
     assert!(!o.status.success());
 }
 
-// ---- task 7: models/ieee9.yaml, the grid with governors and AGC ---------------------------------------------------
+// ---- task 7: data/models/ieee9.yaml, the grid with governors and AGC ---------------------------------------------------
 
-const MODEL: &str = include_str!("../models/ieee9.yaml");
+const MODEL: &str = include_str!("../data/models/ieee9.yaml");
 
 fn step(m: &mut Model, seconds: f64) {
     (0..(seconds / 0.1).round() as usize).for_each(|_| m.step(0.1));

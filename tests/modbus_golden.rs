@@ -1,5 +1,5 @@
-//! Replays what the stock bennu Modbus server did (conformance/modbus/stock-*.trace, recorded by probe_*.py through
-//! `conformance/differential.sh`) against our state machine, with no sockets. Every reply must be the same bytes (and the same
+//! Replays what the stock bennu Modbus server did (qa/conformance/modbus/stock-*.trace, recorded by probe_*.py through
+//! `qa/conformance/differential.sh`) against our state machine, with no sockets. Every reply must be the same bytes (and the same
 //! closed-or-open), what a stand-in provider was sent must be the same points and values, and the event log the same lines.
 //! The one family of rows that differs on purpose is SPEC Q4 (a value outside its range): `q4` below states the rule, and the
 //! test fails if a differing word is anything else. Frames our server refuses (`probe_divergent.py`) are asserted at the end.
@@ -162,7 +162,7 @@ fn log_lines(text: &str) -> Vec<String> {
 
 /// With `compat_wrap` there is no divergence to allow: every reply must be stock's.
 fn replay(config: &str, set: &str, compat_wrap: bool) {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("conformance/modbus");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("qa/conformance/modbus");
     let read =
         |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
     let xml = read(config)
@@ -281,8 +281,8 @@ fn compat_wrap_reproduces_the_stock_q4_transcript_byte_for_byte() {
     replay("diff-edges-server.xml", "q4", true);
 }
 
-/// `conformance/modbus/stock-divergent.golden` is what stock did with these; this is what we do instead (SPEC 3.6 Q9 and the notes in
-/// conformance/README.md). The cut-short frames get no answer here because they are not whole frames: the socket layer closes when the
+/// `qa/conformance/modbus/stock-divergent.golden` is what stock did with these; this is what we do instead (SPEC 3.6 Q9 and the notes in
+/// qa/conformance/README.md). The cut-short frames get no answer here because they are not whole frames: the socket layer closes when the
 /// client does (tests/modbus_net.rs).
 #[test]
 fn frames_that_stock_answers_with_exception_4_or_garbage_or_dies_on_are_refused() {
@@ -293,7 +293,7 @@ fn frames_that_stock_answers_with_exception_4_or_garbage_or_dies_on_are_refused(
     }
     let xml = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/conformance/modbus/diff-server.xml"
+        "/qa/conformance/modbus/diff-server.xml"
     ))
     .unwrap()
     .replace("rtu-1-modbus-server.log", "/dev/null");

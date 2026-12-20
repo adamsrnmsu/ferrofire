@@ -10,12 +10,12 @@ Citation keys: `B:` = `~/git/sceptre-bennu` (Ryan's working tree at `c9c2cf6` **
 `T:` = `~/git/sceptre-phenix-topologies`; `R:` = `~/git/phenix-waterway-range`; `P:` = `R:docs/provider-spec.md`;
 `O:` = **observed** first-hand on 2026-11-08 by running the stock binaries of image `bennu:arm64` (built 2026-11-07,
 Lima VM `phenix`, containers `ff-fd-*`, all removed afterwards); every `O:` item is reproducible with
-`conformance/stock/run-stock.sh` (§8). `W:` = web source, cited by URL; crates.io data fetched 2026-11-08.
+`qa/conformance/stock/run-stock.sh` (§8). `W:` = web source, cited by URL; crates.io data fetched 2026-11-08.
 Anything not checked first-hand is marked **UNVERIFIED**.
 
 **Clean-room note.** bennu/pybennu are GPL-3.0-or-later and `lib60870-C` (vendored under bennu) is GPL-3.0. This document
 records behaviour, wire bytes, config keys and CLI flags (interface facts) with citations so the implementer can work
-from the spec and the captured transcripts (`conformance/stock/`) and **does not need to open bennu source**. Nothing here is
+from the spec and the captured transcripts (`qa/conformance/stock/`) and **does not need to open bennu source**. Nothing here is
 a translation. `lib60870-C` internals were not read for this spec (its timers/defaults are marked UNVERIFIED where relevant).
 
 ---
@@ -172,7 +172,7 @@ holds only the map from HELICS keys and endpoints to points.
   external point value if the tag is an alias, else the internal value (`FD:DataManager.hpp:62-84`).
 - **Type mismatch**: stock `std::get<T>` on the wrong alternative throws; a published `true` for a double point overwrites the variant
   with a bool, after which a protocol read of that point throws inside an io thread (`FD:DataStore.hpp`, `MOD:io/InputModule.cpp:95-105`,
-  `P:` §2.1 and `R:CONTRACT.md:82` record the same hazard). **Rust: never replicate.** Types are fixed at load from the `<binary>`/`<analog>` element; a
+  `P:` §2.1 and `R:docs/contract.md:82` record the same hazard). **Rust: never replicate.** Types are fixed at load from the `<binary>`/`<analog>` element; a
   mismatching published value is dropped and counted; a protocol mapping of the wrong type (a coil on an analog tag) is a load error.
 - **Updated-tag queues** (`FD:DataManager.hpp:134-251`): a write from a protocol (Modbus FC 5/6/15/16, DNP3 operate, 104 command) or a logic
   result goes into `updatedBinary/updatedAnalog[tag] = value`. They do **not** touch the store. Each scan cycle:
@@ -212,7 +212,7 @@ holds only the map from HELICS keys and endpoints to points.
 
 The stock engine textually substitutes tag values into each line and evaluates the right-hand side with a vendored MIT library
 (`cparse`, `MOD:logic/cparse/`, licence file `LICENSE.mit`, which is fine to read/port with attribution but we do not need to).
-Semantics below were established from source **and verified with a 14-line corpus run on the stock binary** (`conformance/stock/logic_corpus.xml`, `O:`).
+Semantics below were established from source **and verified with a 14-line corpus run on the stock binary** (`qa/conformance/stock/logic_corpus.xml`, `O:`).
 
 Scan cycle (`FD:FieldDevice.cpp:132-157`, `MOD:logic/LogicModule.cpp:100-250`): every `cycle-time` ms, **after** the work (period = cycle + work):
 1. `scanInputs`: for every non-blank logic line, replace each known tag name on the **right-hand side** by its current value
@@ -265,15 +265,15 @@ file contents were not captured: UNVERIFIED on a live run). Replicate: ELK/dashb
 | Q1 | Modbus unit id ignored on requests, echoed in the reply (`O:` uid 0, 7, 255 all served) | replicate | `--strict` rejects other than configured (built, ww-ik2: the server's `<unit-id>`, read only under `--strict`; a request for another id gets no reply and an `error` log line, the connection stays up; no `<unit-id>` serves every id) |
 | Q2 | Modbus unsupported function (FC 23, 8) answered with a **7-byte header-only** frame `0001 0000 0001 01` (`O:`); FC 43 → `80 04` | ~~replicate~~ exception 0x01 | built (ww-ik2, then ww-v2tt): any function but 1-6, 15, 16, whatever the body, so FC43 too, always, `--strict` or not: the Modbus spec decides |
 | Q3 | Modbus read of an unmapped *coil* → exception 0x03; unmapped discrete/holding/input → 0x02 (`MOD:comms/modbus/module/Server.cpp:202-243` vs `:420-`; `O:`) | replicate | — |
-| Q4 | analog registers scaled to 16-bit over `[min,max]`, conversion `double → uint16` truncating; out-of-range input is C++ UB (arch-dependent) | truncate in range, **clamp** out of range | `--compat-wrap` (built, ww-ik2, its own flag: `--strict` is about refusing, this reproduces stock): `(u32)(slope*v+intercept)` saturating, low 16 bits kept, byte-equal to `conformance/modbus/stock-q4.golden`; a negative value still reads 0, so it does not carry -1 (ww-4d7) |
+| Q4 | analog registers scaled to 16-bit over `[min,max]`, conversion `double → uint16` truncating; out-of-range input is C++ UB (arch-dependent) | truncate in range, **clamp** out of range | `--compat-wrap` (built, ww-ik2, its own flag: `--strict` is about refusing, this reproduces stock): `(u32)(slope*v+intercept)` saturating, low 16 bits kept, byte-equal to `qa/conformance/modbus/stock-q4.golden`; a negative value still reads 0, so it does not carry -1 (ww-4d7) |
 | Q5 | DNP3 binary/analog *outputs*: the 2026-11-07 `bennu:arm64` published them as **inputs** (g1v1 / g30v1, Class 0, never events); **stock v2026.11.03 reports output status**, binary g10v2 and analog g40v1 (flags + 32-bit integer), in tables of their own, so an input and an output may share an index and a control touches outputs only (ww-270, `O:` from `ffc-stock-2026.11.03:22.04`) | **replicate v2026.11.03** | — |
 | Q6 | DNP3 `AnalogOutputInt16/Int32/Double64` commands return SUCCESS and write nothing (`O:` status 0) | replicate | `--strict` → NOT_SUPPORTED |
-| Q7 | IEC 104 select/execute bit: the old source ignored it and executed; **stock v2026.11.03 refuses it** with a negative ACT_CON and no write (`conformance/iec104/STOCK.md`, "Contradictions") | **replicate v2026.11.03** | select-before-operate (`sbo-enabled`) not built: bead ww-3a4 |
+| Q7 | IEC 104 select/execute bit: the old source ignored it and executed; **stock v2026.11.03 refuses it** with a negative ACT_CON and no write (`qa/conformance/iec104/STOCK.md`, "Contradictions") | **replicate v2026.11.03** | select-before-operate (`sbo-enabled`) not built: bead ww-3a4 |
 | Q8 | pidfile start guard without liveness test (§2.3) | replicate | `--strict` checks `/proc/<pid>` |
 | Q9 | Modbus MBAP `length` read into a 1024-byte buffer: **frames > ~1018 bytes corrupt memory**; `O:` a 1100-byte frame was answered, a 3000-byte frame killed the listener (reply reset, later connects refused, log `...accepting an incoming connection: Already open`) | **not replicated**: length > 254 → close the connection | — |
 | Q10 | type-mismatched published value / mapping crashes the device (§3.2) | **not replicated** | — |
 | Q11 | sample `ep/iec60870-5-104-server.xml` has no `<subtype>`; the loader throws `No such node (subtype)` and **never starts the server** (`O:`; `MOD:comms/iec60870-5/module/DataHandler.cpp:56`) | `subtype` required as stock; missing = clear error naming the key | `--lenient` defaults to `single` |
-| Q12 | DNP3 outstation: the 1 Hz sweep copies every tag into its point from start, so a tag the provider has not published yet goes out as ONLINE 0 (an integrity poll right after start, or after a restart before the first provider update) | leave the point RESTART until the provider publishes its tag, so a master does not take the 0 for a reading (ferrofire-z9mh.20: `ferrofire opc` showed a lower pool of 0 after an RTU restart) | `--compat-startup` sweeps it as stock does. The golden replays (`tests/dnp3_golden.rs`) and `conformance/differential.sh` use the stock behavior |
+| Q12 | DNP3 outstation: the 1 Hz sweep copies every tag into its point from start, so a tag the provider has not published yet goes out as ONLINE 0 (an integrity poll right after start, or after a restart before the first provider update) | leave the point RESTART until the provider publishes its tag, so a master does not take the 0 for a reading (ferrofire-z9mh.20: `ferrofire opc` showed a lower pool of 0 after an RTU restart) | `--compat-startup` sweeps it as stock does. The golden replays (`tests/dnp3_golden.rs`) and `qa/conformance/differential.sh` use the stock behavior |
 
 ---
 
@@ -302,7 +302,7 @@ Behaviour:
   already queued the earlier ones before the exception goes back (`Server.cpp:244-270`); replicate (UNVERIFIED on the wire, F1 probe).
 - A write only enqueues (§3.2); the response echoes the request (`O:`).
 
-Observed transcript (`conformance/stock/probe_modbus.py`, `O:`; MBAP header `0001 0000 <len> <uid>` omitted for brevity, request → PDU reply):
+Observed transcript (`qa/conformance/stock/probe_modbus.py`, `O:`; MBAP header `0001 0000 <len> <uid>` omitted for brevity, request → PDU reply):
 
 | Request | Reply PDU | Note |
 |---|---|---|
@@ -329,7 +329,7 @@ Config: `endpoint`, `address` (outstation link address, required), `event-loggin
 `analog-input{address,tag,[sgvar,egvar,class,deadband]}`, `analog-output{address,tag,[sbo,class]}` (`MOD:comms/dnp3/module/DataHandler.cpp:41-110`). The stock stack is opendnp3 3.1.1
 (Apache-2.0; `B:.../dnp3/protocol/CMakeLists.txt:10-13`).
 
-Stock behaviour (source + `O:` transcript from `conformance/stock/probe_dnp3.py`, master 1 → outstation 10):
+Stock behaviour (source + `O:` transcript from `qa/conformance/stock/probe_dnp3.py`, master 1 → outstation 10):
 - Channel: TCP server, `ServerAcceptMode::CloseNew` (a second master closes the *new* connection), event buffer 100 per type (`Server.cpp:64,102`). No unsolicited responses observed.
 - Database: **binary inputs and binary outputs share one map**, likewise analog (`Server.cpp:197-210,263-274`). Inputs default to `Group1Var2` static / `Group2Var2` events / Class 1 (binary) and `Group30Var6` / `Group32Var6` /
   Class 1 (analog) (`Server.cpp:296` and the binary equivalent above it). **Outputs** are inserted without any variation or class (`addBinaryOutput`/`addAnalogOutput`, `Server.cpp:263-274`), so the library defaults
@@ -365,12 +365,12 @@ Stock behaviour (source + `O:` transcript from `conformance/stock/probe_dnp3.py`
 
 #### 4.2.0 v2026.11.03 (ww-270, 2026-11-19; `O:` from `ffc-stock-2026.11.03:22.04`, `B:` sceptre-bennu tag v2026.11.03 `Server.cpp`)
 
-The outstation follows this release; the goldens `conformance/dnp3/stock-*.{golden,trace,logs}` were re-recorded from it. Against 4.2.1 below:
+The outstation follows this release; the goldens `qa/conformance/dnp3/stock-*.{golden,trace,logs}` were re-recorded from it. Against 4.2.1 below:
 - **Output status.** `<binary-output>` / `<analog-output>` go into their own tables: class 0 answers g1v2, g30v6, then **g10v2 and g40v1** (flags `0x01`, value from the
   tag; class 0 order is inputs then outputs, binary before analog). `READ g10 v0-2` / `g40 v0-4` answer them (g40: 1 i32, 2 i16, 3 float, 4 double, with flag); g1 and g30
   no longer list them. A CROB or g41 control on an index that is only an input is OUT_OF_RANGE (12).
 - **Class 0 by default.** A point has no event class unless the config's `class` or a master's ASSIGN_CLASS gives it one: no events, no IIN1.1 until then.
-- **Config keys (ww-ke0, probed: `conformance/dnp3/stock-cfg.golden`).** An input takes `class` (`Class0`..`Class3`, case matters), `sgvar` (`Group1Var1|2`, `Group30Var1..6`:
+- **Config keys (ww-ke0, probed: `qa/conformance/dnp3/stock-cfg.golden`).** An input takes `class` (`Class0`..`Class3`, case matters), `sgvar` (`Group1Var1|2`, `Group30Var1..6`:
   what READ v0 and a class 0 poll answer for that point), `egvar` (`Group2Var1..3`, `Group32Var1..8`: what a class poll or a READ of variation 0 answers; a variation the master names
   wins) and, analog only, `deadband`; an output takes `class` and `sbo`. A value opendnp3 does not know leaves the point out without a word, and the Size lines do not count it.
   An empty value is the default. `deadband`: an event when the value is more than the deadband away from the value of the last event (strictly; the reference moves on every
@@ -382,13 +382,13 @@ The outstation follows this release; the goldens `conformance/dnp3/stock-*.{gold
   points is PARAM_ERROR but the points inside are assigned; a header without a class header before it is PARAM_ERROR; other variations NO_FUNC (`B:` AssignClassHandler.cpp).
   Events carry their class: class 2 and 3 polls return their own, IIN1.2 and IIN1.3 mark them.
 - **Log** at start: `Binary Size is N and Analog Size is M.` (inputs), `Binary Output Size is ...`, `Event buffer size (per type) is 100.`
-- Not replicated (listed in conformance/README.md): a `<deadband>` that is not a number (stock logs an ERROR to stdout and runs without a DNP3 outstation; we refuse the
+- Not replicated (listed in qa/conformance/README.md): a `<deadband>` that is not a number (stock logs an ERROR to stdout and runs without a DNP3 outstation; we refuse the
   config), and the provider-down application of a never-acknowledged write.
 - **Provider and the output status (ww-a7r; `stock-nack`, `stock-nopv`).** A control reaches the output status at once. The sweep leaves an output alone while its write
   is pending; with a provider that answers `ERR=` the datastore takes the written value all the same (an input on the same tag reads it, the status keeps it), with none
   the datastore keeps the old value and the status the new one for at least a minute. **Output event buffers** are 100 per type like the inputs (`stock-ovf`): the oldest events go, IIN2.3 is set until a CONFIRM leaves room.
 
-#### 4.2.1 F3 findings (2026-11-10, from `conformance/dnp3/stock-*.{golden,trace,logs}`, ww-otj.44; `O:`)
+#### 4.2.1 F3 findings (2026-11-10, from `qa/conformance/dnp3/stock-*.{golden,trace,logs}`, ww-otj.44; `O:`)
 
 Recorded from the stock `bennu:arm64` outstation with `probe_diff.py` and `probe_big.py`, and implemented in `src/fd/proto/dnp3/`
 (link, transport, app, db, read, command, outstation). Where this contradicts the text above, this wins.
@@ -427,9 +427,9 @@ Recorded from the stock `bennu:arm64` outstation with `probe_diff.py` and `probe
 
 ### 4.3 IEC 60870-5-104 slave (`<iec60870-5-104-server>`)
 
-**Built (ww-vck, 2026-11-22)**: `src/fd/proto/iec104/`; `probe_104x.py`'s transcripts equal stock's, the stock client's against ours do not yet (a commanded value shows in the report for 2 s, the store's ACK hold; `conformance/README.md`, IEC 60870-5-104).
+**Built (ww-vck, 2026-11-22)**: `src/fd/proto/iec104/`; `probe_104x.py`'s transcripts equal stock's, the stock client's against ours do not yet (a commanded value shows in the report for 2 s, the store's ACK hold; `qa/conformance/README.md`, IEC 60870-5-104).
 The facts below are measured on `ffc-stock-2026.11.03:22.04` (bennu tag v2026.11.03) and recorded one a line with their evidence in
-[`conformance/iec104/STOCK.md`](../conformance/iec104/STOCK.md) (`S:` below); where this section once said otherwise from an older
+[`qa/conformance/iec104/STOCK.md`](../qa/conformance/iec104/STOCK.md) (`S:` below); where this section once said otherwise from an older
 bennu source, STOCK.md wins.
 
 Config: `endpoint` (tcp only; otherwise logs `Unknown endpoint protocol (<endpoint>)` and no server), `rpoll-rate` seconds (**required**), `subtype` (**required**; contains `double` → double-point mode, else single),
@@ -456,7 +456,7 @@ Wire behaviour (`S:`; hex, APDU start `68 <len>`):
 
 `modbus-client`, `dnp3-client`, `iec60870-5-104-client` (fd-client and FEP hosts, `A:templates/fd_client.mako`, `fep_template.mako`) poll remote servers every `scan-rate`/5 s and expose
 `QUERY=`/`READ=`/`WRITE=` on a ZeroMQ REP at `<command-interface>` (`MOD:comms/base/CommandInterface.cpp`: replies `ACK=tag1,tag2,` / `ACK=<tag>:<value>` / `ACK=Wrote tag <t> -- <v>` / `ERR=...`;
-op names in either case). Needed only when a scenario uses `fd-client`/`fep`; not for the waterway. Built: the Modbus and DNP3 clients ([field-device-clients.md](field-device-clients.md)) and the 104 client in bennu mode (`src/fd/proto/iec104/client.rs`, ww-vck). The 104 client does not poll: stock connects once, sends one GI and then takes the server's periodic report (`conformance/iec104/STOCK.md`, "Client").
+op names in either case). Needed only when a scenario uses `fd-client`/`fep`; not for the waterway. Built: the Modbus and DNP3 clients ([field-device-clients.md](field-device-clients.md)) and the 104 client in bennu mode (`src/fd/proto/iec104/client.rs`, ww-vck). The 104 client does not poll: stock connects once, sends one GI and then takes the server's periodic report (`qa/conformance/iec104/STOCK.md`, "Client").
 
 Note: on a 32-bit point (`fep` mode) `<min-value>`/`<max-value>` clamp the written value and do not scale it.
 
@@ -557,7 +557,7 @@ a table-driven test, including each `O:` value, the delay state machine, comma/`
 binary contains `START_SHELL_0` once, `sed`/Python variants hash identically, flipping the byte starts the listener under a fake `socat` on `PATH`).
 
 ### 8.2 Golden transcripts from the stock device (already captured)
-`conformance/stock/` holds the probes used for the `O:` facts, runnable from the Mac in one command each (`run-stock.sh modbus|dnp3|104|overflow|logic`; creates container `ff-fd-stock` from `ffc-stock-2026.11.03:22.04` on Docker Desktop, `STOCK_IMAGE` overrides, removes it on exit):
+`qa/conformance/stock/` holds the probes used for the `O:` facts, runnable from the Mac in one command each (`run-stock.sh modbus|dnp3|104|overflow|logic`; creates container `ff-fd-stock` from `ffc-stock-2026.11.03:22.04` on Docker Desktop, `STOCK_IMAGE` overrides, removes it on exit):
 `probe_modbus.py` (24 requests), `probe_dnp3.py` (integrity/class poll, CROB select/direct, AO f32 direct/select/operate, unknown index, Int16), `probe_104.py` (STARTDT, GI, single command, float setpoint),
 `probe_modbus_overflow.py` (Q9), `logic_corpus.xml`. Each feeds inputs by sending a hand-built RADIO datagram, so no provider is needed. Transcripts are normalised (mask timestamps, transport sequence numbers) and
 checked in as `*.golden`.
@@ -640,7 +640,7 @@ Total ≈ 15-17 days without F5 (F0-F2 ≈ 6 days for the waterway). Phases F0-F
 - Multi-write partial-queue behaviour on a mid-span unmapped address — F1.
 - Event-log file contents of a live stock run — F1.
 - DNP3 `sgvar/egvar/class` token spellings and the analog timestamp unit — F3 (only if a scenario sets them).
-- ~~104 behaviour for type ids 101-107, APCI timer values, redundancy-group behaviour on a second connection — F4.~~ Measured: `conformance/iec104/STOCK.md` (§4.3).
+- ~~104 behaviour for type ids 101-107, APCI timer values, redundancy-group behaviour on a second connection — F4.~~ Measured: `qa/conformance/iec104/STOCK.md` (§4.3).
 - `zeromq` REQ interop and `aarch64-unknown-linux-musl` daemonizing — F0/F6.
 - Step Function agreement applicability to the range — Ryan.
 

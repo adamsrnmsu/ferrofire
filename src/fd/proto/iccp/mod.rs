@@ -1,5 +1,5 @@
 //! ICCP / TASE.2 server (`<iccp-server>`; not in stock bennu, so there is no oracle: the proof is a generic MMS client, tshark and
-//! our own thin ICCP client, `conformance/iccp/`). TASE.2 is MMS with a fixed object model on the same OSI stack as IEC 61850, so
+//! our own thin ICCP client, `qa/conformance/iccp/`). TASE.2 is MMS with a fixed object model on the same OSI stack as IEC 61850, so
 //! the transport is `fd::mms`; what lives here is the bilateral table (who may read or write what), the data value objects mapped
 //! from tags (`model`), data sets and DSTransfer_Sets with InformationReport (`transfer`).
 //! What is covered, exactly: docs/field-device-iccp.md.

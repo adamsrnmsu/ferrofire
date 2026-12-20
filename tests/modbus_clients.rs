@@ -66,7 +66,7 @@ async fn writes_land_in_the_queue_with_the_scaled_value() {
     assert_eq!(
         q["co"],
         Value::Binary(false),
-        "the later write wins here: stock keeps the first, see conformance/README.md"
+        "the later write wins here: stock keeps the first, see qa/conformance/README.md"
     );
     assert_eq!(q["co2"], Value::Binary(true));
     let Value::Analog(hr) = q["hr"] else { panic!() };

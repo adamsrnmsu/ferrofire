@@ -1,0 +1,16 @@
+name: lock-and-dam
+title: Lock and dam with a powered grid
+category: water
+form: diagram
+description: >-
+  A river feeds an upper pool; a spillway gate, a weir and a turbine pass water to the lower pool, and a lock (two
+  miter gates, a chamber and two valves) lifts a vessel between them. The turbine drives a generator on a 3-bus grid
+  and every actuator needs bus 3 above 0.9 pu, so a tripped feeder freezes the gates and valves.
+source:
+  citation: ferrofire, this repository (data/models/lock-and-dam.yaml); geometry follows the waterway template.
+  url: https://github.com/adamsrnmsu/ferrofire
+  licence: MIT
+try_first:
+  - "Write lower_gate.cmd=1, then br23.closed=0 at 30 s: the feeder opens and the gates stop where they stand."
+files:
+  - {from: ../../models/lock-and-dam.yaml, as: "{name}.yaml"}

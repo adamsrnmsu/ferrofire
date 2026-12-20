@@ -139,7 +139,7 @@ reads now; clicking a forced contact flips the forced value (it stays forced); t
 
 ## Example: tank start/stop
 
-`models/tank-start-stop.yaml` (`dt: 0.1`, `scan: 5`, so a scan every 0.5 s) wires a supply reservoir through a valve
+`data/models/tank-start-stop.yaml` (`dt: 0.1`, `scan: 5`, so a scan every 0.5 s) wires a supply reservoir through a valve
 into a tank. The plc opens the valve from a seal-in rung and raises a high-level alarm:
 
 - Rung 1: `(start OR motor) AND NOT stop -> motor`. `motor` is read before its own coil writes it, so the contact sees
@@ -151,7 +151,7 @@ Hand trace (pinned by `example_matches_hand_trace` in `tests/ladder.rs`): `start
 `motor` shows from step 5 and stays on through the seal-in after `start` drops. The level crosses 2 m between step 179
 and step 184, so scan 38 (step 185) is the first with `high` true; the alarm shows on the 7th true scan, scan 44
 (step 215). `stop` at scan 61 (step 300) clears `motor` and the valve closes; `high` stays true, so the alarm stays on.
-Try it: `ferrofire check models/tank-start-stop.yaml --steps 600 --write start=true@5 --write start=false@6`.
+Try it: `ferrofire check data/models/tank-start-stop.yaml --steps 600 --write start=true@5 --write start=false@6`.
 
 A field device can run an exported program in its own scan cycle: see [field-device-ladder.md](field-device-ladder.md).
 

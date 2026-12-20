@@ -58,7 +58,7 @@ stop and Disarm write every output's `safe` value. Every output is held to its p
 
 ## The Arduino UNO Q loopback rig
 
-[the Arduino rig README](https://github.com/adamsrnmsu/ferrofire/blob/main/hardware/arduino/README.md) has the board's map, its documentation findings, wiring, flashing and the safety notes. In short:
+[the Arduino rig README](https://github.com/adamsrnmsu/ferrofire/blob/main/examples/hardware/arduino/README.md) has the board's map, its documentation findings, wiring, flashing and the safety notes. In short:
 the UNO Q's Linux side serves the Modbus map (A0..A3 float32 volts at 0..6, DAC0 float32 at 1000, D2..D5 at 2002..2005, D6..D9 coils at 2006..2009), with
 a 1 s watchdog that zeroes DAC0 and D6..D9. Jumper A0 (the DAC pin) to A2 and D6 to D2, then:
 
@@ -66,7 +66,7 @@ a 1 s watchdog that zeroes DAC0 and D6..D9. Jumper A0 (the DAC pin) to A2 and D6
   with ferrofire in another container, then a negative control (a DAC 5 % of span off must fail). No hardware; passes without hardware.
 - `make hil-arduino HOST=<board ip>`: the same check against the real board. Needs the board, so it is not part of the automated checks.
 
-`bench/hil/arduino_check.py` runs ferrofire on `models/hil-loopback.yaml` (dt 2 ms, scan 20 ms) and ramps DAC0 through 0.5 to 3.0 V in 0.25 V steps and toggles D6.
+`qa/bench/hil/arduino_check.py` runs ferrofire on `data/models/hil-loopback.yaml` (dt 2 ms, scan 20 ms) and ramps DAC0 through 0.5 to 3.0 V in 0.25 V steps and toggles D6.
 It requires the read-back on A2 within 2 % of the 3.3 V span (5 % with `--pwm`, the PWM and RC filter fallback) and D2 following D6 within 3 scan periods
 (60 ms) at p99, and prints p50, p99 and max of both round trips. Results: [the Arduino loopback results](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/bench/results/hil-arduino.md).
 
@@ -77,7 +77,7 @@ ferrofire idles at about 0.7 % of a core at dt 2 ms.
 ### The Jetson as the simulator box
 
 An NVIDIA Jetson Orin Nano Super (linux/arm64, like the ff-rust container) can run ferrofire next to the board: copy the release binary and
-`models/hil-loopback.yaml` to it, point the model's `endpoint` at the UNO Q, run `ferrofire run hil-loopback.yaml`, and run
-`make hil-arduino HOST=<uno ip> FERROFIRE_HOST=<jetson ip>` (or `bench/hil/arduino_check.py --ferrofire-host <jetson ip>`) so the check drives a ferrofire that runs
-elsewhere. Details and the Jetson-only variant: [the Arduino rig README](https://github.com/adamsrnmsu/ferrofire/blob/main/hardware/arduino/README.md). The second leg of `make hil-arduino-fake` is this shape
+`data/models/hil-loopback.yaml` to it, point the model's `endpoint` at the UNO Q, run `ferrofire run hil-loopback.yaml`, and run
+`make hil-arduino HOST=<uno ip> FERROFIRE_HOST=<jetson ip>` (or `qa/bench/hil/arduino_check.py --ferrofire-host <jetson ip>`) so the check drives a ferrofire that runs
+elsewhere. Details and the Jetson-only variant: [the Arduino rig README](https://github.com/adamsrnmsu/ferrofire/blob/main/examples/hardware/arduino/README.md). The second leg of `make hil-arduino-fake` is this shape
 (ferrofire and the check in separate containers). The Jetson's own loop has not been measured.

@@ -1,7 +1,7 @@
 name: Publish testpeers image
 
 # Disabled until a tag: this only runs when a v* tag is pushed (or by hand). Publishes the multi-arch
-# ferrofire-testpeers image (docker/testpeers) to GHCR. It holds GPL test peers (libiec61850), so it is a test
+# ferrofire-testpeers image (infra/docker/testpeers) to GHCR. It holds GPL test peers (libiec61850), so it is a test
 # image only and is never part of a ferrofire release artefact.
 on:
   push:
@@ -37,7 +37,7 @@ jobs:
             type=raw,value=latest
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: docker/testpeers
+          context: infra/docker/testpeers
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}

@@ -5,7 +5,7 @@ use ferrofire::bench::{
 use ferrofire::model::{Kind, Model, WriteSpec};
 use std::process::Command;
 
-const IEEE9: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/models/ieee9.yaml");
+const IEEE9: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models/ieee9.yaml");
 
 fn args(model: &str, seconds: f64) -> BenchArgs {
     BenchArgs {

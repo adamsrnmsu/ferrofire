@@ -1,0 +1,21 @@
+# The UNO Q loopback rig (examples/hardware/arduino/README.md): DAC0 (pin A0) jumpered to A2 and D6 jumpered to D2. Change `endpoint` to the
+# board's address. The echo outputs make dac_volts and d6_set writable over the REP port (a tag is writable only when published). Nothing here opens a socket until `ferrofire run` (or a studio run armed in Hardware mode) enables hardware.
+version: 2
+dt: 0.002
+blocks:
+  - {id: uno, type: arduino_modbus, params: {endpoint: '127.0.0.1:5020', period_ms: 20}, at: [240, 0]}
+  - {id: volts, type: input, params: {tag: dac_volts, kind: analog, default: 0, min: 0, max: 3.3}, at: [0, 0]}
+  - {id: led, type: input, params: {tag: d6_set, kind: binary, default: 0}, at: [0, 120]}
+  - {id: a2_out, type: output, params: {tag: a2_volts, kind: analog}, at: [480, 0]}
+  - {id: d2_out, type: output, params: {tag: d2_read, kind: binary}, at: [480, 120]}
+  - {id: volts_out, type: output, params: {tag: dac_volts, kind: analog}, at: [240, 360]}
+  - {id: led_out, type: output, params: {tag: d6_set, kind: binary}, at: [240, 480]}
+  - {id: ok_out, type: output, params: {tag: uno_ok, kind: binary}, at: [480, 240]}
+wires:
+  - {from: volts.out, to: volts_out.in}
+  - {from: led.out, to: led_out.in}
+  - {from: volts.out, to: uno.dac0}
+  - {from: led.out, to: uno.d6}
+  - {from: uno.a2, to: a2_out.in}
+  - {from: uno.d2, to: d2_out.in}
+  - {from: uno.ok, to: ok_out.in}

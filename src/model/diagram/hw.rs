@@ -99,14 +99,14 @@ fn t4_points(dirs: &[PDir]) -> Vec<Point> {
     v
 }
 
-/// The UNO Q's map (hardware/arduino): A0..A3 float32 volts in input registers at 0, 2, 4, 6; DAC0 float32 volts at 1000 (holding);
+/// The UNO Q's map (examples/hardware/arduino): A0..A3 float32 volts in input registers at 0, 2, 4, 6; DAC0 float32 volts at 1000 (holding);
 /// D2..D5 discrete inputs at 2002..2005; D6..D9 coils at 2006..2009.
 fn uno_points() -> Vec<Point> {
     let mut v = vec![];
     for i in 0..4u16 {
         v.push(pt(&format!("a{i}"), Table::Input, 2 * i, Ty::F32, PDir::In));
     }
-    // the sketch holds the DAC to 0..3.3 V (hardware/arduino/README.md)
+    // the sketch holds the DAC to 0..3.3 V (examples/hardware/arduino/README.md)
     v.push(held(
         pt("dac0", Table::Holding, 1000, Ty::F32, PDir::Out),
         0.0,

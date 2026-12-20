@@ -1,4 +1,4 @@
-//! Guided lessons: `lessons/<name>/lesson.yaml` files compiled into the binary, like `templates`. A lesson is a start
+//! Guided lessons: `data/lessons/<name>/lesson.yaml` files compiled into the binary, like `templates`. A lesson is a start
 //! (empty, or a template with blocks removed), ordered steps (each a list of studio `ops` to show, data checks, three
 //! hints) and an optional score. The server evaluates the checks (`studio::lessons`); nothing here knows a block.
 //! Check semantics: `stat` is `final | min | max | mean_last(s) | settle_s(band)`; `settle_s(band)` is the last time
@@ -400,27 +400,27 @@ impl Lesson {
     }
 }
 
-/// (name, lesson.yaml). A test checks it against the `lessons/` directory.
+/// (name, lesson.yaml). A test checks it against the `data/lessons/` directory.
 const TABLE: &[(&str, &str)] = &[
     (
         "tank-to-quadruple",
-        include_str!("../lessons/tank-to-quadruple/lesson.yaml"),
+        include_str!("../data/lessons/tank-to-quadruple/lesson.yaml"),
     ),
     (
         "lock-fill-and-empty",
-        include_str!("../lessons/lock-fill-and-empty/lesson.yaml"),
+        include_str!("../data/lessons/lock-fill-and-empty/lesson.yaml"),
     ),
     (
         "ieee9-gen3-trip",
-        include_str!("../lessons/ieee9-gen3-trip/lesson.yaml"),
+        include_str!("../data/lessons/ieee9-gen3-trip/lesson.yaml"),
     ),
     (
         "banshee-feeder-1",
-        include_str!("../lessons/banshee-feeder-1/lesson.yaml"),
+        include_str!("../data/lessons/banshee-feeder-1/lesson.yaml"),
     ),
     (
         "pump-station-trip",
-        include_str!("../lessons/pump-station-trip/lesson.yaml"),
+        include_str!("../data/lessons/pump-station-trip/lesson.yaml"),
     ),
 ];
 

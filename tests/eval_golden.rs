@@ -56,7 +56,7 @@ fn run(yaml: &str, steps: u32) -> u64 {
 
 #[test]
 fn traces_are_bit_identical_to_the_evaluate_everything_code() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("models");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/models");
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
     let got = [
         run(OSC, 2000),

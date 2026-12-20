@@ -24,4 +24,4 @@ with open("target/cpf-cases/ff_%s.m" % c, "w") as f:
         f.write("mpc.%s = %s;\n" % (k, mat(p[k])))
 ' "$c"
 done
-docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -t "$IMAGE" docker/octave
+docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -t "$IMAGE" infra/docker/octave

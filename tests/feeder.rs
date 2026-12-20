@@ -1748,7 +1748,7 @@ fn the_worst_tick_adds_up() {
 #[test]
 #[ignore]
 fn ieee8500_model_scans_and_runs() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/ieee8500.yaml");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/models/ieee8500.yaml");
     let yaml = std::fs::read_to_string(&path).unwrap();
     let t = Instant::now();
     let mut m = Model::load_in(&yaml, path.parent()).unwrap();

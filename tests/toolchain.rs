@@ -25,7 +25,7 @@ fn toolchain_pin_matches_rust_version_and_container() {
         pin.starts_with(&msrv),
         "rust-version {msrv} must be a prefix of the pin {pin}"
     );
-    let docker = read_to_string("docker/Dockerfile").unwrap();
+    let docker = read_to_string("infra/docker/Dockerfile").unwrap();
     assert!(
         docker.contains(&format!("--default-toolchain {pin}")),
         "Dockerfile must install {pin}"

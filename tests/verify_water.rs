@@ -189,11 +189,11 @@ fn weir_holds_the_closed_form_steady_level() {
     assert!((got - want).abs() < 1e-9, "{got} vs {want}");
 }
 
-/// models/lock-and-dam.yaml with `extra` blocks and wires spliced in and `edits` (old, new) applied first.
+/// data/models/lock-and-dam.yaml with `extra` blocks and wires spliced in and `edits` (old, new) applied first.
 fn lock_and_dam(edits: &[(&str, &str)], blocks: &[&str], wires: &[&str]) -> Model {
     let mut y = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/models/lock-and-dam.yaml"
+        "/data/models/lock-and-dam.yaml"
     ))
     .unwrap();
     for (old, new) in edits {
@@ -299,7 +299,7 @@ fn lock_and_dam_volume_balance_is_bookkeeping() {
         m.step(0.1);
         let integral = m.peek("net_int.out").unwrap();
         worst = worst.max((volume(&m) - v0 - integral).abs());
-        // no clamp: both tanks stay below their 18 m depth (models/lock-and-dam.yaml)
+        // no clamp: both tanks stay below their 18 m depth (data/models/lock-and-dam.yaml)
         assert!(
             m.peek("upper_pool.level").unwrap() < 18.0 && m.peek("chamber.level").unwrap() < 18.0
         );

@@ -3,7 +3,7 @@
 
 /// APDU 253 less the 4-byte control field.
 pub const MAX_ASDU: usize = 249;
-/// Stock's `MAX_ASDU_PAYLOAD_SIZE` (`conformance/iec104/STOCK.md`, "maximum ASDU payload"): the limit in bytes of information
+/// Stock's `MAX_ASDU_PAYLOAD_SIZE` (`qa/conformance/iec104/STOCK.md`, "maximum ASDU payload"): the limit in bytes of information
 /// objects in one ASDU, checked before each object is added. Callers split there (60 `M_SP_NA_1`, 30 `M_ME_NC_1`), so `encode`
 /// stays within `MAX_ASDU`: 6 header bytes + 240 = 246. `encode` does not split; an `Asdu` over `MAX_ASDU` is the caller's bug.
 pub const SPLIT_AT: usize = 240;
@@ -270,7 +270,7 @@ pub fn decode(b: &[u8]) -> Result<Asdu, Undecoded> {
     Ok(Asdu { head: h, items })
 }
 
-/// CP56Time2a for `unix_ms`. Stock sends UTC (`conformance/iec104/STOCK.md`, CP56Time2a line), so pass offset 0 for stock; a
+/// CP56Time2a for `unix_ms`. Stock sends UTC (`qa/conformance/iec104/STOCK.md`, CP56Time2a line), so pass offset 0 for stock; a
 /// nonzero `utc_offset_s` shifts to that local time. Day-of-week 0, IV 0, SU 0.
 pub fn cp56time2a(unix_ms: i64, utc_offset_s: i32) -> [u8; 7] {
     let ms = unix_ms + i64::from(utc_offset_s) * 1000;

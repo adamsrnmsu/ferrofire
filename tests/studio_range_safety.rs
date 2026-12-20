@@ -36,12 +36,12 @@ fn route(f: &Fake, meta: Meta, sh: &Arc<Mutex<Shared>>, writes: &Arc<Mutex<Vec<S
 }
 
 fn soap_meta() -> Meta {
-    Meta::of(&Model::load(include_str!("../models/soap.yaml")).unwrap())
+    Meta::of(&Model::load(include_str!("../data/models/soap.yaml")).unwrap())
 }
 
 /// A real provider for the soap model on `PROV`, and one writable output tag of rtu-1.
 fn real_provider(f: &Fake) -> Prov {
-    let m = Model::load(include_str!("../models/soap.yaml")).unwrap();
+    let m = Model::load(include_str!("../data/models/soap.yaml")).unwrap();
     let meta = soap_meta();
     let sh = Arc::new(Mutex::new(Shared {
         snap: m

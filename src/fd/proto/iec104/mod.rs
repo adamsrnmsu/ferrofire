@@ -1,5 +1,5 @@
 //! IEC 60870-5-104 (SPEC 4.3): our own implementation, differential-tested against the stock lib60870 behaviour recorded in
-//! `conformance/iec104/STOCK.md`. Layers, bottom up, without I/O: `apci` (framing, windows and timers), `asdu` (the codec),
+//! `qa/conformance/iec104/STOCK.md`. Layers, bottom up, without I/O: `apci` (framing, windows and timers), `asdu` (the codec),
 //! `server` (the slave). This file is `<iec60870-5-104-server>`: the config, and per connection a `Session` (no I/O either)
 //! inside a small socket loop; and `<iec60870-5-104-client>`: the config (its run time is `client_shell`).
 
@@ -489,8 +489,8 @@ mod tests {
             ..Opts::default()
         };
         for xml in [
-            include_str!("../../../../conformance/stock/iec104-server.xml"),
-            include_str!("../../../../conformance/stock/server-iec104.xml"),
+            include_str!("../../../../qa/conformance/stock/iec104-server.xml"),
+            include_str!("../../../../qa/conformance/stock/server-iec104.xml"),
         ] {
             let c = Config::parse(xml, crate::fd::proto::REGISTRY, &strict).unwrap();
             let names: Vec<_> = c.modules.iter().map(|(n, _)| n.as_str()).collect();

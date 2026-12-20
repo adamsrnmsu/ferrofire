@@ -1,4 +1,4 @@
-//! Wire format of the bennu-simulink-provider <-> solver contract (see ../CONTRACT.md). Pure, no IPC.
+//! Wire format of the bennu-simulink-provider <-> solver contract (see docs/contract.md). Pure, no IPC.
 
 use crate::model::Value;
 

@@ -1,8 +1,8 @@
 # Profiling the Rust provider and field device (ww-1df.34)
 
 One profiling pass over five workload families with `perf`, then six prototype optimizations (A-F) measured against the
-unmodified binary. No product code changed; the prototype patches are in [bench/profile/patches/](../bench/profile/patches/)
-and the harness in [bench/profile/](../bench/profile/). Date: 2026-11-13.
+unmodified binary. No product code changed; the prototype patches are in [qa/bench/profile/patches/](../qa/bench/profile/patches/)
+and the harness in [qa/bench/profile/](../qa/bench/profile/). Date: 2026-11-13.
 
 ## Headlines
 
@@ -20,19 +20,19 @@ and the harness in [bench/profile/](../bench/profile/). Date: 2026-11-13.
 ## Method
 
 - **Profiler.** Linux perf 5.15 (Ubuntu 22.04 `linux-tools-generic`) in image `ffprof-perf:22.04`
-  ([Dockerfile.perf](../bench/profile/Dockerfile.perf): perf, libc6-dbg, binutils, brendangregg FlameGraph, python3), run
+  ([Dockerfile.perf](../qa/bench/profile/Dockerfile.perf): perf, libc6-dbg, binutils, brendangregg FlameGraph, python3), run
   `--privileged --pid=host` on the default Docker Desktop daemon (kernel linuxkit, 18 vCPU, 7.7 GB). There is no hardware PMU
   in the VM, so sampling is `-e cpu-clock -F 499 -g` (frame-pointer unwinding), one `perf` per PID, recorded concurrently
-  ([rec.sh](../bench/profile/rec.sh)). `perf_event_paranoid` was set to -1 for the runs and restored to 2.
+  ([rec.sh](../qa/bench/profile/rec.sh)). `perf_event_paranoid` was set to -1 for the runs and restored to 2.
 - **Build.** In `ff-rust:22.04` with `CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0`, `CARGO_TARGET_DIR=/src/target-prof`,
   `CARGO_PROFILE_RELEASE_DEBUG=true CARGO_PROFILE_RELEASE_STRIP=false RUSTFLAGS='-C force-frame-pointers=yes'`,
-  `cargo build --release --bin ferrofire`, plus `bench/client` (ffbench) and `bench/control`
+  `cargo build --release --bin ferrofire`, plus `qa/bench/client` (ffbench) and `qa/bench/control`
   (ffcontrol). opt-level stays 2 as in `Cargo.toml`. `target-prof` is excluded via `.git/info/exclude` only.
 - **Workloads** run the same binary in `ffprof-perf:22.04` (glibc 2.35, same ABI as `ff-rust:22.04`) on a docker network
   `ffprof`, repo mounted at `/src`. Steady-state windows were 40-46 s (25 s for the sweep).
-- **Post-processing.** `c++filt` for v0 symbols, `flamegraph.pl` for SVGs, [top.py](../bench/profile/top.py) for self/total % from
-  folded stacks ([post.sh](../bench/profile/post.sh)); `lines.py` for line level.
-- **Reproduce.** `bench/profile/w1a.sh`, `w1b2.sh`, `w2.sh`, `w3.sh`, `w4.sh`, `w5.sh`, `w6.sh` (workloads), then
+- **Post-processing.** `c++filt` for v0 symbols, `flamegraph.pl` for SVGs, [top.py](../qa/bench/profile/top.py) for self/total % from
+  folded stacks ([post.sh](../qa/bench/profile/post.sh)); `lines.py` for line level.
+- **Reproduce.** `qa/bench/profile/w1a.sh`, `w1b2.sh`, `w2.sh`, `w3.sh`, `w4.sh`, `w5.sh`, `w6.sh` (workloads), then
   `post.sh WORKLOAD NAME BINARY N`; `alt.sh`/`campaign.sh`/`mm.sh` for the base/variant alternation. There is no
   `make profile` target: a run is a multi-container sequence with host paths baked into `lib.sh`, so a target would be a
   wrapper around unportable scripts. Fix the paths first, and check `docker ps` so that no other heavy container runs.
@@ -55,7 +55,7 @@ Flamegraphs are in [img/profiling/](img/profiling/) (open the SVG in a browser t
 
 ### W1a. Provider on the control-bench grid, idle ([svg](img/profiling/w1a-grid-idle.svg))
 
-`bench/gen_grid.py` R10: 1250 branches, 10 generators, dt 0.05, 10 field devices, 10 per-RTU slices published every 0.1 s.
+`qa/bench/gen_grid.py` R10: 1250 branches, 10 generators, dt 0.05, 10 field devices, 10 per-RTU slices published every 0.1 s.
 Provider 10.9-11.4 % of a core (about 5 ms of publish work per tick, no solves).
 
 | Symbol | Self % | Note |
@@ -87,12 +87,12 @@ Modbus polling at 2 ms. Provider 15.7 % of a core; 1000/1000 cells ok, 0 lost.
 
 ### W2a. Waterway model ([svg](img/profiling/w2a-waterway.svg))
 
-`models/waterway.yaml`, 15 tags, dt 0.05, 10 Hz. 0.3 % of a core, 46 samples: indicative only. About 40 % is kernel
+`data/models/waterway.yaml`, 15 tags, dt 0.05, 10 Hz. 0.3 % of a core, 46 samples: indicative only. About 40 % is kernel
 timer/epoll/multicast paths of a nearly idle process. Nothing to optimize.
 
 ### W2b. Provider on the 8112-tag model ([svg](img/profiling/w2b-big8112.svg))
 
-`bench/gen_model.py 8112`, dt 0.01, publish 10 Hz. 26-27 % of a core alone (25.7-27.2 % over four runs).
+`qa/bench/gen_model.py 8112`, dt 0.01, publish 10 Hz. 26-27 % of a core alone (25.7-27.2 % over four runs).
 
 | Symbol | Self % | Note |
 |---|---|---|
@@ -119,7 +119,7 @@ Stream decode of 8112 tags at 20 Hz is cheap (2.2 % of the fd). A real range pol
 
 ### W4. Datagram and REQ/REP at 800 tags, 100 Hz ([provider svg](img/profiling/w4a-datagram-provider.svg), [REQ/REP svg](img/profiling/w4b-reqrep-provider.svg))
 
-`bench/models/m800.yaml --rate 0.01`. 4a: provider 9.5 %, `ffbench dg` receiver 4.5 %. 4b: provider 30.4 % under about 16.7k
+`qa/bench/models/m800.yaml --rate 0.01`. 4a: provider 9.5 %, `ffbench dg` receiver 4.5 %. 4b: provider 30.4 % under about 16.7k
 READ/s (p50 59 us), 11.4k QUERY/s (9.6 KB replies, p50 83 us) and 16.9k WRITE/s, while still publishing.
 
 | Side | Symbol | Self % |
@@ -169,14 +169,14 @@ post-processed into tables; `post.sh` renders any of them.
 ## Measured ideas
 
 Each idea was prototyped in a throwaway worktree, built with the profile flags, and run alternately base/variant 3 times per
-workload (one container at a time, provider CPU, no perf). Patches: [bench/profile/patches/](../bench/profile/patches/).
+workload (one container at a time, provider CPU, no perf). Patches: [qa/bench/profile/patches/](../qa/bench/profile/patches/).
 
 | | Idea | Before -> after | Verdict |
 |---|---|---|---|
 | E | Cache the QUERY reply in `Meta` (800 tags, 9.6 KB) | QUERY phase CPU 42.9/43.1/43.5 -> 24.2/24.7/24.8 %; 11.7k -> 15.4k/s; p50 79 -> 58 us, p99 about 150 -> 95 us. READ phase (control) unchanged at about 24.5 % | **Worth doing** |
 | B | One power `sync` per write batch, not per write (model.rs) | Storm dt 0.05: 16.9/17.3/17.6 -> 11.7/11.7/11.7 % (-32 %). Fast storm (dt 0.005): 63.0/59.4/57.4 -> 55.8/56.0/56.7 %. 1000-flip span p50 0.081-0.089 -> 0.072 s at fast dt; at dt 0.05 it stays 0.120 s (tick-bound). All cells 1000/1000 | **Worth doing** |
 | C | Per-target snapshot index lists plus `write!` `snapshot_msg` | Fast grid idle: 48.8/48.6/48.6 -> 40.2/38.9/39.3 % (-19 %). Fast storm about 60 -> 47 % (4 of 6 runs read cleanly). m800 at publish 0.01: 8.1/8.5/7.9 -> 7.3/7.5/7.3 % (-9 %) | **Worth doing**; the prototype caches indices and assumes a fixed snapshot order, so resolve at target construction and add an old-vs-new byte-equality test |
-| A | Skip redundant full evals (`fresh` flag: apply_writes, step top, rk4 k1) | 8112 tags: 25.9/27.3/25.4 -> 23.6/23.8/22.4 % (medians 25.9 -> 23.6, -9 %; the three pairs are -9, -13 and -12 %). An earlier fourth pair, 25.6 -> 22.3, is not in the raw log ([campaign.log](../bench/findings/cpu-profiling-raw/campaign.log)) and is left out. 7 evals -> 4 per tick; allocator churn remains. A differential test (2000 steps, random writes, 3 models) is bit-identical | **Marginal to worth doing**. The ODE-cone variant was not built |
+| A | Skip redundant full evals (`fresh` flag: apply_writes, step top, rk4 k1) | 8112 tags: 25.9/27.3/25.4 -> 23.6/23.8/22.4 % (medians 25.9 -> 23.6, -9 %; the three pairs are -9, -13 and -12 %). An earlier fourth pair, 25.6 -> 22.3, is not in the raw log ([campaign.log](../qa/bench/findings/cpu-profiling-raw/campaign.log)) and is left out. 7 evals -> 4 per tick; allocator churn remains. A differential test (2000 steps, random writes, 3 models) is bit-identical | **Marginal to worth doing**. The ODE-cone variant was not built |
 | D | `top::publish` with FNV `HashMap`, sorted on read | Fast grid idle: 48.8/50.4/50.2 -> 43.2/44.4/45.2 % (about -11 %, separate campaigns) | **Marginal**, not worth the complexity alone |
 | F | Bounded row update in `lu_eliminate` (bit-identical) | Storm: 19.2/18.8/19.5 -> 19.6/18.7/18.4 %; fast storm 60.0 vs 60.4 | **Not worth it**: fill-in is dense, so the trailing-zero bound does nothing. A real win needs sparse LU with ordering |
 
@@ -204,7 +204,7 @@ Tests run on the variants: tests/bennu (24, E and C), lib model (A: 12; B: 9), p
 ## Implemented
 
 The ideas above that were kept were built properly (not as the prototype patches), one commit and one bead each, and
-re-measured with the same harness (`bench/profile/mm.sh` / `alt.sh` style: base and variant alternated in the same
+re-measured with the same harness (`qa/bench/profile/mm.sh` / `alt.sh` style: base and variant alternated in the same
 block, 3 pairs, provider CPU from `/proc/PID/stat`, same Docker Desktop VM). Base is the commit before the change.
 
 | | Bead | Before -> after (3 pairs) | Tests that pin the behaviour |
@@ -213,12 +213,12 @@ block, 3 pairs, provider CPU from `/proc/PID/stat`, same Docker Desktop VM). Bas
 | B | ww-1df.37 one power sync per write batch (`apply_writes` syncs the model values from the power state once, after the batch) | Grid storm dt 0.05: 18.7/18.8/18.5 -> 11.7/11.7/12.1 % (-37 %). Fast storm dt 0.005: 62.1/61.8/63.3 -> 57.6/57.7/58.2 %; 1000-flip span p50 0.088/0.088/0.089 -> 0.073/0.073/0.071 s (at dt 0.05 it stays 0.13 s, tick-bound). All cells ok | `tests/power.rs::a_write_batch_equals_the_same_writes_one_by_one`: a mixed batch (dependent power writes, the same tag twice, a read-only and an unknown tag) leaves every published value bit-identical to the same writes applied one at a time, reads back at once, and stays identical over 20 solver steps; fails if the sync is dropped |
 | C | ww-1df.38 slice targets hold snapshot positions resolved when the target is built (`Target::slice(out, tags, order)`), and the message is written with `write!` into one buffer | Fast grid idle (dt 0.005, publish 0.01): 49.2/48.6/50.3 -> 40.3/40.1/40.4 % (-18 %). Fast storm: 59.5/58.8/58.4 -> 43.5/42.8/44.2 % (-26 %). m800 at publish 0.01: 8.3/9.1/8.7 -> 7.3/7.3/6.7 % | `tests/bennu.rs::publish_slices_and_all_are_byte_for_byte_what_they_were`: the old `HashSet`-filter/`format!` code kept as an oracle, byte-equal for six slices (not in snapshot order, a tag the snapshot lacks, none present, NaN/inf/-0/1e300/5e-324/1/3, binary) and the all-tags target over three rounds of changing values, and for a snapshot of another length (falls back to the name filter). `the_engines_snapshot_is_in_meta_tag_order`: the order the positions are resolved against is the engine's |
 | A | ww-1df.39 skip evals that cannot change anything: `apply_writes` with no accepted write, the `eval` at the top of `step` (the outputs are current on entry, since every public method ends with an `eval`), and stage 1 of the first RK4 substep when the power update moved nothing. No `fresh` flag: `power_update` reports whether it changed a slot. 7 -> 4 evals per tick on an ODE model | 8112 tags, publish 0.1, 5 pairs: 24.3/22.2/23.9/25.8/25.8 -> 22.0/20.0/23.3/22.7/23.4 % (pairs -9.5, -9.9, -2.5, -12, -9.3 %; medians 24.3 -> 22.7 %). Kept: about -9 % on the extreme model, about 25 lines, bit-identical | `tests/eval_golden.rs`: 2000 seeded steps of random writes (some rejected) on four models (ODE chain with `toward`, waterway, pump-station, an inline power mesh with drive), a digest of every tag after every `apply_writes` and `step`, recorded on the old code (16db214, checked on a pristine checkout) |
-| LU | ww-1df.49 sparse LU for the power flow (`src/power/lu.rs`: left-looking Gilbert-Peierls, partial pivoting, bit-matrix minimum-degree column order of A + A^T; `pf::lu_solve` keeps its signature) | Re-solve of the control grid (488 unknowns, `bench/solve_time.sh`, 5 reps, 3 pairs): 8.5/8.5/8.5 -> 4.5/4.5/4.5 ms. Grid storm dt 0.05: 9.7/9.6/9.9 -> 7.2/7.0/7.3 % (-26 %). Fast storm dt 0.005: 41.5/40.8/40.9 -> 36.8/36.2/38.0 % (-10 %). Fill is 21k entries in L and in U for 10.5k in A, so the factor is 1.5-2 ms against 4.5 ms dense per Newton iteration; the first sparse version lost (20.6 ms) because the `BTreeSet` ordering took 9 ms, now 0.4 ms. 1000-flip `check` output and the 200-write sequence are byte-identical to the dense code | `tests/lu.rs` (written against the dense code, passes on both): random sparse systems, zero diagonals, a 400-node grid Laplacian, n = 0 and 1, singular cases (zero row/column, dependent rows, a pivot at 1e-15 of the scale, NaN) and a pivot just above the 1e-13 threshold; `lu::tests` pin the ordering. The PYPOWER goldens (case9 to case300, DC, deenergize) pass at the old tolerances. `eval_golden` hashes of the two power models are re-recorded (the Newton step rounds differently) |
+| LU | ww-1df.49 sparse LU for the power flow (`src/power/lu.rs`: left-looking Gilbert-Peierls, partial pivoting, bit-matrix minimum-degree column order of A + A^T; `pf::lu_solve` keeps its signature) | Re-solve of the control grid (488 unknowns, `qa/bench/solve_time.sh`, 5 reps, 3 pairs): 8.5/8.5/8.5 -> 4.5/4.5/4.5 ms. Grid storm dt 0.05: 9.7/9.6/9.9 -> 7.2/7.0/7.3 % (-26 %). Fast storm dt 0.005: 41.5/40.8/40.9 -> 36.8/36.2/38.0 % (-10 %). Fill is 21k entries in L and in U for 10.5k in A, so the factor is 1.5-2 ms against 4.5 ms dense per Newton iteration; the first sparse version lost (20.6 ms) because the `BTreeSet` ordering took 9 ms, now 0.4 ms. 1000-flip `check` output and the 200-write sequence are byte-identical to the dense code | `tests/lu.rs` (written against the dense code, passes on both): random sparse systems, zero diagonals, a 400-node grid Laplacian, n = 0 and 1, singular cases (zero row/column, dependent rows, a pivot at 1e-15 of the scale, NaN) and a pivot just above the 1e-13 threshold; `lu::tests` pin the ordering. The PYPOWER goldens (case9 to case300, DC, deenergize) pass at the old tolerances. `eval_golden` hashes of the two power models are re-recorded (the Newton step rounds differently) |
 | EL | ww-1df.50 `EventLog::log` takes `impl Display` (callers pass `format_args!`) and returns before the stamp, the formatting and the lock when the log failed to open (sink is `io::sink`) | W3 Modbus storm (4 FC6 writers + 4 pollers, ~40.3k req/s both sides), event log unopenable: FD CPU 56.9/55.7/56.4 -> 52.8/51.3/53.1 % (-7 %, 3 pairs alternating). Log enabled (the shipped default writes a file, so the W3 profile never had a disabled log): 62.4 -> 63.4 % (1 pair, noise). The 11 % in the W3 table was the enabled file path, which this does not touch | `eventlog::tests::a_disabled_log_formats_nothing` (a `Display` that panics); enabled CSV bytes pinned by `lines_are_numbered_csv_with_clean_fields`, `tests/modbus_golden.rs`, `tests/dnp3_golden.rs`. Mutation on eventlog.rs: 43 killed, 0 survivors |
 | SN | ww-1df.51 the engine keeps its snapshot buffers between ticks: the REP-side copy and the publish copy are refreshed in place (values overwritten, names compared on the first tick only) instead of a fresh `Vec<(String, Value)>` plus a clone per tick, and each `Target` reuses its message `String`. Re-profile of base first: malloc/free were 21 % total on the 8112-tag model (Vec collect 31 % total) and 11.7 % on m800; `format_shortest_opt` (9.6 % on m800) is the f64 text itself and stays | m800 at publish 0.01, 5 pairs: 6.8/6.7/7.0/6.8/6.9 -> 5.5/6.0/5.8/5.3/5.6 % (-17 %). 8112 tags, publish 0.1: 22.5/23.7/21.7/23.5/22.8 -> 12.5/13.6/13.6/13.0/13.2 % (-42 %). 8112 tags, publish 0.01 (every tick): 34.0/34.2/33.9/34.2/34.4 -> 33.4/33.7/34.0/33.6/33.9 % (parity: malloc left, but eval, `top::publish` and the compares grew by as much; unexplained, not chased). A first version that compared every name on every tick was +3 % worse at publish 0.01 | `tests/bennu.rs::engine_ticks_publish_and_store_what_a_fresh_snapshot_per_tick_did`: the old tick (fresh snapshot, no reuse) kept as an oracle; published bytes, the REP copy and the model state are equal over 8 ticks with writes on two models, from an empty, a stale-named and a wrong-length stored snapshot. Existing `publish_slices_and_all_are_byte_for_byte_what_they_were` covers the wire text. Mutation on the changed lines of bennu.rs: 7 sites, 7 killed, 0 survivors. Skeptic re-measure (own builds of 22ea068 and the variant, same flags, 3 alternating pairs each): m800 6.9/6.8/6.7 -> 5.7/5.8/6.0 % (-15 %); 8112 tags at publish 0.1 23.8/23.4/22.3 -> 14.3/14.3/14.2 % (-39 %); at publish 0.01 33.9/34.1/33.9 -> 34.5/33.4/34.7 % (parity). Skeptic mutation check: a hand mutant `same_names = true` survived because the stale start was shorter than the model; a same-length stale start was added to the test and now kills it. Dropping the value overwrite or the `s.clear()` fails the test |
 | IC | ww-1df.52 ICCP read path: `Store::read` gives value and time under one lock and one lookup (was `get` + `timestamp`), a ReadSet borrows the data set's member list instead of cloning 100 Strings, the read ACL is looked up once per ReadSet, `Object::encode` builds its Structure in one Vec, `mms::flush` writes the library's buffer without `to_vec` | w5 (100-member ReadSet + Read of 20, closed loop, `m52` alt. 3 pairs): FD CPU 51.6/52.7/51.7 -> 49.6/50.0/50.0 %; ReadSet+Read pairs 8.0/8.1/8.1k -> 8.6/8.7/8.7k per s (+7 %); FD CPU per 1k pairs 6.4 -> 5.8 % (-10 %). The library's `Answer::encode` (BER Encoder, per-member Value) is untouched | `iccp::tests::read_set_and_read_answer_with_pinned_bytes` (ReadSet and Read answer bytes, hex), `store::tests::read_is_get_and_timestamp_together`; mutants on the changed lines 0 survivors. Skeptic re-measure (own builds of main and the variant, same flags, 3 alternating pairs): FD CPU 52.6/52.5/53.0 -> 50.4/50.0/50.2 % (-4.5 %); pairs/s 8.04/8.05/8.06k -> 8.52/8.57/8.60k (+6 %); CPU per 1k pairs 6.5 -> 5.9 % (-10 %). Hand mutants: `lead` dropped in `parts` and a shifted timestamp in `Store::read` are killed; replacing the ReadSet ACL check by `true` survives, but `define` already refuses unreadable members, so that check cannot be reached by a denied member |
 
-Independent re-measure of LU (skeptic, fresh release builds of base and sparse, `bench/solve_time.sh`, 3 alternating pairs): 8.5/8.5/8.5 -> 4.8/4.8/4.8 ms per re-solve (-44 %). A mutant dividing L by `d * 1.0000001` fails `tests/lu.rs` (4 of 6), `dc_matches_pypower_goldens` and `eval_golden`.
+Independent re-measure of LU (skeptic, fresh release builds of base and sparse, `qa/bench/solve_time.sh`, 3 alternating pairs): 8.5/8.5/8.5 -> 4.8/4.8/4.8 ms per re-solve (-44 %). A mutant dividing L by `d * 1.0000001` fails `tests/lu.rs` (4 of 6), `dc_matches_pypower_goldens` and `eval_golden`.
 
 Independent re-measure of EL (skeptic, same release binaries, `eb.sh`, event log unopenable, 3 alternating pairs): FD CPU 55.9/55.9/57.0 -> 51.8/53.6/52.0 % (-7.5 %), 40.4k req/s both sides. Mutants (gate removed, `enabled` true -> false in `to`, `enabled = false` -> true in `open`) each fail `a_disabled_log_formats_nothing`, `lines_are_numbered_csv_with_clean_fields` or `open_truncates_and_defaults_the_name`.
 

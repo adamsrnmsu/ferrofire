@@ -1,5 +1,5 @@
 //! DNP3 master (`<dnp3-client>`, protocol plan row 9). This part is the codec: the requests the stock master (opendnp3 under
-//! bennu) was seen to send, byte for byte (conformance/stock/client-dnp3-raw.golden), and the decoder for what an outstation
+//! bennu) was seen to send, byte for byte (qa/conformance/stock/client-dnp3-raw.golden), and the decoder for what an outstation
 //! answers. The link, transport and application framing are the outstation's (`link`, `transport`, `app`).
 
 use super::super::super::cmdif::{self, Points};
@@ -1436,7 +1436,7 @@ mod tests {
 
     #[test]
     fn the_startup_requests_are_the_stock_masters_bytes() {
-        // conformance/stock/client-dnp3-raw.golden, the four frames after "# server started"
+        // qa/conformance/stock/client-dnp3-raw.golden, the four frames after "# server started"
         let integrity = app::request(0, app::func::READ, &class_read(&[0]));
         assert_eq!(integrity, unhex("c0013c0106"));
         let mut seq = 0;

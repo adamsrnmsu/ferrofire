@@ -2,7 +2,7 @@
 use ferrofire::model::diagram::registry;
 use ferrofire::model::{Model, Value};
 
-const IEEE9: &str = include_str!("../models/ieee9.yaml");
+const IEEE9: &str = include_str!("../data/models/ieee9.yaml");
 
 fn constant(id: &str) -> String {
     format!("{{id: {id}, type: constant, params: {{value: 1}}}}")
@@ -1121,14 +1121,14 @@ fn an_inverter_without_a_system_frequency_block_reads_60() {
     near(peek(&m, "x.p"), 5.0, 1e-3);
 }
 
-// ---- task 7: models/ibr-plant.yaml ----
+// ---- task 7: data/models/ibr-plant.yaml ----
 
 fn write(m: &mut Model, tag: &str, x: f64) {
     m.apply_writes(&[(tag.into(), Value::Analog(x))]);
 }
 
 fn ibr_plant() -> Model {
-    let y = std::fs::read_to_string("models/ibr-plant.yaml").expect("the example model");
+    let y = std::fs::read_to_string("data/models/ibr-plant.yaml").expect("the example model");
     Model::load(&y).unwrap_or_else(|e| panic!("{e}"))
 }
 

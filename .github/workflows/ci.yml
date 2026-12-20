@@ -29,11 +29,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The ff-rust image (about 2.8 GB, about 1 GB compressed) comes from a cache keyed on docker/ and the month, so the
+      # The ff-rust image (about 2.8 GB, about 1 GB compressed) comes from a cache keyed on infra/docker/ and the month, so the
       # jobs stop re-downloading the Dockerfile's tools from GitHub on every run and its unpinned tools refresh monthly.
       - name: ff-rust image cache key
         id: img
-        run: echo "key=ff-rust-${{ runner.arch }}-${{ hashFiles('docker/**') }}-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+        run: echo "key=ff-rust-${{ runner.arch }}-${{ hashFiles('infra/docker/**') }}-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
       - name: Restore the ff-rust image
         id: imgcache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -54,7 +54,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target-linux
-          key: ${{ runner.os }}-${{ runner.arch }}-static-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'docker/Dockerfile') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-static-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'infra/docker/Dockerfile') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-static-
       - name: Restore the tree-sitter grammar
@@ -62,10 +62,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target-linux/tree-sitter-grammars
-          key: ${{ runner.os }}-${{ runner.arch }}-grammar-static-${{ hashFiles('docker/**') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-grammar-static-${{ hashFiles('infra/docker/**') }}
       # The cache is saved owned by the runner user (below); the container runs as root and tree-sitter-language-pack
       # refuses a cache directory another uid owns, so hand the grammar back to root. Run it on a grammar cache miss too:
-      # the dependency build cache can bring an old grammar owned by the runner user (a change under docker/ misses).
+      # the dependency build cache can bring an old grammar owned by the runner user (a change under infra/docker/ misses).
       - name: Hand the restored grammar to root
         run: if [ -d target-linux/tree-sitter-grammars ]; then sudo chown -R 0:0 target-linux/tree-sitter-grammars; fi
       - name: Format, clippy, dryer, cargo-deny
@@ -83,7 +83,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target-linux/tree-sitter-grammars
-          key: ${{ runner.os }}-${{ runner.arch }}-grammar-static-${{ hashFiles('docker/**') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-grammar-static-${{ hashFiles('infra/docker/**') }}
       - name: Prune workspace artefacts from the cache
         id: prune
         # Cache housekeeping never fails a gate: if the prune fails, the cache is simply not saved.
@@ -96,7 +96,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target-linux
-          key: ${{ runner.os }}-${{ runner.arch }}-static-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'docker/Dockerfile') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-static-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'infra/docker/Dockerfile') }}
 
   coverage:
     runs-on: ubuntu-24.04-arm
@@ -105,11 +105,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The ff-rust image (about 2.8 GB, about 1 GB compressed) comes from a cache keyed on docker/ and the month, so the
+      # The ff-rust image (about 2.8 GB, about 1 GB compressed) comes from a cache keyed on infra/docker/ and the month, so the
       # jobs stop re-downloading the Dockerfile's tools from GitHub on every run and its unpinned tools refresh monthly.
       - name: ff-rust image cache key
         id: img
-        run: echo "key=ff-rust-${{ runner.arch }}-${{ hashFiles('docker/**') }}-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+        run: echo "key=ff-rust-${{ runner.arch }}-${{ hashFiles('infra/docker/**') }}-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
       - name: Restore the ff-rust image
         id: imgcache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -124,7 +124,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target-linux
-          key: ${{ runner.os }}-${{ runner.arch }}-coverage-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'docker/Dockerfile', 'Makefile') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-coverage-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'infra/docker/Dockerfile', 'Makefile') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-coverage-
       - name: Restore the tree-sitter grammar
@@ -132,10 +132,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target-linux/tree-sitter-grammars
-          key: ${{ runner.os }}-${{ runner.arch }}-grammar-coverage-${{ hashFiles('docker/**') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-grammar-coverage-${{ hashFiles('infra/docker/**') }}
       # The cache is saved owned by the runner user (below); the container runs as root and tree-sitter-language-pack
       # refuses a cache directory another uid owns, so hand the grammar back to root. Run it on a grammar cache miss too:
-      # the dependency build cache can bring an old grammar owned by the runner user (a change under docker/ misses).
+      # the dependency build cache can bring an old grammar owned by the runner user (a change under infra/docker/ misses).
       - name: Hand the restored grammar to root
         run: if [ -d target-linux/tree-sitter-grammars ]; then sudo chown -R 0:0 target-linux/tree-sitter-grammars; fi
       # crap depends on golden and image; its cargo llvm-cov run is the only test run in CI (no doctests exist in src).
@@ -156,7 +156,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target-linux/tree-sitter-grammars
-          key: ${{ runner.os }}-${{ runner.arch }}-grammar-coverage-${{ hashFiles('docker/**') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-grammar-coverage-${{ hashFiles('infra/docker/**') }}
       - name: Prune workspace artefacts from the cache
         id: prune
         # Cache housekeeping never fails a gate: if the prune fails, the cache is simply not saved.
@@ -169,7 +169,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target-linux
-          key: ${{ runner.os }}-${{ runner.arch }}-coverage-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'docker/Dockerfile', 'Makefile') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-coverage-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'infra/docker/Dockerfile', 'Makefile') }}
 
   fuzz:
     # Main only: PRs skip the smoke run. A newer push to main cancels an older run still going.
@@ -183,11 +183,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The ff-rust image (about 2.8 GB, about 1 GB compressed) comes from a cache keyed on docker/ and the month, so the
+      # The ff-rust image (about 2.8 GB, about 1 GB compressed) comes from a cache keyed on infra/docker/ and the month, so the
       # jobs stop re-downloading the Dockerfile's tools from GitHub on every run and its unpinned tools refresh monthly.
       - name: ff-rust image cache key
         id: img
-        run: echo "key=ff-rust-${{ runner.arch }}-${{ hashFiles('docker/**') }}-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+        run: echo "key=ff-rust-${{ runner.arch }}-${{ hashFiles('infra/docker/**') }}-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
       - name: Restore the ff-rust image
         id: imgcache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -201,7 +201,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target-linux
-          key: ${{ runner.os }}-${{ runner.arch }}-fuzz-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'docker/Dockerfile', 'fuzz/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-fuzz-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'infra/docker/Dockerfile', 'fuzz/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-fuzz-
       - name: Fuzz smoke run (10 s per target, built once)
@@ -218,7 +218,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target-linux
-          key: ${{ runner.os }}-${{ runner.arch }}-fuzz-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'docker/Dockerfile', 'fuzz/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-fuzz-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'infra/docker/Dockerfile', 'fuzz/Cargo.lock') }}
 
   macos:
     # Native Apple Silicon build and the test files that pass on macOS (bead ferrofire-r4z tracks the rest: multicast
@@ -300,7 +300,7 @@ jobs:
           persist-credentials: false
       - name: ff-rust image cache key
         id: img
-        run: echo "key=ff-rust-${{ runner.arch }}-${{ hashFiles('docker/**') }}-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+        run: echo "key=ff-rust-${{ runner.arch }}-${{ hashFiles('infra/docker/**') }}-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
       - name: Restore the ff-rust image
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -316,7 +316,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target-linux
-          key: ${{ runner.os }}-${{ runner.arch }}-e2e-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'docker/Dockerfile') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-e2e-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'infra/docker/Dockerfile') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-e2e-
       - name: Install Chromium for Playwright
@@ -342,7 +342,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target-linux
-          key: ${{ runner.os }}-${{ runner.arch }}-e2e-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'docker/Dockerfile') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-e2e-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'infra/docker/Dockerfile') }}
 
   # The one check to require on main: green only when every gate passed (fuzz runs on main only, so it may be skipped).
   ci-ok:

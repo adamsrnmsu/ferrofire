@@ -11,7 +11,7 @@ same dependency as IEC 61850: `iec61850-rs` 0.4.0, MIT OR Apache-2.0).
 from recall of public implementations and documentation; the validity (valid, held, suspect, notvalid) and current-source
 (telemetered, calculated, entered, estimated) codes and their position in the quality octet were corroborated by a vendor document
 (Ipesoft D2000), nothing else was. Everything marked "recall" is one place to fix in `model.rs` / `transfer.rs` if a real EMS
-disagrees. First thing to do with a real peer: capture its Initiate and one InformationReport and diff against `conformance/iccp/`.
+disagrees. First thing to do with a real peer: capture its Initiate and one InformationReport and diff against `qa/conformance/iccp/`.
 
 ## What it serves
 
@@ -161,6 +161,6 @@ The acceptance harness asserts on the plain MMS fields (`mms.vmd_specific`, `mms
     cargo +nightly fuzz run fd_iccp             # in fuzz/: bytes into the OSI stack, or one MMS PDU into the handler; no panic
 
 `make conformance PROTO=iccp` runs `mms_utility` (domains, identity, directory, three reads) and the thin client (browse, read,
-write, data set, transfer set, three reports) against `conformance/iccp/server.xml`, then asserts: tshark 0 malformed, 0 expert
+write, data set, transfer set, three reports) against `qa/conformance/iccp/server.xml`, then asserts: tshark 0 malformed, 0 expert
 warnings, Initiate/GetNameList/Read/Write/DefineNamedVariableList/InformationReport present, ICCP names in the MMS fields, what both
 peers printed. The thin client is copied into the peers container (`PEER_BIN` in `proto.env`). No Zeek parser exists for MMS.

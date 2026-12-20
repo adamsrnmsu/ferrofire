@@ -412,7 +412,7 @@ fn bad_names_refused() {
 #[test]
 fn v1_files_are_models_and_other_versions_are_errors() {
     let d = dir("v1");
-    fs::copy("models/waterway.yaml", d.join("waterway.yaml")).unwrap();
+    fs::copy("data/models/waterway.yaml", d.join("waterway.yaml")).unwrap();
     fs::write(d.join("v2.yaml"), "version: 2\ndt: 0.05\n").unwrap();
     fs::write(d.join("v3.yaml"), "version: 3\ndt: 0.05\n").unwrap();
     fs::write(d.join("note.txt"), "x").unwrap();
@@ -700,7 +700,7 @@ fn a_failed_template_create_removes_its_extra_files() {
 #[test]
 fn a_model_edited_to_a_bad_version_reports_its_own_rev() {
     let d = dir("modbad");
-    fs::copy("models/waterway.yaml", d.join("w.yaml")).unwrap();
+    fs::copy("data/models/waterway.yaml", d.join("w.yaml")).unwrap();
     let mut ws = Workspace::open(&d).unwrap();
     let mut rx = ws.subscribe();
     let p = d.join("w.yaml");
@@ -883,7 +883,7 @@ fn concurrent_edits_without_base_rev_all_land() {
 #[test]
 fn ibr_plant_opens_in_studio() {
     let d = dir("ibr-plant");
-    fs::copy("models/ibr-plant.yaml", d.join("ibr-plant.yaml")).unwrap();
+    fs::copy("data/models/ibr-plant.yaml", d.join("ibr-plant.yaml")).unwrap();
     let ws = Workspace::open(&d).unwrap();
     let names: Vec<_> = ws.list().into_iter().map(|s| s.name).collect();
     assert_eq!(names, ["ibr-plant"]);

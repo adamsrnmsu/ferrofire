@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn a_stock_client_declares_its_points_tags() {
-        let xml = include_str!("../../../../conformance/stock/client-bacnet.xml");
+        let xml = include_str!("../../../../qa/conformance/stock/client-bacnet.xml");
         let tags = element(xml, "bacnet-client", false).unwrap();
         for (t, k) in [
             ("brkr", Kind::Binary),

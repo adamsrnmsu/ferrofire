@@ -1,0 +1,89 @@
+# Lesson 5: run a pump station and read what happens when its feeder dies (the pump-station template). The template is a
+# run-only model (version 1, no canvas), so this lesson is observe-only: nothing to build, every step is `kind: observe`,
+# and the learner works by writing inputs and reading outputs. Every number is this repository's own model, read from
+# data/models/pump-station.yaml and confirmed by running it (`ferrofire lesson check pump-station-trip`); no paper, standard or
+# outside data is cited, and there is no score because there is no published reference number to score against.
+#   tank 50 m2, starting at 2 m; pump 0.5 m3/s when running and the bus-3 voltage is above 0.9 pu; orifice flow
+#   valve.open * 0.3 * sqrt(level) with valve.open 0.5, so the tank drains at 0.15 * sqrt(level) m3/s.
+# What the model assumes and does not claim to match a real station: a constant-flow pump (no pump curve) and an assumed
+# 80 percent pump efficiency in the electrical load. The lesson makes no claim about either.
+name: pump-station-trip
+title: Run a pump station and trip its feeder
+goal: >-
+  A pump fills a tank that drains through an orifice, and the pump is fed from a small power feeder. Run the model,
+  watch the tank drain with the pump off and fill with it on, then cut the feeder and see that the pump stops because
+  the power went, not because anyone told it to.
+start:
+  kind: template
+  template: pump-station
+sources:
+  model:
+    cite: "ferrofire, data/models/pump-station.yaml (this repository), as shipped in the pump-station template"
+    locator: "the tank.level state, the pump.flow and valve.flow outputs, and the header comment; not a published result: what the model does when run"
+    licence: "MIT (this repository)"
+steps:
+  - title: Let the tank drain
+    kind: observe
+    say: >-
+      Run the model for 300 seconds with the pump off (pump.run is false by default). The orifice is half open, so water
+      leaves the tank and nothing fills it. Read tank.level and pump.flow: the level falls from 2 m to a little under
+      1 m, and the pump flow stays at 0.
+    show: []
+    checks:
+      - text: The tank level falls below 1 m
+        source: model
+        assert: {simulate: {seconds: 300}, tag: tank.level, stat: final, op: lt, value: 1}
+      - text: The pump never runs
+        source: model
+        assert: {simulate: {seconds: 300}, tag: pump.flow, stat: max, op: eq, value: 0}
+    hints:
+      - Plot tank.level and pump.flow.
+      - "tank.level starts at 2 and pump.flow is 0 while pump.run is false."
+      - "After 300 s tank.level reads about 0.93 and pump.flow is still 0."
+    learn: >-
+      A tank with an outlet and no inflow empties, and the lower it gets the slower it empties, because the orifice flow
+      follows the square root of the level.
+
+  - title: Switch the pump on
+    kind: observe
+    say: >-
+      Write pump.run = true and run 1000 seconds. The pump puts in 0.5 m3/s, more than the orifice lets out, so the
+      level climbs and the orifice flow climbs with it. Read tank.level, pump.flow and valve.flow: the level passes 5 m
+      and the pump flow holds at 0.5 m3/s.
+    show: []
+    checks:
+      - text: The pump runs at 0.5 m3/s in the last minute
+        source: model
+        assert: {simulate: {seconds: 1000, writes: [{t: 0, tag: pump.run, value: true}]}, tag: pump.flow, stat: mean_last(60), op: approx, value: 0.5, tol: 0.001}
+      - text: The tank level rises above 5 m
+        source: model
+        assert: {simulate: {seconds: 1000, writes: [{t: 0, tag: pump.run, value: true}]}, tag: tank.level, stat: final, op: gt, value: 5}
+    hints:
+      - Write pump.run before you run, then plot tank.level, pump.flow and valve.flow.
+      - "Write true to pump.run and run 1000 s; valve.flow is smaller than pump.flow all the way, which is why the level rises."
+      - "pump.flow reads 0.5 and tank.level ends near 5.9."
+    learn: >-
+      The level rises while the inflow beats the outflow. Because the orifice flow grows with the level, the tank would
+      settle where the two meet if it were deeper than this one is.
+
+  - title: Cut the feeder
+    kind: observe
+    say: >-
+      Write pump.run = true at 0 s and branch-1_2-3.active = false at 30 s, and run 120 seconds. The branch feeding
+      bus 3 goes out, the bus loses its supply, and the pump trips on the dead feeder with its run command still on.
+      Read pump.flow: it was 0.5 m3/s and is now 0.
+    show: []
+    checks:
+      - text: The pump was running before the trip (flow reached 0.5 m3/s)
+        source: model
+        assert: {simulate: {seconds: 120, writes: [{t: 0, tag: pump.run, value: true}, {t: 30, tag: branch-1_2-3.active, value: false}]}, tag: pump.flow, stat: max, op: approx, value: 0.5, tol: 0.001}
+      - text: The pump flow is 0 at the end, with the run command still on
+        source: model
+        assert: {simulate: {seconds: 120, writes: [{t: 0, tag: pump.run, value: true}, {t: 30, tag: branch-1_2-3.active, value: false}]}, tag: pump.flow, stat: final, op: eq, value: 0}
+    hints:
+      - Write pump.run at 0 s and branch-1_2-3.active at 30 s, then plot pump.flow.
+      - "Write true to pump.run, then false to branch-1_2-3.active at 30 s; run 120 s."
+      - "pump.flow reads 0.5 until 30 s and 0 afterwards."
+    learn: >-
+      The pump and the feeder are one model: the pump's electrical load goes into the power flow, and the pump reads the
+      bus voltage back. Cut the supply and the pump stops, whatever its run command says.

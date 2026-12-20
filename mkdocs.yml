@@ -122,6 +122,7 @@ nav:
       - Siren compatibility: siren.md
   - Reference:
       - Datagram v1 wire format: datagram-v1.md
+      - Simulink IPC contract: contract.md
       - Architecture: architecture.md
   - Verification and benchmarks:
       - Verification report: verification.md

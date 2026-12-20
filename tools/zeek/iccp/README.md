@@ -35,7 +35,7 @@ Install
 - Malcolm: see `docs/iccp-parsers.md`.
 - It claims tcp/102 only. S7comm (also tcp/102; ICSNPP s7comm in Malcolm) attaches to the same port: untested together.
 
-Tests: `make zeek-iccp` (repo root; needs docker, builds `docker/Dockerfile.zeek`: Zeek + Spicy + g++) runs the btest
+Tests: `make zeek-iccp` (repo root; needs docker, builds `infra/docker/Dockerfile.zeek`: Zeek + Spicy + g++) runs the btest
 suite in `tests/suite` against `tests/pcaps/iccp`, comparing `mms.log` and `iccp.log` to `tests/Baseline`.
 `ZEEK_ICCP_FLAGS=--update make zeek-iccp` rewrites the baselines (read the diff). The corpus is libiec61850 MMS captures,
 hand-built TASE.2 exchanges, malformed input and 150 seeded fuzz mutants; see `tests/pcaps/iccp/make_pcaps.py`.

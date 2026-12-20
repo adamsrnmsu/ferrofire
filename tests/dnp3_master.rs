@@ -1,5 +1,5 @@
 //! `<dnp3-client>` in bennu mode, in one process with our own `<dnp3-server>`: the startup frames and the commands must be the
-//! stock master's bytes (conformance/stock/client-dnp3-raw.golden), and every command of the stock transcript
+//! stock master's bytes (qa/conformance/stock/client-dnp3-raw.golden), and every command of the stock transcript
 //! (client-dnp3.golden) must get the stock reply. A scripted outstation covers what ours never does: an unsolicited response,
 //! a response with another sequence number, a refused select.
 
@@ -13,9 +13,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-const GOLDEN: &str = include_str!("../conformance/stock/client-dnp3.golden");
-const SERVER: &str = include_str!("../conformance/stock/server-dnp3.xml");
-const CLIENT: &str = include_str!("../conformance/stock/client-dnp3.xml");
+const GOLDEN: &str = include_str!("../qa/conformance/stock/client-dnp3.golden");
+const SERVER: &str = include_str!("../qa/conformance/stock/server-dnp3.xml");
+const CLIENT: &str = include_str!("../qa/conformance/stock/client-dnp3.xml");
 const SCAN: &str = "013c02063c03063c04063c0106";
 
 fn server_xml(port: u16) -> String {
@@ -76,7 +76,7 @@ async fn the_startup_frames_and_the_commands_are_the_stock_masters_bytes() {
         frames(&t.sent()).len() >= 4
     })
     .await;
-    // conformance/stock/client-dnp3-raw.golden, after "# server started": integrity poll, clear restart, integrity poll, scan
+    // qa/conformance/stock/client-dnp3-raw.golden, after "# server started": integrity poll, clear restart, integrity poll, scan
     let raw: Vec<Vec<u8>> = [
         "05640bc40a000100acd1c0c0013c0106ff50",
         "05640ec40a0001002529c1c102500100070700ff81",

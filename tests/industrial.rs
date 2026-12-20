@@ -311,12 +311,12 @@ fn fault_tag_is_declared_in_every_compile_mode() {
 fn existing_models_unchanged() {
     for (src, n, h) in [
         (
-            include_str!("../templates/quadruple-tank/quadruple-tank.yaml"),
+            include_str!("../data/templates/quadruple-tank/quadruple-tank.yaml"),
             6,
             0x16231437ebdb3e2f_u64,
         ),
         (
-            include_str!("../models/tank-start-stop.yaml"),
+            include_str!("../data/models/tank-start-stop.yaml"),
             3,
             0xb4e767f27e93dddb_u64,
         ),

@@ -495,7 +495,7 @@ fn answer(r: &mut BTreeMap<(u8, u16), u16>, pdu: &[u8]) -> Vec<u8> {
 #[test]
 fn diagram_drives_the_fake() {
     let uno = FakeUno::start();
-    let yaml = std::fs::read_to_string("models/hil-loopback.yaml")
+    let yaml = std::fs::read_to_string("data/models/hil-loopback.yaml")
         .unwrap()
         .replace("127.0.0.1:5020", &format!("127.0.0.1:{}", uno.port));
     let mut m = Model::load(&yaml).unwrap();

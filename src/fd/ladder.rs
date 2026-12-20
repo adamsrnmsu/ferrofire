@@ -720,7 +720,7 @@ rungs:
     - {coil: alarm}
 ";
 
-    /// The same program inside a plc block (scan 5 at dt 0.1, a 500 ms scan), as `models/tank-start-stop.yaml` has it.
+    /// The same program inside a plc block (scan 5 at dt 0.1, a 500 ms scan), as `data/models/tank-start-stop.yaml` has it.
     fn reference(pt: u32, scan_steps: u32, dt: f64) -> Model {
         let prog: String = TANK
             .replace("PT", &pt.to_string())

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 fn setup() -> (Meta, Mutex<Shared>) {
-    let m = Model::load(include_str!("../models/waterway.yaml")).unwrap();
+    let m = Model::load(include_str!("../data/models/waterway.yaml")).unwrap();
     let snap = m
         .snapshot()
         .into_iter()

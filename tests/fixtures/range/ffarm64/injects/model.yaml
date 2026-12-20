@@ -1,4 +1,4 @@
-# Pump station + feeder for the range (ww-1df.10): ferrofire models/pump-station.yaml (spec 3.3) with the tag names the sceptre
+# Pump station + feeder for the range (ww-1df.10): ferrofire data/models/pump-station.yaml (spec 3.3) with the tag names the sceptre
 # batch-process devices use (pump: flow temperature active control; valve: open; storagetank: tank_level ...), so the stock
 # RTU field device can serve every field. Power side: PYPOWER vocabulary, rtu `power-transmission` devices bus/branch/load.
 # Opening branch-1_2-3 islands bus 3: voltage 0, the pump motor trips, the tank drains through the orifice.

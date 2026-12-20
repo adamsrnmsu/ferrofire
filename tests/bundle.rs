@@ -46,7 +46,9 @@ fn exec<T>(mut f: impl FnMut() -> std::io::Result<T>) -> T {
 }
 
 fn model(f: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("models").join(f)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("data/models")
+        .join(f)
 }
 
 fn bundle(name: &str, m: &Path) -> PathBuf {

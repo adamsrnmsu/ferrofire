@@ -490,7 +490,7 @@ fn num(v: Option<Value>) -> f64 {
 
 #[test]
 fn pump_station_trips_when_the_feeder_opens() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/models");
     let yaml = std::fs::read_to_string(dir.join("pump-station.yaml")).unwrap();
     let mut m = Model::load_in(&yaml, Some(&dir)).unwrap();
     assert!(num(m.get("bus-3.voltage")) > 0.95);

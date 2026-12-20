@@ -142,12 +142,12 @@ sets, transfer sets) instead of an SCL model, so it implements `Handler` itself 
 | Risk | pre-1.0, every minor breaks (pin `=0.4.0`), single author, 338 downloads | the same | all of it is ours |
 
 Picked by evidence: the in-process client round trips, libiec61850 clients operating it, and the pcap are in `tests/iec61850_*.rs` and
-`conformance/iec61850/`. Not included upstream: TLS (62351-3), 62351-6 authentication, routable GOOSE (R-GOOSE).
+`qa/conformance/iec61850/`. Not included upstream: TLS (62351-3), 62351-6 authentication, routable GOOSE (R-GOOSE).
 
 ## Proving it
 
     cargo test                                  # unit, socket (iec61850-rs client), robustness (mutated transcripts), accept()-failure
-    make testpeers                              # once, and again after docker/testpeers/Dockerfile changed
+    make testpeers                              # once, and again after infra/docker/testpeers/Dockerfile changed
     make conformance PROTO=iec61850             # libiec61850 clients + GOOSE subscriber on lo, tshark mms/goose, DUT=rust by default
     make conformance PROTO=iec61850-rtu         # go-iec61850 publishes from an SCD; our two subscribers (SCD ExtRef, SEL CID) write
 

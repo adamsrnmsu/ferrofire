@@ -1,6 +1,6 @@
 //! `<iec60870-5-104-client>` in bennu mode. The master's bytes and what it makes of the server's are checked against the stock
-//! client's transcript (conformance/stock/client-iec104.golden, `GC`); a scripted server over a real socket checks the connection
-//! rules (conformance/iec104/STOCK.md, "Client"): STARTDT and one GI at connect, and no reconnect, ever.
+//! client's transcript (qa/conformance/stock/client-iec104.golden, `GC`); a scripted server over a real socket checks the connection
+//! rules (qa/conformance/iec104/STOCK.md, "Client"): STARTDT and one GI at connect, and no reconnect, ever.
 
 mod common;
 
@@ -20,7 +20,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-const CLIENT: &str = include_str!("../conformance/stock/client-iec104.xml");
+const CLIENT: &str = include_str!("../qa/conformance/stock/client-iec104.xml");
 
 fn hex(s: &str) -> Vec<u8> {
     unhex(&s.replace(' ', ""))
@@ -88,7 +88,7 @@ fn stock_sample_client_loads() {
     assert_eq!(gi, ["64 01 06 03 01 00 00 00 00 14"]);
 }
 
-/// The sample server's GI in single-point mode (`conformance/stock/iec104-server.golden`) and the double-point report's
+/// The sample server's GI in single-point mode (`qa/conformance/stock/iec104-server.golden`) and the double-point report's
 /// `M_DP_TB_1` (GC:77): a bennu-mode client ignores both; `--strict` and fep mode decode them.
 #[test]
 fn q12_single_points_ignored_unless_strict() {

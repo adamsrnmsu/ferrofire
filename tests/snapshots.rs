@@ -8,7 +8,7 @@ use ferrofire::top::{once_text, Table};
 use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ferrofire");
-const PUMP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/models/pump-station.yaml");
+const PUMP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models/pump-station.yaml");
 
 fn rows() -> Vec<Row> {
     let r = |tag: &str, value: &str, live| Row {

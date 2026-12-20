@@ -571,7 +571,7 @@ fn vessel_starts_where_asked() {
     assert!((peek(&m, "v.x") - 200.0).abs() < 1e-9);
 }
 
-// ---- models/lock-and-dam.yaml --------------------------------------------------------------------------------------
+// ---- data/models/lock-and-dam.yaml --------------------------------------------------------------------------------------
 
 #[test]
 fn output_block_republishes_a_state_of_its_name() {
@@ -583,7 +583,7 @@ fn output_block_republishes_a_state_of_its_name() {
 }
 
 fn lad() -> Model {
-    let y = std::fs::read_to_string("models/lock-and-dam.yaml").expect("the example model");
+    let y = std::fs::read_to_string("data/models/lock-and-dam.yaml").expect("the example model");
     Model::load(&y).unwrap()
 }
 

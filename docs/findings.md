@@ -4,7 +4,7 @@ ferrofire against stock bennu as shipped: Docker bench on one VM plus a live phe
 
 - "Stock" is two versions of bennu, always labelled: **bennu v2026.11.03** (the current release, the main comparison) and **bennu 6.0.0 (pre-91fd137)** (the older one every earlier run used, kept as history).
 - Upstream fix 91fd137 (in v2026.11.03) removed a fixed 500 ms sleep per write in the field device and batched its writes. Against v2026.11.03 the burst losses, the reordering, the 0.5 s floor on 1-2 RTUs and the quick-write loss that 6.0.0 showed are **gone**; they are not ferrofire advantages over current bennu. What did not change is the 1 s publish latency. What is new: flaps under bursts.
-- Every number is recomputed from raw data by [`bench/findings/`](https://github.com/adamsrnmsu/ferrofire/blob/main/bench/findings/README.md).
+- Every number is recomputed from raw data by [`qa/bench/findings/`](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/bench/findings/README.md).
 
 ## In 30 seconds
 
@@ -176,5 +176,5 @@ ferrofire provider to ferrofire field device, engine tick = publish period from 
 ## Sources
 
 - Detail: [results](results.md), [control latency](bench/control-latency.md), [maximum publish rate](bench/max-rate.md), [field device](bench/field-device.md), [C++ provider](bench/cpp-provider.md), [datagram bench](bench/datagram-v1-bench.md), [transports](bench/transport-comparison.md), [profiling](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/profiling.md), [testing](testing.md).
-- Raw data: [`docs/bench/results/`](https://github.com/adamsrnmsu/ferrofire/tree/main/docs/bench/results), [`bench/findings/cpu-profiling-raw/`](https://github.com/adamsrnmsu/ferrofire/tree/main/bench/findings/cpu-profiling-raw).
-- Scripts and what the raw data cannot settle: [the findings scripts README](https://github.com/adamsrnmsu/ferrofire/blob/main/bench/findings/README.md).
+- Raw data: [`docs/bench/results/`](https://github.com/adamsrnmsu/ferrofire/tree/main/docs/bench/results), [`qa/bench/findings/cpu-profiling-raw/`](https://github.com/adamsrnmsu/ferrofire/tree/main/qa/bench/findings/cpu-profiling-raw).
+- Scripts and what the raw data cannot settle: [the findings scripts README](https://github.com/adamsrnmsu/ferrofire/blob/main/qa/bench/findings/README.md).

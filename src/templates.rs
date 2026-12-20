@@ -1,4 +1,4 @@
-//! Starter templates: a manifest (`templates/<name>/template.yaml`) plus model files compiled into the binary.
+//! Starter templates: a manifest (`data/templates/<name>/template.yaml`) plus model files compiled into the binary.
 //! `write_to` puts a template's files in a directory under a chosen name; studio and the CLI both go through it.
 
 use clap::{Args, Subcommand};
@@ -78,7 +78,7 @@ pub struct Written {
     pub notice: Option<String>,
 }
 
-/// (name, manifest text, [(`from`, contents)]). A test checks it against the `templates/` directory.
+/// (name, manifest text, [(`from`, contents)]). A test checks it against the `data/templates/` directory.
 type Row = (
     &'static str,
     &'static str,
@@ -87,82 +87,82 @@ type Row = (
 const TABLE: &[Row] = &[
     (
         "ieee9",
-        include_str!("../templates/ieee9/template.yaml"),
+        include_str!("../data/templates/ieee9/template.yaml"),
         &[(
             "../../models/ieee9.yaml",
-            include_str!("../models/ieee9.yaml"),
+            include_str!("../data/models/ieee9.yaml"),
         )],
     ),
     (
         "banshee-feeder1",
-        include_str!("../templates/banshee-feeder1/template.yaml"),
+        include_str!("../data/templates/banshee-feeder1/template.yaml"),
         &[(
             "banshee-feeder1.yaml",
-            include_str!("../templates/banshee-feeder1/banshee-feeder1.yaml"),
+            include_str!("../data/templates/banshee-feeder1/banshee-feeder1.yaml"),
         )],
     ),
     (
         "ieee13",
-        include_str!("../templates/ieee13/template.yaml"),
+        include_str!("../data/templates/ieee13/template.yaml"),
         &[(
             "ieee13.yaml",
-            include_str!("../templates/ieee13/ieee13.yaml"),
+            include_str!("../data/templates/ieee13/ieee13.yaml"),
         )],
     ),
     (
         "ieee123",
-        include_str!("../templates/ieee123/template.yaml"),
+        include_str!("../data/templates/ieee123/template.yaml"),
         &[(
             "ieee123.yaml",
-            include_str!("../templates/ieee123/ieee123.yaml"),
+            include_str!("../data/templates/ieee123/ieee123.yaml"),
         )],
     ),
     (
         "ieee8500",
-        include_str!("../templates/ieee8500/template.yaml"),
+        include_str!("../data/templates/ieee8500/template.yaml"),
         &[(
             "ieee8500.yaml",
-            include_str!("../templates/ieee8500/ieee8500.yaml"),
+            include_str!("../data/templates/ieee8500/ieee8500.yaml"),
         )],
     ),
     (
         "ieee14",
-        include_str!("../templates/ieee14/template.yaml"),
+        include_str!("../data/templates/ieee14/template.yaml"),
         &[(
             "ieee14.yaml",
-            include_str!("../templates/ieee14/ieee14.yaml"),
+            include_str!("../data/templates/ieee14/ieee14.yaml"),
         )],
     ),
     (
         "quadruple-tank",
-        include_str!("../templates/quadruple-tank/template.yaml"),
+        include_str!("../data/templates/quadruple-tank/template.yaml"),
         &[(
             "quadruple-tank.yaml",
-            include_str!("../templates/quadruple-tank/quadruple-tank.yaml"),
+            include_str!("../data/templates/quadruple-tank/quadruple-tank.yaml"),
         )],
     ),
     (
         "lock-and-dam",
-        include_str!("../templates/lock-and-dam/template.yaml"),
+        include_str!("../data/templates/lock-and-dam/template.yaml"),
         &[(
             "../../models/lock-and-dam.yaml",
-            include_str!("../models/lock-and-dam.yaml"),
+            include_str!("../data/models/lock-and-dam.yaml"),
         )],
     ),
     (
         "pump-station",
-        include_str!("../templates/pump-station/template.yaml"),
+        include_str!("../data/templates/pump-station/template.yaml"),
         &[(
             "../../models/pump-station.yaml",
-            include_str!("../models/pump-station.yaml"),
+            include_str!("../data/models/pump-station.yaml"),
         )],
     ),
     (
         "waterway",
-        include_str!("../templates/waterway/template.yaml"),
+        include_str!("../data/templates/waterway/template.yaml"),
         &[(
             "../../models/waterway.yaml",
-            include_str!("../models/waterway.yaml"),
+            include_str!("../data/models/waterway.yaml"),
         )],
     ),
 ];

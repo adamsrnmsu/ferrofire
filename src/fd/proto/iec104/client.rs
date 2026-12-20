@@ -1,5 +1,5 @@
 //! IEC 60870-5-104 master (client) state machine, no I/O: the GI it opens with, what the server's ASDUs do to its points, and the
-//! commands a write makes. The behaviour is stock's (bennu tag v2026.11.03) as `conformance/iec104/STOCK.md`, "Client", records it.
+//! commands a write makes. The behaviour is stock's (bennu tag v2026.11.03) as `qa/conformance/iec104/STOCK.md`, "Client", records it.
 //! `Poller` is one `fep` mode connection over a `Link`, also without I/O (docs/field-device-clients.md, "`fep` mode").
 
 use super::apci::{Action, Link, Params, Role};

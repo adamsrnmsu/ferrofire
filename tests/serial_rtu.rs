@@ -7,8 +7,8 @@ mod common;
 use common::clients::*;
 use std::time::Duration;
 
-const SERVER: &str = include_str!("../conformance/stock/server-modbus.xml");
-const CLIENT: &str = include_str!("../conformance/stock/client-modbus.xml");
+const SERVER: &str = include_str!("../qa/conformance/stock/server-modbus.xml");
+const CLIENT: &str = include_str!("../qa/conformance/stock/client-modbus.xml");
 
 /// Two pty slaves with their master sides joined: what one end writes the other reads.
 fn wire() -> (String, String) {

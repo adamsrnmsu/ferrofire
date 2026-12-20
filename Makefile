@@ -1,4 +1,4 @@
-# Everything that needs cargo runs in the ff-rust container (docker/Dockerfile); the Mac needs only docker and uv.
+# Everything that needs cargo runs in the ff-rust container (infra/docker/Dockerfile); the Mac needs only docker and uv.
 IMAGE := ff-rust:22.04
 PLATFORM ?= linux/arm64
 # CARGO_JOBS caps rustc per container (ww-183): target-linux is a bind mount on Docker Desktop (virtiofs), and with the default of one job per core
@@ -43,8 +43,8 @@ help:    # list targets
 src-free:   # fail fast while make mutate is rewriting src/
 	@if [ -e $(MUTATE_LOCK) ] && kill -0 "$$(cat $(MUTATE_LOCK))" 2>/dev/null; then \
 	  echo "make mutate (pid $$(cat $(MUTATE_LOCK))) is rewriting src/; wait for it to finish" >&2; exit 1; fi
-image:   # build the ff-rust container if missing (rebuild: docker build -t ff-rust:22.04 docker)
-	@docker image inspect $(IMAGE) >/dev/null 2>&1 || docker build --platform $(PLATFORM) -t $(IMAGE) docker
+image:   # build the ff-rust container if missing (rebuild: docker build -t ff-rust:22.04 infra/docker)
+	@docker image inspect $(IMAGE) >/dev/null 2>&1 || docker build --platform $(PLATFORM) -t $(IMAGE) infra/docker
 fmt: image src-free   # cargo fmt
 	$(IN) cargo fmt
 fmt-check: image src-free   # cargo fmt --check
@@ -85,11 +85,11 @@ dut: image src-free   # debug linux binaries the conformance targets run (target
 	$(IN) cargo build --bins --examples
 	$(call PUBLISH,debug/ferrofire debug/examples/iccp-client)
 linux: src-free   # glibc aarch64 binaries -> dist/ferrofire, dist/simulinksolver
-	./build-linux.sh
-rtu-image: linux   # Buildroot arm64 RTU image -> image/out/ferrofire-rtu-arm64.qc2 (clean build ~20 min; image/build.sh)
-	image/build.sh
+	tools/build-linux.sh
+rtu-image: linux   # Buildroot arm64 RTU image -> infra/image/out/ferrofire-rtu-arm64.qc2 (clean build ~20 min; infra/image/build.sh)
+	infra/image/build.sh
 rtu-image-smoke:   # boot the RTU image in QEMU (container, TCG) and run the SSH/telnet smoke checks
-	image/test/smoke.sh
+	infra/image/test/smoke.sh
 # The instrumented tests run first and on their own: when one fails, cargo llvm-cov exits non-zero here with that test's name and output, before
 # crapper reads any coverage. Left to crapper, a failing test made it score every function 0% and print "CRAP threshold exceeded: 90.0 > 10.0" (ferrofire-qc5).
 # The coverage build links with the toolchain's rust-lld and keeps only line tables (coverage needs neither GNU ld nor full
@@ -112,40 +112,40 @@ TESTS ?=
 mutate-changed: image src-free   # mutator on the src/ lines changed since BASE (default main), coverage off; TESTS="a b" adds those tests/ binaries; survivors exit 3
 	@echo $$$$ > $(MUTATE_LOCK); trap 'rm -f $(MUTATE_LOCK)' EXIT; IN='$(IN)' MUTATE_TIMEOUT=$(MUTATE_TIMEOUT) tools/mutate-changed.sh $(BASE) $(TESTS)
 bench: image   # historical zmq vs nng benchmark matrix (NNG dropped 2026-11-09; needs the old nng build, ~1.2 h) -> docs/bench/results/raw; then: make bench-report
-	python3 bench/run.py
+	python3 qa/bench/run.py
 lock-and-dam-bench: image src-free   # one hour of lock-and-dam at dt 0.1, p99 < 1 ms (manual, not in check)
 	$(IN) cargo test --release --test water -- --ignored one_hour_in_real_time --nocapture
 tamu: image src-free   # ACTIVSg200 vs its stored PowerWorld state (manual, not in check; fetches into target/tamu) -> docs/bench/results/tamu-activsg200-<date>.md
-	bench/tamu/fetch.sh
+	qa/bench/tamu/fetch.sh
 	$(IN) cargo test --test verify_tamu -- --ignored --nocapture
-	(printf '# ACTIVSg200 against its stored PowerWorld state, %s\n\nCase: MATPOWER 8.1 data/case_ACTIVSg200.m (sha256 in bench/tamu/fetch.sh); Birchfield et al., IEEE Trans. Power Syst. 32(4), 2017, doi 10.1109/TPWRS.2016.2616385. Test: tests/verify_tamu.rs. ferrofire solves from a flat start at tol 1e-10, taps and switched-shunt Bs as stored, area interchange not enforced.\n\n' "$$(date +%F)"; cat target/tamu/report.md) > docs/bench/results/tamu-activsg200-$$(date +%F).md
+	(printf '# ACTIVSg200 against its stored PowerWorld state, %s\n\nCase: MATPOWER 8.1 data/case_ACTIVSg200.m (sha256 in qa/bench/tamu/fetch.sh); Birchfield et al., IEEE Trans. Power Syst. 32(4), 2017, doi 10.1109/TPWRS.2016.2616385. Test: tests/verify_tamu.rs. ferrofire solves from a flat start at tol 1e-10, taps and switched-shunt Bs as stored, area interchange not enforced.\n\n' "$$(date +%F)"; cat target/tamu/report.md) > docs/bench/results/tamu-activsg200-$$(date +%F).md
 bench-report:   # tables, charts and docs/bench/transport-comparison.md from the raw results (needs uv)
-	uv run --with matplotlib python bench/report.py
+	uv run --with matplotlib python qa/bench/report.py
 charts:   # docs/img/charts/*.svg (+ CSVs) and docs/results.md from the committed raw results (needs uv)
-	uv run --with matplotlib python bench/charts.py
+	uv run --with matplotlib python qa/bench/charts.py
 bench-dg: image   # datagram v1 matrix (age, netem loss, per-RTU fan-out, restarts, faults; about 1.5 h) -> docs/bench/results/raw-datagram-v1
-	python3 bench/run_dg.py
+	python3 qa/bench/run_dg.py
 STACK ?= ferrofire
-bench-control: image   # control-latency matrix (breaker flips, generator spin up/down, 1-10 RTUs; hours) -> docs/bench/results/control/$(STACK); STACK=ferrofire (see bench/run_control.py for the env knobs)
-	STACK=$(STACK) python3 bench/run_control.py
-bench-fdmicro: image   # field-device microbench, ferrofire vs stock bennu-field-deviced with a scripted provider (about 2 h, 3 reps) -> docs/bench/results/fdmicro; then: make charts (bench/fdmicro/README.md)
-	python3 bench/fdmicro/run.py
-bench-maxrate: image   # maximum publish rate, ferrofire provider -> ferrofire field device (3 reps, about 1.2 h) -> docs/bench/results/maxrate; then: make charts (bench/maxrate/README.md)
-	SECS=10 python3 bench/maxrate/run.py
-bench-maxrate-control: image   # grid flip latency at each engine dt (bench/run_control.py DT_MS; about 1 h) -> docs/bench/results/maxrate/control/dt<ms>
-	for d in 50 20 10 5 2 1; do DT_MS=$$d REPS=3 RS=1,10 CELLS=breaker:seq:100,breaker:sim:100 OUTDIR=docs/bench/results/maxrate/control/dt$$d python3 bench/run_control.py || exit 1; done
-hil-arduino-fake: src-free   # the UNO Q loopback check against a software fake (bench/hil/run.sh): local, ferrofire in another container, and a broken-DAC negative control
+bench-control: image   # control-latency matrix (breaker flips, generator spin up/down, 1-10 RTUs; hours) -> docs/bench/results/control/$(STACK); STACK=ferrofire (see qa/bench/run_control.py for the env knobs)
+	STACK=$(STACK) python3 qa/bench/run_control.py
+bench-fdmicro: image   # field-device microbench, ferrofire vs stock bennu-field-deviced with a scripted provider (about 2 h, 3 reps) -> docs/bench/results/fdmicro; then: make charts (qa/bench/fdmicro/README.md)
+	python3 qa/bench/fdmicro/run.py
+bench-maxrate: image   # maximum publish rate, ferrofire provider -> ferrofire field device (3 reps, about 1.2 h) -> docs/bench/results/maxrate; then: make charts (qa/bench/maxrate/README.md)
+	SECS=10 python3 qa/bench/maxrate/run.py
+bench-maxrate-control: image   # grid flip latency at each engine dt (qa/bench/run_control.py DT_MS; about 1 h) -> docs/bench/results/maxrate/control/dt<ms>
+	for d in 50 20 10 5 2 1; do DT_MS=$$d REPS=3 RS=1,10 CELLS=breaker:seq:100,breaker:sim:100 OUTDIR=docs/bench/results/maxrate/control/dt$$d python3 qa/bench/run_control.py || exit 1; done
+hil-arduino-fake: src-free   # the UNO Q loopback check against a software fake (qa/bench/hil/run.sh): local, ferrofire in another container, and a broken-DAC negative control
 	$(IN) cargo build --release --bin ferrofire
 	$(call PUBLISH,release/ferrofire)
-	sh bench/hil/run.sh
+	sh qa/bench/hil/run.sh
 hil-arduino: image src-free   # the loopback check against the real board: make hil-arduino HOST=<board ip> [PORT=502] [FERROFIRE_HOST=<jetson ip>] [PWM=1]
 	@test -n "$(HOST)" || { echo "usage: make hil-arduino HOST=<board ip> [PORT=502] [FERROFIRE_HOST=<jetson ip>] [PWM=1]"; exit 2; }
 	$(IN) cargo build --release --bin ferrofire
 	$(call PUBLISH,release/ferrofire)
-	docker run --rm --platform $(PLATFORM) -v $(CURDIR):/src:ro -w /src ff-physics:22.04 python3 -B bench/hil/arduino_check.py --uno $(HOST):$(or $(PORT),502) \
+	docker run --rm --platform $(PLATFORM) -v $(CURDIR):/src:ro -w /src ff-physics:22.04 python3 -B qa/bench/hil/arduino_check.py --uno $(HOST):$(or $(PORT),502) \
 	  --ferrofire-bin target-linux/release/ferrofire $(if $(FERROFIRE_HOST),--ferrofire-host $(FERROFIRE_HOST)) $(if $(PWM),--pwm)
 bench-dg-report:   # docs/bench/datagram-v1-bench.md from the datagram v1 raw results
-	python3 bench/dg_report.py
+	python3 qa/bench/dg_report.py
 FUZZ_TARGETS := request datagram expr model fd_datagram fd_config fd_cmdif fd_modbus fd_modbus_client fd_dnp3 fd_dnp3_master fd_iec61850 fd_iccp fd_mqtt fd_scpi fd_hislip fd_vxi11
 FUZZ_SECS ?= 10
 fuzz-smoke: image   # every fuzz target for $(FUZZ_SECS)s each (CI); crashes land in fuzz/artifacts, turn each into a test
@@ -164,12 +164,12 @@ TP_DOCKER_HOST ?= unix://$(HOME)/.docker/run/docker.sock
 # Set per command, not as a target-specific export: that would leak into prerequisites (dut, image) and build on the wrong daemon.
 TP := DOCKER_HOST=$(TP_DOCKER_HOST)
 testpeers:   # build the ferrofire-testpeers image (opendnp3, libiec61850, tshark, Zeek+ICSNPP, nmap); PLATFORM=linux/amd64 also works
-	$(TP) docker build --platform $(PLATFORM) -t ferrofire-testpeers docker/testpeers
-conformance: dut   # acceptance harness for one protocol vs the stock oracle: make conformance PROTO=dnp3 (see conformance/README.md)
+	$(TP) docker build --platform $(PLATFORM) -t ferrofire-testpeers infra/docker/testpeers
+conformance: dut   # acceptance harness for one protocol vs the stock oracle: make conformance PROTO=dnp3 (see qa/conformance/README.md)
 	@test -n "$(PROTO)" || { echo "usage: make conformance PROTO=dnp3"; exit 2; }
-	$(TP) conformance/run.sh $(PROTO)
-helics: dut   # ferrofire run as a HELICS federate next to a Python controller federate (bench/helics, ww-7mw.4); needs the ff-physics image
-	sh bench/helics/run.sh
+	$(TP) qa/conformance/run.sh $(PROTO)
+helics: dut   # ferrofire run as a HELICS federate next to a Python controller federate (qa/bench/helics, ww-7mw.4); needs the ff-physics image
+	sh qa/bench/helics/run.sh
 feeder-fixtures:   # regenerate tests/fixtures/feeder/{ieee13,ieee123}.{feeder,events}.json with OpenDSS in ff-physics:22.04 (tools/dss-export/README.md)
 	sh tools/dss-export/export.sh fixtures
 ieee13-export:   # the IEEE 13-node feeder file (load model 1) into target/ieee13/ for the ieee13 template (git-ignored)
@@ -178,63 +178,63 @@ ieee123-export:   # the IEEE 123-node feeder file (load model 1) into target/iee
 	sh tools/dss-export/export.sh 123
 ieee8500-export:   # the IEEE 8500 feeder and events files into target/ieee8500/ (git-ignored; about a minute)
 	sh tools/dss-export/export.sh 8500
-ieee8500: image src-free ieee8500-export   # the IEEE 8500 as a ferrofire model: the #[ignore] 8500 tests, ferrofire check and bench models/ieee8500.yaml --seconds 30 -> docs/bench/results/ieee8500-feeder.md (manual gate, not CI; needs make ieee8500-baseline's json for the side by side)
-	sh bench/ieee8500/feeder.sh
-ieee8500-baseline:   # bennu's OpenDSS provider on the IEEE 8500: solve and publish times, bytes, tags (bench/ieee8500/README.md); SECONDS_RUN=60 for a smoke run
-	sh bench/ieee8500/run.sh
-physics: src-free   # bennu's OpenDSS and HELICS providers drive our field device and stock's, same registers (ww-82n; bench/physics/README.md)
+ieee8500: image src-free ieee8500-export   # the IEEE 8500 as a ferrofire model: the #[ignore] 8500 tests, ferrofire check and bench data/models/ieee8500.yaml --seconds 30 -> docs/bench/results/ieee8500-feeder.md (manual gate, not CI; needs make ieee8500-baseline's json for the side by side)
+	sh qa/bench/ieee8500/feeder.sh
+ieee8500-baseline:   # bennu's OpenDSS provider on the IEEE 8500: solve and publish times, bytes, tags (qa/bench/ieee8500/README.md); SECONDS_RUN=60 for a smoke run
+	sh qa/bench/ieee8500/run.sh
+physics: src-free   # bennu's OpenDSS and HELICS providers drive our field device and stock's, same registers (ww-82n; qa/bench/physics/README.md)
 	$(IN) cargo build --release --bin ferrofire
 	$(call PUBLISH,release/ferrofire)
-	sh bench/physics/run.sh $(SCENARIO)
-siren-check: src-free   # bennu's unchanged pybennu-siren on a software LabJack against ferrofire on models/soap.yaml, both directions (docs/siren.md; SAMPLES=300 for the report numbers)
+	sh qa/bench/physics/run.sh $(SCENARIO)
+siren-check: src-free   # bennu's unchanged pybennu-siren on a software LabJack against ferrofire on data/models/soap.yaml, both directions (docs/siren.md; SAMPLES=300 for the report numbers)
 	$(IN) cargo build --release --bin ferrofire
 	$(call PUBLISH,release/ferrofire)
-	sh bench/siren/run.sh
-opc-e2e: dut   # ferrofire opc against a fake RTU, driven by asyncua 2.1.0 in python:3.12-slim (conformance/opc/); one PASS or FAIL line per check
-	conformance/opc/e2e.sh
+	sh qa/bench/siren/run.sh
+opc-e2e: dut   # ferrofire opc against a fake RTU, driven by asyncua 2.1.0 in python:3.12-slim (qa/conformance/opc/); one PASS or FAIL line per check
+	qa/conformance/opc/e2e.sh
 conformance-selftest:   # prove the harness fails on a damaged and on an empty capture (negative control)
-	$(TP) SELFTEST=1 conformance/run.sh dnp3
+	$(TP) SELFTEST=1 qa/conformance/run.sh dnp3
 .PHONY: opc-parity
-opc-parity: dut   # the pinned Python OPC UA gateway and ferrofire opc on the same fake RTUs, both real range configs; PY_GATEWAY=<file> or RANGE=<range checkout> (conformance/opc/parity.sh)
-	conformance/opc/parity.sh
+opc-parity: dut   # the pinned Python OPC UA gateway and ferrofire opc on the same fake RTUs, both real range configs; PY_GATEWAY=<file> or RANGE=<range checkout> (qa/conformance/opc/parity.sh)
+	qa/conformance/opc/parity.sh
 
 differential: dut   # one differential probe against the stock oracle or our binary: make differential PROTO=dnp3 WHO=stock|rust SET=diff|big|out|grp|cfg|ovf|nack|nopv
 	@test -n "$(PROTO)" -a -n "$(WHO)" || { echo "usage: make differential PROTO=dnp3 WHO=stock|rust [SET=diff|big|out|grp|cfg|ovf|nack|nopv]"; exit 2; }
-	$(TP) conformance/differential.sh $(PROTO) $(WHO) $(or $(SET),diff)
+	$(TP) qa/conformance/differential.sh $(PROTO) $(WHO) $(or $(SET),diff)
 diff-dnp3: dut   # our DNP3 outstation vs the recorded stock transcripts, live in containers
-	@for s in diff big out grp cfg ovf nack nopv; do $(TP) conformance/differential.sh dnp3 rust $$s | diff conformance/dnp3/stock-$$s.golden - && echo "dnp3 $$s: byte-equal to stock" || exit 1; done
+	@for s in diff big out grp cfg ovf nack nopv; do $(TP) qa/conformance/differential.sh dnp3 rust $$s | diff qa/conformance/dnp3/stock-$$s.golden - && echo "dnp3 $$s: byte-equal to stock" || exit 1; done
 diff-modbus: dut   # our Modbus server vs the recorded stock transcripts, live in containers
-	@for s in diff waterway edges; do $(TP) conformance/differential.sh modbus rust $$s | diff conformance/modbus/stock-$$s.golden - && echo "modbus $$s: byte-equal to stock" || exit 1; done
+	@for s in diff waterway edges; do $(TP) qa/conformance/differential.sh modbus rust $$s | diff qa/conformance/modbus/stock-$$s.golden - && echo "modbus $$s: byte-equal to stock" || exit 1; done
 diff-udp: dut   # our DNP3 outstation on udp:// (ww-8l7) vs the recorded stock TCP transcripts: the same requests as datagrams
 	@mkdir -p target; for s in diff big out grp cfg ovf nack nopv; do \
-	  sed 's/^second connection: closed$$/second connection: skipped on udp/' conformance/dnp3/stock-$$s.golden > target/udp-want.txt; \
-	  UDP=20000 $(TP) conformance/differential.sh dnp3 rust $$s | diff target/udp-want.txt - && echo "dnp3 $$s on udp: byte-equal to stock" || exit 1; done
+	  sed 's/^second connection: closed$$/second connection: skipped on udp/' qa/conformance/dnp3/stock-$$s.golden > target/udp-want.txt; \
+	  UDP=20000 $(TP) qa/conformance/differential.sh dnp3 rust $$s | diff target/udp-want.txt - && echo "dnp3 $$s on udp: byte-equal to stock" || exit 1; done
 SERIAL_SETTINGS := \# serial line: 9600 8N1 flow=none raw
 diff-serial: dut   # both servers on a serial line (a paced 9600 8N1 pty relayed to the TCP port, ww-8k4, ww-y51) vs the stock transcripts and port settings
-	@mkdir -p target; for s in diff waterway edges; do g=conformance/modbus/stock-serial-$$s.golden; [ -f $$g ] || g=conformance/modbus/stock-$$s.golden; \
+	@mkdir -p target; for s in diff waterway edges; do g=qa/conformance/modbus/stock-serial-$$s.golden; [ -f $$g ] || g=qa/conformance/modbus/stock-$$s.golden; \
 	  { cat $$g; echo "$(SERIAL_SETTINGS)"; } > target/serial-want.txt; \
-	  SERIAL=listen:5502 $(TP) conformance/differential.sh modbus $(or $(WHO),rust) $$s 2>/dev/null | diff target/serial-want.txt - && echo "modbus $$s on serial: byte-equal to stock" || exit 1; done
-	@for s in diff big out grp cfg ovf nack nopv; do g=conformance/dnp3/stock-serial-$$s.golden; [ -f $$g ] || g=conformance/dnp3/stock-$$s.golden; \
+	  SERIAL=listen:5502 $(TP) qa/conformance/differential.sh modbus $(or $(WHO),rust) $$s 2>/dev/null | diff target/serial-want.txt - && echo "modbus $$s on serial: byte-equal to stock" || exit 1; done
+	@for s in diff big out grp cfg ovf nack nopv; do g=qa/conformance/dnp3/stock-serial-$$s.golden; [ -f $$g ] || g=qa/conformance/dnp3/stock-$$s.golden; \
 	  { cat $$g; echo "$(SERIAL_SETTINGS)"; } > target/serial-want.txt; \
-	  SERIAL=listen:20000 $(TP) conformance/differential.sh dnp3 $(or $(WHO),rust) $$s 2>/dev/null | diff target/serial-want.txt - && echo "dnp3 $$s on serial: byte-equal to stock" || exit 1; done
+	  SERIAL=listen:20000 $(TP) qa/conformance/differential.sh dnp3 $(or $(WHO),rust) $$s 2>/dev/null | diff target/serial-want.txt - && echo "dnp3 $$s on serial: byte-equal to stock" || exit 1; done
 diff-serial-mismatch: dut   # negative control: on a line at another speed or parity neither stock nor ours may give the stock transcript (WHO=stock rust)
 	@mkdir -p target; for line in 19200-8N1 9600-8E1; do for who in $(or $(WHO),stock rust); do \
 	  for job in modbus,5502,waterway dnp3,20000,big; do p=$${job%%,*}; rest=$${job#*,}; port=$${rest%%,*}; set=$${rest#*,}; \
-	    SERIAL=listen:$$port SERIAL_LINE=$$line $(TP) conformance/differential.sh $$p $$who $$set 2>target/serial-mismatch.err >target/serial-mismatch.txt; \
-	    if diff -q conformance/$$p/stock-$$set.golden target/serial-mismatch.txt >/dev/null; then echo "$$p $$who at $$line: talks, it should not"; exit 1; fi; \
+	    SERIAL=listen:$$port SERIAL_LINE=$$line $(TP) qa/conformance/differential.sh $$p $$who $$set 2>target/serial-mismatch.err >target/serial-mismatch.txt; \
+	    if diff -q qa/conformance/$$p/stock-$$set.golden target/serial-mismatch.txt >/dev/null; then echo "$$p $$who at $$line: talks, it should not"; exit 1; fi; \
 	    grep -q MISMATCH target/serial-mismatch.err || { echo "$$p $$who at $$line: the relay saw no mismatch"; exit 1; }; \
 	    echo "$$p $$who at $$line: no stock transcript, as it should ($$(grep -m1 MISMATCH target/serial-mismatch.err))"; \
 	  done; done; done
 
-bench-vol-test:   # bench/vol.py tests: need docker and ff-rust:22.04, make and remove one scratch volume
-	$(TP) python3 bench/test_vol.py
-modbac-image:   # build ff-modbac:22.04, the BACnet module image (modules/bacnet/Dockerfile: ff-physics + bacpypes3)
-	$(TP) docker build --platform $(PLATFORM) -t ff-modbac:22.04 modules/bacnet
+bench-vol-test:   # qa/bench/vol.py tests: need docker and ff-rust:22.04, make and remove one scratch volume
+	$(TP) python3 qa/bench/test_vol.py
+modbac-image:   # build ff-modbac:22.04, the BACnet module image (data/modules/bacnet/Dockerfile: ff-physics + bacpypes3)
+	$(TP) docker build --platform $(PLATFORM) -t ff-modbac:22.04 data/modules/bacnet
 modbac-test: modbac-image   # the BACnet module's tests (pytest, a scripted device and a bacpypes3 peer) in ff-modbac
-	$(TP) docker run --rm --platform $(PLATFORM) -e PYTHONDONTWRITEBYTECODE=1 -v $(CURDIR):/src -w /src/modules/bacnet ff-modbac:22.04 python3 -m pytest -q -p no:cacheprovider test_module.py
+	$(TP) docker run --rm --platform $(PLATFORM) -e PYTHONDONTWRITEBYTECODE=1 -v $(CURDIR):/src -w /src/data/modules/bacnet ff-modbac:22.04 python3 -m pytest -q -p no:cacheprovider test_module.py
 
-bacnet-peer:   # opt-in BACnet4J peer lane (conformance/README.md): make bacnet-peer WHO=rust|stock BACNET4J_IMAGE=...; skips without the image
-	$(TP) conformance/bacnet-peer/peer.sh $(or $(WHO),rust)
+bacnet-peer:   # opt-in BACnet4J peer lane (qa/conformance/README.md): make bacnet-peer WHO=rust|stock BACNET4J_IMAGE=...; skips without the image
+	$(TP) qa/conformance/bacnet-peer/peer.sh $(or $(WHO),rust)
 
 web:   # build the studio editor (Node on the host, not in the container) -> studio/web/dist, embedded by the next cargo build
 	cd studio/web && npm ci && npm run build
@@ -244,13 +244,13 @@ e2e-up: web   # start the release studio for browser tests: container ff-e2e on 
 	$(IN) cargo build --release
 	-docker stop ff-e2e >/dev/null 2>&1
 	docker run -d --rm --name ff-e2e --platform $(PLATFORM) -p 127.0.0.1:17654:7654 -v $(CURDIR):/src $(VOLMNT) -w /src $(IMAGE) \
-	  sh -c 'mkdir -p /tmp/e2e && cp models/ieee9.yaml models/lock-and-dam.yaml models/tank-start-stop.yaml /tmp/e2e/ && cp tests/fixtures/feeder/ieee13.feeder.json /tmp/e2e/ && cp tests/fixtures/feeder/ieee13.e2e.yaml /tmp/e2e/ieee13.yaml && F=target-linux/release/ferrofire R=tests/fixtures/range/e2e && ($$F run $$R/model.yaml --server tcp://127.0.0.2:5555 --publish "udp://127.0.0.2;239.0.0.1:40000" >/tmp/e2e-provider.log 2>&1 &) && ($$F field-device --file $$R/injects/override/e2e-fd_config.xml --control tcp://127.0.0.3:1340 >/tmp/e2e-fd.log 2>&1 &) && ($$F opc --config $$R/injects/opc_gateway.json --control tcp://127.0.0.6:1340 >/tmp/e2e-opc.log 2>&1 &) && exec $$F studio --dir /tmp/e2e --range $$R --range-allow-loopback --listen 0.0.0.0:7654 --token e2e' >/dev/null
+	  sh -c 'mkdir -p /tmp/e2e && cp data/models/ieee9.yaml data/models/lock-and-dam.yaml data/models/tank-start-stop.yaml /tmp/e2e/ && cp tests/fixtures/feeder/ieee13.feeder.json /tmp/e2e/ && cp tests/fixtures/feeder/ieee13.e2e.yaml /tmp/e2e/ieee13.yaml && F=target-linux/release/ferrofire R=tests/fixtures/range/e2e && ($$F run $$R/model.yaml --server tcp://127.0.0.2:5555 --publish "udp://127.0.0.2;239.0.0.1:40000" >/tmp/e2e-provider.log 2>&1 &) && ($$F field-device --file $$R/injects/override/e2e-fd_config.xml --control tcp://127.0.0.3:1340 >/tmp/e2e-fd.log 2>&1 &) && ($$F opc --config $$R/injects/opc_gateway.json --control tcp://127.0.0.6:1340 >/tmp/e2e-opc.log 2>&1 &) && exec $$F studio --dir /tmp/e2e --range $$R --range-allow-loopback --listen 0.0.0.0:7654 --token e2e' >/dev/null
 	n=0; until curl -sf http://127.0.0.1:17654/ >/dev/null; do n=$$((n+1)); [ $$n -lt 60 ] || { docker logs ff-e2e; docker stop ff-e2e; exit 1; }; sleep 1; done
 e2e-down:   # stop the e2e studio container (fine if none runs)
 	-docker stop ff-e2e >/dev/null 2>&1
 web-e2e: web e2e-up   # browser proof: Playwright on the host in Chrome against the e2e studio
 	cd studio/web && npx playwright test; rc=$$?; $(MAKE) -C $(CURDIR) e2e-down; exit $$rc
-gallery: web e2e-up   # sharp screenshots (2x, dark and light) of every main view and element crops -> target/gallery; the studio's scratch models, models/ untouched
+gallery: web e2e-up   # sharp screenshots (2x, dark and light) of every main view and element crops -> target/gallery; the studio's scratch models, data/models/ untouched
 	mkdir -p target/gallery && rm -f target/gallery/*.png
 	cd studio/web && node e2e/gallery.mjs 'http://127.0.0.1:17654/?token=e2e' ../../target/gallery; rc=$$?; $(MAKE) -C $(CURDIR) e2e-down; exit $$rc
 
