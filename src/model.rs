@@ -5,7 +5,7 @@
 //! Every named quantity lives in one `Vec<f64>` of slots; expressions are compiled against it.
 //! Outputs with an `expr` own a slot; an output without one republishes the input/state/body field of that name.
 
-use crate::expr::{compile, Node};
+use crate::expr::{compile, Cached, Node};
 use crate::helics::HelicsDef;
 use crate::hint::did_you_mean;
 use crate::hw::{self, Device, DeviceSpec};
@@ -468,7 +468,7 @@ pub struct Model {
     resets: Vec<(usize, Node, Node)>,
     bodies: Vec<Body>,
     lines: Vec<LineRt>,
-    eval_order: Vec<(usize, Node)>, // output slots with their expression, dependency order
+    eval_order: Vec<(usize, Cached)>, // output slots with their expression, dependency order
     /// Island sums of the pass in `eval`; kept to reuse its allocation.
     island_memo: crate::expr::IslandMemo,
     published: Vec<(String, Kind, usize)>,
@@ -1132,7 +1132,7 @@ fn compile_motion(
 }
 
 /// Expression outputs, compiled and put in dependency order.
-fn compile_outputs(doc: &Doc, decl: &Decl, syms: &Syms) -> Result<Vec<(usize, Node)>, String> {
+fn compile_outputs(doc: &Doc, decl: &Decl, syms: &Syms) -> Result<Vec<(usize, Cached)>, String> {
     let slots = &decl.outs;
     let mut exprs: Vec<(usize, Node)> = vec![];
     for (h, es) in decl.hw.iter().zip(&decl.hw_exprs) {
@@ -1154,7 +1154,10 @@ fn compile_outputs(doc: &Doc, decl: &Decl, syms: &Syms) -> Result<Vec<(usize, No
     order
         .iter_mut()
         .for_each(|(_, n)| n.share_islands(&mut pool));
-    Ok(order)
+    Ok(order
+        .into_iter()
+        .map(|(s, n)| (s, Cached::new(n)))
+        .collect())
 }
 
 /// Refused write tags: the wire-driven ones plus each slack unit's `mw` (the solver sets it).
@@ -1430,7 +1433,7 @@ impl Model {
     fn eval(&mut self) {
         // every input of an island sum is final before it is read, so one island's sum is found once for the pass
         self.island_memo.clear();
-        for (slot, f) in &self.eval_order {
+        for (slot, f) in &mut self.eval_order {
             self.v[*slot] = f.eval_in(&self.v, &mut self.island_memo);
         }
     }
@@ -1937,5 +1940,27 @@ mod tests {
         assert_eq!(m.get("a"), Some(Value::Analog(10.5)));
         assert_eq!(m.get("b"), Some(Value::Analog(11.5)));
         assert_eq!(m.get("f"), Some(Value::Binary(true)));
+    }
+
+    /// Every input of an output is a slot, so an output that reads time, a clock or a random draw is found again
+    /// whenever its slot moved, and one that reads a held value keeps it.
+    #[test]
+    fn outputs_of_time_and_noise_change_each_step_and_constants_stay() {
+        let y = "version: 1\ndt: 0.1\ninputs:\n  u: {type: analog}\nstates:\n  clk: {ode: \"1\", init: 0}\noutputs:\n  t2: {type: analog, expr: \"clk * 2\"}\n  n: {type: analog, expr: \"gauss(3, floor(clk / 0.1 + 1e-3))\"}\n  k: {type: analog, expr: \"4 + 1\"}\n  hold: {type: analog, expr: \"u + 1\"}\n";
+        let mut m = Model::load(y).unwrap();
+        m.apply_writes(&[("u".into(), Value::Analog(2.0))]);
+        let get = |m: &Model, t: &str| m.peek(t).unwrap();
+        let mut last = f64::NAN;
+        for step in 1..=20 {
+            m.step(0.1);
+            let c = get(&m, "clk");
+            assert_eq!(get(&m, "t2"), c * 2.0);
+            let n = get(&m, "n");
+            assert!(n != last && n.is_finite(), "step {step}");
+            last = n;
+            assert_eq!((get(&m, "k"), get(&m, "hold")), (5.0, 3.0), "step {step}");
+        }
+        m.apply_writes(&[("u".into(), Value::Analog(9.0))]);
+        assert_eq!(get(&m, "hold"), 10.0);
     }
 }
