@@ -262,30 +262,6 @@ fn model_key_publish_full_rate_and_the_flag() {
 }
 
 #[test]
-fn top_receives_only_the_points_sent_this_tick() {
-    let outs: String = (0..10)
-        .map(|i| format!("  fsc.a{i}: {{type: analog, expr: \"{i}\"}}\n"))
-        .collect();
-    let mut m = Model::load(&format!("version: 1\ndt: 0.1\noutputs:\n{outs}")).unwrap();
-    let sh = Mutex::new(Shared::default());
-    let log = Arc::new(Mutex::new(vec![]));
-    let spread = Target::all_spread(Box::new(Sink(log.clone())), 5);
-    let mut snap = vec![];
-    let mut seen = vec![];
-    for k in 0..5 {
-        tick_and_publish(&mut m, &sh, std::slice::from_ref(&spread), &mut snap, k, 1);
-        let n = ferrofire::top::tags(std::time::Instant::now())
-            .iter()
-            .filter(|(t, _, _)| t.starts_with("fsc."))
-            .count();
-        seen.push(n);
-    }
-    // ten points in chunks of two: top holds only what has gone out so far
-    assert_eq!(seen, [2, 4, 6, 8, 10]);
-    assert_eq!(log.lock().unwrap().len(), 5);
-}
-
-#[test]
 fn udp_endpoints_and_senders() {
     let (iface, dest) = parse_udp("udp://10.1.1.2;239.0.0.1:40000").unwrap();
     assert_eq!(

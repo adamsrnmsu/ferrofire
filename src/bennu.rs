@@ -946,7 +946,12 @@ pub fn tick_and_publish(
         thread_local!(static SENT: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) });
         SENT.with_borrow_mut(|sent| {
             publish_all(targets, snap, k / every, sent);
-            crate::top::publish(sent.iter().map(|&i| &snap[i]), Instant::now());
+            let now = Instant::now();
+            if crate::top::take_fill() {
+                crate::top::publish(snap.iter(), now); // a viewer just came: give it every tag, not only this tick's chunk
+            } else {
+                crate::top::publish(sent.iter().map(|&i| &snap[i]), now);
+            }
         });
     }
 }

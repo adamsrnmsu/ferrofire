@@ -21,6 +21,7 @@ fn body(resp: &str) -> &str {
 
 #[test]
 fn serves_the_live_table_as_html_and_json_with_age_and_staleness() {
+    top::watch(); // the table keeps nothing until a viewer exists
     top::publish(
         &[
             ("gt.fresh".into(), Value::Analog(1.5)),
