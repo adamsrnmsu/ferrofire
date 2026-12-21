@@ -5,11 +5,15 @@ PLATFORM ?= linux/arm64
 # several containers building at once read crates their neighbours had just written and failed with E0463 "can't find crate" (3 of 6 clean builds in
 # 3-container rounds; 0 of 6 with the target dir on a named volume, 0 of 15 with 4 jobs). This is a mitigation, not a cure: the bind mount is still the cause, and a named
 # volume would remove it. 4 jobs costs clean-build time (about 3m55s against 2m14s at the default). `make CARGO_JOBS=8` to trade the margin for speed.
-CARGO_JOBS ?= 4
+# With the named volume (TARGET_VOLUME=1, the default) there is no virtiofs, so the cap is off and cargo uses one job per core of the container.
+# The bind mount (TARGET_VOLUME=0, used by CI) keeps 4 jobs.
+CARGO_JOBS ?= $(if $(filter 1,$(TARGET_VOLUME)),,4)
 # Memory (ferrofire-5ms: "collect2: ld terminated with signal 9" linking llvm-cov test binaries while the Docker VM had 31 GiB): measured on the
 # 64 GiB VM, two clean instrumented builds (cargo build --tests under cargo llvm-cov's flags) at once in separate containers at 4 jobs: the largest
 # link is 1.10 GiB resident (studio_mcp; 256 links, none above 1.1 GiB), a container peaks at 6.2 GiB, both together 12.3 GiB, no kill. The kills were the VM
-# running out under several workflows' builds and test runs at 31 GiB, not one link: keep Docker Desktop's memory at 64 GiB; lld, mold and a debuginfo cut are not needed.
+# running out under several workflows' builds and test runs at 31 GiB, not one link: keep Docker Desktop's memory at 64 GiB.
+# Link time (perf wymg.3): dev and test builds link with the toolchain's rust-lld and keep line tables only (an incremental rebuild after a change to src/lib.rs
+# fell from a median of 231 s to 24 s, measured at the old 4-job cap against no cap with lld and line tables). `make DEV_DEBUG=full` gives full debug info for a debugger. `make DEV_LLD=0` links with GNU ld. Release builds and fuzz builds do not use these: they run through $(INR), which has no RUSTFLAGS.
 # Where cargo builds (ferrofire-649): TARGET_VOLUME=1 (default) puts target-linux on a per-worktree Docker named volume (ff-target-<dir>-<hash>, mounted
 # over /src/target-linux after the /src bind mount, so the in-container path is unchanged), which removes the virtiofs cause described above.
 # `make TARGET_VOLUME=0 ...` restores the plain bind mount. Host-side readers get binaries through PUBLISH (copies into the host's target-linux/).
@@ -18,8 +22,21 @@ TARGET_VOL := $(shell tools/target-volume.sh $(CURDIR))
 VOLMNT := $(if $(filter 1,$(TARGET_VOLUME)),-v $(TARGET_VOL):/src/target-linux)
 # crapper, dryer and mutator fetch their tree-sitter grammar on first use; keeping it in the build dir means one download per
 # worktree (and one CI cache), not one per container run.
-DOCKER_RUN := docker run --rm --platform $(PLATFORM) -v $(CURDIR):/src $(VOLMNT) -w /src -e CARGO_TARGET_DIR=/src/target-linux -e CARGO_BUILD_JOBS=$(CARGO_JOBS) -e NEXTEST_PROFILE -e TREE_SITTER_LANGUAGE_PACK_CACHE_DIR=/src/target-linux/tree-sitter-grammars
+DEV_DEBUG ?= line-tables-only
+DEV_LLD ?= 1
+RUST_TC := $(shell sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+RUST_HOST := $(if $(findstring arm64,$(PLATFORM)),aarch64,x86_64)-unknown-linux-gnu
+GCC_LD := /root/.rustup/toolchains/$(RUST_TC)-$(RUST_HOST)/lib/rustlib/$(RUST_HOST)/bin/gcc-ld
+# RUSTFLAGS has spaces, so it goes to docker by name (-e RUSTFLAGS) from make's environment: IN is passed on as one word list to tools/mutate-changed.sh and must hold no quotes or spaces inside a word.
+ifeq ($(DEV_LLD),1)
+export RUSTFLAGS := -C link-arg=-fuse-ld=lld -C link-arg=-B$(GCC_LD)
+DEV_ENV := -e RUSTFLAGS
+endif
+DOCKER_BASE := docker run --rm --platform $(PLATFORM) -v $(CURDIR):/src $(VOLMNT) -w /src -e CARGO_TARGET_DIR=/src/target-linux $(if $(CARGO_JOBS),-e CARGO_BUILD_JOBS=$(CARGO_JOBS)) -e NEXTEST_PROFILE -e TREE_SITTER_LANGUAGE_PACK_CACHE_DIR=/src/target-linux/tree-sitter-grammars
+DOCKER_RUN := $(DOCKER_BASE) -e CARGO_PROFILE_DEV_DEBUG=$(DEV_DEBUG) $(DEV_ENV)
 IN := $(DOCKER_RUN) $(IMAGE)
+# INR: the same container without the dev link flags, for release builds and cargo-fuzz (nightly, its own sanitizer flags).
+INR := $(DOCKER_BASE) $(IMAGE)
 # $(call PUBLISH,debug/ferrofire ...): copy those files from the container's target-linux to the host's target-linux/, for what runs outside the build
 # container (conformance, bench and hil scripts, scp to a board). Nothing to do with TARGET_VOLUME=0, where the host dir is the build dir.
 PUBLISH = $(if $(VOLMNT),$(DOCKER_RUN) -v $(CURDIR)/target-linux:/out $(IMAGE) sh -c 'for f in $(1); do mkdir -p /out/$$(dirname $$f) && cp -f target-linux/$$f /out/$$f; done')
@@ -114,7 +131,7 @@ mutate-changed: image src-free   # mutator on the src/ lines changed since BASE 
 bench: image   # historical zmq vs nng benchmark matrix (NNG dropped 2026-11-09; needs the old nng build, ~1.2 h) -> docs/bench/results/raw; then: make bench-report
 	python3 qa/bench/run.py
 lock-and-dam-bench: image src-free   # one hour of lock-and-dam at dt 0.1, p99 < 1 ms (manual, not in check)
-	$(IN) cargo test --release --test water -- --ignored one_hour_in_real_time --nocapture
+	$(INR) cargo test --release --test water -- --ignored one_hour_in_real_time --nocapture
 tamu: image src-free   # ACTIVSg200 vs its stored PowerWorld state (manual, not in check; fetches into target/tamu) -> docs/bench/results/tamu-activsg200-<date>.md
 	qa/bench/tamu/fetch.sh
 	$(IN) cargo test --test verify_tamu -- --ignored --nocapture
@@ -135,12 +152,12 @@ bench-maxrate: image   # maximum publish rate, ferrofire provider -> ferrofire f
 bench-maxrate-control: image   # grid flip latency at each engine dt (qa/bench/run_control.py DT_MS; about 1 h) -> docs/bench/results/maxrate/control/dt<ms>
 	for d in 50 20 10 5 2 1; do DT_MS=$$d REPS=3 RS=1,10 CELLS=breaker:seq:100,breaker:sim:100 OUTDIR=docs/bench/results/maxrate/control/dt$$d python3 qa/bench/run_control.py || exit 1; done
 hil-arduino-fake: src-free   # the UNO Q loopback check against a software fake (qa/bench/hil/run.sh): local, ferrofire in another container, and a broken-DAC negative control
-	$(IN) cargo build --release --bin ferrofire
+	$(INR) cargo build --release --bin ferrofire
 	$(call PUBLISH,release/ferrofire)
 	sh qa/bench/hil/run.sh
 hil-arduino: image src-free   # the loopback check against the real board: make hil-arduino HOST=<board ip> [PORT=502] [FERROFIRE_HOST=<jetson ip>] [PWM=1]
 	@test -n "$(HOST)" || { echo "usage: make hil-arduino HOST=<board ip> [PORT=502] [FERROFIRE_HOST=<jetson ip>] [PWM=1]"; exit 2; }
-	$(IN) cargo build --release --bin ferrofire
+	$(INR) cargo build --release --bin ferrofire
 	$(call PUBLISH,release/ferrofire)
 	docker run --rm --platform $(PLATFORM) -v $(CURDIR):/src:ro -w /src ff-physics:22.04 python3 -B qa/bench/hil/arduino_check.py --uno $(HOST):$(or $(PORT),502) \
 	  --ferrofire-bin target-linux/release/ferrofire $(if $(FERROFIRE_HOST),--ferrofire-host $(FERROFIRE_HOST)) $(if $(PWM),--pwm)
@@ -149,14 +166,14 @@ bench-dg-report:   # docs/bench/datagram-v1-bench.md from the datagram v1 raw re
 FUZZ_TARGETS := request datagram expr model fd_datagram fd_config fd_cmdif fd_modbus fd_modbus_client fd_dnp3 fd_dnp3_master fd_iec61850 fd_iccp fd_mqtt fd_scpi fd_hislip fd_vxi11
 FUZZ_SECS ?= 10
 fuzz-smoke: image   # every fuzz target for $(FUZZ_SECS)s each (CI); crashes land in fuzz/artifacts, turn each into a test
-	$(IN) bash -c 'cd fuzz && for t in $(FUZZ_TARGETS); do cargo +nightly fuzz run $$t -- -max_total_time=$(FUZZ_SECS) -max_len=4096 || exit 1; done'
+	$(INR) bash -c 'cd fuzz && for t in $(FUZZ_TARGETS); do cargo +nightly fuzz run $$t -- -max_total_time=$(FUZZ_SECS) -max_len=4096 || exit 1; done'
 # CI form of fuzz-smoke: build every target once, then run the prebuilt binaries two at a time (any failing target fails the make).
 # cargo-fuzz puts the binaries in <target dir>/<host triple>/release; corpus and artifacts live under fuzz/ as in fuzz-smoke.
 fuzz-smoke-ci: image
-	$(IN) bash -c 'set -e; cd fuzz && cargo +nightly fuzz build; d=/src/target-linux/$$(rustc +nightly -vV | sed -n "s/^host: //p")/release; \
+	$(INR) bash -c 'set -e; cd fuzz && cargo +nightly fuzz build; d=/src/target-linux/$$(rustc +nightly -vV | sed -n "s/^host: //p")/release; \
 	  printf "%s\n" $(FUZZ_TARGETS) | xargs -P2 -I{} bash -c "test -x $$d/{} && mkdir -p corpus/{} artifacts/{} && $$d/{} -max_total_time=$(FUZZ_SECS) -max_len=4096 -artifact_prefix=artifacts/{}/ corpus/{}"'
 fuzz: image   # one target until it finds something: make fuzz T=expr (T defaults to request); Ctrl-C to stop
-	$(IN) bash -c 'cd fuzz && cargo +nightly fuzz run $(or $(T),request)'
+	$(INR) bash -c 'cd fuzz && cargo +nightly fuzz run $(or $(T),request)'
 check: fmt-check lint test crap dry deny   # every gate except mutate
 # The stock oracle image ffc-stock-2026.11.03:22.04 (bennu v2026.11.03) and ferrofire-testpeers live on Docker Desktop's daemon, so the
 # conformance targets use it. Override with TP_DOCKER_HOST=unix:///var/run/docker.sock (any daemon that has both images).
@@ -183,11 +200,11 @@ ieee8500: image src-free ieee8500-export   # the IEEE 8500 as a ferrofire model:
 ieee8500-baseline:   # bennu's OpenDSS provider on the IEEE 8500: solve and publish times, bytes, tags (qa/bench/ieee8500/README.md); SECONDS_RUN=60 for a smoke run
 	sh qa/bench/ieee8500/run.sh
 physics: src-free   # bennu's OpenDSS and HELICS providers drive our field device and stock's, same registers (ww-82n; qa/bench/physics/README.md)
-	$(IN) cargo build --release --bin ferrofire
+	$(INR) cargo build --release --bin ferrofire
 	$(call PUBLISH,release/ferrofire)
 	sh qa/bench/physics/run.sh $(SCENARIO)
 siren-check: src-free   # bennu's unchanged pybennu-siren on a software LabJack against ferrofire on data/models/soap.yaml, both directions (docs/siren.md; SAMPLES=300 for the report numbers)
-	$(IN) cargo build --release --bin ferrofire
+	$(INR) cargo build --release --bin ferrofire
 	$(call PUBLISH,release/ferrofire)
 	sh qa/bench/siren/run.sh
 opc-e2e: dut   # ferrofire opc against a fake RTU, driven by asyncua 2.1.0 in python:3.12-slim (qa/conformance/opc/); one PASS or FAIL line per check
@@ -241,7 +258,7 @@ web:   # build the studio editor (Node on the host, not in the container) -> stu
 web-check:   # editor gates: tsc --noEmit (strict), vitest, licence check
 	cd studio/web && npm ci && npm run check
 e2e-up: web   # start the release studio for browser tests: container ff-e2e on 127.0.0.1:17654, token e2e, scratch models ieee9 + lock-and-dam + ieee13 (feeder), and a small range (tests/fixtures/range/e2e: provider, one live and one dead field device, an OPC UA gateway)
-	$(IN) cargo build --release
+	$(INR) cargo build --release
 	-docker stop ff-e2e >/dev/null 2>&1
 	docker run -d --rm --name ff-e2e --platform $(PLATFORM) -p 127.0.0.1:17654:7654 -v $(CURDIR):/src $(VOLMNT) -w /src $(IMAGE) \
 	  sh -c 'mkdir -p /tmp/e2e && cp data/models/ieee9.yaml data/models/lock-and-dam.yaml data/models/tank-start-stop.yaml /tmp/e2e/ && cp tests/fixtures/feeder/ieee13.feeder.json /tmp/e2e/ && cp tests/fixtures/feeder/ieee13.e2e.yaml /tmp/e2e/ieee13.yaml && F=target-linux/release/ferrofire R=tests/fixtures/range/e2e && ($$F run $$R/model.yaml --server tcp://127.0.0.2:5555 --publish "udp://127.0.0.2;239.0.0.1:40000" >/tmp/e2e-provider.log 2>&1 &) && ($$F field-device --file $$R/injects/override/e2e-fd_config.xml --control tcp://127.0.0.3:1340 >/tmp/e2e-fd.log 2>&1 &) && ($$F opc --config $$R/injects/opc_gateway.json --control tcp://127.0.0.6:1340 >/tmp/e2e-opc.log 2>&1 &) && exec $$F studio --dir /tmp/e2e --range $$R --range-allow-loopback --listen 0.0.0.0:7654 --token e2e' >/dev/null
