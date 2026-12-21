@@ -69,8 +69,8 @@ golden-cpf-committed:  # the PV and QV goldens (case9, case14) from MATPOWER 8.1
 	tools/golden-cpf.sh
 golden-opf-committed:  # the DC OPF and MIPS goldens (case9, case14, the t_mips problems) from MATPOWER 8.1 rundcopf, mips and qps_mips in GNU Octave -> tests/golden/committed (commit the result; needs docker and network)
 	tools/golden-opf.sh
-test: golden image src-free   # unit + integration tests in the container (no cargo needed on the host)
-	$(IN) cargo test
+test: golden image src-free   # unit + integration tests in the container with cargo-nextest, every test at once (no cargo needed on the host)
+	$(IN) cargo nextest run --no-fail-fast
 test-one: image src-free   # one tests/ binary in the container: make test-one T=analyze_power ARGS="name"
 	$(IN) cargo test --test $(T) $(ARGS)
 netns: image src-free   # ww-1df.27: RADIO publisher in a private netns with one interface address (needs a privileged container: CAP_SYS_ADMIN, /dev/net/tun)
