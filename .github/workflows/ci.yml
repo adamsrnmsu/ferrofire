@@ -138,6 +138,12 @@ jobs:
       # the dependency build cache can bring an old grammar owned by the runner user (a change under infra/docker/ misses).
       - name: Hand the restored grammar to root
         run: if [ -d target-linux/tree-sitter-grammars ]; then sudo chown -R 0:0 target-linux/tree-sitter-grammars; fi
+      # The make container does not pass extra env vars and cargo llvm-cov has no --config flag, so a config file sets it. The ferrofire crate builds at opt-level 1
+      # (Cargo.toml says 2 for local runs) and its dependencies stay at 2. Locally this cut the CPU time of the build by about 40 %.
+      - name: Set opt-level 1 for the ferrofire crate
+        run: |
+          mkdir -p .cargo
+          printf '[profile.dev.package.ferrofire]\nopt-level = 1\n' > .cargo/config.toml
       # crap depends on golden and image; its cargo llvm-cov run is the only test run in CI (no doctests exist in src).
       - name: Tests under coverage, then the CRAP gate
         env:
@@ -256,6 +262,11 @@ jobs:
       # Catches a plain-feature compile break without a separate release build.
       - name: Check
         run: cargo check --release --locked
+      # Same as the coverage job: the ferrofire crate builds at opt-level 1 and the dependencies stay at 2. The cached dependency build is not affected.
+      - name: Set opt-level 1 for the ferrofire crate
+        run: |
+          mkdir -p .cargo
+          printf '[profile.release.package.ferrofire]\nopt-level = 1\n' > .cargo/config.toml
       # Unit and integration tests in one call, so the crate compiles once (the studio binary is built along with them).
       # The skip names are unique, so applying them to every test binary is harmless.
       - name: Unit and integration tests that run on macOS
