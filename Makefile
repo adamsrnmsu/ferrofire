@@ -54,7 +54,7 @@ MUTATE_TIMEOUT ?= 1200
 MUTATE_TEST = timeout -k 10 $(MUTATE_TIMEOUT) cargo test
 
 ANALYZE_CASES := case9 case14 case30 case57 case118 case300
-.PHONY: test-one siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist opc-e2e bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bench-vol-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden golden-hw golden-analyze-committed golden-cpf-committed golden-opf-committed linux crap dry deny mutate mutate-changed fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu
+.PHONY: test-one siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist opc-e2e bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bench-vol-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden golden-hw golden-analyze-committed golden-cpf-committed golden-opf-committed linux crap dry deny mutate mutate-changed fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu perf
 help:    # list targets
 	@grep -E '^[a-z0-9-]+:.*#' $(MAKEFILE_LIST) | sed -E 's/^([a-z0-9-]+):[^#]*#/\1\t/'
 src-free:   # fail fast while make mutate is rewriting src/
@@ -90,6 +90,9 @@ test: golden image src-free   # unit + integration tests in the container with c
 	$(IN) cargo nextest run --no-fail-fast
 test-one: image src-free   # one tests/ binary in the container: make test-one T=analyze_power ARGS="name"
 	$(IN) cargo test --test $(T) $(ARGS)
+perf: image src-free   # runtime bench suite (qa/bench/perf/README.md): one pass, "B name seconds" lines; run qa/bench/perf/prep.sh once first
+	$(IN) sh -c 'mkdir -p target-linux/perf-bin && cargo build --release --bin ferrofire --example perfbench && cp target-linux/release/ferrofire target-linux/release/examples/perfbench target-linux/perf-bin/'
+	$(IN) bash qa/bench/perf/suite.sh target-linux/perf-bin
 netns: image src-free   # ww-1df.27: RADIO publisher in a private netns with one interface address (needs a privileged container: CAP_SYS_ADMIN, /dev/net/tun)
 	$(subst docker run --rm,docker run --rm --privileged,$(IN)) cargo test --test netns -- --nocapture
 wireshark:   # tshark + Lua: datagram v1 test vector, and iccp.lua over tests/pcaps/iccp (field goldens, 0 malformed; host tool, not in check)
