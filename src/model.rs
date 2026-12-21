@@ -469,6 +469,8 @@ pub struct Model {
     bodies: Vec<Body>,
     lines: Vec<LineRt>,
     eval_order: Vec<(usize, Node)>, // output slots with their expression, dependency order
+    /// Island sums of the pass in `eval`; kept to reuse its allocation.
+    island_memo: crate::expr::IslandMemo,
     published: Vec<(String, Kind, usize)>,
     /// Index into `published` by tag name.
     by_name: HashMap<String, usize>,
@@ -1147,7 +1149,12 @@ fn compile_outputs(doc: &Doc, decl: &Decl, syms: &Syms) -> Result<Vec<(usize, No
             exprs.push((*s, comp(syms, &e.text(), &format!("output {n}"))?));
         }
     }
-    order_outputs(exprs, syms)
+    let mut order = order_outputs(exprs, syms)?;
+    let mut pool = vec![];
+    order
+        .iter_mut()
+        .for_each(|(_, n)| n.share_islands(&mut pool));
+    Ok(order)
 }
 
 /// Refused write tags: the wire-driven ones plus each slack unit's `mw` (the solver sets it).
@@ -1327,6 +1334,7 @@ impl Model {
             bodies,
             lines,
             eval_order,
+            island_memo: Default::default(),
             by_name: published
                 .iter()
                 .enumerate()
@@ -1420,8 +1428,10 @@ impl Model {
     }
 
     fn eval(&mut self) {
+        // every input of an island sum is final before it is read, so one island's sum is found once for the pass
+        self.island_memo.clear();
         for (slot, f) in &self.eval_order {
-            self.v[*slot] = f.eval(&self.v);
+            self.v[*slot] = f.eval_in(&self.v, &mut self.island_memo);
         }
     }
 

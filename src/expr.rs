@@ -7,6 +7,7 @@
 
 use crate::hint::did_you_mean;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// A binary operator, looked up once at parse time.
 pub type BinFn = fn(f64, f64) -> f64;
@@ -28,8 +29,22 @@ pub enum Node {
         mode: u8,
         island: usize,
         reference: usize,
-        units: Vec<(usize, f64, usize)>,
+        units: Arc<[Unit]>,
     },
+}
+
+/// One island member: (member slot, weight, value slot).
+pub type Unit = (usize, f64, usize);
+
+/// Island sums already found in one evaluation pass, by (unit list, mode, island, reference). Units in the same
+/// island share one sum: it is found once and not once for each unit. Clear it before each pass.
+#[derive(Default)]
+pub struct IslandMemo(HashMap<(usize, u8, u64, u64), f64>);
+
+impl IslandMemo {
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
 }
 
 /// Internal name of `Node::Island` in lowered text: `__island_sum(mode, island, reference, (member, weight, value)...)`
@@ -425,7 +440,7 @@ fn island_node(args: Vec<Node>) -> Option<Node> {
     let units = chunks
         .iter()
         .map(|u| Some((slot_of(&u[0])?, const_of(&u[1])?, slot_of(&u[2])?)))
-        .collect::<Option<Vec<_>>>()?;
+        .collect::<Option<Arc<[_]>>>()?;
     Some(Node::Island {
         mode: const_of(mode)? as u8,
         island: slot_of(island)?,
@@ -435,42 +450,81 @@ fn island_node(args: Vec<Node>) -> Option<Node> {
 }
 
 /// Argument values in call order; unused slots stay 0.
-fn eval_args(a: &[Node], v: &[f64]) -> [f64; 3] {
+fn eval_args(a: &[Node], v: &[f64], memo: &mut IslandMemo) -> [f64; 3] {
     let mut xs = [0.0; 3];
     for (x, n) in xs.iter_mut().zip(a) {
-        *x = n.eval(v);
+        *x = n.eval_in(v, memo);
     }
     xs
 }
 
-fn island_sum(mode: u8, g: f64, r: f64, units: &[(usize, f64, usize)], v: &[f64]) -> f64 {
-    let mut sum = 0.0;
-    for &(_, w, x) in units.iter().filter(|u| v[u.0] == g) {
-        sum += match mode {
-            0 => w,
-            1 => v[x],
-            _ => w * (v[x] - r),
-        };
-    }
-    sum
+fn island_sum(
+    mode: u8,
+    (g, r): (f64, f64),
+    units: &Arc<[Unit]>,
+    v: &[f64],
+    memo: &mut IslandMemo,
+) -> f64 {
+    // modes 0 and 1 do not read the reference
+    let key = (
+        units.as_ptr() as usize,
+        mode,
+        g.to_bits(),
+        if mode >= 2 { r.to_bits() } else { 0 },
+    );
+    *memo.0.entry(key).or_insert_with(|| {
+        let mut sum = 0.0;
+        for &(_, w, x) in units.iter().filter(|u| v[u.0] == g) {
+            sum += match mode {
+                0 => w,
+                1 => v[x],
+                _ => w * (v[x] - r),
+            };
+        }
+        sum
+    })
 }
 
 impl Node {
     pub fn eval(&self, v: &[f64]) -> f64 {
+        self.eval_in(v, &mut IslandMemo::default())
+    }
+
+    /// Make equal unit lists of island sums one shared list, so `eval_in` can tell that two sums have the same members.
+    pub fn share_islands(&mut self, pool: &mut Vec<Arc<[Unit]>>) {
+        match self {
+            Node::Num(_) | Node::Var(_) => {}
+            Node::Neg(a) | Node::Not(a) => a.share_islands(pool),
+            Node::Bin(_, l, r) => {
+                l.share_islands(pool);
+                r.share_islands(pool);
+            }
+            Node::Tern(c, x, y) => [c, x, y].into_iter().for_each(|n| n.share_islands(pool)),
+            Node::Call(_, a) => a.iter_mut().for_each(|n| n.share_islands(pool)),
+            Node::Island { units, .. } => match pool.iter().find(|p| ***p == **units) {
+                Some(p) => *units = p.clone(),
+                None => pool.push(units.clone()),
+            },
+        }
+    }
+
+    /// Like `eval`. `memo` holds the island sums of the current pass: use one `memo` for a pass in which every input of
+    /// a sum is final before the sum is read (the dependency order of the model), and clear it between passes.
+    pub fn eval_in(&self, v: &[f64], memo: &mut IslandMemo) -> f64 {
         match self {
             Node::Num(x) => *x,
             Node::Var(i) => v[*i],
-            Node::Neg(a) => -a.eval(v),
-            Node::Not(a) => b(a.eval(v) == 0.0),
-            Node::Tern(c, x, y) => [y, x][(c.eval(v) != 0.0) as usize].eval(v),
-            Node::Bin(op, l, r) => op(l.eval(v), r.eval(v)),
-            Node::Call(f, a) => f(&eval_args(a, v)),
+            Node::Neg(a) => -a.eval_in(v, memo),
+            Node::Not(a) => b(a.eval_in(v, memo) == 0.0),
+            Node::Tern(c, x, y) => [y, x][(c.eval_in(v, memo) != 0.0) as usize].eval_in(v, memo),
+            Node::Bin(op, l, r) => op(l.eval_in(v, memo), r.eval_in(v, memo)),
+            Node::Call(f, a) => f(&eval_args(a, v, memo)),
             Node::Island {
                 mode,
                 island,
                 reference,
                 units,
-            } => island_sum(*mode, v[*island], v[*reference], units, v),
+            } => island_sum(*mode, (v[*island], v[*reference]), units, v, memo),
         }
     }
 
@@ -663,6 +717,43 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn island_sums_of_equal_unit_lists_share_one_memo_entry() {
+        let syms: HashMap<String, usize> = ["g", "e1", "e2", "v1", "v2", "r", "h"]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.to_string(), i))
+            .collect();
+        let sum = |mode: u8, g: &str, r: &str| {
+            let src = format!("{ISLAND_SUM}({mode}, {g}, {r}, e1, 2, v1, e2, 3, v2)");
+            compile(&src, &syms).unwrap()
+        };
+        let mut nodes = [
+            sum(1, "g", "r"),
+            sum(1, "h", "r"),
+            sum(2, "g", "r"),
+            sum(2, "g", "h"),
+        ];
+        let mut pool = vec![];
+        nodes.iter_mut().for_each(|n| n.share_islands(&mut pool));
+        assert_eq!(pool.len(), 1);
+        let v = [1.0, 1.0, 5.0, 10.0, 20.0, 4.0, 5.0];
+        let mut memo = IslandMemo::default();
+        let got: Vec<f64> = nodes.iter().map(|n| n.eval_in(&v, &mut memo)).collect();
+        assert_eq!(got, [10.0, 20.0, 12.0, 10.0]);
+        assert_eq!(memo.0.len(), 4); // mode 1 ignores the reference: g and h differ, so no two share
+        let mut memo = IslandMemo::default();
+        let again = [sum(1, "g", "r"), sum(1, "g", "h")];
+        let mut again = again;
+        again.iter_mut().for_each(|n| n.share_islands(&mut pool));
+        again.iter().for_each(|n| {
+            n.eval_in(&v, &mut memo);
+        });
+        assert_eq!(memo.0.len(), 1);
+        memo.clear();
+        assert!(memo.0.is_empty());
     }
 
     #[test]

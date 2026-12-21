@@ -374,6 +374,31 @@ fn units_in_one_island_share_a_speed() {
     });
 }
 
+/// The island sums (`isl_h`) follow the island split within one run: the sum is not kept from before the split.
+#[test]
+fn island_sums_follow_a_split_within_a_run() {
+    let (h1, h2, h3) = (23.64, 6.4, 3.01);
+    let near = |m: &Model, g: &str, want: f64| {
+        let got = peek(m, &format!("{g}.isl_h"));
+        assert!((got - want).abs() < 1e-12, "{g} {got} {want}");
+    };
+    let mut m = Model::load(IEEE9).unwrap();
+    for k in 0..30 {
+        if k == 10 {
+            open_ties(&mut m);
+        }
+        m.step(m.dt);
+        let (a, b) = if k < 10 {
+            (h1 + h2 + h3, h1 + h2 + h3)
+        } else {
+            (h1 + h2, h3)
+        };
+        near(&m, "gen_1", a);
+        near(&m, "gen_2", a);
+        near(&m, "gen_3", if k < 10 { a } else { b });
+    }
+}
+
 #[test]
 fn governors_follow_their_own_island() {
     let m0 = Model::load(IEEE9).unwrap();
