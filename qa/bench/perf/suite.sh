@@ -7,8 +7,8 @@ BIN=$1; D=${PERF_DATA:-target/perf}; HERE=$(cd "$(dirname "$0")" && pwd)
 H=$BIN/perfbench; C=$D/cases; M=data/models
 run() {
   name=$1; shift; f=$2
-  [ -e "$f" ] || [ "$1" = ring ] || [ "$1" = ringsf ] || { echo "B $name skipped (no $f)"; return; }
-  out=$($H "$@" 2>&1 | grep -E "^(pf|pfq|dcpf|dcopf|n1|n1x|report|pv|ptdf|tick|ring|ringsf|pub) " | tail -1)
+  [ -e "$f" ] || [ "$1" = ring ] || [ "$1" = ringsf ] || [ "$1" = fdrecv ] || { echo "B $name skipped (no $f)"; return; }
+  out=$($H "$@" 2>&1 | grep -E "^(pf|pfq|dcpf|dcopf|n1|n1x|report|pv|ptdf|tick|ring|ringsf|pub|fdrecv) " | tail -1)
   [ -n "$out" ] || { echo "B $name FAILED (run $H $* by hand)"; return; }
   echo "B $name $(echo "$out" | sed -E 's/.* total ([0-9.]+)s.*/\1/')"
 }
@@ -28,4 +28,5 @@ run pubsoap300   pub    $M/soap.yaml 2000
 run pubgrid250   pub    $D/grid/R1/model.yaml 1500
 run pubieee9     pub    $M/ieee9.yaml 60000
 run publockdam   pub    $M/lock-and-dam.yaml 200000
+run fdrecv       fdrecv x 20000
 for c in M L G; do $HERE/fdrun.sh $D/fd/$c 20 $BIN/ferrofire | sed "s#^#FD #"; done

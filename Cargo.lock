@@ -1050,6 +1050,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "clap_complete",
+ "foldhash 0.2.0",
  "iec61850-rs",
  "insta",
  "libc",

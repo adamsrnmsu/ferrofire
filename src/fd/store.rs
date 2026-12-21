@@ -6,7 +6,11 @@
 use super::ledger::{Entry, Ledger, State};
 use crate::hint::lock;
 use crate::model::{Kind, Value};
-use std::collections::{BTreeMap, HashMap};
+use foldhash::fast::RandomState;
+use std::collections::{BTreeMap, HashMap as StdMap};
+
+/// A map with a fast hasher; the keys are our own point names, so the default flood guard is not needed.
+type HashMap<K, V> = StdMap<K, V, RandomState>;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -308,29 +312,41 @@ impl Store {
         self.publish_at(point, x, now, Instant::now())
     }
 
-    /// `publish` with the clock the hold runs on passed in.
-    pub fn publish_at(&self, point: &str, x: f64, now: u64, at: Instant) -> bool {
-        let mut s = lock(&self.0);
-        let Some(p) = s.points.get_mut(point) else {
-            s.dropped += 1;
-            return false;
-        };
-        let Some(value) = from_wire(kind_of(p.value), x) else {
-            s.dropped += 1;
-            return false;
-        };
-        match p.hold.take() {
-            Some((held, until)) if at < until && !same(&held, &value) => {
-                p.hold = Some((held, until))
-            }
-            _ => {
-                p.value = value;
-                p.ts = now;
-            }
+    /// `publish` for every `(point, value)` of one datagram: one lock and one clock read for all of them,
+    /// so every tag of the datagram gets the same timestamp and hold time.
+    pub fn publish_all<'a>(&self, pts: impl IntoIterator<Item = (&'a str, f64)>, now: u64) {
+        let (mut s, at) = (lock(&self.0), Instant::now());
+        for (point, x) in pts {
+            put(&mut s, point, x, now, at);
         }
-        true
     }
 
+    /// `publish` with the clock the hold runs on passed in.
+    pub fn publish_at(&self, point: &str, x: f64, now: u64, at: Instant) -> bool {
+        put(&mut lock(&self.0), point, x, now, at)
+    }
+}
+
+fn put(s: &mut Inner, point: &str, x: f64, now: u64, at: Instant) -> bool {
+    let Some(p) = s.points.get_mut(point) else {
+        s.dropped += 1;
+        return false;
+    };
+    let Some(value) = from_wire(kind_of(p.value), x) else {
+        s.dropped += 1;
+        return false;
+    };
+    match p.hold.take() {
+        Some((held, until)) if at < until && !same(&held, &value) => p.hold = Some((held, until)),
+        _ => {
+            p.value = value;
+            p.ts = now;
+        }
+    }
+    true
+}
+
+impl Store {
     /// Published values dropped so far (unknown point or wrong kind).
     pub fn dropped(&self) -> u64 {
         lock(&self.0).dropped

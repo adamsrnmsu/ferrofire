@@ -98,6 +98,46 @@ fn ring(n: usize, sf: bool) -> String {
     y
 }
 
+/// the field device receive path: N datagrams of 120 tags each (the stream chunk size) through `Receiver` into the `Store`
+fn fdrecv(n: usize) -> f64 {
+    use ferrofire::datagram::Receiver;
+    use ferrofire::fd::{input, store};
+    use ferrofire::model::Kind;
+    const TAGS: usize = 480;
+    let names: Vec<String> = (0..TAGS).map(|i| format!("feeder.bus{i}.v")).collect();
+    let store = store::Store::new(store::Layout {
+        points: names
+            .iter()
+            .map(|t| (t.clone(), Kind::Analog, None))
+            .collect(),
+        external: names
+            .iter()
+            .map(|t| (format!("t.{t}"), t.clone()))
+            .collect(),
+        internal: vec![],
+    });
+    let mut rx = Receiver::new("g", names.iter().map(String::as_str));
+    let mut dgs = vec![];
+    for (c, chunk) in names.chunks(120).enumerate() {
+        let mut b: String = chunk.iter().map(|t| format!("{t}:1.2345,")).collect();
+        b += &format!("_ff.seq:SEQ,_ff.cyc:CYC,_ff.t:5,_ff.c:{c},\0");
+        dgs.push(b);
+    }
+    let frames: Vec<Vec<u8>> = (0..n)
+        .map(|k| {
+            let body = dgs[k % 4]
+                .replace("SEQ", &k.to_string())
+                .replace("CYC", &(k / 4).to_string());
+            ferrofire::bennu::frame("g", body.as_bytes())
+        })
+        .collect();
+    let t = Instant::now();
+    for d in &frames {
+        input::apply(&mut rx, &store, d, 1);
+    }
+    t.elapsed().as_secs_f64()
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let (mode, arg, n) = (a[1].as_str(), a[2].as_str(), a[3].parse::<usize>().unwrap());
@@ -191,10 +231,13 @@ fn main() {
         "pub" => {
             sink += publish(arg, n);
         }
+        "fdrecv" => {
+            sink += fdrecv(n);
+        }
         _ => panic!("mode"),
     }
     let e = t.elapsed();
-    let e = if mode == "pub" {
+    let e = if mode == "pub" || mode == "fdrecv" {
         std::time::Duration::from_secs_f64(sink)
     } else if mode == "tick" || mode.starts_with("ring") {
         t.elapsed()
