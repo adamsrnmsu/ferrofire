@@ -164,6 +164,7 @@ impl Csc {
 }
 
 /// A column order, from the pattern alone; reusable for any values (and any subset of the entries) on that pattern.
+#[derive(Clone)]
 pub struct Order {
     q: Vec<usize>,
 }
@@ -174,6 +175,37 @@ pub fn order(a: &Csc) -> Order {
     Order {
         q: min_degree(a.n, &cols),
     }
+}
+
+/// How many orders `dense_solve` keeps for each thread. A power flow, a continuation step and a KKT solve use one each.
+const KEPT: usize = 4;
+
+type Kept = Vec<(Vec<usize>, Vec<usize>, Order)>;
+
+thread_local! {
+    /// Recent `(ptr, idx, order)` of the matrices `dense_solve` saw, oldest first.
+    static KEPT_ORDERS: std::cell::RefCell<Kept> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Orders computed (cache misses) by this thread; for the tests.
+    #[cfg(test)]
+    static MISSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `order`, but a matrix with the same pattern as a recent one reuses its order. Newton steps repeat one pattern, so
+/// the minimum degree search runs once; a new pattern (a branch out, a breaker open) gets a fresh order.
+fn cached_order(a: &Csc) -> Order {
+    KEPT_ORDERS.with_borrow_mut(|kept| {
+        if let Some((_, _, o)) = kept.iter().find(|(p, i, _)| *p == a.ptr && *i == a.idx) {
+            return o.clone();
+        }
+        #[cfg(test)]
+        MISSES.with(|m| m.set(m.get() + 1));
+        let o = order(a);
+        if kept.len() == KEPT {
+            kept.remove(0);
+        }
+        kept.push((a.ptr.clone(), a.idx.clone(), o.clone()));
+        o
+    })
 }
 
 /// P A Q = L U: `q` the column order, `pivrow[k]` the row pivoted at step k, L unit lower (rows in original numbering),
@@ -310,12 +342,65 @@ pub fn lu_solve_exact(a: &[f64], n: usize, b: Vec<f64>) -> Result<Vec<f64>, Stri
 
 fn dense_solve(a: &[f64], n: usize, b: Vec<f64>, tol: f64) -> Result<Vec<f64>, String> {
     let c = Csc::from_dense(a, n);
-    Ok(refactor_tol(&order(&c), &c, tol)?.solve(b))
+    Ok(refactor_tol(&cached_order(&c), &c, tol)?.solve(b))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An arrow matrix: the full row and column `hub`, and the diagonal.
+    fn arrow(n: usize, hub: usize) -> Vec<f64> {
+        let mut a = vec![0.0; n * n];
+        for i in 0..n {
+            a[i * n + i] = 4.0;
+            a[i * n + hub] = 1.0;
+            a[hub * n + i] = 1.0;
+        }
+        a[hub * n + hub] = 4.0;
+        a
+    }
+
+    fn misses() -> usize {
+        MISSES.with(|m| m.get())
+    }
+
+    #[test]
+    fn a_repeated_pattern_reuses_the_order_and_a_new_one_gets_its_own() {
+        let n = 6;
+        let (a, b) = (arrow(n, 0), arrow(n, 5));
+        let before = misses();
+        let x = lu_solve(&a, n, vec![1.0; n]).unwrap();
+        let mut a2 = a.clone();
+        a2[1] = 2.0; // new value, same pattern
+        lu_solve(&a2, n, vec![1.0; n]).unwrap();
+        assert_eq!(misses() - before, 1, "same pattern must not reorder");
+        let y = lu_solve(&b, n, vec![1.0; n]).unwrap();
+        assert_eq!(misses() - before, 2, "new pattern must reorder");
+        let (ca, cb) = (Csc::from_dense(&a, n), Csc::from_dense(&b, n));
+        assert_ne!(order(&ca).q, order(&cb).q);
+        assert_eq!(cached_order(&ca).q, order(&ca).q);
+        assert_eq!(cached_order(&cb).q, order(&cb).q);
+        // the solves match a fresh order to the bit
+        let fresh = |c: &Csc| refactor(&order(c), c).unwrap().solve(vec![1.0; n]);
+        assert_eq!(x, fresh(&ca));
+        assert_eq!(y, fresh(&cb));
+    }
+
+    #[test]
+    fn the_oldest_pattern_is_dropped_after_four_more() {
+        let n = 6;
+        let first = Csc::from_dense(&arrow(n, 0), n);
+        cached_order(&first);
+        for hub in 1..=KEPT {
+            cached_order(&Csc::from_dense(&arrow(n, hub), n));
+        }
+        let before = misses();
+        cached_order(&Csc::from_dense(&arrow(n, KEPT), n));
+        assert_eq!(misses(), before, "the newest is kept");
+        cached_order(&first);
+        assert_eq!(misses(), before + 1, "the oldest was dropped");
+    }
 
     #[test]
     fn eliminates_the_hub_of_a_star_late() {
