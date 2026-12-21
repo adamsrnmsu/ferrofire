@@ -1652,6 +1652,16 @@ impl Model {
             .collect()
     }
 
+    /// Write the current value of every published tag into the start of `dst`, in `snapshot` order, and leave the names
+    /// alone. Returns how many it wrote. `dst` must hold at least that many entries.
+    pub fn fill_values(&self, dst: &mut [(String, Value)]) -> usize {
+        debug_assert!(dst.len() >= self.published.len());
+        for ((_, k, s), d) in self.published.iter().zip(&mut *dst) {
+            d.1 = self.wire(*k, self.v[*s]);
+        }
+        self.published.len()
+    }
+
     /// ponytail: drive targets are compared and re-set every step (exact compare, 1e-9 abs), so an expression that
     /// changes continuously re-solves every step; add a drive tolerance if a big case is driven by a ramp.
     /// True when it changed any slot of the model (the expression outputs are then stale until the next `eval`).
