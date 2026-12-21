@@ -9,9 +9,10 @@
 //! Port copyright (c) 2026 Ryan Adams, MIT.
 
 use super::case::*;
+use super::lu::Csc;
 use super::pf::{
-    branch_y, bustypes, initial_voltages, jacobian, lu_solve, make_sbus, make_ybus, matvec,
-    mismatch, newtonpf, norm_inf, step_voltages, Net, Opts,
+    branch_y, bustypes, initial_voltages, jacobian, lu_solve_csc, make_sbus, make_ybus, matvec,
+    mismatch, newtonpf, norm_inf, step_voltages, Net, Opts, Ybus,
 };
 use super::sc::{bus_name, island};
 use num_complex::Complex64 as C;
@@ -71,7 +72,7 @@ pub struct QvCurve {
 struct Grid {
     net: Net,
     unreached: Vec<String>,
-    ybus: Vec<C>,
+    ybus: Ybus,
     sbus: Vec<C>,
     pv: Vec<usize>,
     pq: Vec<usize>,
@@ -159,16 +160,28 @@ impl Cpf {
     }
 
     /// cpf_corrector and cpf_tangent's Jacobian: the power flow Jacobian, the column dF/dlam, and the row `last`
-    /// (cpf_p_jac, pseudo arc length: the previous tangent).
-    fn augmented(&self, v: &[C], last: &[f64]) -> Vec<f64> {
+    /// (cpf_p_jac, pseudo arc length: the previous tangent). The new row and column are stored in full, zeros too,
+    /// so the pattern stays the same from step to step.
+    fn augmented(&self, v: &[C], last: &[f64]) -> Csc {
         let n = self.dfdl.len();
         let j = jacobian(&self.g.ybus, v, &self.g.pv, &self.g.pq);
-        let mut a = vec![];
-        for (row, d) in j.chunks(n).zip(&self.dfdl) {
-            a.extend_from_slice(row);
-            a.push(*d);
+        let mut a = Csc {
+            n: n + 1,
+            ptr: vec![0],
+            idx: vec![],
+            val: vec![],
+        };
+        for (c, &lc) in last.iter().enumerate().take(n) {
+            let r = j.ptr[c]..j.ptr[c + 1];
+            a.idx.extend_from_slice(&j.idx[r.clone()]);
+            a.val.extend_from_slice(&j.val[r]);
+            a.idx.push(n);
+            a.val.push(lc);
+            a.ptr.push(a.idx.len());
         }
-        a.extend_from_slice(last);
+        a.idx.extend(0..n + 1);
+        a.val.extend(self.dfdl.iter().chain(&last[n..]));
+        a.ptr.push(a.idx.len());
         a
     }
 
@@ -177,7 +190,7 @@ impl Cpf {
         let m = prev.len();
         let mut e = vec![0.0; m];
         e[m - 1] = 1.0;
-        let w = lu_solve(&self.augmented(v, prev), m, e)?;
+        let w = lu_solve_csc(&self.augmented(v, prev), e)?;
         let norm = w.iter().map(|x| x * x).sum::<f64>().sqrt();
         Ok(w.iter().map(|x| x / norm).collect())
     }
@@ -207,7 +220,8 @@ impl Cpf {
             if norm_inf(&f) < o.tol {
                 return Some((v, lam));
             }
-            let dx = lu_solve(&self.augmented(&v, &p.z), m, f.iter().map(|x| -x).collect()).ok()?;
+            let dx =
+                lu_solve_csc(&self.augmented(&v, &p.z), f.iter().map(|x| -x).collect()).ok()?;
             v = step_voltages(&v, &dx, &self.g.pv, &self.g.pq);
             lam += dx[m - 1];
         }

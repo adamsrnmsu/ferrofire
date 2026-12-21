@@ -1,12 +1,13 @@
 //! AC (Newton-Raphson) and DC power flow. Ported function by function from PYPOWER 5.1.19
 //! (https://github.com/rwl/PYPOWER): runpf, ext2int/int2ext, bustypes, makeYbus, makeSbus, dSbus_dV, newtonpf,
-//! pfsoln, makeBdc, dcpf. Dense complex Ybus and dense LU (spec decision 5, ceiling about 2000 buses).
+//! pfsoln, makeBdc, dcpf. Sparse Ybus and Jacobian with sparse LU.
 //!
 //! Copyright (c) 1996-2015, Power System Engineering Research Center (PSERC). All rights reserved.
 //! PYPOWER is BSD 3-clause licensed; the full notice is in the NOTICE file at the repository root.
 //! Port copyright (c) 2026 Ryan Adams, MIT.
 
 use super::case::*;
+use super::lu::Csc;
 use num_complex::Complex64 as C;
 use std::collections::HashMap;
 use std::f64::consts::PI;
@@ -196,18 +197,55 @@ pub(super) fn branch_y(n: &Net) -> Vec<[C; 4]> {
         .collect()
 }
 
-pub(super) fn make_ybus(n: &Net, y: &[[C; 4]]) -> Vec<C> {
+/// The bus admittance matrix by columns: column `c` is `row[ptr[c]..ptr[c + 1]]` (ascending) with the values `val[..]`.
+/// Every diagonal entry is stored, even when it is zero.
+pub(super) struct Ybus {
+    n: usize,
+    ptr: Vec<usize>,
+    row: Vec<usize>,
+    val: Vec<C>,
+}
+
+impl Ybus {
+    fn col(&self, c: usize) -> std::ops::Range<usize> {
+        self.ptr[c]..self.ptr[c + 1]
+    }
+}
+
+pub(super) fn make_ybus(n: &Net, y: &[[C; 4]]) -> Ybus {
     let nb = n.bus.len();
-    let mut m = vec![C::new(0.0, 0.0); nb * nb];
+    let mut e: Vec<(usize, usize, C)> = Vec::with_capacity(4 * y.len() + nb);
     for (k, a) in y.iter().enumerate() {
         let (f, t) = (n.fb[k], n.tb[k]);
-        m[f * nb + f] += a[0];
-        m[f * nb + t] += a[1];
-        m[t * nb + f] += a[2];
-        m[t * nb + t] += a[3];
+        e.extend([(f, f, a[0]), (t, f, a[1]), (f, t, a[2]), (t, t, a[3])]);
     }
-    for (i, b) in n.bus.iter().enumerate() {
-        m[i * nb + i] += C::new(b[GS], b[BS]) / n.base;
+    e.extend(
+        n.bus
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (i, i, C::new(b[GS], b[BS]) / n.base)),
+    );
+    // stable: the entries of one cell add in the order they were pushed, as in a dense matrix
+    e.sort_by_key(|&(c, r, _)| (c, r));
+    let mut m = Ybus {
+        n: nb,
+        ptr: vec![0; nb + 1],
+        row: vec![],
+        val: vec![],
+    };
+    let mut last = (usize::MAX, usize::MAX);
+    for (c, r, v) in e {
+        if (c, r) == last {
+            *m.val.last_mut().unwrap() += v;
+        } else {
+            m.row.push(r);
+            m.val.push(v);
+            m.ptr[c + 1] += 1;
+            last = (c, r);
+        }
+    }
+    for c in 0..nb {
+        m.ptr[c + 1] += m.ptr[c];
     }
     m
 }
@@ -226,24 +264,22 @@ pub(super) fn make_sbus(n: &Net) -> Vec<C> {
     s
 }
 
-pub(super) fn matvec(y: &[C], v: &[C]) -> Vec<C> {
-    let nb = v.len();
-    (0..nb)
-        .map(|i| {
-            y[i * nb..(i + 1) * nb]
-                .iter()
-                .zip(v)
-                .map(|(a, b)| a * b)
-                .sum()
-        })
-        .collect()
+/// Y v.
+pub(super) fn matvec(y: &Ybus, v: &[C]) -> Vec<C> {
+    let mut out = vec![C::new(0.0, 0.0); y.n];
+    for (c, vc) in v.iter().enumerate() {
+        for e in y.col(c) {
+            out[y.row[e]] += y.val[e] * vc;
+        }
+    }
+    out
 }
 
 /// Solve A x = b (sparse LU with partial pivoting, see `lu`); Err when singular.
-pub use super::lu::lu_solve;
+pub use super::lu::{lu_solve, lu_solve_csc};
 
 /// Power mismatch at the unknowns: P of pv+pq, then Q of pq.
-pub(super) fn mismatch(ybus: &[C], sbus: &[C], v: &[C], pv: &[usize], pq: &[usize]) -> Vec<f64> {
+pub(super) fn mismatch(ybus: &Ybus, sbus: &[C], v: &[C], pv: &[usize], pq: &[usize]) -> Vec<f64> {
     let ib = matvec(ybus, v);
     let m: Vec<C> = (0..v.len())
         .map(|i| v[i] * ib[i].conj() - sbus[i])
@@ -266,47 +302,57 @@ pub(super) fn norm_inf(f: &[f64]) -> f64 {
     })
 }
 
-/// Write `f(row, col)` into the block of `j` (row length `n`) starting at (`r0`, `c0`).
-fn fill_block(
-    j: &mut [f64],
-    n: usize,
-    at: (usize, usize),
-    (rows, cols): (&[usize], &[usize]),
-    f: impl Fn(usize, usize) -> f64,
-) {
-    for (a, &r) in rows.iter().enumerate() {
-        for (b, &c) in cols.iter().enumerate() {
-            j[(at.0 + a) * n + at.1 + b] = f(r, c);
-        }
-    }
-}
-
-/// Jacobian [dP/dVa dP/dVm; dQ/dVa dQ/dVm] from dSbus_dV, evaluated only for the entries it uses.
-pub(super) fn jacobian(ybus: &[C], v: &[C], pv: &[usize], pq: &[usize]) -> Vec<f64> {
-    let nb = v.len();
+/// Jacobian [dP/dVa dP/dVm; dQ/dVa dQ/dVm] from dSbus_dV, evaluated only for the entries of the Ybus pattern. The
+/// pattern depends on the network and the bus types alone, so each Newton step has the same one.
+pub(super) fn jacobian(ybus: &Ybus, v: &[C], pv: &[usize], pq: &[usize]) -> Csc {
     let ib = matvec(ybus, v);
     let vn: Vec<C> = v.iter().map(|x| x / x.norm()).collect();
-    let dvm = |r: usize, c: usize| -> C {
-        v[r] * (ybus[r * nb + c] * vn[c]).conj()
-            + if r == c {
-                ib[r].conj() * vn[r]
-            } else {
-                C::new(0.0, 0.0)
-            }
-    };
-    let dva = |r: usize, c: usize| -> C {
-        C::new(0.0, 1.0)
-            * v[r]
-            * ((if r == c { ib[r] } else { C::new(0.0, 0.0) }) - ybus[r * nb + c] * v[c]).conj()
-    };
     let pvpq: Vec<usize> = pv.iter().chain(pq).copied().collect();
-    let (np, nq) = (pvpq.len(), pq.len());
-    let n = np + nq;
-    let mut j = vec![0.0; n * n];
-    fill_block(&mut j, n, (0, 0), (&pvpq, &pvpq), |r, c| dva(r, c).re);
-    fill_block(&mut j, n, (0, np), (&pvpq, pq), |r, c| dvm(r, c).re);
-    fill_block(&mut j, n, (np, 0), (pq, &pvpq), |r, c| dva(r, c).im);
-    fill_block(&mut j, n, (np, np), (pq, pq), |r, c| dvm(r, c).im);
+    let (np, n) = (pvpq.len(), pvpq.len() + pq.len());
+    // row of the Jacobian that holds P (or Q) of a bus; usize::MAX when it has none
+    let (mut prow, mut qrow) = (vec![usize::MAX; v.len()], vec![usize::MAX; v.len()]);
+    pvpq.iter().enumerate().for_each(|(k, &b)| prow[b] = k);
+    pq.iter().enumerate().for_each(|(k, &b)| qrow[b] = np + k);
+    let mut j = Csc {
+        n,
+        ptr: vec![0],
+        idx: vec![],
+        val: vec![],
+    };
+    let mut col: Vec<(usize, f64)> = vec![];
+    // the columns are Va of pv+pq, then Vm of pq; `ang` picks dVa or dVm
+    for (c, ang) in pvpq
+        .iter()
+        .map(|&c| (c, true))
+        .chain(pq.iter().map(|&c| (c, false)))
+    {
+        col.clear();
+        for e in ybus.col(c) {
+            let (r, y) = (ybus.row[e], ybus.val[e]);
+            let d = if ang {
+                C::new(0.0, 1.0)
+                    * v[r]
+                    * ((if r == c { ib[r] } else { C::new(0.0, 0.0) }) - y * v[c]).conj()
+            } else {
+                v[r] * (y * vn[c]).conj()
+                    + if r == c {
+                        ib[r].conj() * vn[r]
+                    } else {
+                        C::new(0.0, 0.0)
+                    }
+            };
+            if prow[r] != usize::MAX {
+                col.push((prow[r], d.re));
+            }
+            if qrow[r] != usize::MAX {
+                col.push((qrow[r], d.im));
+            }
+        }
+        col.sort_unstable_by_key(|x| x.0);
+        j.idx.extend(col.iter().map(|x| x.0));
+        j.val.extend(col.iter().map(|x| x.1));
+        j.ptr.push(j.idx.len());
+    }
     j
 }
 
@@ -327,7 +373,7 @@ pub(super) fn step_voltages(v: &[C], dx: &[f64], pv: &[usize], pq: &[usize]) -> 
 
 /// Newton's method (newtonpf). Returns (V, converged).
 pub(super) fn newtonpf(
-    ybus: &[C],
+    ybus: &Ybus,
     sbus: &[C],
     v0: &[C],
     (pv, pq): (&[usize], &[usize]),
@@ -340,7 +386,7 @@ pub(super) fn newtonpf(
     while !converged && i < o.max_it && norm_inf(&f).is_finite() {
         i += 1;
         let j = jacobian(ybus, &v, pv, pq);
-        let dx = lu_solve(&j, f.len(), f.iter().map(|x| -x).collect())?;
+        let dx = lu_solve_csc(&j, f.iter().map(|x| -x).collect())?;
         v = step_voltages(&v, &dx, pv, pq);
         f = mismatch(ybus, sbus, &v, pv, pq);
         converged = norm_inf(&f) < o.tol;
@@ -416,7 +462,7 @@ fn branch_flows(n: &mut Net, y: &[[C; 4]], v: &[C]) {
 }
 
 /// pfsoln: update VM/VA, Qg of all gens, Pg of the slack gen(s) and branch flows.
-fn pfsoln(n: &mut Net, ybus: &[C], y: &[[C; 4]], v: &[C], ref_: &[usize]) {
+fn pfsoln(n: &mut Net, ybus: &Ybus, y: &[[C; 4]], v: &[C], ref_: &[usize]) {
     bus_results(n, v);
     let ib = matvec(ybus, v);
     let sg: Vec<C> = n.gbus.iter().map(|&b| v[b] * ib[b].conj()).collect();
@@ -567,7 +613,7 @@ pub(super) fn initial_voltages(n: &Net, pq: &[usize]) -> Vec<C> {
 /// Newton solve and pfsoln for the current bus types and gen statuses.
 fn newton_pass(
     net: &mut Net,
-    (ybus, y, v0): (&[C], &[[C; 4]], &[C]),
+    (ybus, y, v0): (&Ybus, &[[C; 4]], &[C]),
     (ref_, pv, pq): (&[usize], &[usize], &[usize]),
     o: &Opts,
 ) -> Result<bool, String> {
@@ -650,7 +696,7 @@ fn pin_violators(
 /// original slack bus's.
 fn solve_with_q_limits(
     net: &mut Net,
-    (ybus, y, v0): (&[C], &[[C; 4]], &[C]),
+    (ybus, y, v0): (&Ybus, &[[C; 4]], &[C]),
     mut sets: BusSets,
     o: &Opts,
 ) -> Result<bool, String> {
@@ -680,7 +726,7 @@ fn solve_ac(net: &mut Net, sets: BusSets, o: &Opts) -> Result<bool, String> {
     let v0 = initial_voltages(net, &sets.2);
     let y = branch_y(net);
     let ybus = make_ybus(net, &y);
-    let prep = (&ybus[..], &y[..], &v0[..]);
+    let prep = (&ybus, &y[..], &v0[..]);
     if o.enforce_q_lims {
         solve_with_q_limits(net, prep, sets, o)
     } else {
@@ -881,4 +927,137 @@ pub fn runpf(case: &Case, o: &Opts) -> Result<Solved, String> {
         success,
         island,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// case9 with its generators and bus types: the network, branch admittances, bus sets and a start that is not flat.
+    fn setup() -> (Net, Vec<[C; 4]>, BusSets, Vec<C>) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let case = load_file(&dir.join("tests/golden/committed/case9.py")).unwrap();
+        let net = ext2int(&case, &vec![false; case.bus.len()]).unwrap();
+        let (y, sets) = (branch_y(&net), bustypes(&net).unwrap());
+        let v = (0..net.bus.len())
+            .map(|k| C::from_polar(1.0 + 0.01 * k as f64, 0.05 * k as f64))
+            .collect();
+        (net, y, sets, v)
+    }
+
+    /// The dense Ybus, row-major: the reference the sparse one must equal.
+    fn dense_ybus(n: &Net, y: &[[C; 4]]) -> Vec<C> {
+        let nb = n.bus.len();
+        let mut m = vec![C::new(0.0, 0.0); nb * nb];
+        for (k, a) in y.iter().enumerate() {
+            let (f, t) = (n.fb[k], n.tb[k]);
+            m[f * nb + f] += a[0];
+            m[f * nb + t] += a[1];
+            m[t * nb + f] += a[2];
+            m[t * nb + t] += a[3];
+        }
+        for (i, b) in n.bus.iter().enumerate() {
+            m[i * nb + i] += C::new(b[GS], b[BS]) / n.base;
+        }
+        m
+    }
+
+    #[test]
+    fn the_sparse_ybus_and_its_product_equal_the_dense_ones() {
+        let (mut net, y, _, v) = setup();
+        net.bus[4][BS] = 30.0; // a shunt adds to the diagonal
+        let (ys, yd) = (make_ybus(&net, &y), dense_ybus(&net, &y));
+        let nb = net.bus.len();
+        for c in 0..nb {
+            let col = ys.col(c);
+            assert!(ys.row[col.clone()].windows(2).all(|w| w[0] < w[1]));
+            for r in 0..nb {
+                let at = col.clone().find(|&e| ys.row[e] == r);
+                assert_eq!(at.map_or(C::new(0.0, 0.0), |e| ys.val[e]), yd[r * nb + c]);
+            }
+        }
+        assert_eq!(
+            ys.row.len(),
+            nb + 2 * y.len(),
+            "a diagonal and two off-diagonals each"
+        );
+        let want: Vec<C> = (0..nb)
+            .map(|r| (0..nb).map(|c| yd[r * nb + c] * v[c]).sum())
+            .collect();
+        assert_eq!(matvec(&ys, &v), want);
+    }
+
+    #[test]
+    fn the_sparse_jacobian_equals_the_dense_one_on_a_fixed_pattern() {
+        let (net, y, (_, pv, pq), v) = setup();
+        let (ys, yd) = (make_ybus(&net, &y), dense_ybus(&net, &y));
+        let (nb, np, n) = (v.len(), pv.len() + pq.len(), pv.len() + 2 * pq.len());
+        let ib: Vec<C> = (0..nb)
+            .map(|r| (0..nb).map(|c| yd[r * nb + c] * v[c]).sum())
+            .collect();
+        let pvpq: Vec<usize> = pv.iter().chain(&pq).copied().collect();
+        let j = jacobian(&ys, &v, &pv, &pq);
+        assert_eq!(j.n, n);
+        let mut dense = vec![0.0; n * n];
+        for c in 0..n {
+            assert!(j.idx[j.ptr[c]..j.ptr[c + 1]]
+                .windows(2)
+                .all(|w| w[0] < w[1]));
+            for e in j.ptr[c]..j.ptr[c + 1] {
+                dense[j.idx[e] * n + c] = j.val[e];
+            }
+        }
+        for (a, &r) in pvpq.iter().enumerate() {
+            for (b, &c) in pvpq.iter().enumerate() {
+                let (d, i) = (
+                    if r == c { ib[r] } else { C::new(0.0, 0.0) },
+                    yd[r * nb + c],
+                );
+                let dva = C::new(0.0, 1.0) * v[r] * (d - i * v[c]).conj();
+                assert_eq!(dense[a * n + b], dva.re, "dP/dVa {r} {c}");
+            }
+        }
+        // the Vm columns and the Q rows: central difference of the injections
+        let inj =
+            |v: &[C]| -> Vec<C> { (0..nb).map(|r| v[r] * matvec(&ys, v)[r].conj()).collect() };
+        let h = 1e-6;
+        for (k, &c) in pq.iter().enumerate() {
+            let (mut up, mut dn) = (v.clone(), v.clone());
+            up[c] = C::from_polar(v[c].norm() + h, v[c].arg());
+            dn[c] = C::from_polar(v[c].norm() - h, v[c].arg());
+            let (su, sd) = (inj(&up), inj(&dn));
+            for (a, &r) in pvpq.iter().enumerate() {
+                let want = (su[r] - sd[r]).re / (2.0 * h);
+                assert!(
+                    (dense[a * n + np + k] - want).abs() < 1e-6,
+                    "dP/dVm {r} {c}"
+                );
+            }
+            for (a, &r) in pq.iter().enumerate() {
+                let want = (su[r] - sd[r]).im / (2.0 * h);
+                assert!(
+                    (dense[(np + a) * n + np + k] - want).abs() < 1e-6,
+                    "dQ/dVm {r} {c}"
+                );
+            }
+        }
+        // Q rows of the Va columns
+        for (b, &c) in pvpq.iter().enumerate() {
+            let (mut up, mut dn) = (v.clone(), v.clone());
+            up[c] = C::from_polar(v[c].norm(), v[c].arg() + h);
+            dn[c] = C::from_polar(v[c].norm(), v[c].arg() - h);
+            let (su, sd) = (inj(&up), inj(&dn));
+            for (a, &r) in pq.iter().enumerate() {
+                let want = (su[r] - sd[r]).im / (2.0 * h);
+                assert!(
+                    (dense[(np + a) * n + b] - want).abs() < 1e-6,
+                    "dQ/dVa {r} {c}"
+                );
+            }
+        }
+        // the pattern depends on the network, not the voltages, so the order cache hits on every Newton step
+        let other: Vec<C> = v.iter().map(|x| x * C::from_polar(1.0, 0.1)).collect();
+        let j2 = jacobian(&ys, &other, &pv, &pq);
+        assert_eq!((&j.ptr, &j.idx), (&j2.ptr, &j2.idx));
+    }
 }

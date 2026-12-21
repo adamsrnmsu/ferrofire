@@ -177,13 +177,13 @@ pub fn order(a: &Csc) -> Order {
     }
 }
 
-/// How many orders `dense_solve` keeps for each thread. A power flow, a continuation step and a KKT solve use one each.
+/// How many orders `csc_solve` keeps for each thread. A power flow, a continuation step and a KKT solve use one each.
 const KEPT: usize = 4;
 
 type Kept = Vec<(Vec<usize>, Vec<usize>, Order)>;
 
 thread_local! {
-    /// Recent `(ptr, idx, order)` of the matrices `dense_solve` saw, oldest first.
+    /// Recent `(ptr, idx, order)` of the matrices `csc_solve` saw (every LU solve goes through it), oldest first.
     static KEPT_ORDERS: std::cell::RefCell<Kept> = const { std::cell::RefCell::new(Vec::new()) };
     /// Orders computed (cache misses) by this thread; for the tests.
     #[cfg(test)]
@@ -341,8 +341,18 @@ pub fn lu_solve_exact(a: &[f64], n: usize, b: Vec<f64>) -> Result<Vec<f64>, Stri
 }
 
 fn dense_solve(a: &[f64], n: usize, b: Vec<f64>, tol: f64) -> Result<Vec<f64>, String> {
-    let c = Csc::from_dense(a, n);
-    Ok(refactor_tol(&cached_order(&c), &c, tol)?.solve(b))
+    csc_solve(&Csc::from_dense(a, n), b, tol)
+}
+
+/// `lu_solve` for a matrix that is already sparse. It shares the order cache with `lu_solve`, so the same pattern
+/// on each call (a Newton step) orders once.
+pub fn lu_solve_csc(a: &Csc, b: Vec<f64>) -> Result<Vec<f64>, String> {
+    csc_solve(a, b, 1e-13)
+}
+
+#[inline]
+fn csc_solve(c: &Csc, b: Vec<f64>, tol: f64) -> Result<Vec<f64>, String> {
+    Ok(refactor_tol(&cached_order(c), c, tol)?.solve(b))
 }
 
 #[cfg(test)]
@@ -385,6 +395,23 @@ mod tests {
         let fresh = |c: &Csc| refactor(&order(c), c).unwrap().solve(vec![1.0; n]);
         assert_eq!(x, fresh(&ca));
         assert_eq!(y, fresh(&cb));
+    }
+
+    #[test]
+    fn a_sparse_solve_shares_the_order_cache_with_the_dense_one() {
+        let n = 6;
+        let a = arrow(n, 2);
+        let before = misses();
+        let x = lu_solve(&a, n, vec![1.0; n]).unwrap();
+        let y = lu_solve_csc(&Csc::from_dense(&a, n), vec![1.0; n]).unwrap();
+        assert_eq!(misses() - before, 1, "the pattern is the same");
+        assert_eq!(x, y);
+        let mut zero = a.clone();
+        zero[0] = 0.0; // a zero diagonal is pivoted around; only a singular matrix is refused
+        zero[1] = 0.0;
+        zero[n] = 0.0;
+        assert!(lu_solve_csc(&Csc::from_dense(&zero, n), vec![1.0; n]).is_ok());
+        assert!(lu_solve_csc(&Csc::from_dense(&vec![0.0; n * n], n), vec![1.0; n]).is_err());
     }
 
     #[test]
