@@ -15,6 +15,16 @@ Build, test and release notes for working on ferrofire itself. To just run it, s
 - amd64 guest overlay: `PLATFORM=linux/amd64 infra/deploy/build-overlay.sh` installs `dist/linux-amd64/ferrofire` into `infra/deploy/overlays/ferrofire-amd64/` (the recipe `infra/deploy/recipes/bennu-ferrofire-amd64.env` uses this overlay; the default arm64 run is unchanged and writes `infra/deploy/overlays/ferrofire/`; any other PLATFORM is refused). The Buildroot image (`infra/image/build.sh`) is arm64 only (aarch64 defconfig, kernel and grub-efi) and refuses `PLATFORM=linux/amd64`; `infra/image/board/ferrofire-rtu/post-build.sh` takes `FERROFIRE_BIN` (default `dist/ferrofire`) for a future x86-64 defconfig.
 - Logging uses `tracing` (`src/trace.rs`): lines are `Warn: text` / `Info: text` on stderr, info and up, as before (warns that can repeat stay rate-limited). The level and the destination (stderr or a file) are reload-able while the process runs (`trace::set_level`, `trace::set_output`).
 
+### Release profile flags
+
+The release profile is `opt-level = 2`, `strip = true`, no LTO and 16 codegen units. We measured other flags on the code after the runtime speed PRs (#158 to #166), on arm64 glibc only, and kept the profile. No variant ran faster overall. Single rows that got faster were offset by other rows that got slower beyond the spread.
+
+- Variants: `codegen-units = 1`, `lto = "thin"`, `lto = "fat"`, fat plus one unit, and that plus `opt-level = 3`.
+- Run time: 15 rows of `qa/bench/perf`, 5 passes in turn, median of each row. The geometric mean of all rows moved between -0.7 % and +0.7 %. The best single rows moved by 2 to 7 %. Some rows (`n1_300_1thr`, `ring200`) got 4 to 6 % slower with fat LTO or one codegen unit.
+- Clean build, 8 jobs: base 60 s, thin 64 s, one unit 128 s, fat 146 s, fat plus one unit 183 s, plus `opt-level = 3` 190 s. Binary size: base 37.9 MB, thin 39.1 MB, one unit 30.7 MB, fat 33.5 MB, fat plus one unit 30.6 MB, plus `opt-level = 3` 32.2 MB.
+- Do not use `panic = "abort"`: `src/transport/zmq.rs` and `src/studio/run.rs` use `catch_unwind`. Do not use `target-cpu=native`: the binaries must run on other machines.
+- A smaller binary is the only gain. It costs 2 to 3 times the build time of the release workflow, so it is not worth it now. Measure again if a run time bench becomes dominated by cross-module calls.
+
 ### The build volume
 
 Docker Desktop's virtiofs bind mount is slow and caused E0463 "can't find crate" errors across parallel containers, so `make` builds into a named volume `ff-target-<dir>-<hash>` (`tools/target-volume.sh` prints the name) instead of the host bind mount. Anything that runs a binary outside the build container gets it from a copy: `make dut`, and the `hil-arduino*`, `physics` and `siren-check` targets, copy into the host's `target-linux/` as part of the target. To get one by hand, run `make dut` or `tools/build-linux.sh`.
