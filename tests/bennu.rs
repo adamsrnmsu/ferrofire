@@ -1138,6 +1138,26 @@ mod health_run {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         assert_eq!(got, "ACK=true");
+        // The engine copies the health values on every tick: worst_tick_ms leaves its first-tick 0.
+        let mut worst = String::new();
+        for _ in 0..50 {
+            worst = req(&server, "READ=ferrofire.worst_tick_ms");
+            if worst
+                .trim_start_matches("ACK=")
+                .parse::<f64>()
+                .is_ok_and(|x| x > 0.0)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(
+            worst
+                .trim_start_matches("ACK=")
+                .parse::<f64>()
+                .is_ok_and(|x| x > 0.0),
+            "worst_tick_ms is {worst}"
+        );
         assert!(req(&server, "READ=ferrofire.overruns").starts_with("ACK="));
         assert!(req(&server, "WRITE=ferrofire.overruns:1").starts_with("ERR="));
         stop(c);
@@ -1212,5 +1232,56 @@ fn a_mode_input_is_writable_without_being_published() {
     assert!(
         h("WRITE=plain:1\0").starts_with("ERR="),
         "no modes: still refused"
+    );
+}
+
+/// The REP side reads `Shared::snap` under its lock while the engine ticks. Every output follows one input, so any
+/// snapshot a reader sees must hold one value for all of them: a mix of two ticks is a torn read.
+#[test]
+fn a_reader_never_sees_a_snapshot_from_two_ticks() {
+    let outs: String = (0..300)
+        .map(|i| format!("  a{i}: {{type: analog, expr: x}}\n"))
+        .collect();
+    let mut m = Model::load(&format!(
+        "version: 1\ndt: 0.1\ninputs:\n  x: {{type: analog}}\noutputs:\n{outs}"
+    ))
+    .unwrap();
+    let sh = Arc::new(Mutex::new(Shared::default()));
+    let (all, _) = sink(None, &[]);
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reader = {
+        let (sh, done, seen) = (sh.clone(), done.clone(), seen.clone());
+        std::thread::spawn(move || {
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                let g = sh.lock().unwrap();
+                let a: Vec<Value> = g
+                    .snap
+                    .iter()
+                    .filter(|(n, _)| n.starts_with('a'))
+                    .map(|(_, v)| *v)
+                    .collect();
+                assert!(a.windows(2).all(|w| w[0] == w[1]), "torn snapshot");
+                if !a.is_empty() {
+                    seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        })
+    };
+    let mut snap = vec![];
+    for k in 0..400u64 {
+        sh.lock().unwrap().queue = vec![("x".into(), Value::Analog(k as f64))];
+        tick(&mut m, &sh, &all, &mut snap, k, 1);
+    }
+    // A loaded runner may start the reader late: wait (up to 10 s) until it has read one full snapshot.
+    let t0 = std::time::Instant::now();
+    while seen.load(std::sync::atomic::Ordering::SeqCst) == 0 && t0.elapsed().as_secs() < 10 {
+        std::thread::yield_now();
+    }
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    reader.join().unwrap();
+    assert!(
+        seen.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "the reader saw no snapshot"
     );
 }

@@ -841,17 +841,14 @@ pub fn publish_period(rate: Option<f64>, model: &Model) -> Result<f64, String> {
 
 fn owned_snapshot(model: &Model) -> Vec<(String, Value)> {
     let mut snap = vec![];
-    refresh(&mut snap, &model.snapshot(), false);
+    refresh(&mut snap, &model.snapshot());
     snap
 }
 
 /// Make `snap` the model's snapshot. The tag names never change for a loaded model, so the usual case only
-/// overwrites the values; a buffer of other names (the first tick, a stale one) is rebuilt. `same_names` says the
-/// names of a buffer of the right length are known to be the model's (they were checked on an earlier tick).
-fn refresh(snap: &mut Vec<(String, Value)>, now: &[(&str, Value)], same_names: bool) {
-    if snap.len() == now.len()
-        && (same_names || snap.iter().zip(now).all(|((a, _), (b, _))| a == b))
-    {
+/// overwrites the values; a buffer of other names (the first tick, a stale one) is rebuilt.
+fn refresh(snap: &mut Vec<(String, Value)>, now: &[(&str, Value)]) {
+    if snap.len() == now.len() && snap.iter().zip(now).all(|((a, _), (b, _))| a == b) {
         for ((_, v), (_, nv)) in snap.iter_mut().zip(now) {
             *v = *nv;
         }
@@ -890,7 +887,8 @@ pub fn stamp_lines(
 
 /// One engine tick: apply queued writes, store the snapshot for the REP side, then advance the model.
 /// With `out`, the snapshot taken before the step is also copied into it (reusing its Strings).
-/// `same_names`: the stored snapshot's names were checked against the model on an earlier tick.
+/// `same_names`: both stored copies were filled from this model on an earlier tick, so their names and lengths are
+/// trusted (model tags, then the health tags while `HEALTH_ON`). `HEALTH_ON` must not change once the engine runs.
 fn engine_tick(
     model: &mut Model,
     sh: &Mutex<Shared>,
@@ -903,13 +901,30 @@ fn engine_tick(
     for tag in &rejected {
         println!("Warn: write to {tag} rejected");
     }
-    let mut now = model.snapshot();
-    if HEALTH_ON.load(Ordering::Relaxed) {
-        now.extend(lock(&HEALTH).values());
-    }
-    refresh(&mut lock(sh).snap, &now, same_names);
-    if let Some(out) = out {
-        refresh(out, &now, same_names);
+    let health = HEALTH_ON
+        .load(Ordering::Relaxed)
+        .then(|| lock(&HEALTH).values());
+    if same_names {
+        // Both copies already hold the model's names (and the health names after them): move values only, with no
+        // `Vec` of the whole snapshot. The REP copy is filled under one lock hold, so a reader sees one tick.
+        let mut shared = lock(sh);
+        let n = model.fill_values(&mut shared.snap);
+        for (d, h) in shared.snap[n..].iter_mut().zip(health.iter().flatten()) {
+            d.1 = h.1;
+        }
+        if let Some(out) = out {
+            debug_assert_eq!(out.len(), shared.snap.len());
+            for (d, s) in out.iter_mut().zip(&shared.snap) {
+                d.1 = s.1;
+            }
+        }
+    } else {
+        let mut now = model.snapshot();
+        now.extend(health.iter().flatten());
+        refresh(&mut lock(sh).snap, &now);
+        if let Some(out) = out {
+            refresh(out, &now);
+        }
     }
     model.step(model.dt);
     if STAMP.load(Ordering::Relaxed) {
