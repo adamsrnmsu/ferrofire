@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { api, ApiError, type Trace } from "./api";
+import { api, type Trace } from "./api";
 import { issuesOf, useTags } from "./live";
 import { normalize, NORMALIZE_UNIT, ratingTag, type Normalize } from "./normalize";
 import { defaultTags, NormalizeSelect, Plot, PlotTagPicker } from "./PlotChart";
@@ -53,7 +53,7 @@ export function RunPanel({ onClose }: { onClose(): void }) {
       const issues = issuesOf(e);
       // a diagram that does not load: show where on the canvas
       if (issues.length) dispatch({ type: "issues", name: o.name, issues });
-      dispatch({ type: "toast", text: issues[0]?.message ?? (e instanceof ApiError ? e.error : say(e)) });
+      dispatch({ type: "toast", text: issues[0]?.message ?? say(e) });
     } finally {
       setBusy(false);
     }

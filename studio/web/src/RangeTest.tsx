@@ -18,7 +18,7 @@ export function headline(steps: TestStep[]) {
 const total = (steps: TestStep[]) => steps.reduce((a, s) => a + s.ms, 0);
 
 /** Plain text for a ticket. */
-export function testText(host: string, steps: TestStep[]) {
+function testText(host: string, steps: TestStep[]) {
   const lines = [`Test of ${host}`, headline(steps), `Run time ${total(steps)} ms`];
   for (const s of steps) {
     lines.push("", `${s.title}: ${s.status === "not_run" ? "Not run" : s.status === "pass" ? "Pass" : "Fail"}${s.endpoint ? ` (${s.endpoint})` : ""}, ${s.ms} ms`, `  ${s.status === "not_run" ? "Not run: " : ""}${s.summary}`);

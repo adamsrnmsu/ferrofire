@@ -1,6 +1,7 @@
 // The range view's own reducer. The diagram `State` in store.ts is not touched: its stream handler only hands the
 // `range` events to `emitRange`.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { errText } from "./api";
 import { pushTrace, type Trace } from "./plotTrace";
 import { rangeApi, type Health, type Range, type Replay, type Stamped, type SyncReport } from "./rangeApi";
 
@@ -117,7 +118,7 @@ export function useRange() {
     if (range) dispatch({ type: "replay", replay: await rangeApi.events(0) });
   }, []);
   useEffect(() => {
-    const fail = (e: unknown) => dispatch({ type: "failed", error: e instanceof Error ? e.message : String(e) });
+    const fail = (e: unknown) => dispatch({ type: "failed", error: errText(e) });
     void reload().catch(fail);
     const on: Listener = (e) => {
       dispatch({ type: "event", ev: e });
@@ -152,7 +153,7 @@ export function useSync(range: Range | null | undefined, connected: boolean): Sy
     rangeApi
       .sync()
       .then((report) => live && set({ report, at: Date.now() }))
-      .catch((e: unknown) => live && set((o) => ({ ...o, error: e instanceof Error ? e.message : String(e) })));
+      .catch((e: unknown) => live && set((o) => ({ ...o, error: errText(e) })));
     return () => void (live = false);
   }, [range, connected, round]);
   const again = useCallback(() => setRound((r) => r + 1), []);
