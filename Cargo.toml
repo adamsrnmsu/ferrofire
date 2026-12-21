@@ -36,6 +36,8 @@ prost = { version = "0.14", default-features = false, features = ["derive", "std
 
 # `ferrofire bench --json`, ffmod/1 and the Elasticsearch export (src/elastic, src/groundtruth: a small HTTP/1.1 client over rustls (ring); roots from a CA file or the OS store).
 serde_json = "1"
+# shortest float text on the publish path (src/bennu.rs); already in Cargo.lock through serde_json
+ryu = "1"
 rustls-native-certs = { version = "0.8", optional = true }
 base64 = { version = "0.23", optional = true }
 # studio HTTP API (src/studio/http.rs): no default features, so no ws/multipart/tracing/form

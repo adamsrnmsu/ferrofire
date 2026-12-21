@@ -93,8 +93,42 @@ pub const TRAILER_MAX: usize = 96;
 pub fn fmt_value(v: Value) -> String {
     match v {
         Value::Binary(b) => b.to_string(),
-        Value::Analog(x) => x.to_string(),
+        Value::Analog(x) => {
+            let mut s = String::new();
+            push_f64(&mut s, x);
+            s
+        }
     }
+}
+
+/// `x` as `f64` Display writes it: shortest round trip, never an exponent. `ryu` is much faster than Display, but it
+/// writes `1.0` for `1` and `1e21` for large or tiny values, so only its plain forms are used. The rest goes to Display.
+/// It also breaks a tie between two shortest texts to the even digit, where Display rounds up (`730048651755878.25`).
+/// A tie needs a value with a short exact decimal, so those values go to Display too (see `short_exact_decimal`).
+fn push_f64(s: &mut String, x: f64) {
+    if x.is_finite() && !short_exact_decimal(x) {
+        let mut b = ryu::Buffer::new();
+        let r = b.format_finite(x);
+        if !r.contains('e') {
+            s.push_str(r.strip_suffix(".0").unwrap_or(r));
+            return;
+        }
+    }
+    use std::fmt::Write;
+    let _ = write!(s, "{x}");
+}
+
+/// True when `x` is a fraction `m / 2^j` (m odd, j above 0) whose exact decimal is short. `m * 5^j` is that digit string,
+/// and a tie needs 18 digits or fewer, so `bits(m) + 2.32 j` below 61. The test `bits(m) + 2 j <= 64` is a little wider,
+/// which is safe: a value that passes goes to Display. Whole numbers and values with long expansions (most measured
+/// values) are false. Zero and subnormals have a huge `j`, so they are false too (they print with an exponent anyway).
+pub fn short_exact_decimal(x: f64) -> bool {
+    let b = x.to_bits();
+    // The implicit bit is wrong for a subnormal (exponent 0), but harmless: its `j` is far too large to pass.
+    let m = (b & ((1 << 52) - 1)) | (1 << 52);
+    let tz = m.trailing_zeros() as i32;
+    let j = 1075 - ((b >> 52) & 0x7ff) as i32 - tz;
+    j > 0 && 53 - tz + 2 * j <= 64
 }
 
 /// One publish tick as a `tag:value,...` message.
@@ -106,13 +140,15 @@ pub fn snapshot_msg(snap: &[(String, Value)]) -> String {
 
 /// `tag:value,` for each point, written straight into `s` (emptied first, so its capacity is reused).
 fn msg_of<'a>(s: &mut String, points: impl Iterator<Item = (&'a str, Value)>) {
-    use std::fmt::Write;
     s.clear();
     for (t, v) in points {
-        let _ = match v {
-            Value::Binary(b) => write!(s, "{t}:{b},"),
-            Value::Analog(x) => write!(s, "{t}:{x},"),
-        };
+        s.push_str(t);
+        s.push(':');
+        match v {
+            Value::Binary(b) => s.push_str(if b { "true" } else { "false" }),
+            Value::Analog(x) => push_f64(s, x),
+        }
+        s.push(',');
     }
 }
 
