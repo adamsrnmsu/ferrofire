@@ -78,7 +78,7 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/analyze/qv` | `{bus}` | the QV curve of one load bus, see [Analyze: PV and QV curves](#analyze-pv-and-qv-curves) |
 | `POST /api/diagrams/{name}/analyze/opf` | empty or `{}` | the DC optimal power flow of the live power case, see [Analyze: OPF](#analyze-opf) |
 | `POST /api/diagrams/{name}/analyze/scenarios` | `{edits, tags?, seconds?}` | base, scenario and change of the live power case, or two offline traces, see [Analyze: Scenarios](#analyze-scenarios) |
-| `GET /api/diagrams/{name}/analyze/scenarios` | | `{scenarios: [{edits}]}`, the saved list, empty when there is no file, see [Analyze: Scenarios](#analyze-scenarios); 422 if the file does not parse |
+| `GET /api/diagrams/{name}/analyze/scenarios` | | `{scenarios: [{edits}]}`, the saved list, empty when there is no file, see [Analyze: Scenarios](#analyze-scenarios); 422 if the file does not parse or has a bad edit |
 | `PUT /api/diagrams/{name}/analyze/scenarios` | `{scenarios: [{edits}]}` | the list as saved; 400 if a scenario has no edit or an edit is not valid, an empty list removes the file |
 | `POST /api/diagrams/{name}/hardware/check` | | `{devices: [{block, endpoint, ok, error?, outputs: [{port, safe}], watchdog, inputs: [{port, value}]}]}`: connects to each hardware block's device and polls it once; writes nothing |
 | `GET /api/diagrams/{name}/run` | | the latest run event; 404 if not running |
@@ -972,7 +972,7 @@ The body is `{"edits": [...], "tags": [...], "seconds": number}`. `edits` must h
 ```
 
 An `outage` takes a branch or a generator out. It is the write `<element>.active = false`. A `load_scale` multiplies
-every bus load. The factor must be above 0, and several factors multiply. A `write` sets a tag to a number or a bool.
+every bus load. Each factor must be above 0, and several factors multiply. The product must stay finite and above 0 (no overflow or underflow). A `write` sets a tag to a number or a bool.
 
 The edits decide the path:
 
@@ -987,12 +987,12 @@ The edits decide the path:
   the answer is 400.
 
 A snapshot has no logic and no ramp, so a write to a tag that a wire drives holds on the snapshot, and a write takes
-its end value at once. Both sides drop dead islands, as N-1 does. Loading is against `RATE_A`. The preview runs the saved
+its end value at once. Both sides de-energize islands, as N-1 does. Loading is against `RATE_A`. The preview runs the saved
 diagram, which can differ from the diagram that the live run started from.
 
 The scenario list of a diagram is a file, `<dir>/scenarios/<name>.yaml`, beside `bundles/`. It lives longer than a page
 reload. A later campaign runner can read it. `GET` and `PUT` on the same route read and write it. They need no live run and work on a run-only (version 1) model too.
-`PUT` checks every edit as the run route does. If one is not valid, the file does not change. An empty list removes the
+`PUT` checks every edit as the run route does. If one is not valid, the file does not change. `GET` checks them too. A file with a bad edit answers 422 with the reason. An empty list removes the
 file. Deleting the diagram removes its file. The workspace poll does not read the folder.
 
 ```yaml

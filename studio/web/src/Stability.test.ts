@@ -9,7 +9,7 @@ import { StoreProvider } from "./store";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const h = vi.hoisted(() => ({ power: vi.fn(), pv: vi.fn() }));
-vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), analyzePower: h.power, analyzePv: h.pv }));
+vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), analyzePower: h.power, loadScenarios: async () => [], analyzePv: h.pv }));
 vi.mock("./events", () => ({ connect: () => () => {} }));
 vi.mock("./PlotChart", async (orig) => ({ ...(await orig<typeof import("./PlotChart")>()), Plot: ({ title, lines }: { title: string; lines: { name: string }[] }) => createElement("div", { "data-plot": title }, lines.map((l) => l.name).join(",")) })); // no layout in jsdom
 
