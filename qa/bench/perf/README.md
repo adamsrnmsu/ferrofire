@@ -35,6 +35,7 @@ The last line has `total` (seconds) and `per-op` (milliseconds).
 | pubgrid250 | same, 250 bus grid | `pub target/perf/grid/R1/model.yaml 1500` |
 | pubieee9 | same, ieee9 | `pub data/models/ieee9.yaml 60000` |
 | publockdam | same, lock-and-dam | `pub data/models/lock-and-dam.yaml 200000` |
+| fdrecv | field device receive path: 20000 datagrams of 120 tags into `Receiver` and `Store` (no sockets, no timers) | `fdrecv x 20000` |
 | fd_M, fd_L, fd_G | `ferrofire run` and `ferrofire field-device` in one container for 20 s | `fdrun.sh target/perf/fd/M 20 BIN` |
 
 `n1_300_all` is noisy (core placement). Compare `n1_300_1thr` instead of `n1_300_all`.

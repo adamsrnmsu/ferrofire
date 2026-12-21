@@ -3,7 +3,8 @@
 //! network can do makes it panic; a datagram it cannot use is a `Reject`, never a crash.
 
 use crate::bennu::unframe;
-use std::collections::{HashMap, HashSet, VecDeque};
+use foldhash::fast::RandomState;
+use std::collections::{HashMap, VecDeque};
 
 /// How many recent `_ff.seq` values are remembered for duplicate detection; a seq this far behind the newest is dropped unseen.
 const WINDOW: u64 = 256;
@@ -29,13 +30,15 @@ pub enum Quality {
 
 pub struct Receiver {
     group: String,
-    known: HashSet<String>,
+    /// Subscribed tag -> its number in `names` (a fast hasher: the tag names are ours, so no flooding guard is needed).
+    known: HashMap<String, usize, RandomState>,
+    names: Vec<String>,
     /// Newest `_ff.seq` and `_ff.t` seen.
     newest: Option<(u64, u64)>,
     /// The last `WINDOW` seqs accepted: a repeat of one is a duplicate.
     seen: VecDeque<u64>,
-    /// Newest `_ff.cyc` applied per tag: an older cycle's value never overwrites it.
-    cyc: HashMap<String, u64>,
+    /// Newest `_ff.cyc` applied per tag number: an older cycle's value never overwrites it.
+    cyc: Vec<Option<u64>>,
     /// Newest `_ff.cyc` seen in any datagram: a tag's age is how far it is behind this.
     head: u64,
     stale_after: u64,
@@ -45,12 +48,21 @@ pub struct Receiver {
 
 impl Receiver {
     pub fn new<'a>(group: &str, known: impl IntoIterator<Item = &'a str>) -> Receiver {
+        let mut map = HashMap::with_hasher(RandomState::default());
+        let mut names = vec![];
+        for t in known {
+            map.entry(t.to_string()).or_insert_with(|| {
+                names.push(t.to_string());
+                names.len() - 1
+            });
+        }
         Receiver {
             group: group.into(),
-            known: known.into_iter().map(String::from).collect(),
+            cyc: vec![None; names.len()],
+            known: map,
+            names,
             newest: None,
             seen: VecDeque::new(),
-            cyc: HashMap::new(),
             head: 0,
             stale_after: 3,
             gaps: 0,
@@ -75,7 +87,7 @@ impl Receiver {
     /// `(quality, age in publish periods)` of a tag; `None` until a value with a `_ff.cyc` has been applied.
     /// Time passing with no datagram at all does not advance the age: a caller that needs that watches for silence itself.
     pub fn quality(&self, tag: &str) -> Option<(Quality, u64)> {
-        let age = self.head - self.cyc.get(tag)?;
+        let age = self.head - self.cyc[*self.known.get(tag)?]?;
         let q = if age >= self.stale_after {
             Quality::Stale
         } else {
@@ -89,6 +101,15 @@ impl Receiver {
     /// the newest); a tag whose value is from an older `_ff.cyc` than the one applied is dropped. A lower seq with a newer `_ff.t`
     /// is a restarted provider: everything remembered is forgotten. Datagrams without the trailer (a stock provider) are never stale.
     pub fn accept(&mut self, d: &[u8]) -> Result<Vec<(String, f64)>, Reject> {
+        let pts = self.accept_ids(d)?;
+        Ok(pts
+            .into_iter()
+            .map(|(i, x)| (self.names[i].clone(), x))
+            .collect())
+    }
+
+    /// `accept` with each tag as its number (see `name`): no `String` is made for a tag.
+    pub fn accept_ids(&mut self, d: &[u8]) -> Result<Vec<(usize, f64)>, Reject> {
         let (seq, cyc, t, out) = self.points(self.body_of(d)?);
         match seq {
             Some(seq) if self.duplicate(seq, t) => Err(Reject::Stale),
@@ -97,19 +118,25 @@ impl Receiver {
         }
     }
 
+    /// The name of tag number `id` from `accept_ids`.
+    pub fn name(&self, id: usize) -> &str {
+        &self.names[id]
+    }
+
     /// The trailer (`_ff.seq`, `_ff.cyc`, `_ff.t`) and the subscribed `(tag, value)` pairs of a body.
     #[allow(clippy::type_complexity)]
-    fn points(&self, body: &str) -> (Option<u64>, Option<u64>, u64, Vec<(String, f64)>) {
+    fn points(&self, body: &str) -> (Option<u64>, Option<u64>, u64, Vec<(usize, f64)>) {
         let (mut seq, mut cyc, mut t, mut out) = (None, None, 0, vec![]);
         for (name, val) in body.split(',').filter_map(|p| p.split_once(':')) {
             match name {
                 "_ff.seq" => seq = val.parse().ok(),
                 "_ff.cyc" => cyc = val.parse().ok(),
                 "_ff.t" => t = val.parse().unwrap_or(0),
-                _ if self.known.contains(name) => {
-                    out.extend(value(val).map(|v| (name.to_string(), v)))
+                _ => {
+                    if let Some(&id) = self.known.get(name) {
+                        out.extend(value(val).map(|v| (id, v)))
+                    }
                 }
-                _ => {}
             }
         }
         (seq, cyc, t, out)
@@ -119,14 +146,15 @@ impl Receiver {
     fn newest_cycle(
         &mut self,
         cyc: Option<u64>,
-        mut out: Vec<(String, f64)>,
-    ) -> Result<Vec<(String, f64)>, Reject> {
+        mut out: Vec<(usize, f64)>,
+    ) -> Result<Vec<(usize, f64)>, Reject> {
         let Some(cyc) = cyc else { return Ok(out) };
         self.head = self.head.max(cyc);
         let before = out.len();
-        out.retain(|(tag, _)| self.cyc.get(tag).is_none_or(|&c| cyc >= c));
-        self.cyc
-            .extend(out.iter().map(|(tag, _)| (tag.clone(), cyc)));
+        out.retain(|&(id, _)| self.cyc[id].is_none_or(|c| cyc >= c));
+        for &(id, _) in &out {
+            self.cyc[id] = Some(cyc);
+        }
         match out.is_empty() && before > 0 {
             true => Err(Reject::Stale),
             false => Ok(out),
@@ -151,7 +179,7 @@ impl Receiver {
         if let Some((s, lt)) = self.newest {
             if seq <= s && t > lt {
                 self.seen.clear();
-                self.cyc.clear();
+                self.cyc.fill(None);
                 self.head = 0;
                 self.newest = None;
             }

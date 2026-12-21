@@ -67,8 +67,8 @@ fn interface(iface: Option<String>) -> std::io::Result<Ipv4Addr> {
 
 /// Publish what one datagram carries; a datagram the receiver rejects changes nothing.
 pub fn apply(rx: &mut Receiver, store: &Store, datagram: &[u8], now: u64) {
-    for (point, x) in rx.accept(datagram).unwrap_or_default() {
-        store.publish(&point, x, now);
+    if let Ok(pts) = rx.accept_ids(datagram) {
+        store.publish_all(pts.into_iter().map(|(i, x)| (rx.name(i), x)), now);
     }
 }
 
@@ -169,6 +169,20 @@ mod tests {
         assert_eq!(s.get_f64("ta"), Some(9.0));
         apply(&mut rx, &s, &frame("g", b"b:7,\0"), 79); // not a bool
         assert_eq!((s.get_bool("tb"), s.dropped()), (Some(true), 1));
+    }
+
+    #[test]
+    fn one_datagram_gives_every_tag_the_same_timestamp_and_counts_each_drop() {
+        let (mut rx, s) = (Receiver::new("g", ["a", "b", "a"]), store());
+        apply(&mut rx, &s, &frame("g", b"a:1,b:1,b:5,\0"), 41);
+        assert_eq!((s.timestamp("ta"), s.timestamp("tb")), (Some(41), Some(41)));
+        assert_eq!((rx.name(0), rx.name(1)), ("a", "b"));
+        assert_eq!(s.dropped(), 1); // b:5 is not a bool
+        s.publish_all([("a", 3.0), ("zz", 1.0)], 42);
+        assert_eq!(
+            (s.get_f64("ta"), s.timestamp("ta"), s.dropped()),
+            (Some(3.0), Some(42), 2)
+        );
     }
 
     /// Feed `datagrams` to a receiver on a loopback socket; wait until `done` holds or fail.

@@ -8,6 +8,8 @@ description = "Simple process (and, later, power-flow) simulator for sceptre/phe
 
 [dependencies]
 libc = "0.2"
+# fast hasher for the field device receive path (already in Cargo.lock through hashbrown)
+foldhash = "0.2"
 sha2 = "0.10"
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
