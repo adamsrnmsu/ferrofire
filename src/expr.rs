@@ -47,6 +47,56 @@ impl IslandMemo {
     }
 }
 
+/// An output expression that remembers the slot values it read. `eval_in` runs the tree again only when one of them
+/// changed (bit for bit), so an output of unchanged inputs costs a few compares. Every input is a slot and every function
+/// is pure, so time, a counter or a random draw is cached only while its slot is the same.
+pub struct Cached {
+    node: Node,
+    /// Slots the expression reads; `None` when it has more than `MAX_WATCHED`: always evaluated (large island sums use the
+    /// pass memo).
+    vars: Option<Box<[usize]>>,
+    seen: Vec<f64>,
+    out: f64,
+    ready: bool,
+}
+
+/// Most slots an expression may read and still be compared before each pass. Past this, the compares cost about as much
+/// as the tree walk they save, and island sums (one slot per unit) stay on the PR #160 pass memo.
+const MAX_WATCHED: usize = 8;
+
+impl Cached {
+    pub fn new(node: Node) -> Self {
+        let mut vars = vec![];
+        node.vars(&mut vars);
+        vars.sort_unstable();
+        vars.dedup();
+        Cached {
+            node,
+            vars: (vars.len() <= MAX_WATCHED).then(|| vars.into()),
+            seen: vec![],
+            out: 0.0,
+            ready: false,
+        }
+    }
+
+    pub fn eval_in(&mut self, v: &[f64], memo: &mut IslandMemo) -> f64 {
+        if let Some(vars) = &self.vars {
+            let same = vars
+                .iter()
+                .zip(&self.seen)
+                .all(|(&i, s)| v[i].to_bits() == s.to_bits());
+            if self.ready && same {
+                return self.out;
+            }
+            self.seen.clear();
+            self.seen.extend(vars.iter().map(|&i| v[i]));
+        }
+        self.out = self.node.eval_in(v, memo);
+        self.ready = true;
+        self.out
+    }
+}
+
 /// Internal name of `Node::Island` in lowered text: `__island_sum(mode, island, reference, (member, weight, value)...)`
 /// with the triples flattened. The model parser rejects it in user-written text.
 pub const ISLAND_SUM: &str = "__island_sum";
@@ -670,6 +720,54 @@ mod tests {
         assert!(lag1.abs() < 0.01, "lag1 {lag1}");
         assert!(cross.abs() < 0.01, "cross {cross}");
         assert!(z.iter().all(|x| x.abs() <= 6.0));
+    }
+
+    thread_local! {
+        static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn counted(a: &[f64; 3]) -> f64 {
+        CALLS.set(CALLS.get() + 1);
+        a[0] + a[1] * 10.0
+    }
+
+    #[test]
+    fn cached_runs_the_tree_only_when_a_read_slot_changes() {
+        CALLS.set(0);
+        let node = Node::Call(counted, vec![Node::Var(0), Node::Var(2), Node::Var(0)]);
+        let (mut c, mut memo) = (Cached::new(node), IslandMemo::default());
+        let mut v = [1.0, 7.0, 2.0];
+        assert_eq!(c.eval_in(&v, &mut memo), 21.0);
+        assert_eq!((c.eval_in(&v, &mut memo), CALLS.get()), (21.0, 1));
+        v[1] = 8.0; // slot 1 is not read
+        assert_eq!((c.eval_in(&v, &mut memo), CALLS.get()), (21.0, 1));
+        v[2] = 3.0;
+        assert_eq!((c.eval_in(&v, &mut memo), CALLS.get()), (31.0, 2));
+        v[0] = 0.0;
+        v[2] = 0.0;
+        assert_eq!(c.eval_in(&v, &mut memo), 0.0);
+        v[0] = -0.0; // -0.0 has other bits than 0.0: it counts as a change
+        assert_eq!((c.eval_in(&v, &mut memo), CALLS.get()), (0.0, 4));
+        v[0] = f64::NAN; // a NaN that stays the same NaN is not a change
+        c.eval_in(&v, &mut memo);
+        let n = CALLS.get();
+        assert!(c.eval_in(&v, &mut memo).is_nan() && CALLS.get() == n);
+    }
+
+    #[test]
+    fn cached_never_skips_an_expression_that_reads_many_slots() {
+        let v = [1.0; 9];
+        for (k, calls) in [(MAX_WATCHED, 1), (MAX_WATCHED + 1, 2)] {
+            let sum = (0..k).fold(Node::Num(0.0), |a, i| {
+                Node::Bin(|x, y| x + y, Box::new(a), Box::new(Node::Var(i)))
+            });
+            let probe = Node::Call(counted, vec![sum, Node::Num(0.0)]);
+            let (mut c, mut memo) = (Cached::new(probe), IslandMemo::default());
+            CALLS.set(0);
+            c.eval_in(&v, &mut memo);
+            c.eval_in(&v, &mut memo);
+            assert_eq!(CALLS.get(), calls, "{k} slots");
+        }
     }
 
     fn ev(src: &str) -> f64 {
