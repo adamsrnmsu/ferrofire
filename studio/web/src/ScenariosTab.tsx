@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Delta, Edit, PowerReport, ScenarioReply, TagInfo } from "./api";
 import { byChange, comparePlots, editLabel, failBanner, fmtChange, fmtLoading, fmtNum, powerElements } from "./analyze";
-import { Violations } from "./AnalyzePanel";
+import { Violations } from "./Violations";
 import { Plot } from "./PlotChart";
 import { parseValue } from "./RunPanel";
 
@@ -43,7 +43,7 @@ function Form({ tags, busy, run }: Pick<Scen, "tags" | "busy"> & { run(edits: Ed
     const v = parseValue(value);
     const e: Edit | string =
       k === "Load growth" ? (Number.isFinite(f) && f > 0 ? { kind: "load_scale", factor: f } : "The load factor must be a number above 0.")
-      : k === "Tag write" ? (v !== undefined && (tag || writable[0]) ? { kind: "write", tag: tag || writable[0]!, value: v } : "The value must be a number, true or false.")
+      : k === "Tag write" ? (!(tag || writable[0]) ? "This diagram has no writable tag." : v === undefined ? "The value must be a number, true or false." : { kind: "write", tag: tag || writable[0]!, value: v })
       : { kind: "outage", element: element || elements[0]! };
     if (typeof e === "string") return setBad(e);
     setBad(undefined);

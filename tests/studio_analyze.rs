@@ -882,6 +882,8 @@ async fn bad_scenario_bodies_are_400() {
         json!({"edits": []}),
         json!({"edits": [{"kind": "load_scale", "factor": 0}]}),
         json!({"edits": [{"kind": "load_scale", "factor": -1}]}),
+        json!({"edits": [{"kind": "load_scale", "factor": 1e200}, {"kind": "load_scale", "factor": 1e200}]}),
+        json!({"edits": [{"kind": "load_scale", "factor": 1e-200}, {"kind": "load_scale", "factor": 1e-200}]}),
         json!({"edits": [{"kind": "write", "tag": "bus-5.load_mw", "value": "x"}]}),
         json!({"edits": [{"kind": "explode"}]}),
     ];
@@ -898,6 +900,19 @@ async fn a_scenario_without_a_run_is_404() {
     let body = json!({"edits": [{"kind": "load_scale", "factor": 2}]});
     let (s, v) = call(&app, "POST", SCEN, body).await;
     assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+}
+
+#[tokio::test]
+async fn a_scenario_that_does_not_converge_has_a_null_delta() {
+    let app = app("sc-diverge", &[("g", ieee9_text())]);
+    live_ieee9(&app, None).await;
+    let body = json!({"edits": [{"kind": "load_scale", "factor": 1000}]});
+    let (s, v) = call(&app, "POST", SCEN, body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["base"]["converged"], true, "{v}");
+    assert_eq!(v["scenario"]["converged"], false, "{v}");
+    assert!(v["delta"].is_null(), "{v}");
+    stop(&app).await;
 }
 
 #[tokio::test]
@@ -953,6 +968,7 @@ async fn a_bad_scenario_list_is_400_and_the_file_stays() {
         json!({"scenarios": [{"edits": []}]}),
         json!({"scenarios": [{"edits": [{"kind": "load_scale", "factor": 0}]}]}),
         json!({"scenarios": [{"edits": [{"kind": "write", "tag": "t", "value": "x"}]}]}),
+        json!({"scenarios": [{"edits": [{"kind": "load_scale", "factor": 1e200}, {"kind": "load_scale", "factor": 1e200}]}]}),
     ];
     for b in bad {
         let (s, v) = call(&app, "PUT", SAVED, b.clone()).await;
@@ -977,6 +993,32 @@ async fn a_hand_written_scenario_file_that_does_not_parse_is_422() {
             .contains("scenarios/g.yaml does not parse"),
         "{v}"
     );
+}
+
+#[tokio::test]
+async fn a_hand_written_scenario_file_with_a_bad_edit_is_422_with_the_reason() {
+    let bad = [
+        "scenarios: [{edits: []}]",
+        "scenarios: [{edits: [{kind: load_scale, factor: 0}]}]",
+        "scenarios: [{edits: [{kind: write, tag: t, value: x}]}]",
+        "scenarios: [{edits: [{kind: load_scale, factor: 1e200}, {kind: load_scale, factor: 1e200}]}]",
+    ];
+    for (i, text) in bad.iter().enumerate() {
+        let tag = format!("sv-edit{i}");
+        let app = app(&tag, &[("g", ieee9_text())]);
+        let f = dir_of(&tag).join("scenarios");
+        std::fs::create_dir_all(&f).unwrap();
+        std::fs::write(f.join("g.yaml"), text).unwrap();
+        let (s, v) = call(&app, "GET", SAVED, json!(null)).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{text} {v}");
+        assert!(
+            v["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("scenarios/g.yaml: "),
+            "{v}"
+        );
+    }
 }
 
 #[tokio::test]

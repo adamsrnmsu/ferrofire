@@ -9,7 +9,7 @@ import { StoreProvider } from "./store";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const h = vi.hoisted(() => ({ power: vi.fn(), opf: vi.fn() }));
-vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), analyzePower: h.power, analyzeOpf: h.opf }));
+vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), analyzePower: h.power, loadScenarios: async () => [], analyzeOpf: h.opf }));
 vi.mock("./events", () => ({ connect: () => () => {} }));
 
 const opf = (over: Partial<OpfResult> = {}): OpfResult => ({

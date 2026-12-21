@@ -179,6 +179,18 @@ test("An outage scenario shows the change against the base", async ({ page }) =>
   await expect(page.getByText("Loading is against RATE_A.")).toBeVisible();
 });
 
+test("A scenario that does not converge shows the banner and no change table", async ({ page }) => {
+  await analyze(page);
+  await page.getByRole("tab", { name: "Scenarios" }).click();
+  await page.getByLabel("Edit", { exact: true }).selectOption("Load growth");
+  await page.getByLabel("Load factor").fill("1000");
+  await page.getByRole("button", { name: "Add edit" }).click();
+  await page.getByRole("button", { name: "Run scenario" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Power flow did not converge" })).toBeVisible();
+  await expect(page.getByText("No change table: the scenario did not converge.")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Bus changes" })).toHaveCount(0);
+});
+
 test("A stale branch pick does not leak into a generator edit", async ({ page }) => {
   await analyze(page);
   await page.getByRole("tab", { name: "Scenarios" }).click();

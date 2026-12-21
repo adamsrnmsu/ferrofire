@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { analyzeFixes, analyzeOpf, analyzePower, analyzePv, analyzeQv, analyzeScenario, analyzeScreen, analyzeShortCircuit, analyzeSensitivity, ApiError, loadScenarios, saveScenarios, type AnalyzeReply, type Edit, type FeederReport, type Fixes as FixReply, type NMinus1, type OpfResult, type PowerReport, type PvCurve, type QvCurve, type ScenarioReply, type Screen, type Sens, type ShortCircuit as ScReply, type Violation } from "./api";
-import { busLabel, failBanner, feederNotes, FEEDER_SUBS, fmtLoading, fmtNum, fmtRating, fmtViolation, KIND, outageBad, sortViolations, worstFirst } from "./analyze";
+import { analyzeFixes, analyzeOpf, analyzePower, analyzePv, analyzeQv, analyzeScenario, analyzeScreen, analyzeShortCircuit, analyzeSensitivity, ApiError, loadScenarios, saveScenarios, type AnalyzeReply, type Edit, type FeederReport, type Fixes as FixReply, type NMinus1, type OpfResult, type PowerReport, type PvCurve, type QvCurve, type ScenarioReply, type Screen, type Sens, type ShortCircuit as ScReply } from "./api";
+import { busLabel, failBanner, feederNotes, FEEDER_SUBS, fmtLoading, fmtNum, fmtRating, outageBad, worstFirst } from "./analyze";
 import { Fixes } from "./Fixes";
 import { useTags } from "./live";
 import { defaultTags } from "./PlotChart";
 import { ShortCircuit } from "./ShortCircuit";
 import { Stability } from "./Stability";
+import { Violations } from "./Violations";
 import { Opf } from "./Opf";
 import { keyOf, ScenariosTab } from "./ScenariosTab";
 import { BranchSens, DcScreen } from "./Sensitivity";
@@ -71,6 +72,11 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
   const [shown, setShown] = useState<string>();
   const [scenBusy, setScenBusy] = useState(false);
   const [scenErr, setScenErr] = useState<string>();
+  // a list that did not load stays unsaved: the next save would overwrite the file
+  const [loadErr, setLoadErr] = useState<string>();
+  // True once the scenarios file loaded. Until then a save could overwrite a file the panel has not read.
+  const [loaded, setLoaded] = useState(false);
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
   const [runScen] = useRun<boolean>((b) => setScenBusy(b ?? false), setScenErr);
   const tags = useTags(name, state.open?.rev ?? 0);
   const [sub, setSub] = useState<Sub>("Buses");
@@ -118,11 +124,14 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
   }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    loadScenarios(name).then(setList, (e) => setScenErr(say(e)));
+    setLoadErr(undefined);
+    setLoaded(false);
+    loadScenarios(name).then((l) => { setList(l); setLoaded(true); }, (e) => setLoadErr(say(e)));
   }, [name]);
+  /** Saves go one after the other, so the last list is the one the file keeps. */
   const save = (next: Edit[][]) => {
     setList(next);
-    saveScenarios(name, next).then(() => setScenErr(undefined), (e) => setScenErr(say(e)));
+    saving.current = saving.current.then(() => saveScenarios(name, next)).then(() => setScenErr(undefined), (e) => setScenErr(say(e)));
   };
   const rerun = (edits: Edit[]) => {
     const key = keyOf(edits);
@@ -136,10 +145,15 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
       },
     );
   };
-  /** Add the scenario to the list, show the Scenarios tab and run it. Part 4 calls this from a fix suggestion. */
+  /** Add the scenario to the list, show the Scenarios tab and run it. Part 4 calls this from a fix suggestion.
+   *  The list is saved only after the file loaded, so a file that did not load is never overwritten. */
   const runScenario = (edits: Edit[]) => {
-    save([...list, edits]);
+    if (loaded && !list.some((l) => keyOf(l) === keyOf(edits))) save([...list, edits]);
     void rerun(edits);
+  };
+  const remove = (i: number) => {
+    if (shown === keyOf(list[i]!)) setShown(undefined);
+    save(list.filter((_, j) => j !== i));
   };
 
   const plot = (tags: string[]) => dispatch({ type: "plotTags", tags });
@@ -158,11 +172,9 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
           <button key={t} className="btn" role="tab" id={`analyze-top-${t}`} tabIndex={top === t ? 0 : -1} aria-selected={top === t} aria-controls={top === t ? `analyze-${t}` : undefined} onClick={() => setTop(t)}>{t}</button>
         ))}
       </div>
-      {top === "Scenarios" && (
-        <div role="tabpanel" id="analyze-Scenarios" aria-labelledby="analyze-top-Scenarios" className="scroll">
-          <ScenariosTab tags={tags} list={list} results={results} shown={shown} busy={scenBusy} err={scenErr} runScenario={runScenario} rerun={(e) => void rerun(e)} show={setShown} remove={(i) => save(list.filter((_, j) => j !== i))} plot={(t) => dispatch({ type: "plotTags", tags: t })} />
-        </div>
-      )}
+      <div role="tabpanel" id="analyze-Scenarios" aria-labelledby="analyze-top-Scenarios" className="scroll" hidden={top !== "Scenarios"}>
+        <ScenariosTab tags={tags} list={list} results={results} shown={shown} busy={scenBusy} err={loadErr ?? scenErr} runScenario={runScenario} rerun={(e) => void rerun(e)} show={setShown} remove={remove} plot={plot} />
+      </div>
       <div role="tabpanel" id="analyze-Power" aria-labelledby="analyze-top-Power" className="scroll" hidden={top !== "Power"}>
         <div className="tabs" role="tablist" aria-label="Power views" onKeyDown={tabKeys(subs, sub, setSub, "analyze-tab-")}>
           {subs.map((s) => (
@@ -256,23 +268,6 @@ function Elements({ rep }: { rep: FeederReport }) {
         {worstFirst(rep.elements).map((e) => (
           <tr key={e.device}>
             <td>{e.device}{e.on ? "" : " (off)"}</td><td>{fmtNum(e.amps, 1)}</td><td>{fmtRating(e, rep.ratings)}</td><td>{e.loading === null ? "-" : fmtLoading(e.loading)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-export function Violations({ rep, plot, label = "Violations" }: { rep: { violations: Violation[] }; plot(tags: string[]): void; label?: string }) {
-  if (rep.violations.length === 0) return <p className="sub">No violations</p>;
-  return (
-    <table aria-label={label}>
-      <thead><tr><th>Kind</th><th>Element</th><th>Value</th><th>Limit</th><th><span className="sr-only">Plot</span></th></tr></thead>
-      <tbody>
-        {sortViolations(rep.violations).map((v, i) => (
-          <tr key={i} className="bad">
-            <td>{KIND[v.kind] ?? v.kind}</td><td>{v.element}</td><td>{fmtViolation(v).value}</td><td>{fmtViolation(v).limit}</td>
-            <td><button className="btn" disabled={v.tags.length === 0} onClick={() => plot(v.tags)}>plot</button></td>
           </tr>
         ))}
       </tbody>

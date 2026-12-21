@@ -827,11 +827,14 @@ fn edits(es: Vec<Edit>) -> Result<Edits, ApiErr> {
                 out.writes.push((format!("{element}.active"), v));
             }
             Edit::LoadScale { factor } => {
-                if !(factor.is_finite() && factor > 0.0) {
-                    return Err(bad("The load factor must be a number above 0."));
+                let product = out.factor.unwrap_or(1.0) * factor;
+                if !(product.is_finite() && product > 0.0) {
+                    return Err(bad(
+                        "The load factors must be numbers above 0, and their product must stay above 0 and finite.",
+                    ));
                 }
                 out.power_only = true;
-                out.factor = Some(out.factor.unwrap_or(1.0) * factor);
+                out.factor = Some(product);
             }
             Edit::Write { tag, value } => {
                 let v = actions::write_value(&tag, &value)?;
@@ -927,6 +930,15 @@ async fn get_scenarios(State(st): State<AppState>, Path(name): Path<String>) -> 
         let m = format!("scenarios/{name}.yaml does not parse: {e}");
         refuse(StatusCode::UNPROCESSABLE_ENTITY, &m)
     })?;
+    for sc in &s.scenarios {
+        edits(sc.edits.clone()).map_err(|ApiErr(_, v)| {
+            let m = format!(
+                "scenarios/{name}.yaml: {}",
+                v["error"].as_str().unwrap_or("")
+            );
+            refuse(StatusCode::UNPROCESSABLE_ENTITY, &m)
+        })?;
+    }
     ok(json!(s))
 }
 
