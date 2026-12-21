@@ -15,6 +15,42 @@ const TOPS = ["Power", "Scenarios"] as const;
 const SUBS = ["Buses", "Branches", "Violations", "N-1", "Stability", "OPF"] as const;
 type Sub = (typeof SUBS)[number] | (typeof FEEDER_SUBS)[number];
 
+type Busy = "base" | "n1" | "fix" | "screen" | "sens" | "sc" | "pv" | "qv" | "opf";
+interface Results { fx?: { at: "base" | "n1"; title: string; reply: FixReply }; screen?: Screen; sens?: Sens; sc?: ScReply; pv?: PvCurve; qv?: QvCurve; opf?: OpfResult }
+const BUSY_TEXT: Record<Busy, string> = {
+  base: "Analyzing...",
+  n1: "Running N-1...",
+  fix: "Searching for fixes...",
+  screen: "Running the DC screen...",
+  sens: "Finding the sensitivity...",
+  sc: "Running the short circuit...",
+  pv: "Growing the load...",
+  qv: "Sweeping the bus voltage...",
+  opf: "Solving the OPF...",
+};
+
+/** One async call at a time shows: a newer call (or a bump of `seq`) drops the result, the error and the busy clear of an older one. */
+function useRun<B>(setBusy: (b: B | undefined) => void, setErr: (e: string | undefined) => void) {
+  const seq = useRef(0);
+  const run = async <T,>(b: B, call: () => Promise<T>, keep: (r: T) => void, onErr?: (e: unknown) => void) => {
+    const my = ++seq.current;
+    setBusy(b);
+    try {
+      const r = await call();
+      if (my !== seq.current) return;
+      keep(r);
+      setErr(undefined);
+    } catch (e) {
+      if (my !== seq.current) return;
+      onErr?.(e);
+      setErr(say(e));
+    } finally {
+      if (my === seq.current) setBusy(undefined);
+    }
+  };
+  return [run, seq] as const;
+}
+
 /** WAI-ARIA tabs: arrows move and select, Home and End jump, the ends wrap. */
 const tabKeys = <T extends string>(list: readonly T[], cur: T, set: (t: T) => void, prefix: string) => (e: KeyboardEvent<HTMLElement>) => {
   const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
@@ -35,85 +71,47 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
   const [shown, setShown] = useState<string>();
   const [scenBusy, setScenBusy] = useState(false);
   const [scenErr, setScenErr] = useState<string>();
-  const scenSeq = useRef(0);
+  const [runScen] = useRun<boolean>((b) => setScenBusy(b ?? false), setScenErr);
   const tags = useTags(name, state.open?.rev ?? 0);
   const [sub, setSub] = useState<Sub>("Buses");
   const [rep, setRep] = useState<AnalyzeReply>();
   const [n1, setN1] = useState<NMinus1>();
   const [err, setErr] = useState<string>();
-  const [busy, setBusy] = useState<"base" | "n1" | "fix" | "screen" | "sens" | "sc" | "pv" | "qv" | "opf">();
-  const [fx, setFx] = useState<{ at: "base" | "n1"; title: string; reply: FixReply }>();
-  const [screen, setScreen] = useState<Screen>();
-  const [sens, setSens] = useState<Sens>();
-  const [sc, setSc] = useState<ScReply>();
-  const [pv, setPv] = useState<PvCurve>();
-  const [qv, setQv] = useState<QvCurve>();
-  const [opf, setOpf] = useState<OpfResult>();
-  const seq = useRef(0);
+  const [busy, setBusy] = useState<Busy>();
+  // the replies of the runs after the first one: all dropped when a new first run starts
+  const [res, setRes] = useState<Results>({});
+  const { fx, screen, sens, sc, pv, qv, opf } = res;
+  const [run, seq] = useRun<Busy>(setBusy, setErr);
   // starts balanced. A ref, so the feeder tabs survive an error that clears rep.
   const kind = useRef<AnalyzeReply["kind"]>("balanced");
   const subs: readonly Sub[] = kind.current === "feeder" ? FEEDER_SUBS : SUBS;
-  const go = async (withN1: boolean) => {
-    const my = ++seq.current;
-    setBusy(withN1 ? "n1" : "base");
-    setFx(undefined);
-    setScreen(undefined);
-    setSens(undefined);
-    setSc(undefined);
-    setPv(undefined);
-    setQv(undefined);
-    setOpf(undefined);
-    try {
-      const r = await analyzePower(name, withN1);
-      if (my !== seq.current) return;
-      // a reply of the other kind has other views: go back to the first one
-      if (r.kind !== kind.current) setSub(r.kind === "feeder" ? FEEDER_SUBS[0] : SUBS[0]);
-      kind.current = r.kind;
-      setRep(r);
-      setN1(r.kind === "balanced" ? r.n1 : undefined);
-      setErr(undefined);
-    } catch (e) {
-      if (my !== seq.current) return;
-      // A 409 means another N-1 runs: keep the report on screen and show the error above it.
-      if (!(e instanceof ApiError && e.status === 409)) {
-        setRep(undefined);
-        setN1(undefined);
-      }
-      setErr(say(e));
-    } finally {
-      if (my === seq.current) setBusy(undefined);
-    }
+  const go = (withN1: boolean) => {
+    setRes({});
+    return run(
+      withN1 ? "n1" : "base",
+      () => analyzePower(name, withN1),
+      (r) => {
+        // a reply of the other kind has other views: go back to the first one
+        if (r.kind !== kind.current) setSub(r.kind === "feeder" ? FEEDER_SUBS[0] : SUBS[0]);
+        kind.current = r.kind;
+        setRep(r);
+        setN1(r.kind === "balanced" ? r.n1 : undefined);
+      },
+      (e) => {
+        // A 409 means another N-1 runs: keep the report on screen and show the error above it.
+        if (!(e instanceof ApiError && e.status === 409)) {
+          setRep(undefined);
+          setN1(undefined);
+        }
+      },
+    );
   };
   /** Ask for fixes on a copy of the live case. `edits` is the base: an N-1 outage, or none. */
-  const suggest = async (at: "base" | "n1", title: string, edits: Edit[]) => {
-    const my = ++seq.current;
-    setBusy("fix");
-    try {
-      const reply = await analyzeFixes(name, edits);
-      if (my !== seq.current) return;
-      setFx({ at, title, reply });
-      setErr(undefined);
-    } catch (e) {
-      if (my === seq.current) setErr(say(e));
-    } finally {
-      if (my === seq.current) setBusy(undefined);
-    }
-  };
+  const suggest = (at: "base" | "n1", title: string, edits: Edit[]) =>
+    run("fix", () => analyzeFixes(name, edits), (reply) => setRes((p) => ({ ...p, fx: { at, title, reply } })));
   /** Run one call (the DC screen, a branch view, the short circuit, PV, QV or OPF) and keep its reply, unless a newer run started. */
-  const dc = async <T,>(kind: "screen" | "sens" | "sc" | "pv" | "qv" | "opf", call: () => Promise<T>, keep: (r: T) => void) => {
-    const my = ++seq.current;
-    setBusy(kind);
-    try {
-      const r = await call();
-      if (my !== seq.current) return;
-      keep(r);
-      setErr(undefined);
-    } catch (e) {
-      if (my === seq.current) setErr(say(e));
-    } finally {
-      if (my === seq.current) setBusy(undefined);
-    }
-  };
+  const dc = <K extends Exclude<keyof Results, "fx">>(k: K, call: () => Promise<NonNullable<Results[K]>>) =>
+    run(k, call, (r) => setRes((p) => ({ ...p, [k]: r })));
   useEffect(() => {
     void go(false);
     return () => void ++seq.current;
@@ -126,22 +124,17 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
     setList(next);
     saveScenarios(name, next).then(() => setScenErr(undefined), (e) => setScenErr(say(e)));
   };
-  const rerun = async (edits: Edit[]) => {
-    const my = ++scenSeq.current;
+  const rerun = (edits: Edit[]) => {
     const key = keyOf(edits);
     setTop("Scenarios");
-    setScenBusy(true);
-    try {
-      const r = await analyzeScenario(name, edits, state.plot.picked ?? defaultTags(tags));
-      if (my !== scenSeq.current) return;
-      setResults((m) => ({ ...m, [key]: r }));
-      setShown(key);
-      setScenErr(undefined);
-    } catch (e) {
-      if (my === scenSeq.current) setScenErr(say(e));
-    } finally {
-      if (my === scenSeq.current) setScenBusy(false);
-    }
+    return runScen(
+      true,
+      () => analyzeScenario(name, edits, state.plot.picked ?? defaultTags(tags)),
+      (r) => {
+        setResults((m) => ({ ...m, [key]: r }));
+        setShown(key);
+      },
+    );
   };
   /** Add the scenario to the list, show the Scenarios tab and run it. Part 4 calls this from a fix suggestion. */
   const runScenario = (edits: Edit[]) => {
@@ -176,7 +169,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
             <button key={s} className="btn" role="tab" id={`analyze-tab-${s}`} tabIndex={sub === s ? 0 : -1} aria-selected={sub === s} aria-controls={sub === s ? `analyze-${s}` : undefined} onClick={() => setSub(s)}>{s}</button>
           ))}
         </div>
-        <p className="sub" role="status" aria-live="polite" style={busy ? undefined : { margin: 0 }}>{busy === "n1" ? "Running N-1..." : busy === "fix" ? "Searching for fixes..." : busy === "screen" ? "Running the DC screen..." : busy === "sc" ? "Running the short circuit..." : busy === "pv" ? "Growing the load..." : busy === "qv" ? "Sweeping the bus voltage..." : busy === "opf" ? "Solving the OPF..." : busy === "sens" ? "Finding the sensitivity..." : busy === "base" ? "Analyzing..." : ""}</p>
+        <p className="sub" role="status" aria-live="polite" style={busy ? undefined : { margin: 0 }}>{busy ? BUSY_TEXT[busy] : ""}</p>
         {err !== undefined && <p className="err" role="alert">{err}</p>}
         {rep !== undefined && !rep.converged && <p className="err" role="alert">{failBanner(rep.error)}</p>}
         {rep?.kind === "feeder" && feederNotes(rep).map((t) => <p key={t} className="sub">{t}</p>)}
@@ -187,7 +180,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
         )}
         <div role="tabpanel" id={`analyze-${sub}`} aria-labelledby={`analyze-tab-${sub}`} className={rep !== undefined && !rep.converged ? "dim" : ""}>
           {rep?.kind === "balanced" && sub === "Buses" && <Buses rep={rep} />}
-          {rep?.kind === "balanced" && sub === "Branches" && <Branches rep={rep} busy={busy !== undefined} sens={sens} pick={(b) => void dc("sens", () => analyzeSensitivity(name, b), setSens)} />}
+          {rep?.kind === "balanced" && sub === "Branches" && <Branches rep={rep} busy={busy !== undefined} sens={sens} pick={(b) => void dc("sens", () => analyzeSensitivity(name, b))} />}
           {rep?.kind === "feeder" && sub === "Nodes" && <Nodes rep={rep} />}
           {rep?.kind === "feeder" && sub === "Elements" && <Elements rep={rep} />}
           {rep !== undefined && sub === "Violations" && <Violations rep={rep} plot={plot} />}
@@ -195,9 +188,9 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
             <p><button className="btn" disabled={busy !== undefined} onClick={() => void suggest("base", "Fixes", [])}>Suggest fixes</button></p>
           )}
           {fx?.at === "base" && sub === "Violations" && <Fixes reply={fx.reply} title={fx.title} tryIt={runScenario} plot={plot} />}
-          {rep?.kind === "balanced" && sub === "N-1" && <Outages n1={n1} busy={busy !== undefined} run={() => void go(true)} screen={screen} runScreen={() => void dc("screen", () => analyzeScreen(name), setScreen)} sc={sc} runSc={() => void dc("sc", () => analyzeShortCircuit(name), setSc)} scen={runScenario} fix={(e) => void suggest("n1", `Fixes with ${e} out`, [{ kind: "outage", element: e }])} />}
-          {rep?.kind === "balanced" && sub === "Stability" && <Stability pv={pv} qv={qv} busy={busy !== undefined} runPv={() => void dc("pv", () => analyzePv(name), setPv)} runQv={(b) => void dc("qv", () => analyzeQv(name, b), setQv)} />}
-          {rep?.kind === "balanced" && sub === "OPF" && <Opf opf={opf} busy={busy !== undefined} run={() => void dc("opf", () => analyzeOpf(name), setOpf)} />}
+          {rep?.kind === "balanced" && sub === "N-1" && <Outages n1={n1} busy={busy !== undefined} run={() => void go(true)} screen={screen} runScreen={() => void dc("screen", () => analyzeScreen(name))} sc={sc} runSc={() => void dc("sc", () => analyzeShortCircuit(name))} scen={runScenario} fix={(e) => void suggest("n1", `Fixes with ${e} out`, [{ kind: "outage", element: e }])} />}
+          {rep?.kind === "balanced" && sub === "Stability" && <Stability pv={pv} qv={qv} busy={busy !== undefined} runPv={() => void dc("pv", () => analyzePv(name))} runQv={(b) => void dc("qv", () => analyzeQv(name, b))} />}
+          {rep?.kind === "balanced" && sub === "OPF" && <Opf opf={opf} busy={busy !== undefined} run={() => void dc("opf", () => analyzeOpf(name))} />}
           {fx?.at === "n1" && sub === "N-1" && <Fixes reply={fx.reply} title={fx.title} tryIt={runScenario} plot={plot} />}
         </div>
       </div>

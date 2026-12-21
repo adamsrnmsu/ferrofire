@@ -117,6 +117,9 @@ export class ApiError extends Error {
   }
 }
 
+/** The message of a thrown value (an ApiError carries the server's `error` text as its message). */
+export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 const KEY = "ff-token";
 
 /** The token: `?token=` is read once, kept in sessionStorage and removed from the address bar. */
@@ -131,10 +134,13 @@ export function token(): string | null {
   return sessionStorage.getItem(KEY);
 }
 
-export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = {};
+const authHeaders = (): Record<string, string> => {
   const t = token();
-  if (t !== null) headers["Authorization"] = `Bearer ${t}`;
+  return t === null ? {} : { Authorization: `Bearer ${t}` };
+};
+
+export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers = authHeaders();
   // the server wants JSON on every write, even one without a body
   if (method !== "GET") headers["Content-Type"] = "application/json";
   const r = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -160,8 +166,7 @@ export function eventsUrl(): string {
 
 /** Fetch a file with the token (a plain link cannot send the header) and save it under `filename`. */
 export async function download(url: string, filename: string): Promise<void> {
-  const t = token();
-  const r = await fetch(url, { headers: t === null ? {} : { Authorization: `Bearer ${t}` } });
+  const r = await fetch(url, { headers: authHeaders() });
   if (!r.ok) throw new ApiError(r.status, r.statusText || `HTTP ${r.status}`);
   const href = URL.createObjectURL(await r.blob());
   const a = document.createElement("a");

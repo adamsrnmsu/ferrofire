@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { healthLabel, roleName } from "./HostNode";
-import { ApiError } from "./api";
+import { ApiError, errText } from "./api";
 import { RangeArmDialog } from "./RangeArmDialog";
 import { RangeFrame } from "./RangeFrame";
 import { SyncTab } from "./RangeSync";
@@ -205,7 +205,7 @@ export function RangePanel({ state, host, sync = {}, arm }: { state: RangeState;
     setRuns((r) => ({ ...r, [h]: "running" }));
     rangeApi.test(h).then(
       (result) => setRuns((r) => ({ ...r, [h]: { result } })),
-      (e: unknown) => setRuns((r) => ({ ...r, [h]: { error: e instanceof Error ? e.message : String(e) } })),
+      (e: unknown) => setRuns((r) => ({ ...r, [h]: { error: errText(e) } })),
     );
   };
   return (

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { errText } from "./api";
 import { rangeApi, type History } from "./rangeApi";
 import { loadSource, saveSource, topMoved, traceTags, WINDOW_MS, type ImpactSource, type Pt, type Trace } from "./plotTrace";
 import type { WriteRow } from "./rangeStore";
@@ -43,7 +44,7 @@ export function ImpactPlot({ row, writes, trace }: { row: WriteRow | undefined; 
     const ask = () =>
       rangeApi.history().then(
         (h) => live && (setSkew(h.now_ms - Date.now()), source === "server" && (setHist(h), setErr(undefined))),
-        (e: unknown) => live && source === "server" && setErr(e instanceof Error ? e.message : String(e)),
+        (e: unknown) => live && source === "server" && setErr(errText(e)),
       );
     void ask();
     if (source !== "server") return () => void (live = false);

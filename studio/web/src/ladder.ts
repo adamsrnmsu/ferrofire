@@ -1,6 +1,6 @@
 // The ladder dialog's pure parts: a cell layout of a program (a view of the stored tree, nothing about what a scan
 // computes), the path scheme it shares with the server (`P.pw.<path>`), and the text-to-op step.
-import type { Node, Op, Program } from "./api";
+import { errText, type Node, type Op, type Program } from "./api";
 
 export type CellKind = "contact" | "coil" | "timer" | "counter" | "compare" | "move" | "math" | "slot" | "unknown";
 
@@ -286,7 +286,7 @@ export function parseProgram(name: string, text: string): { op: Op } | { error: 
   try {
     v = JSON.parse(text);
   } catch (e) {
-    return { error: `not valid JSON: ${e instanceof Error ? e.message : String(e)}` };
+    return { error: `not valid JSON: ${errText(e)}` };
   }
   const o = v as { vars?: unknown; rungs?: unknown } | null;
   if (typeof o !== "object" || o === null || !Array.isArray(o.vars) || !Array.isArray(o.rungs))
