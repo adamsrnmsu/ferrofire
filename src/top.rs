@@ -17,6 +17,7 @@ use crate::tui::Writer;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver as Inbox, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -160,8 +161,32 @@ fn number(v: Value) -> f64 {
     }
 }
 
-/// Remember what was just published (one lock per publish cycle).
+/// Set once a viewer (`top` peer or the ground-truth page) exists. Until then `publish` keeps nothing.
+/// It never resets: one viewer turns it on for the life of the process.
+static WATCHED: AtomicBool = AtomicBool::new(false);
+
+/// Set by the first `watch`, cleared by `take_fill`.
+static FILL: AtomicBool = AtomicBool::new(false);
+
+/// Tell `publish` that a viewer exists, so it starts to keep the tags. The first call also asks for one full publish (see `take_fill`).
+pub fn watch() {
+    if !WATCHED.swap(true, Ordering::Relaxed) {
+        // Release pairs with the Acquire in `take_fill`: who sees FILL also sees WATCHED.
+        FILL.store(true, Ordering::Release);
+    }
+}
+
+/// True once after the first `watch`: the next publish must hold every tag, so a late viewer sees a full first frame.
+/// The fill stamps every tag with the publish time, including tags this spread tick did not send.
+pub fn take_fill() -> bool {
+    FILL.load(Ordering::Relaxed) && FILL.swap(false, Ordering::Acquire)
+}
+
+/// Remember what was just published (one lock per publish cycle). Does nothing before `watch` is called.
 pub fn publish<'a>(points: impl IntoIterator<Item = &'a (String, Value)>, now: Instant) {
+    if !WATCHED.load(Ordering::Relaxed) {
+        return;
+    }
     let mut st = lock(&TAGS);
     st.seq += 1;
     let seq = st.seq;
@@ -201,6 +226,7 @@ fn frame(st: &Store, since: u64, now: Instant) -> (String, u64) {
 
 /// The `top` control command: stream frames to this peer until it goes away.
 pub fn attach(peer: &UnixStream) -> Result<String, String> {
+    watch();
     let mut s = peer.try_clone().map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         let mut since = 0;
@@ -825,6 +851,7 @@ mod tests {
 
     #[test]
     fn publish_keeps_the_newest_value_and_attach_streams_it() {
+        watch();
         let now = Instant::now();
         publish(
             &[

@@ -165,6 +165,7 @@ pub fn serve(addr: &str, stale_after: f64) -> Result<SocketAddr, String> {
         addr.to_string()
     };
     let l = TcpListener::bind(&full).map_err(|e| format!("--gt-addr {addr}: {e}"))?;
+    top::watch();
     let bound = l.local_addr().map_err(|e| e.to_string())?;
     let live = Arc::new(AtomicUsize::new(0));
     std::thread::spawn(move || {
