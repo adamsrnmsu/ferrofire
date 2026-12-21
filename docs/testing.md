@@ -705,6 +705,7 @@ These apply to the whole of `src/`, from [ub-mode](https://github.com/unclebob/u
 | `dry` | [dryer](https://github.com/unclebob/dryer): no duplicate-code candidate scoring 0.8 or more | `make dry` |
 | `deny` | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny): licence allowlist, RustSec advisories, yanked crates, wildcard dependencies, sources (needs network for the advisory database) | `make deny` |
 | `mutate` | [mutator](https://github.com/unclebob/mutator): every covered mutation site reruns the suite; a surviving mutant fails (exit 3). Slow, so not in `check`. Last recorded run: 690 killed, 0 survived, 1 uncovered site (the daemon fork) | `make mutate` |
+| `test` | every unit and integration test, run with [cargo-nextest](https://nextest.rs) (`cargo nextest run --no-fail-fast`): all test binaries run at once, not one after the other. Doctests do not run (none exist in `src/`; add `cargo test --doc` if one appears). `make test-one` still uses `cargo test`. Limits are in `.config/nextest.toml` | `make test` |
 | `check` | fmt-check, lint, test, crap, dry, deny; CI runs it on every push, then `make fuzz-smoke` | `make check` |
 
 What the gates do not say. Mutation testing shows the tests notice changes to the code that exists; it does not show the code
