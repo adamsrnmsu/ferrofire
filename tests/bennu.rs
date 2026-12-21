@@ -1285,3 +1285,142 @@ fn a_reader_never_sees_a_snapshot_from_two_ticks() {
         "the reader saw no snapshot"
     );
 }
+
+/// Text of every value must match what `f64` Display wrote before `ryu` came in (wire format stays byte for byte).
+#[test]
+fn analog_text_matches_display_for_edge_and_random_values() {
+    let mut xs = vec![
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        1e21,
+        1e22,
+        -1e21,
+        1e-7,
+        1e-5,
+        1e-4,
+        1.5e300,
+        1e16,
+        1e15,
+        123456789012345680.0,
+        0.1,
+        0.3,
+        100.0,
+        1.00458,
+        12.5,
+        5e-324,
+        -5e-324,
+        2.2250738585072014e-308,
+        f64::MIN_POSITIVE / 2.0,
+        f64::MAX,
+        f64::MIN,
+        f64::EPSILON,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        9007199254740993.0,
+    ];
+    let mut s = 0x9e3779b97f4a7c15u64;
+    for i in 0..200_000 {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        xs.push(f64::from_bits(s)); // any bit pattern: all exponents, subnormals
+        xs.push((s % 1_000_000) as f64 / 1000.0); // short decimals like real tags
+        xs.push((s >> 11) as f64 / (1u64 << 53) as f64 * 10f64.powi(i % 40 - 20));
+    }
+    // fractions m/2^j: exact short decimals, where ryu and Display can break a tie differently
+    for j in 0..70 {
+        for k in 0..400u64 {
+            let m = ((k * k * 2_654_435_761 + k) % (1 << 52)) | 1; // odd, mixed sizes
+            for m in [m, m >> (k % 50), (1 << 49) + m % (1 << 49), k] {
+                xs.push(m as f64 / 2f64.powi(j));
+                xs.push(-(m as f64) / 2f64.powi(j));
+            }
+        }
+    }
+    xs.push(f64::from_bits(0x4304bfcd94740b32)); // 730048651755878.25, an exact tie
+    for x in xs {
+        assert_eq!(
+            fmt_value(Value::Analog(x)),
+            x.to_string(),
+            "bits {:#x}",
+            x.to_bits()
+        );
+    }
+    let snap = vec![
+        ("a".to_string(), Value::Analog(1.0)),
+        ("b".to_string(), Value::Binary(true)),
+        ("c".to_string(), Value::Binary(false)),
+        ("d".to_string(), Value::Analog(-0.0)),
+        ("e".to_string(), Value::Analog(1e21)),
+        ("f".to_string(), Value::Analog(1.00458)),
+    ];
+    assert_eq!(
+        snapshot_msg(&snap),
+        "a:1,b:true,c:false,d:-0,e:1000000000000000000000,f:1.00458,"
+    );
+}
+
+/// The pybennu golden datagram, read back and written again, gives the same text.
+#[test]
+fn the_pybennu_golden_datagram_text_is_reproduced() {
+    let d = include_bytes!("golden/pybennu-datagram.bin");
+    let (_, body) = unframe(d).unwrap();
+    let text = std::str::from_utf8(body).unwrap();
+    let snap: Vec<(String, Value)> = text
+        .split(',')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let (t, v) = p.split_once(':').unwrap();
+            let v = match v {
+                "true" => Value::Binary(true),
+                "false" => Value::Binary(false),
+                _ => Value::Analog(v.parse().unwrap()),
+            };
+            (t.to_string(), v)
+        })
+        .collect();
+    assert_eq!(snap.len(), 4);
+    assert_eq!(snapshot_msg(&snap), text);
+}
+
+/// Which values `push_f64` hands to Display instead of ryu (a tie between two shortest texts is rounded differently).
+#[test]
+fn short_exact_decimals_are_told_from_the_rest() {
+    let p2 = |j: i32| 2f64.powi(j);
+    for x in [
+        0.5,
+        0.25,
+        12.5,
+        -12.5,
+        100.25,
+        17211.010375976562,
+        3.0 / p2(31),
+        1.0 / p2(31),
+        p2(-5),
+    ] {
+        assert!(short_exact_decimal(x), "{x}");
+    }
+    // 52 bits and j = 6, the last size that is inside the bound
+    assert!(short_exact_decimal(((1u64 << 52) - 1) as f64 / p2(6)));
+    assert!(short_exact_decimal(((1u64 << 53) - 1) as f64 / p2(1))); // 53 bits, j = 1
+    for x in [
+        0.0,
+        -0.0,
+        1.0,
+        100.0,
+        1e15,
+        1e300,
+        0.1,
+        1.00458,
+        0.99871,
+        5e-324,
+        f64::MIN_POSITIVE,
+        1.0 / p2(32),                      // 1 bit, j = 32: one past the bound
+        ((1u64 << 53) - 1) as f64 / p2(6), // 53 bits, j = 6: one past the bound
+    ] {
+        assert!(!short_exact_decimal(x), "{x}");
+    }
+}

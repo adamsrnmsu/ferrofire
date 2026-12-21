@@ -1062,6 +1062,7 @@ dependencies = [
  "rumqttc",
  "rustls",
  "rustls-native-certs",
+ "ryu",
  "serde",
  "serde-saphyr",
  "serde_json",
