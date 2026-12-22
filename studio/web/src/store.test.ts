@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Diagram, RunEvent, WsEvent } from "./api";
-import { initial, loadOpen, reducer, restoreDiagram, type Open, type State } from "./store";
+import { initial, loadOpen, reducer, restoreDiagram, snapshot, type Open, type State } from "./store";
 
 const dg = (n: number): Diagram => ({
   version: 2,
@@ -147,18 +147,47 @@ describe("lesson undo", () => {
     await expect(restoreDiagram("lesson-x", dg(1), 8)).rejects.toThrow();
   });
 
+  it("an undo never reaches past an edit from elsewhere", () => {
+    const at = (s: State, rev: number): State => ({ ...s, open: { ...open(rev), name: "d" } });
+    const push = (s: State, n: number, base: number) => reducer(s, { type: "pushUndo", name: "d", diagram: dg(n), base, rev: base + 1 });
+    const two = push(push(at(initial, 1), 1, 1), 2, 2);
+    expect(two.undoStack.stack).toEqual([dg(1), dg(2)]);
+    expect(snapshot(at(two, 3), "undo")).toEqual(dg(2));
+    expect(snapshot(at(two, 3), "redo")).toBeUndefined();
+    // revision 4 came from elsewhere: no undo, and the next edit starts a new stack
+    expect(snapshot(at(two, 4), "undo")).toBeUndefined();
+    expect(push(at(two, 4), 4, 4).undoStack.stack).toEqual([dg(4)]);
+    // undo moves the snapshot to redo, and a new edit drops the redo
+    const undone = reducer(at(two, 3), { type: "stepped", name: "d", step: "undo", diagram: dg(3), rev: 4 });
+    expect(snapshot(at(undone, 4), "redo")).toEqual(dg(3));
+    const redone = reducer(undone, { type: "stepped", name: "d", step: "redo", diagram: dg(2), rev: 5 });
+    expect(redone.undoStack).toEqual({ name: "d", stack: [dg(1), dg(2)], redo: [], rev: 5 });
+    expect(push(undone, 5, 4).undoStack.redo).toEqual([]);
+    expect(snapshot({ ...at(two, 3), open: { ...open(3), name: "other" } }, "undo")).toBeUndefined();
+  });
+
+  it("the undo stack goes when the revisions start again", () => {
+    const o = { ...open(5), name: "d" };
+    const s = reducer({ ...initial, open: o }, { type: "pushUndo", name: "d", diagram: dg(1), base: 4, rev: 5 });
+    expect(reducer(s, { type: "loaded", open: o }).undoStack.stack).toHaveLength(1);
+    expect(reducer(s, { type: "loaded", open: { ...o, rev: 1 } }).undoStack.stack).toHaveLength(0);
+    const gone = (name: string) => reducer(s, { type: "event", event: ev({ name, kind: "deleted", rev: 5 }) }).undoStack.stack;
+    expect(gone("d")).toHaveLength(0);
+    expect(gone("other")).toHaveLength(1);
+  });
+
   it("loadOpen gives a model the dt the server sent", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ kind: "model", rev: 2, text: "t", dt: 0.25 }), { status: 200 })));
     expect((await loadOpen("m")).diagram.dt).toBe(0.25);
   });
 
   it("the undo stack is per diagram, popped from the top, and marks reset when another diagram opens", () => {
-    let s = reducer(initial, { type: "pushUndo", name: "lesson-a", diagram: dg(1) });
-    s = reducer(s, { type: "pushUndo", name: "lesson-a", diagram: dg(2) });
-    expect(s.undoStack.stack).toHaveLength(2);
-    expect(reducer(s, { type: "popUndo", name: "lesson-a" }).undoStack.stack).toHaveLength(1);
-    expect(reducer(s, { type: "popUndo", name: "other" }).undoStack.stack).toHaveLength(2);
-    expect(reducer(s, { type: "pushUndo", name: "lesson-b", diagram: dg(3) }).undoStack).toMatchObject({ name: "lesson-b", stack: [dg(3)] });
+    const push = (s: State, name: string, n: number, base: number) => reducer(s, { type: "pushUndo", name, diagram: dg(n), base, rev: base + 1 });
+    const s = push(push(initial, "lesson-a", 1, 1), "lesson-a", 2, 7); // a lesson keeps its stack over an edit from elsewhere
+    expect(s.undoStack.stack).toEqual([dg(1), dg(2)]);
+    expect(reducer(s, { type: "stepped", name: "lesson-a", step: "undo", diagram: dg(3), rev: 9 }).undoStack).toEqual({ name: "lesson-a", stack: [dg(1)], redo: [dg(3)], rev: 9 });
+    expect(reducer(s, { type: "stepped", name: "other", step: "undo", diagram: dg(3), rev: 9 })).toBe(s);
+    expect(push(s, "lesson-b", 3, 1).undoStack).toMatchObject({ name: "lesson-b", stack: [dg(3)] });
     const m = reducer(st(), { type: "marks", marks: { b0: "ok" } });
     expect(reducer(m, { type: "loaded", open: { ...open(1), name: "other" } }).marks).toEqual({});
     expect(reducer(m, { type: "loaded", open: open(5) }).marks).toEqual({ b0: "ok" });

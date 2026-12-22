@@ -2,7 +2,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
-import { App } from "./App";
+import { App, stepKey } from "./App";
 import soap from "./fixtures/soapRange.json";
 import { StoreProvider } from "./store";
 
@@ -214,5 +214,34 @@ describe("App", () => {
       expect(host.querySelector("[role=dialog][aria-label='Ladder aux']")).not.toBeNull();
       expect(host.querySelector("header [role=menu]")).toBeNull();
     });
+  });
+});
+
+describe("stepKey", () => {
+  const press = (key: string, init: KeyboardEventInit = {}, el: Element = document.body) => {
+    let got: ReturnType<typeof stepKey>;
+    const on = (e: Event) => (got = stepKey(e as KeyboardEvent));
+    document.addEventListener("keydown", on);
+    el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init }));
+    document.removeEventListener("keydown", on);
+    return got;
+  };
+  afterEach(() => document.body.replaceChildren());
+
+  it("knows the usual keys, with Cmd and with Ctrl", () => {
+    expect(press("z", { metaKey: true })).toBe("undo");
+    expect(press("z", { ctrlKey: true })).toBe("undo");
+    expect(press("Z", { metaKey: true, shiftKey: true })).toBe("redo");
+    expect(press("y", { ctrlKey: true })).toBe("redo");
+    for (const i of [{}, { ctrlKey: true, altKey: true }]) expect(press("z", i)).toBeUndefined();
+    expect(press("Y", { ctrlKey: true, shiftKey: true })).toBeUndefined();
+    expect(press("a", { ctrlKey: true })).toBeUndefined();
+  });
+
+  it("leaves text fields and dialogs their own undo", () => {
+    const input = document.body.appendChild(document.createElement("input"));
+    expect(press("z", { ctrlKey: true }, input)).toBeUndefined();
+    document.body.appendChild(document.createElement("div")).setAttribute("role", "dialog");
+    expect(press("z", { ctrlKey: true })).toBeUndefined();
   });
 });

@@ -203,7 +203,10 @@ It has one screen, in two states:
   diagram (the run uses the model compiled at its start). When the diagram has a `plc` with a program, the header has a **Ladder**
   button after Simulate (one plc opens its ladder directly, several open a list), and every `plc` block has a small ladder button of its own
   (`Edit ladder <id>`); during a run these open the dialog read-only. Every canvas action is one `ops` request carrying
-  `base_rev`. An edit made elsewhere (an agent over MCP, a file changed by hand) appears on the canvas with an "Edited
+  `base_rev`. **Undo** and **Redo** in the header (Cmd or Ctrl+Z, and with Shift, or Ctrl+Y) step your own edits of the open diagram, one
+  request at a time, up to 50 back. An undo puts the whole diagram back as it was, so an edit from elsewhere ends it: the
+  buttons go grey, and the next edit of yours starts a new list. The list is in the page, so a reload clears it. In a text field and in the
+  ladder dialog these keys are the field's or the dialog's own. An edit made elsewhere (an agent over MCP, a file changed by hand) appears on the canvas with an "Edited
   elsewhere" toast; a stale edit of your own is answered with "changed elsewhere, reloaded". The Arrange menu runs the
   `arrange` op (with two or more blocks picked it arranges only those), fits the view and leaves an "Arranged N blocks.
   Undo" toast for 30 seconds; Undo replays `moved` with the arrange's `rev` as `base_rev`, and says "Can't undo: the
