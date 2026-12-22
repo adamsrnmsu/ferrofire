@@ -95,6 +95,16 @@ fn pad<const N: usize>(
         .collect()
 }
 
+fn finite(x: f64, at: impl FnOnce() -> String) -> Result<(), String> {
+    match x.is_finite() {
+        true => Ok(()),
+        false => Err(format!(
+            "{}: {x} is not a finite number (for no limit, write a large number such as 9999)",
+            at()
+        )),
+    }
+}
+
 impl Case {
     fn from_parts(
         base: f64,
@@ -103,6 +113,20 @@ impl Case {
         branch: Vec<Vec<f64>>,
         gencost: Vec<Vec<f64>>,
     ) -> Result<Case, String> {
+        finite(base, || "baseMVA".into())?;
+        // the columns read here; a later one (a ramp rate, a solved flow) may hold anything
+        for (what, rows, used) in [
+            ("bus", &bus, VMIN + 1),
+            ("gen", &gen, PMIN + 1),
+            ("branch", &branch, ANGMAX + 1),
+            ("gencost", &gencost, usize::MAX),
+        ] {
+            for (i, row) in rows.iter().enumerate() {
+                for (k, &x) in row.iter().enumerate().take(used) {
+                    finite(x, || format!("{what} row {}, column {}", i + 1, k + 1))?;
+                }
+            }
+        }
         Ok(Case {
             base_mva: base,
             bus: pad(bus, "bus", 10)?,

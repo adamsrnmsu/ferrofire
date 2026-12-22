@@ -564,6 +564,46 @@ fn short_rows_name_the_array_and_the_row() {
     assert!(e.contains("bus row 1: 3 columns, need at least 10"), "{e}");
 }
 
+/// NaN gave wrong results without an error, and an infinite Q limit gave NaN Mvar on a bus with two generators.
+#[test]
+fn a_value_that_is_not_finite_names_the_array_the_row_and_the_column() {
+    let bad = |from: &str, to: &str, want: &str| {
+        assert!(M3.contains(from), "{from}");
+        let e = parse_m(&M3.replacen(from, to, 1)).unwrap_err();
+        assert!(e.starts_with(want), "{e}");
+    };
+    bad("3 1 40 20", "3 1 NaN 20", "bus row 3, column 3: NaN is not");
+    bad(" 1 3 0", " NaN 3 0", "bus row 1, column 1: NaN is not");
+    bad(
+        "0 0 50 -50",
+        "0 0 Inf -50",
+        "gen row 1, column 4: inf is not",
+    );
+    bad(
+        "0.02 0.08",
+        "0.02 -Inf",
+        "branch row 2, column 4: -inf is not",
+    );
+    bad(
+        "2 1 0; ]",
+        "2 1 NaN; ]",
+        "gencost row 1, column 6: NaN is not",
+    );
+    bad("baseMVA = 100", "baseMVA = 1e999", "baseMVA: inf is not");
+    bad(
+        "-360 360",
+        "-360 Inf",
+        "branch row 1, column 13: inf is not",
+    );
+    // a column that is not read (gen 11 and up: ramp rates) may be infinite
+    assert!(parse_m(&M3.replace("1 50 0;", "1 50 0 Inf;")).is_ok());
+    assert!(M3.contains("1 50 0;"));
+    // a .py literal has no NaN, but it can overflow
+    let py = "ppc[\"baseMVA\"] = 100\nppc[\"bus\"] = [[1, 3, 1e999, 0, 0, 0, 1, 1, 0, 345, 1, 1.1, 0.9]]\nppc[\"gen\"] = []\nppc[\"branch\"] = []\n";
+    let e = parse_py(py).unwrap_err();
+    assert!(e.starts_with("bus row 1, column 3: inf is not"), "{e}");
+}
+
 #[test]
 fn solver_refuses_gens_and_branches_on_unknown_buses() {
     let ok = parse_m(M3).unwrap();
