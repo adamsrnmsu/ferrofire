@@ -33,7 +33,7 @@ export function Stability({ pv, qv, busy, runPv, runQv }: { pv: PvCurve | undefi
       {pv && (
         <>
           <p className="sub">
-            Load can grow by {pv.margin_mw.toFixed(0)} MW ({(pv.max_lam * 100).toFixed(0)} percent) before the voltage collapses.
+            Load can grow by {pv.nose ? "" : "at least "}{pv.margin_mw.toFixed(0)} MW ({(pv.max_lam * 100).toFixed(0)} percent){pv.nose ? " before the voltage collapses" : ""}.
             {pv.weakest !== null && ` The weakest bus is ${pv.weakest}.`}
           </p>
           <p className="sub">Generator limits are not used. The real margin can be smaller.</p>
@@ -42,10 +42,10 @@ export function Stability({ pv, qv, busy, runPv, runQv }: { pv: PvCurve | undefi
           <Plot title="PV curve" unit="V (pu)" xLabel="load (MW)" t={pv.load_mw} lines={weakestBuses(pv).map((b) => ({ name: b.name, y: b.vm }))} />
         </>
       )}
-      {qv && (
+      {qv && qv.bus === bus && (
         <>
           <p className="sub">
-            {qv.q_min_mvar < 0 ? `${qv.bus} can take ${(-qv.q_min_mvar).toFixed(1)} MVAr more reactive load before the voltage collapses.` : `${qv.bus} needs reactive power now.`}
+            {qv.q_min_mvar <= -0.05 ? `${qv.bus} can take ${(-qv.q_min_mvar).toFixed(1)} MVAr more reactive load before the voltage collapses.` : `${qv.bus} has no reactive power margin.`}
           </p>
           {!qv.min_found && <p className="sub">The sweep stopped before the lowest point of the curve. The real margin can be larger.</p>}
           {qv.stop !== null && <p className="sub">{qv.stop}</p>}

@@ -7,6 +7,7 @@ export function Fixes({ reply, title, tryIt, plot }: { reply: FixReply; title: s
     <section aria-label={title}>
       <h3>{title}</h3>
       {reply.not_run > 0 && <p className="sub">{reply.not_run} fix searches did not run: the time budget ended.</p>}
+      {reply.lists.length === 0 && <p className="sub">There is no problem to fix.</p>}
       {reply.lists.map((l, i) => (
         <div key={i}>
           <p>

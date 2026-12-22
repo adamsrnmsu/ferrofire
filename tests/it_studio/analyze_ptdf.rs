@@ -131,6 +131,6 @@ fn sensitivity_refuses_unknown_and_open_branches() {
     s.case.branch[0][BR_STATUS] = 0.0;
     assert_eq!(
         sensitivity(&s, "branch-1_1-2").unwrap_err(),
-        "`branch-1_1-2` is not in service in the reference island"
+        "`branch-1_1-2` is out of service or not connected to the reference bus"
     );
 }

@@ -2,7 +2,7 @@
 use ferrofire::power::analyze::{self, Violation, ViolationKind};
 use ferrofire::power::case::{
     self, BranchRow, Case, GenRow, BR_STATUS, BUS_I, BUS_TYPE, F_BUS, GEN_BUS, GEN_STATUS, PD, PF,
-    PG, PMAX, PMIN, REF, T_BUS, VM, VMAX, VMIN,
+    PG, PMAX, PMIN, QMAX, QMIN, RATE_A, REF, T_BUS, VM, VMAX, VMIN,
 };
 use ferrofire::power::fixes::{self, Fix, FixClass, FixEdit, Fixes, Problem, MIN_RELIEF, NEAREST};
 use ferrofire::power::ptdf::dc_factors;
@@ -377,6 +377,59 @@ fn ladders_start_from_the_base_writes_and_leave_their_tags_alone() {
         (1..10).any(|k| (pd - 100.0 + 10.0 * k as f64).abs() < 1e-9),
         "{pd}"
     );
+}
+
+/// `name` with no limit that can be broken, for a test that adds one problem of its own.
+fn calm(name: &str) -> Case {
+    let mut c = load(name);
+    (c.bus.iter_mut()).for_each(|b| (b[VMIN], b[VMAX]) = (0.5, 1.5));
+    (c.gen.iter_mut()).for_each(|g| (g[QMIN], g[QMAX]) = (-999.0, 999.0));
+    (c.branch.iter_mut()).for_each(|b| b[RATE_A] = 0.0);
+    c
+}
+
+#[test]
+fn a_load_or_a_shunt_that_is_off_gets_no_ladder() {
+    let ladders = |name, bus, off: &[(&str, f64)]| {
+        let mut c = calm(name);
+        let r = row(&c, bus);
+        c.bus[r][VMIN] = power(c.clone(), off).case.bus[r][VM] + LOW;
+        let r = fixes::suggest(&power(c, off), &[], Duration::ZERO, 2);
+        assert_eq!(r.lists.len(), 1, "{r:?}");
+        r.not_run
+    };
+    let all = ladders("case9", 5, &[]);
+    assert_eq!(
+        ladders("case9", 5, &[("load-1_bus-5.active", 0.0)]),
+        all - 1
+    );
+    let all = ladders("case14", 9, &[]);
+    assert_eq!(
+        ladders("case14", 9, &[("load-1_bus-9.active", 0.0)]),
+        all - 1
+    );
+    // "Switch on" takes the place of new capacity on the shunt that is off
+    assert_eq!(ladders("case14", 9, &[("shunt-1_bus-9.active", 0.0)]), all);
+}
+
+#[test]
+fn a_unit_the_solver_uses_as_the_slack_is_called_the_slack() {
+    // no unit on the REF bus 1: the unit at bus 2 takes the balance, whatever its `mw` tag says
+    let off = ("generator-1_bus-1.active", 0.0);
+    let dev = "branch-1_3-6";
+    let base = analyze::report(&power(calm("case9"), &[off]).snapshot());
+    let mva = base.branches.iter().find(|b| b.device == dev).unwrap().mva;
+    let limit = format!("{dev}.mva_max");
+    let r = suggest(&power(calm("case9"), &[off, (&limit, 0.98 * mva)]));
+    let f = list(&r, ViolationKind::Thermal, dev);
+    let moves: Vec<_> = (f.iter())
+        .filter(|f| f.class == FixClass::Redispatch)
+        .collect();
+    assert!(!moves.is_empty(), "{r:?}");
+    for m in moves {
+        assert_eq!(writes(m, "generator-1_bus-2.mw"), None, "{m:?}");
+        assert!(m.action.ends_with("to the slack"), "{m:?}");
+    }
 }
 
 #[test]

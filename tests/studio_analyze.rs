@@ -462,7 +462,7 @@ async fn a_second_n1_is_409_while_one_runs_and_the_base_report_is_not() {
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
     assert_eq!(
         v["error"],
-        "An N-1 or a fix search is already running. Try again when it ends."
+        "An N-1, a fix search, a PV or QV curve or an OPF is already running. Try again when it ends."
     );
     let (s, v) = call(&app, "POST", ANALYZE, json!({})).await;
     assert_eq!(s, StatusCode::OK, "{v}");
@@ -1263,7 +1263,7 @@ async fn a_second_search_waits_for_the_first() {
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
     assert_eq!(
         v["error"],
-        "An N-1 or a fix search is already running. Try again when it ends."
+        "An N-1, a fix search, a PV or QV curve or an OPF is already running. Try again when it ends."
     );
     drop(held);
     let (s, v) = call(&app, "POST", FIXES, json!({})).await;
@@ -1499,7 +1499,7 @@ async fn pv_route_takes_the_n1_slot() {
     let (app, runs) = app_runs("pv-slot", &[("g", ieee9_text())]);
     live_ieee9(&app, None).await;
     let held = runs.n1_slot().unwrap();
-    let busy = json!("An N-1 or a fix search is already running. Try again when it ends.");
+    let busy = json!("An N-1, a fix search, a PV or QV curve or an OPF is already running. Try again when it ends.");
     for (u, b) in [(PV, json!({})), (QV, json!({"bus": "bus-5"}))] {
         let (s, v) = call(&app, "POST", u, b).await;
         assert_eq!((s, &v["error"]), (StatusCode::CONFLICT, &busy));
@@ -1632,7 +1632,7 @@ async fn opf_route_takes_the_n1_slot() {
         (s, &v["error"]),
         (
             StatusCode::CONFLICT,
-            &json!("An N-1 or a fix search is already running. Try again when it ends.")
+            &json!("An N-1, a fix search, a PV or QV curve or an OPF is already running. Try again when it ends.")
         )
     );
     drop(held);

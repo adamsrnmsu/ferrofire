@@ -67,7 +67,7 @@ pub struct Case {
     pub branch: Vec<BranchRow>,
     /// MATPOWER gencost rows as read, empty when the case has none.
     pub gencost: Vec<Vec<f64>>,
-    /// Generator rows whose diagram block has no `pmax` (PMAX is then 0). Empty for every other source.
+    /// Generator rows of a diagram or an inline case with no `pmax` (PMAX is then 0). Empty for a case file.
     pub pmax_unset: Vec<bool>,
 }
 
@@ -418,8 +418,8 @@ pub(crate) struct IGen {
     pub(crate) qmax: f64,
     #[serde(default)]
     pub(crate) qmin: f64,
-    #[serde(default)]
-    pub(crate) pmax: f64,
+    /// 0 when missing, and then the OPF refuses the unit.
+    pub(crate) pmax: Option<f64>,
     #[serde(default)]
     pub(crate) pmin: f64,
     #[serde(default = "d_one")]
@@ -427,8 +427,6 @@ pub(crate) struct IGen {
     /// Polynomial cost, highest power first, in $/h with P in MW.
     #[serde(default)]
     pub(crate) cost: Vec<f64>,
-    #[serde(skip)]
-    pub(crate) pmax_unset: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -482,7 +480,16 @@ impl IGen {
         let g = self;
         let mut r = [0.0; 21];
         r[..10].copy_from_slice(&[
-            g.bus, g.pg, g.qg, g.qmax, g.qmin, g.vg, base_mva, g.status, g.pmax, g.pmin,
+            g.bus,
+            g.pg,
+            g.qg,
+            g.qmax,
+            g.qmin,
+            g.vg,
+            base_mva,
+            g.status,
+            g.pmax.unwrap_or(0.0),
+            g.pmin,
         ]);
         r
     }
@@ -526,7 +533,7 @@ impl Inline {
                     n => [&[POLYNOMIAL, 0.0, 0.0, n as f64][..], &g.cost].concat(),
                 })
                 .collect(),
-            pmax_unset: self.gens.iter().map(|g| g.pmax_unset).collect(),
+            pmax_unset: self.gens.iter().map(|g| g.pmax.is_none()).collect(),
         })
     }
 }

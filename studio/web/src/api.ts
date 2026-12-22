@@ -272,7 +272,7 @@ export interface Fix {
 }
 export type FixList = { fixes: Fix[] } & ({ problem: "violation"; violation: Violation } | { problem: "island"; buses: number[] } | { problem: "not_converged" });
 export interface Fixes { converged: boolean; lists: FixList[]; not_run: number }
-/** Suggest fixes for the live run's problems. `edits` is the base (an N-1 outage as a write). A 404, 409, 422 or 400 carries the reason in the error. */
+/** Suggest fixes for the live run's problems. `edits` is the base (an N-1 outage). A 404, 409, 422 or 400 carries the reason in the error. */
 export const analyzeFixes = (name: string, edits: Edit[]): Promise<Fixes> =>
   api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/fixes`, { edits });
 
@@ -288,7 +288,7 @@ export const analyzeScreen = (name: string): Promise<Screen> =>
 export const analyzeSensitivity = (name: string, branch: string): Promise<Sens> =>
   api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/sensitivity`, { branch });
 
-// ---- short circuit (`POST .../analyze/short_circuit`); names mirror ShortCircuit in src/power/sc.rs ----
+// ---- short circuit (`POST .../analyze/short_circuit`); names mirror ShortCircuit in src/power/sc.rs (the rows also have z1 and z0) ----
 export interface ScRow { bus: string; kv: number | null; ik3_pu: number; ik3_ka: number | null; sk3_mva: number; ik1_pu: number | null; ik1_ka: number | null }
 export interface ShortCircuit { rows: ScRow[]; unreached: string[]; zero_seq: string | null; assumed: { grid: boolean; gens: string[]; branches: string[] } }
 /** IEC 60909 maximum short circuit current at every bus of the grid island. A 404 or 422 carries the reason in the error. */

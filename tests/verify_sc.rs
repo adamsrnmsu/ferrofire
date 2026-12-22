@@ -222,8 +222,11 @@ fn zero_kv_gives_no_ka() {
         assert_eq!((r.kv, r.ik3_ka, r.ik1_ka), (None, None, None), "{}", r.bus);
         assert!(r.ik3_pu.is_finite() && r.ik3_pu > 0.0, "{}", r.bus);
     }
-    let json = serde_json::to_string(&s).unwrap();
-    assert!(!json.contains("NaN") && !json.contains("inf"), "{json}");
+    for r in &s.rows {
+        let z0 = r.z0.unwrap();
+        let all = [r.sk3_mva, r.ik1_pu.unwrap(), r.z1[0], r.z1[1], z0[0], z0[1]];
+        assert!(all.iter().all(|x| x.is_finite()), "{r:?}");
+    }
 }
 
 #[test]
@@ -309,6 +312,73 @@ fn a_bus_with_no_zero_sequence_path_gets_no_lg_current() {
     let s = run(&two_bus(50.0, 100.0), &with_vg(Vg::YNd)).unwrap();
     assert_eq!(s.zero_seq, None);
     assert!(row(&s, "bus-2").ik1_pu.unwrap().is_finite());
+}
+
+/// A line whose charging resonates with the grid in the zero sequence: with a grid of 1 pu, `x0` 1 and no resistance the
+/// determinant is 0 at `a^2 - a - 1 = 0`, `a = b0 / 2 - 1`.
+#[test]
+fn a_singular_zero_sequence_keeps_the_3_phase_currents() {
+    let mut case = two_bus(100.0, 100.0);
+    case.branch[0][TAP] = 0.0;
+    let grid = GridSc {
+        s_sc_mva: Some(110.0),
+        rx: Some(0.0),
+        x0x: Some(1.0),
+        r0x0: Some(0.0),
+    };
+    let with_b0 = |b0: f64| Params {
+        grid: grid.clone(),
+        branches: vec![BranchSc {
+            r0: Some(0.0),
+            x0: Some(1.0),
+            b0: Some(b0),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let b0 = 3.0 + 5f64.sqrt();
+    let s = run(&case, &with_b0(b0)).unwrap();
+    assert!(s
+        .rows
+        .iter()
+        .all(|r| r.ik3_pu.is_finite() && r.ik3_pu > 0.0));
+    assert!(s
+        .rows
+        .iter()
+        .all(|r| (r.ik1_pu, r.ik1_ka, r.z0) == (None, None, None)));
+    assert_eq!(
+        s.zero_seq.as_deref(),
+        Some("The zero sequence network is singular. There are no line-to-ground currents.")
+    );
+    let s = run(&case, &with_b0(b0 / 2.0)).unwrap();
+    assert!(s.zero_seq.is_none() && s.rows.iter().all(|r| r.ik1_pu.is_some()));
+}
+
+#[test]
+fn an_override_moves_its_own_result() {
+    let case = case_of(true, "case14");
+    let base = run(&case, &Params::default()).unwrap();
+    let src = lowest_source(&case);
+    let mut p = Params {
+        gens: vec![GenSc::default(); case.gen.len()],
+        ..Default::default()
+    };
+    p.gens[src].xdss = Some(0.1);
+    let s = run(&case, &p).unwrap();
+    let bus = format!("bus-{}", case.gen[src][GEN_BUS] as i64);
+    assert!(row(&s, &bus).ik3_pu > row(&base, &bus).ik3_pu);
+    let line = (0..case.branch.len())
+        .find(|&r| !is_transformer(&case, r))
+        .unwrap();
+    let mut p = Params {
+        branches: vec![BranchSc::default(); case.branch.len()],
+        ..Default::default()
+    };
+    p.branches[line].x0 = Some(10.0);
+    let s = run(&case, &p).unwrap();
+    let bus = format!("bus-{}", case.branch[line][T_BUS] as i64);
+    assert!(row(&s, &bus).ik1_pu < row(&base, &bus).ik1_pu);
+    assert_eq!(row(&s, &bus).ik3_pu, row(&base, &bus).ik3_pu);
 }
 
 #[test]

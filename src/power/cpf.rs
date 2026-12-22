@@ -246,6 +246,11 @@ const LIMITS: Limits = Limits {
 /// The accepted points, whether the last one is the nose, and why the curve stopped short of it.
 type Trace = (Vec<Point>, bool, Option<String>);
 
+fn singular(lam: f64) -> String {
+    let grew = lam * 100.0;
+    format!("PV curve: the equations are singular after a load growth of {grew:.1} percent")
+}
+
 /// The runcpf loop: predict, correct, the tangent at the new point, then the nose event on its lambda part
 /// (cpf_nose_event). A sign change rolls back and retries a secant step; a retry that undershoots is kept and the next
 /// step is the secant of what is left (cpf_detect_events and the runcpf locating logic).
@@ -259,7 +264,7 @@ fn trace(c: &Cpf, start: Point, l: &Limits) -> Result<Trace, String> {
             let why = format!("The power flow did not converge after a load growth of {grew} percent. The curve ends there.");
             return Ok((pts, false, Some(why)));
         };
-        let z = c.tangent(&v, &cx.z)?;
+        let z = c.tangent(&v, &cx.z).map_err(|_| singular(lam))?;
         let (ef, cef) = (z[z.len() - 1], cx.z[cx.z.len() - 1]);
         let nose = ef.abs() <= NOSE_TOL;
         if ef.signum() != cef.signum() && !nose {
@@ -271,6 +276,7 @@ fn trace(c: &Cpf, start: Point, l: &Limits) -> Result<Trace, String> {
             step *= cef / (cef - ef);
             continue;
         }
+        // `over` stays set, as in runcpf: from here on each step is a secant step to the nose
         step = match over {
             Some((s, oef)) => ef / (ef - oef) * (s - step),
             None => l.step,
@@ -303,7 +309,7 @@ fn pv_with(case: &Case, l: &Limits) -> Result<PvCurve, String> {
     }
     let mut e = vec![0.0; c.dfdl.len() + 1];
     e[c.dfdl.len()] = 1.0;
-    let z = c.tangent(&c.g.v, &e)?;
+    let z = c.tangent(&c.g.v, &e).map_err(|_| singular(0.0))?;
     let start = Point {
         v: c.g.v.clone(),
         lam: 0.0,
@@ -398,7 +404,7 @@ pub fn qv_curve(case: &Case, bus: &str) -> Result<QvCurve, String> {
     rows.sort_by(|a, b| a.0.total_cmp(&b.0));
     let low = (0..rows.len())
         .min_by(|&a, &b| rows[a].1.total_cmp(&rows[b].1))
-        .unwrap_or_default(); // rows holds the base point
+        .expect("rows holds the base point");
     Ok(QvCurve {
         bus: bus.to_string(),
         v0,
@@ -446,6 +452,14 @@ mod tests {
         assert_eq!(pv.lam.len(), 4);
         let want = "No nose in 3 steps. The curve ends there.";
         assert_eq!(pv.stop.as_deref(), Some(want));
+    }
+
+    #[test]
+    fn a_singular_point_names_the_growth() {
+        assert_eq!(
+            singular(0.5),
+            "PV curve: the equations are singular after a load growth of 50.0 percent"
+        );
     }
 
     #[test]

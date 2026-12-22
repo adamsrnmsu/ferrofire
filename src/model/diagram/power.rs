@@ -188,14 +188,13 @@ fn gen_row(b: &Block, bus: i64) -> IGen {
         vg: opt(b, "vg", 1.0),
         qmax: opt(b, "qmax", 0.0),
         qmin: opt(b, "qmin", 0.0),
-        pmax: opt(b, "pmax", 0.0),
+        pmax: num(b, "pmax"),
         pmin: opt(b, "pmin", 0.0),
         status: 1.0,
         cost: match b.params.get("cost") {
             Some(Param::List(c)) => c.clone(),
             _ => vec![],
         },
-        pmax_unset: num(b, "pmax").is_none(),
     }
 }
 

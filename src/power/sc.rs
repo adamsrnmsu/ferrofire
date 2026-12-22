@@ -236,12 +236,11 @@ fn series(e: &mut Vec<Entry>, f: usize, t: usize, y: C) {
     ]);
 }
 
-fn top(up: &[usize], i: usize) -> usize {
-    if up[i] == i {
-        i
-    } else {
-        top(up, up[i])
+fn top(up: &[usize], mut i: usize) -> usize {
+    while up[i] != i {
+        i = up[i];
     }
+    i
 }
 
 impl Seq {
@@ -470,24 +469,37 @@ pub fn short_circuit(
         .filter_map(|&(i, j, g, b)| Some((keep[i]?, keep[j]?, g, b)))
         .collect();
     diag(&mut e0, &s.y0, &keep);
-    let z0 = inverse_diag(m, &e0)
-        .map_err(|_| "Short circuit: the zero sequence network is singular".to_string())?;
+    // a singular zero sequence network (a resonance) leaves the 3-phase results
+    let z0 = inverse_diag(m, &e0).ok();
     let floating: Vec<String> = (0..nb)
         .filter(|&i| keep[i].is_none())
         .map(|i| bus_name(case, n.bus_ext[i]))
         .collect();
     let rows = (0..nb)
-        .map(|i| row(case, &n, i, z1[i], keep[i].map(|j| z0[j])))
+        .map(|i| {
+            row(
+                case,
+                &n,
+                i,
+                z1[i],
+                z0.as_ref().and_then(|z| Some(z[keep[i]?])),
+            )
+        })
         .collect();
     Ok(ShortCircuit {
         rows,
         unreached,
-        zero_seq: (!floating.is_empty()).then(|| {
-            format!(
+        zero_seq: if z0.is_none() {
+            Some(
+                "The zero sequence network is singular. There are no line-to-ground currents."
+                    .into(),
+            )
+        } else {
+            (!floating.is_empty()).then(|| format!(
                 "No path to ground in the zero sequence network for: {}. Set a grounded vector group, such as YNyn, on the transformer that feeds them.",
                 floating.join(", ")
-            )
-        }),
+            ))
+        },
         assumed: assumed(case, &n, p, &sources, (gen_dev, branch_dev)),
     })
 }

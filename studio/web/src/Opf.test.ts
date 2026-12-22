@@ -43,6 +43,11 @@ describe("Opf", () => {
     expect(text()).toContain("DC OPF: no losses, no reactive power, no voltage limits.");
   });
 
+  it("counts one iteration as one", async () => {
+    await show(opf({ iterations: 1 }));
+    expect(text()).toContain("Total cost: 5216.03 $/h. Solved in 1 iteration.");
+  });
+
   it("lists each generator and names the limit that binds", async () => {
     await show(opf());
     expect(rows("Dispatch")).toEqual([

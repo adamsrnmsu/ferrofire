@@ -6,10 +6,10 @@ import { useTags } from "./live";
 import { defaultTags } from "./PlotChart";
 import { ShortCircuit } from "./ShortCircuit";
 import { Stability } from "./Stability";
-import { Violations } from "./Violations";
 import { Opf } from "./Opf";
 import { keyOf, ScenariosTab } from "./ScenariosTab";
 import { BranchSens, DcScreen } from "./Sensitivity";
+import { Violations } from "./Violations";
 import { say, useStore } from "./store";
 
 const TOPS = ["Power", "Scenarios"] as const;
@@ -24,7 +24,7 @@ const BUSY_TEXT: Record<Busy, string> = {
   fix: "Searching for fixes...",
   screen: "Running the DC screen...",
   sens: "Finding the sensitivity...",
-  sc: "Running the short circuit...",
+  sc: "Finding the short circuit currents...",
   pv: "Growing the load...",
   qv: "Sweeping the bus voltage...",
   opf: "Solving the OPF...",
@@ -92,7 +92,8 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
   const kind = useRef<AnalyzeReply["kind"]>("balanced");
   const subs: readonly Sub[] = kind.current === "feeder" ? FEEDER_SUBS : SUBS;
   const go = (withN1: boolean) => {
-    setRes({});
+    // the N-1 table is read next to the DC screen, so the screen stays
+    setRes((p) => (withN1 ? { screen: p.screen } : {}));
     return run(
       withN1 ? "n1" : "base",
       () => analyzePower(name, withN1),
@@ -116,8 +117,11 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
   const suggest = (at: "base" | "n1", title: string, edits: Edit[]) =>
     run("fix", () => analyzeFixes(name, edits), (reply) => setRes((p) => ({ ...p, fx: { at, title, reply } })));
   /** Run one call (the DC screen, a branch view, the short circuit, PV, QV or OPF) and keep its reply, unless a newer run started. */
-  const dc = <K extends Exclude<keyof Results, "fx">>(k: K, call: () => Promise<NonNullable<Results[K]>>) =>
-    run(k, call, (r) => setRes((p) => ({ ...p, [k]: r })));
+  const dc = <K extends Exclude<keyof Results, "fx">>(k: K, call: () => Promise<NonNullable<Results[K]>>) => {
+    // the old result goes first, so a failed run leaves none on screen. A QV curve belongs to its PV curve.
+    setRes((p) => ({ ...p, [k]: undefined, ...(k === "pv" && { qv: undefined }) }));
+    return run(k, call, (r) => setRes((p) => ({ ...p, [k]: r })));
+  };
   useEffect(() => {
     void go(false);
     return () => void ++seq.current;
@@ -145,7 +149,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
       },
     );
   };
-  /** Add the scenario to the list, show the Scenarios tab and run it. Part 4 calls this from a fix suggestion.
+  /** Add the scenario to the list, show the Scenarios tab and run it. Fix suggestions and the N-1 rows call it.
    *  The list is saved only after the file loaded, so a file that did not load is never overwritten. */
   const runScenario = (edits: Edit[]) => {
     if (loaded && !list.some((l) => keyOf(l) === keyOf(edits))) save([...list, edits]);
@@ -196,7 +200,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
           {rep?.kind === "feeder" && sub === "Nodes" && <Nodes rep={rep} />}
           {rep?.kind === "feeder" && sub === "Elements" && <Elements rep={rep} />}
           {rep !== undefined && sub === "Violations" && <Violations rep={rep} plot={plot} />}
-          {rep?.kind === "balanced" && sub === "Violations" && (rep.violations.length > 0 || !rep.converged) && (
+          {rep?.kind === "balanced" && sub === "Violations" && (rep.violations.length > 0 || !rep.converged || rep.buses.some((b) => b.status === "dead")) && (
             <p><button className="btn" disabled={busy !== undefined} onClick={() => void suggest("base", "Fixes", [])}>Suggest fixes</button></p>
           )}
           {fx?.at === "base" && sub === "Violations" && <Fixes reply={fx.reply} title={fx.title} tryIt={runScenario} plot={plot} />}

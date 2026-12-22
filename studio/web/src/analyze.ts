@@ -85,7 +85,7 @@ export function problemText(l: FixList): string {
   if (l.problem === "island") return `Dead buses: ${l.buses.join(", ")}`;
   if (l.problem === "not_converged") return "The power flow does not converge";
   const f = fmtViolation(l.violation);
-  return `${KIND[l.violation.kind]} at ${l.violation.element}: ${f.value} (limit ${f.limit})`;
+  return `${KIND[l.violation.kind] ?? l.violation.kind} at ${l.violation.element}: ${f.value} (limit ${f.limit})`;
 }
 
 /** The flow line of the branch view: the flow runs to the to bus when it is positive. */
