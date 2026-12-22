@@ -105,7 +105,9 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
         else (setPast((p) => [...p, stored]), setFuture([]));
         const want = select?.(next);
         setAnchor(undefined);
-        setSel(want !== undefined && layout(next).cells.some((c) => c.path === want) ? want : undefined);
+        const to = want !== undefined && layout(next).cells.some((c) => c.path === want) ? want : undefined;
+        // a place the user picked while the edit was saved stays picked
+        setSel((now) => (now === sel ? to : now));
       },
       onError: (e) => setMessage(say(e)),
     });
