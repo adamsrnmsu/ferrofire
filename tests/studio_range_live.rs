@@ -84,6 +84,7 @@ fn node_states_follow_replies() {
     *up.lock().unwrap() = false;
     let mut at = |t| {
         h.tick(&r, t);
+        h.retry(&r, t);
         statuses(&mut rx)
             .into_iter()
             .find(|s| s.0 == "a")
@@ -104,6 +105,59 @@ fn node_states_follow_replies() {
     assert_eq!(at(5_600), Some(Health::Down));
     *up.lock().unwrap() = true;
     assert_eq!(at(7_000), Some(Health::Ok));
+}
+
+#[test]
+fn a_host_that_does_not_answer_is_left_out_of_the_poll_until_it_does() {
+    let (h, f) = hub();
+    let (up, asked) = (Arc::new(Mutex::new(false)), Arc::new(Mutex::new(0)));
+    let (u, a) = (up.clone(), asked.clone());
+    f.on("tcp://a:1340", move |req| {
+        *a.lock().unwrap() += usize::from(req == "STATUS");
+        match *u.lock().unwrap() {
+            true => Ok(OK.into()),
+            false => Err("timeout".into()),
+        }
+    });
+    let r = range(vec![ctl("a", &[])]);
+    let c = h.client();
+    h.connect(|| None);
+    let asks = |poll: fn(&RangeHub, &Range, u64) -> bool, t| {
+        let before = *asked.lock().unwrap();
+        assert!(poll(&h, &r, t));
+        *asked.lock().unwrap() - before
+    };
+    assert_eq!(asks(RangeHub::retry, 0), 0, "nothing is known to be dead");
+    assert_eq!(asks(RangeHub::tick, 0), 1);
+    assert_eq!(asks(RangeHub::tick, 500), 0, "dead: tick does not wait");
+    assert_eq!(asks(RangeHub::retry, 500), 1);
+    *up.lock().unwrap() = true;
+    assert_eq!(asks(RangeHub::retry, 1_000), 1);
+    assert_eq!(h.healths(&r)["a"], Health::Ok);
+    assert_eq!(asks(RangeHub::retry, 1_500), 0);
+    assert_eq!(asks(RangeHub::tick, 1_500), 1, "back in the poll");
+    drop(c);
+    assert!(!h.retry(&r, 2_000), "nobody watches");
+}
+
+#[test]
+fn asking_dead_hosts_again_leaves_half_of_the_requests_free() {
+    let (h, f) = hub();
+    let names: Vec<String> = (0..20).map(|i| format!("h{i}")).collect();
+    for n in &names {
+        f.on(&format!("tcp://{n}:1340"), |_| {
+            std::thread::sleep(Duration::from_millis(50));
+            Err("timeout".into())
+        });
+    }
+    let r = range(names.iter().map(|n| ctl(n, &[])).collect());
+    let _c = h.client();
+    h.connect(|| None);
+    h.tick(&r, 0);
+    f.peak.store(0, SeqCst);
+    h.retry(&r, 500);
+    let peak = f.peak.load(SeqCst);
+    assert!((2..=8).contains(&peak), "{peak} calls at once");
 }
 
 #[test]
@@ -614,6 +668,12 @@ fn reconnect_runs_one_poll_thread() {
         std::thread::sleep(Duration::from_millis(10));
     }
     h.disconnect();
+    // the poll threads end and let go of the range
+    let t = Instant::now();
+    while Arc::strong_count(&r) > 1 {
+        assert!(t.elapsed() < Duration::from_secs(5), "still polling");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[tokio::test]
@@ -1531,8 +1591,9 @@ fn a_moved_event_carries_the_relative_change() {
 
 #[test]
 fn noise_hides_a_wobbling_tag() {
-    let mut w = world(&["x", "wobble", "calm"]);
-    // wobble swings between 0 and 10 each poll: its noise is large, so a step of 10 is no news
+    let mut w = world(&["x", "wobble", "calm", "level"]);
+    w.set("level", 50.0); // steady, far from 0
+                          // wobble swings between 0 and 10 each poll: its noise is large, so a step of 10 is no news
     for (i, t) in (0..10).map(|i| (i, i * 500)) {
         w.set("wobble", if i % 2 == 0 { 0.0 } else { 10.0 });
         w.tick(t);
@@ -1541,8 +1602,32 @@ fn noise_hides_a_wobbling_tag() {
     w.tick(5_000);
     w.set("wobble", 0.0);
     w.set("calm", 10.0);
+    w.set("level", 60.0);
     let m = moves(&w.tick(5_500));
-    assert_eq!(m.iter().map(|m| m.1.as_str()).collect::<Vec<_>>(), ["calm"]);
+    let mut tags: Vec<_> = m.iter().map(|m| m.1.as_str()).collect();
+    tags.sort_unstable();
+    assert_eq!(tags, ["calm", "level"]);
+}
+
+#[test]
+fn an_on_off_tag_that_was_just_toggled_is_still_listed() {
+    let mut w = world(&["start", "motor"]);
+    // an operator stops and starts the motor a few times, then a write starts it: a poll reads it before the ack
+    for (i, v) in [1.0, 0.0, 1.0, 0.0].into_iter().enumerate() {
+        w.set("motor", v);
+        w.tick(i as u64 * 500);
+    }
+    w.set("motor", 1.0);
+    let mut e = entry(1, "start", json!(true), "queued");
+    e["t_ms"] = json!(w.h.wall0_ms() + 1_600);
+    w.log(e.clone());
+    assert!(moves(&w.tick(2_000)).is_empty());
+    e["state"] = json!("acked");
+    w.log(e);
+    assert_eq!(
+        moves(&w.tick(2_500)),
+        [(1, "motor".to_string(), 0.0, 1.0, 900)]
+    );
 }
 
 #[test]

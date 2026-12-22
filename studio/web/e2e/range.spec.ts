@@ -408,6 +408,8 @@ test("the OPC UA gateway shows its tags, live values and RTU edge, syncs, and an
   expect(opcWrite("e2e-fd.start", 0)).toContain("Good");
   await expect(value("e2e-fd.start")).toHaveText("0");
   motorOff();
+  // Studio must see the stop too: it reads the provider twice a second, and a stop and a start between two reads are no move
+  await expect(value("e2e-fd.motor")).toHaveText("0", { timeout: 20_000 });
   expect(opcWrite("e2e-fd.start", 1)).toContain("Good");
   await expect(value("e2e-fd.start")).toHaveText("1");
   expect(motorIs(true)).toBe("motor=true");
@@ -415,11 +417,11 @@ test("the OPC UA gateway shows its tags, live values and RTU edge, syncs, and an
   const gwRow = rows.filter({ hasText: "e2e-fd.start" }).filter({ hasText: "opcua" });
   await expect(gwRow.first()).toContainText(/\sopc\s+opcua\s/, { timeout: 20_000 });
   await expect(gwRow.first()).toContainText("acked");
-  // the gateway wrote the start coil of e2e-fd over Modbus: that ledger entry is the one whose effect is watched. Which tags
-  // it lists after the full suite varies (fresh stack: only tank.level, reused: only start; cause unknown, ferrofire-impw),
-  // so the motor is checked at the provider above, and again where it comes back: the provider's datagram reaches e2e-fd,
-  // the gateway polls it, and its own e2e-fd.motor row turns 1
+  // the gateway wrote the start coil of e2e-fd over Modbus: that ledger entry is the one whose effect is watched. The motor
+  // was switched just before, and it is listed all the same (ferrofire-impw). It also comes back: the provider's datagram
+  // reaches e2e-fd, the gateway polls it, and its own e2e-fd.motor row turns 1
   const fdRow = rows.filter({ hasText: "var_start" }).filter({ hasText: "modbus" }).filter({ hasText: "Moved after the write" });
   await expect(fdRow.first()).toContainText("applied", { timeout: 20_000 });
+  await expect(fdRow.first()).toContainText("motor");
   await expect(value("e2e-fd.motor")).toHaveText("1", { timeout: 20_000 });
 });
