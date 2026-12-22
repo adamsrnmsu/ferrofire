@@ -34,6 +34,7 @@ ferrofire studio --dir models/ --mcp-stdio  # MCP on stdin/stdout, no HTTP liste
 | `--token T` | required as `Authorization: Bearer T` on every API, MCP and event request (`?token=T` also works on `/api/events`, for `EventSource`) |
 | `--base-x86-64 PATH`, `--base-aarch64 PATH` | the ferrofire executable to bundle into for that architecture; the running executable fills its own slot. Bundling needs a Linux (ELF) base: on macOS the running executable is Mach-O, so pass `--base-aarch64` and `--base-x86-64` with the binaries from a Linux [release archive](install.md) |
 | `--range DIR` | load a SCEPTRE range (see [Range](#range)). Studio refuses to start if the directory has no hosts |
+| `--range-connect` | connect the range at start, as the Connect button does. It needs `--range`. See [Range](#range) |
 | `--mcp-stdio` | serve MCP on stdin/stdout instead of HTTP. There is no listener, so `--listen` is not checked and `--token` is refused |
 
 !!! warning "Anyone who reaches the studio can edit models and start runs"
@@ -776,6 +777,10 @@ header to open the view.
 
 Without `--range` the range routes answer 404, and the Range view is empty.
 
+`--range-connect` connects at start, as the Connect button does. Studio still polls only while a browser page listens to
+`/api/events`. A host that does not answer does not delay the start. With `--mcp-stdio` there is no page, so Studio polls
+nothing and records no events. `range_test` works there.
+
 Check a range without a browser:
 
 ```sh
@@ -827,7 +832,7 @@ seconds before. The move still shows, and `dt_ms` is 10 seconds. A clock that is
 
 ### Safety rules
 
-1. Studio opens no socket before you press Connect, and none while no browser page listens to `/api/events`.
+1. Studio opens no socket before you press Connect (or start with `--range-connect`). It polls only while a browser page listens to `/api/events`. A test that you or an agent asks for also opens sockets.
 2. Studio opens sockets only to addresses of the range and only to ports that the host serves. At most 16 requests run at once, for the poll and for every route together. Each request times out after 1 second.
 3. Every range route only reads, except the same-value test. The test needs an arm record. Arming lasts at most 15 minutes.
    It ends at Disarm, at expiry, and when Studio stops. A write outside the arm scope gets 403.
@@ -866,7 +871,9 @@ All routes use the same guard as the other routes (token, Origin check, JSON con
 The `range` event of `GET /api/events` has a running number `n`. Its `type` is `status`, `values`, `write` or `moved`. Studio
 logs the `status`, `write` and `moved` events (the last 500). A `status` event comes when the state of a host changes, or when its detail goes to or from `ok`. A new error text alone (`timed out` after `No route to host`) sends nothing. So the reason on screen is the first error text, and it can be out of date until the host answers `ok` again. It does not log `values`, because they come four times a second.
 
-MCP has three range tools, `range_get`, `range_sync` and `range_test`. All read only. `range_test {host}` returns the same steps as the test route, and needs Connect in the Range view first. It opens a TCP connection to the host, as the Test tab does.
+MCP has four range tools, `range_get`, `range_events`, `range_sync` and `range_test`. All read only.
+`range_events {since?}` returns the same answer as `GET /api/range/events`. For the next call, pass `last` as `since`.
+`range_test {host}` returns the same steps as the test route, and needs Connect in the Range view or `--range-connect` first. It opens a TCP connection to the host, as the Test tab does.
 
 ## MCP
 

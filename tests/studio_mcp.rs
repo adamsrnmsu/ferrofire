@@ -18,7 +18,8 @@ use std::time::Duration;
 use tokio_stream::StreamExt;
 use tower::ServiceExt as _;
 
-const TOOLS: [&str; 32] = [
+const TOOLS: [&str; 33] = [
+    "range_events",
     "range_get",
     "range_test",
     "range_sync",
@@ -970,7 +971,7 @@ async fn mcp_set_program_takes_timer_compare_math() {
 async fn mcp_range_tools_are_read_only() {
     // without a range the tools say how to get one
     let c = client(state(&dir("range0"), None)).await;
-    for t in ["range_get", "range_sync", "range_test"] {
+    for t in ["range_events", "range_get", "range_sync", "range_test"] {
         let (err, text) = tool(&c, t, json!({"host": "rtu-1"})).await;
         assert!(err && text.contains("--range"), "{t}: {text}");
     }
@@ -997,7 +998,10 @@ async fn mcp_range_tools_are_read_only() {
     let tools = c.list_all_tools().await.unwrap();
     let names: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
     let range: Vec<_> = names.iter().filter(|n| n.starts_with("range")).collect();
-    assert_eq!(range, ["range_get", "range_sync", "range_test"]);
+    assert_eq!(
+        range,
+        ["range_events", "range_get", "range_sync", "range_test"]
+    );
     assert!(!names.iter().any(|n| n.contains("arm")));
     for t in tools.iter().filter(|t| t.name.starts_with("range")) {
         let a = t.annotations.as_ref().expect("annotated");
@@ -1016,4 +1020,48 @@ async fn mcp_has_no_write_tool() {
     assert!(!names
         .iter()
         .any(|n| n.contains("arm") || n.starts_with("range_w")));
+}
+
+/// A range where no host answers: each polled host gives one `status` event.
+struct Dead;
+
+impl ferrofire::studio::range_live::Connector for Dead {
+    fn open(&self, _: &str) -> Result<Box<dyn ferrofire::transport::Requester>, String> {
+        Err("dead".into())
+    }
+    fn reach(&self, _: &str) -> Result<(), String> {
+        Err("dead".into())
+    }
+}
+
+#[tokio::test]
+async fn mcp_range_events_returns_the_log_after_since() {
+    let hub = Arc::new(ferrofire::studio::range_live::RangeHub::new(Arc::new(Dead)));
+    let mut st = state(&dir("rangeev"), None);
+    st.range = Arc::new(
+        ferrofire::studio::range_http::RangeState::open(std::path::Path::new(
+            "tests/fixtures/range/soap",
+        ))
+        .unwrap()
+        .with_hub(hub.clone()),
+    );
+    let r = st.range.get().unwrap();
+    let c = client(st).await;
+    let e = ok(&c, "range_events", json!({})).await;
+    assert_eq!(e, json!({"events": [], "values": {}, "last": 0}));
+    // events are recorded only while connected and a page listens
+    let _page = hub.client();
+    hub.connect(|| None);
+    assert!(hub.tick(&r, hub.now_ms()));
+    let e = ok(&c, "range_events", json!({})).await;
+    let all = e["events"].as_array().unwrap();
+    let last = e["last"].as_u64().unwrap();
+    assert!(last >= 2 && all.len() as u64 == last, "{e}");
+    assert_eq!(all[0]["kind"], "status", "{e}");
+    let e = ok(&c, "range_events", json!({"since": last - 1})).await;
+    assert_eq!(e["events"].as_array().unwrap().len(), 1, "{e}");
+    assert_eq!(e["events"][0]["n"], last, "{e}");
+    let e = ok(&c, "range_events", json!({"since": last})).await;
+    assert!(e["events"].as_array().unwrap().is_empty(), "{e}");
+    hub.disconnect();
 }

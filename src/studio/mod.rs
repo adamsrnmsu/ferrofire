@@ -47,6 +47,9 @@ pub struct StudioArgs {
     /// A SCEPTRE range directory (scenario, topology and field device configs) to show in the Range view
     #[arg(long, value_name = "DIR")]
     pub range: Option<PathBuf>,
+    /// Connect the range at start, as the Connect button does
+    #[arg(long, requires = "range")]
+    pub range_connect: bool,
     /// Let a range POSTed to /api/range name loopback addresses (127.0.0.0/8, ::1); off by default so a POST cannot make Studio dial itself
     #[arg(long)]
     pub range_allow_loopback: bool,
@@ -135,6 +138,9 @@ pub fn state(args: &StudioArgs) -> Result<AppState, String> {
         .with_audit(args.dir.join("range-audit.jsonl"))
         .with_loopback(args.range_allow_loopback);
     let range = Arc::new(range);
+    if args.range_connect {
+        range.connect();
+    }
     Ok(AppState {
         ws,
         runs,
