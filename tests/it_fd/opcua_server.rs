@@ -8,8 +8,13 @@ use common::opcua::{bye, connect, gateway, node, read, until_shows, write};
 use common::ports::free_port;
 
 use ferrofire::model::Value::{Analog, Binary};
-use opcua::client::{DataChangeCallback, Session};
-use opcua::types::{StatusCode, TimestampsToReturn, VariableId, Variant};
+use opcua::client::{
+    DataChangeCallback, MonitoredItemMap, OnSubscriptionNotificationCore, Session,
+};
+use opcua::types::{
+    DataChangeNotification, NotificationMessage, StatusCode, TimestampsToReturn, VariableId,
+    Variant,
+};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::timeout;
@@ -267,5 +272,56 @@ async fn a_last_change_inside_the_sampling_interval_still_comes() {
         seen.lock().unwrap().last() == Some(&Some(Variant::Double(3.0)))
     })
     .await;
+    bye(session, handle).await;
+}
+
+/// The messages of one subscription, in order: the values of a data change, or no value for a keep-alive.
+struct Messages(Arc<Mutex<Vec<Vec<Variant>>>>);
+
+impl OnSubscriptionNotificationCore for Messages {
+    fn on_subscription_notification(&mut self, m: NotificationMessage, _: MonitoredItemMap<'_>) {
+        let data = m.notification_data.unwrap_or_default();
+        let changes = data
+            .iter()
+            .filter_map(|o| o.inner_as::<DataChangeNotification>());
+        let items = changes.flat_map(|c| c.monitored_items.iter().flatten());
+        let values = items.filter_map(|i| i.value.value.clone()).collect();
+        self.0.lock().unwrap().push(values);
+    }
+}
+
+/// While a value is held for the sampling interval, the subscription still sends keep-alive messages. A client that samples
+/// slower than its keep-alive time sees no gap (bead ferrofire-z9mh.31, third_party/async-opcua-server/PATCHES.md section 2).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_value_does_not_stop_keep_alives() {
+    let port = free_port();
+    let gw = gateway(port);
+    gw.store.write("level", Analog(1.0)).unwrap();
+    gw.store.write("up", Binary(true)).unwrap();
+    let (session, handle) = connect(port).await;
+    let is_one = |dv: &opcua::types::DataValue| dv.value == Some(Variant::Double(1.0));
+    until_shows(&session, "level", is_one).await;
+    let seen = Arc::new(Mutex::new(vec![]));
+    let callback = Messages(seen.clone());
+    // The server publishes every 100 to 200 ms (its minimum and its timer), so a keep-alive count of 2 gives one about every
+    // 400 ms. The item samples at 2500 ms.
+    let sub = session.create_subscription(Duration::from_millis(50), 100, 2, 0, 0, true, callback);
+    let sub = timeout(T, sub).await.unwrap().unwrap();
+    let mut item: opcua::types::MonitoredItemCreateRequest = node("level").into();
+    item.requested_parameters.sampling_interval = 2500.0;
+    let made = session.create_monitored_items(sub, TimestampsToReturn::Both, vec![item]);
+    timeout(T, made).await.unwrap().unwrap();
+    let at = |v: f64| {
+        let want = vec![Variant::Double(v)];
+        seen.lock().unwrap().iter().position(|m| *m == want)
+    };
+    until("the initial value", T, || at(1.0).is_some()).await;
+    gw.store.write("level", Analog(2.0)).unwrap();
+    until("the held value", T, || at(2.0).is_some()).await;
+    let quiet = at(2.0).unwrap() - at(1.0).unwrap() - 1;
+    assert!(
+        quiet >= 2,
+        "keep-alive messages while the value was held: {quiet}"
+    );
     bye(session, handle).await;
 }

@@ -99,6 +99,8 @@ pub struct Subscription {
     monitored_items: HashMap<u32, MonitoredItem>,
     /// Monitored items that have seen notifications.
     notified_monitored_items: HashSet<u32>,
+    /// Monitored items that hold a value until their sampling interval ends (ferrofire patch, PATCHES.md section 2).
+    held_monitored_items: HashSet<u32>,
     /// State of the subscription
     state: SubscriptionState,
     /// A value that contains the number of consecutive publishing timer expirations without Client
@@ -155,6 +157,7 @@ impl Subscription {
             priority,
             monitored_items: HashMap::new(),
             notified_monitored_items: HashSet::new(),
+            held_monitored_items: HashSet::new(),
             // State variables
             state: SubscriptionState::Creating,
             lifetime_counter,
@@ -223,7 +226,14 @@ impl Subscription {
     pub fn notify_data_value(&mut self, id: &u32, value: DataValue, now: &DateTime) {
         if let Some(item) = self.monitored_items.get_mut(id) {
             if item.notify_data_value(value, now, false) {
-                self.notified_monitored_items.insert(*id);
+                // ferrofire patch (PATCHES.md section 2): a held value is not available yet. One call can queue the value
+                // held before and hold the new one, so these are two checks.
+                if item.has_skipped_value() {
+                    self.held_monitored_items.insert(*id);
+                }
+                if item.has_notifications() {
+                    self.notified_monitored_items.insert(*id);
+                }
             }
         }
     }
@@ -453,6 +463,20 @@ impl Subscription {
         }
     }
 
+    /// Queue each held value whose time has come, and mark its item notified (ferrofire patch, PATCHES.md section 2).
+    fn release_held_values(&mut self, now: &DateTimeUtc) {
+        let now = DateTime::from(*now);
+        self.held_monitored_items.retain(|id| {
+            let Some(item) = self.monitored_items.get_mut(id) else {
+                return false;
+            };
+            if item.maybe_enqueue_skipped_value(&now) {
+                self.notified_monitored_items.insert(*id);
+            }
+            item.has_skipped_value()
+        });
+    }
+
     fn notifications_available(&self, resend_data: bool) -> bool {
         if !self.notified_monitored_items.is_empty() {
             true
@@ -485,6 +509,7 @@ impl Subscription {
         if matches!(tick_reason, TickReason::TickTimerFired) && !publishing_interval_elapsed {
             return TickResult::None;
         }
+        self.release_held_values(now);
         // First, get the actual state transition we're in.
         let transition = self.get_state_transition(
             tick_reason,
@@ -674,7 +699,6 @@ impl Subscription {
                 );
             }
         } else {
-            let mut held = Vec::new();
             for item_id in self.notified_monitored_items.drain() {
                 let Some(monitored_item) = self.monitored_items.get_mut(&item_id) else {
                     continue;
@@ -689,15 +713,7 @@ impl Subscription {
                     &mut messages,
                     &mut self.sequence_number,
                 );
-                if monitored_item.has_skipped_value() {
-                    held.push(item_id);
-                }
             }
-            // ferrofire patch (third_party/async-opcua-server/PATCHES.md section 2): an item that still holds a value
-            // skipped by its sampling interval stays notified, so a later tick sends it even when no new change comes.
-            // ponytail: it counts as available, so no keep-alive goes out while it waits (at most one sampling interval);
-            // track held items apart if a client samples slower than its keep-alive.
-            self.notified_monitored_items.extend(held);
         }
 
         self.handle_triggers(now, triggers, &mut notifications, &mut messages);
@@ -976,6 +992,103 @@ mod tests {
             .inner_as::<StatusChangeNotification>()
             .unwrap();
         assert_eq!(status_change.status, StatusCode::BadTimeout);
+    }
+
+    /// A subscription (publishing interval 100 ms, keep-alive count 3) with item 1 (sampling interval 1000 ms). The item has
+    /// the value 1 from the start, and holds the value 2, which came at 50 ms, until 1000 ms.
+    fn with_a_held_value(start_dt: DateTimeUtc, start: Instant) -> Subscription {
+        let mut sub = Subscription::new(1, true, Duration::from_millis(100), 100, 3, 1, 100, 1000);
+        sub.last_time_publishing_interval_elapsed = start;
+        sub.tick(&start_dt, start, TickReason::TickTimerFired, true);
+        sub.insert(
+            1,
+            new_monitored_item(
+                1,
+                ReadValueId {
+                    node_id: NodeId::null(),
+                    attribute_id: AttributeId::Value as u32,
+                    ..Default::default()
+                },
+                MonitoringMode::Reporting,
+                FilterType::None,
+                SamplingInterval::NonZero(TimeDelta::milliseconds(1000)),
+                true,
+                Some(DataValue::new_at(1, start_dt.into())),
+            ),
+        );
+        let (at, _) = offset(start_dt, start, 50);
+        sub.notify_data_value(&1, DataValue::new_at(2, at.into()), &at.into());
+        sub
+    }
+
+    /// Tick at each of these times (ms). Return the messages: the time and the values, no value for a keep-alive.
+    fn sent(
+        sub: &mut Subscription,
+        start_dt: DateTimeUtc,
+        start: Instant,
+        times: impl IntoIterator<Item = u64>,
+    ) -> Vec<(u64, Vec<Variant>)> {
+        let mut sent = Vec::new();
+        for ms in times {
+            let (time, time_inst) = offset(start_dt, start, ms);
+            sub.tick(&time, time_inst, TickReason::TickTimerFired, true);
+            while let Some(message) = sub.take_notification() {
+                let values = get_notifications(&message).into_iter().map(|n| match n {
+                    Notification::MonitoredItemNotification(m) => m.value.value.unwrap(),
+                    n => panic!("not a data change: {n:?}"),
+                });
+                sent.push((ms, values.collect()));
+            }
+        }
+        sent
+    }
+
+    /// ferrofire patch (PATCHES.md section 2): while an item holds a value that is not due, the subscription still sends
+    /// keep-alives, and the value goes out at the first publish after its time.
+    #[test]
+    fn a_held_value_does_not_stop_keep_alives() {
+        let (start_dt, start) = (Utc::now(), Instant::now());
+        let mut sub = with_a_held_value(start_dt, start);
+        let value = |ms, v| (ms, vec![Variant::Int32(v)]);
+        let keep_alive = |ms| (ms, vec![]);
+        assert_eq!(
+            sent(&mut sub, start_dt, start, (100..=1200).step_by(100)),
+            [
+                value(100, 1),
+                keep_alive(500),
+                keep_alive(800),
+                value(1000, 2)
+            ]
+        );
+    }
+
+    /// ferrofire patch (PATCHES.md section 2): a new value can come when the held one is due but not sent yet. The held one
+    /// goes out, and the new one is held in its place. A removed item leaves no id behind.
+    #[test]
+    fn a_new_value_after_a_due_one_is_held_in_its_place() {
+        let (start_dt, start) = (Utc::now(), Instant::now());
+        let mut sub = with_a_held_value(start_dt, start);
+        let one = |ms, v| vec![(ms, vec![Variant::Int32(v)])];
+        assert_eq!(sent(&mut sub, start_dt, start, [100]), one(100, 1));
+        let notify = |sub: &mut Subscription, ms, v: i32| {
+            let (at, _) = offset(start_dt, start, ms);
+            sub.notify_data_value(&1, DataValue::new_at(v, at.into()), &at.into());
+        };
+        notify(&mut sub, 1050, 3);
+        assert_eq!(sent(&mut sub, start_dt, start, [1100]), one(1100, 2));
+        assert_eq!(sent(&mut sub, start_dt, start, [2000]), one(2000, 3));
+        assert!(sub.held_monitored_items.is_empty());
+
+        // a new held value is no notification: the keep-alive comes 4 intervals after the last message
+        notify(&mut sub, 2050, 4);
+        assert_eq!(
+            sent(&mut sub, start_dt, start, (2100..=2400).step_by(100)),
+            [(2400, vec![])]
+        );
+        assert_eq!(sub.held_monitored_items.len(), 1);
+        sub.remove(&1);
+        sent(&mut sub, start_dt, start, [2500]);
+        assert!(sub.held_monitored_items.is_empty());
     }
 
     #[test]
