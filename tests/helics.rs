@@ -154,7 +154,10 @@ fn output(c: &mut Child) -> String {
 /// The controller: opens the valve and starts the pump at t = 0, then records what the tank published at each grant.
 fn controller(lib: &Arc<Lib>, port: u16, grants: usize) -> (Vec<f64>, Vec<bool>) {
     let init = format!("--broker_address=tcp://127.0.0.1:{port}");
-    let mut f = Fed::new(lib, "ctl", "zmq", &init, 0.1, || false).unwrap();
+    // A peer that never answers must fail the test here: nothing else can end a wait inside this federate.
+    let t0 = Instant::now();
+    let late = move || t0.elapsed() > Duration::from_secs(60);
+    let mut f = Fed::new(lib, "ctl", "zmq", &init, 0.1, late).unwrap();
     f.add_pub("ctl/valve", Kind::Analog).unwrap();
     f.add_pub("ctl/run", Kind::Binary).unwrap();
     f.add_sub("tank/level", Kind::Analog).unwrap();

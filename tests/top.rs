@@ -45,7 +45,10 @@ fn spawn(tag: &str, publish: &str) -> Run {
         .unwrap();
     let r = Run { child, server, dir };
     for _ in 0..100 {
-        if std::fs::read_dir(&r.dir).is_ok_and(|d| d.count() > 0) {
+        // the socket itself: it has another name until it accepts connections
+        if std::fs::read_dir(&r.dir).is_ok_and(|mut d| {
+            d.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|x| x == "sock")))
+        }) {
             return r;
         }
         std::thread::sleep(Duration::from_millis(50));
