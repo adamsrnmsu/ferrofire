@@ -103,7 +103,11 @@ async fn log_until(req: &mut zeromq::ReqSocket, state: &str) -> serde_json::Valu
     loop {
         let v: serde_json::Value =
             serde_json::from_str(ask(req, "LOG=0").await.strip_prefix("ACK=").unwrap()).unwrap();
-        if v[0]["state"] == state || t.elapsed() > Duration::from_secs(5) {
+        // every write: the second one can still be queued when the first is answered
+        let w = v.as_array().unwrap();
+        if (!w.is_empty() && w.iter().all(|w| w["state"] == state))
+            || t.elapsed() > Duration::from_secs(5)
+        {
             return v;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;

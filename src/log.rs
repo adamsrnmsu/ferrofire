@@ -418,7 +418,14 @@ fn parse_sock(file: &str) -> Option<(String, u32)> {
     Some((name.into(), pid.parse().ok()?))
 }
 
-/// Live control sockets matching `--pid` / `--name`; dead ones (crashed processes) are removed on the way.
+/// Whether process `pid` exists.
+fn alive(pid: u32) -> bool {
+    i32::try_from(pid).is_ok_and(|p| crate::sys::kill(p, 0))
+}
+
+/// Live control sockets matching `--pid` / `--name`; those of dead processes (crashes) are removed on the way. A refused
+/// connection alone does not prove a crash: a process is refused between its bind and its listen, and macOS now and then
+/// refuses a socket that listens.
 fn discover(dirs: &[PathBuf], pid: Option<u32>, name: Option<&str>) -> Vec<(String, u32, PathBuf)> {
     let entries = dirs
         .iter()
@@ -431,8 +438,8 @@ fn discover(dirs: &[PathBuf], pid: Option<u32>, name: Option<&str>) -> Vec<(Stri
             Some((n, p, e.path()))
         })
         .filter(|(n, p, _)| pid.is_none_or(|w| w == *p) && name.is_none_or(|w| w == n))
-        .filter(|(_, _, path)| {
-            UnixStream::connect(path).is_ok() || std::fs::remove_file(path).is_err()
+        .filter(|(_, p, path)| {
+            UnixStream::connect(path).is_ok() || !alive(*p) && std::fs::remove_file(path).is_err()
         })
         .collect()
 }
@@ -810,13 +817,13 @@ mod tests {
             .iter()
             .map(|(n, p)| UnixListener::bind(dir.join(format!("{n}-{p}.sock"))).unwrap())
             .collect();
-        std::fs::write(dir.join("run-12.sock"), "").unwrap(); // a crashed process: dead socket file
+        std::fs::write(dir.join("run-2147483647.sock"), "").unwrap(); // a crashed process: dead socket file
         let e = pick(&dirs, None, None).unwrap_err();
         assert!(
             e.contains("run (pid 10)") && e.contains("pypower (pid 11)") && e.contains("--pid"),
             "{e}"
         );
-        assert!(!dir.join("run-12.sock").exists()); // swept
+        assert!(!dir.join("run-2147483647.sock").exists()); // swept
         assert_eq!(
             pick(&dirs, Some(11), None).unwrap(),
             dir.join("pypower-11.sock")
@@ -849,6 +856,19 @@ mod tests {
         ] {
             assert!(a(&v).unwrap_err().contains(want), "{v:?}");
         }
+    }
+
+    #[test]
+    fn a_refused_socket_is_removed_only_when_its_process_is_gone() {
+        let dir = tmp("refused");
+        // no process has the largest pid; a dropped listener leaves its file, and connections to it are refused
+        let [live, dead] = [std::process::id(), i32::MAX as u32].map(|pid| {
+            let sock = dir.join(format!("run-{pid}.sock"));
+            drop(UnixListener::bind(&sock).unwrap());
+            sock
+        });
+        assert!(discover(std::slice::from_ref(&dir), None, None).is_empty());
+        assert!(live.exists() && !dead.exists());
     }
 
     #[test]
