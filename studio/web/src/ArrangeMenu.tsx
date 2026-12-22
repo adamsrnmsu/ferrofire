@@ -12,6 +12,13 @@ const ITEMS: [string, ArrangeReq][] = [
   ["Force-directed", { layout: "force" }],
 ];
 
+/** A header menu opens rightwards from its button; near the right edge of the window, move it left to stay inside. */
+export const keepInView = (drop: HTMLDivElement | null) => {
+  if (!drop) return;
+  drop.style.left = ""; // measure from the CSS place, also when React runs the ref a second time
+  drop.style.left = `${Math.min(0, document.documentElement.clientWidth - drop.getBoundingClientRect().right)}px`;
+};
+
 /** The Arrange menu and the Show subsystems toggle. With two or more blocks picked, only those are arranged. */
 export function ArrangeMenu({ picked, subsystems, onSubsystems }: { picked: string[]; subsystems: boolean; onSubsystems(on: boolean): void }) {
   const { arrange } = useStore();
@@ -36,7 +43,7 @@ export function ArrangeMenu({ picked, subsystems, onSubsystems }: { picked: stri
           {ids ? "Arrange selection" : "Arrange"} ▾
         </button>
         {menu && (
-          <div className="drop" role="menu">
+          <div ref={keepInView} className="drop" role="menu">
             {ITEMS.slice(0, 4).map(([label, req]) => (
               <button key={label} role="menuitem" className="btn" onClick={() => go(req)}>
                 {label}

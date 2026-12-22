@@ -49,6 +49,18 @@ header {
   gap: 10px;
   padding: 0 16px;
 }
+/* One row when it fits, more rows when it does not: a control never shrinks or wraps its own label.
+   Not on a phone: rows of buttons would take the height the range graph needs. */
+@media (min-width: 701px) {
+  header { height: auto; min-height: 50px; flex-wrap: wrap; padding: 8px 16px; }
+  header > * { flex-shrink: 0; }
+  header .logo, header > .sub, header .btn, header .pill, header .status { white-space: nowrap; }
+  header .pill.warn { overflow: hidden; text-overflow: ellipsis; }
+}
+/* a wide window has room for the whole diagram name and issue label */
+@media (min-width: 701px) and (max-width: 1899px) {
+  header .sel, header .pill.warn { max-width: 280px; }
+}
 header .logo { font-weight: 700; font-size: 16px; letter-spacing: 0.2px; margin: 0 8px 0 0; }
 header .logo b { color: #f59e0b; }
 header > .sub { color: #94a3b8; }
