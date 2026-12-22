@@ -16,7 +16,7 @@ test("typing bus narrows the plot tags, Select shown plots them all", async ({ p
   await page.getByRole("button", { name: "Select shown" }).click();
   await expect(page.locator(".picker summary")).toHaveText(`Tags (${Math.min(shown, 24)})`);
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.locator(".bottom svg path[stroke]")).toHaveCount(Math.min(shown, 24));
+  await expect(page.locator(".drawer svg path[stroke]")).toHaveCount(Math.min(shown, 24));
   await page.getByLabel("Filter plot tags").press("Escape");
   await expect(page.getByLabel("Filter plot tags")).toHaveValue("");
   await page.getByLabel("Filter plot tags").press("Escape");
@@ -33,8 +33,8 @@ test("picking the bus group plots only bus tags", async ({ page }) => {
   await page.getByRole("button", { name: "Clear" }).click();
   await page.getByRole("button", { name: "Select shown" }).click();
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.locator(".bottom svg path[stroke]").first()).toBeAttached();
-  const names = await page.locator(".bottom .legend > span").allTextContents();
+  await expect(page.locator(".drawer svg path[stroke]").first()).toBeAttached();
+  const names = await page.locator(".drawer .legend > span").allTextContents();
   expect(names.length).toBeGreaterThan(0);
   for (const n of names) expect(n.replace("━", "").trim()).toMatch(/^bus-/);
 });

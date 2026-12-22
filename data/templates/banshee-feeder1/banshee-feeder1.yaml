@@ -1,6 +1,6 @@
 # Banshee distribution benchmark, feeder 1 (the feeder of NREL GHOST), imported with `ferrofire import-case` from
 # Feeder1Banshee.m of github.com/PowerSystemsHIL/EPHCC (master 2f0c93b, CaseStudies/TyphoonHIL/PowerFlow_Feeder1_Calculations,
-# MIT, Copyright (c) 2016 Massachusetts Institute of Technology). No hand edits except this header. The case is written on
+# MIT, Copyright (c) 2016 Massachusetts Institute of Technology). Only this header and the block positions are edited. The case is written on
 # a 3.75 MVA base; the importer rescales every line and transformer r, x and b to this diagram's 100 MVA base (exact; MW
 # and Mvar do not change). The case lists every angle as 0 and Newton from that start does not converge through its 30
 # degree transformer shifts (MATPOWER's own run of it uses fast-decoupled), so the importer starts each bus at the angle the
@@ -19,8 +19,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 0.0
-  - 0.0
+  - 200.0
+  - 344.0
 - id: bus_2
   type: bus
   params:
@@ -33,8 +33,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 240.0
-  - 0.0
+  - 480.0
+  - 368.0
 - id: bus_3
   type: bus
   params:
@@ -46,8 +46,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 480.0
-  - 0.0
+  - 600.0
+  - 960.0
 - id: bus_4
   type: bus
   params:
@@ -61,8 +61,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 720.0
-  - 0.0
+  - 400.0
+  - 1008.0
 - id: bus_5
   type: bus
   params:
@@ -76,8 +76,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 960.0
-  - 0.0
+  - 1000.0
+  - 984.0
 - id: bus_6
   type: bus
   params:
@@ -91,8 +91,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 0.0
-  - 240.0
+  - 1280.0
+  - 1008.0
 - id: bus_7
   type: bus
   params:
@@ -104,8 +104,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 240.0
-  - 240.0
+  - 480.0
+  - 48.0
 - id: bus_8
   type: bus
   params:
@@ -118,8 +118,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 480.0
-  - 240.0
+  - 0.0
+  - 0.0
 - id: bus_9
   type: bus
   params:
@@ -133,8 +133,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 720.0
-  - 240.0
+  - 1200.0
+  - 24.0
 - id: bus_10
   type: bus
   params:
@@ -147,8 +147,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 960.0
-  - 240.0
+  - 200.0
+  - 24.0
 - id: bus_11
   type: bus
   params:
@@ -162,7 +162,7 @@ blocks:
     vmin: 0.9
   at:
   - 0.0
-  - 480.0
+  - 640.0
 - id: bus_12
   type: bus
   params:
@@ -176,8 +176,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 240.0
-  - 480.0
+  - 0.0
+  - 320.0
 - id: bus_13
   type: bus
   params:
@@ -191,8 +191,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 480.0
-  - 480.0
+  - 0.0
+  - 960.0
 - id: bus_14
   type: bus
   params:
@@ -206,8 +206,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 720.0
-  - 480.0
+  - 200.0
+  - 984.0
 - id: bus_15
   type: bus
   params:
@@ -220,8 +220,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 960.0
-  - 480.0
+  - 800.0
+  - 688.0
 - id: bus_16
   type: bus
   params:
@@ -234,8 +234,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 0.0
-  - 720.0
+  - 520.0
+  - 664.0
 - id: bus_17
   type: bus
   params:
@@ -247,8 +247,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 240.0
-  - 720.0
+  - 1200.0
+  - 640.0
 - id: bus_18
   type: bus
   params:
@@ -260,8 +260,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 480.0
-  - 720.0
+  - 1040.0
+  - 320.0
 - id: bus_19
   type: bus
   params:
@@ -275,8 +275,8 @@ blocks:
     vmax: 1.1
     vmin: 0.9
   at:
-  - 720.0
-  - 720.0
+  - 1000.0
+  - 0.0
 - id: gen_1
   type: generator
   params:
@@ -285,8 +285,8 @@ blocks:
     qmin: -30.0
     vg: 1.0
   at:
-  - -80.0
-  - 90.0
+  - 200.0
+  - 430.0
 - id: gen_16
   type: generator
   params:
@@ -296,68 +296,68 @@ blocks:
     qmin: -2.0
     vg: 1.0
   at:
-  - -80.0
-  - 810.0
+  - 520.0
+  - 750.0
 - id: line_1_2
   type: line
   params:
     r: 0.034666666666666665
     x: 0.0264
   at:
-  - 120.0
-  - 40.0
+  - 480.0
+  - 430.0
 - id: breaker_1_2
   type: breaker
   params:
     "on": line_1_2
   at:
-  - 120.0
-  - -40.0
+  - 480.0
+  - 510.0
 - id: line_2_3
   type: line
   params:
     r: 0.12266666666666667
     x: 0.096
   at:
-  - 360.0
-  - 40.0
+  - 660.0
+  - 430.0
 - id: breaker_2_3
   type: breaker
   params:
     "on": line_2_3
   at:
-  - 360.0
-  - -40.0
+  - 660.0
+  - 510.0
 - id: line_2_7
   type: line
   params:
     r: 0.3786666666666667
     x: 0.2906666666666667
   at:
-  - 240.0
-  - 160.0
+  - 480.0
+  - 110.0
 - id: breaker_2_7
   type: breaker
   params:
     "on": line_2_7
   at:
-  - 240.0
-  - 80.0
+  - 480.0
+  - 190.0
 - id: line_2_15
   type: line
   params:
     r: 0.06933333333333333
     x: 0.05333333333333334
   at:
-  - 600.0
-  - 280.0
+  - 840.0
+  - 430.0
 - id: breaker_2_15
   type: breaker
   params:
     "on": line_2_15
   at:
-  - 600.0
-  - 200.0
+  - 840.0
+  - 510.0
 - id: transformer_3_4
   type: transformer
   params:
@@ -367,14 +367,14 @@ blocks:
     x: 1.3066666666666669
   at:
   - 600.0
-  - 40.0
+  - 1070.0
 - id: breaker_3_4
   type: breaker
   params:
     "on": transformer_3_4
   at:
   - 600.0
-  - -40.0
+  - 1150.0
 - id: transformer_3_5
   type: transformer
   params:
@@ -383,45 +383,45 @@ blocks:
     shift: 30.0
     x: 1.4586666666666668
   at:
-  - 720.0
-  - 40.0
+  - 1000.0
+  - 1070.0
 - id: breaker_3_5
   type: breaker
   params:
     "on": transformer_3_5
   at:
-  - 720.0
-  - -40.0
+  - 1000.0
+  - 1150.0
 - id: line_5_6
   type: line
   params:
     r: 56.90133333333333
     x: 43.624
   at:
-  - 480.0
-  - 160.0
+  - 1280.0
+  - 1070.0
 - id: breaker_5_6
   type: breaker
   params:
     "on": line_5_6
   at:
-  - 480.0
-  - 80.0
+  - 1280.0
+  - 1150.0
 - id: line_7_8
   type: line
   params:
     r: 0.20533333333333334
     x: 0.15733333333333333
   at:
-  - 360.0
-  - 280.0
+  - 0.0
+  - 110.0
 - id: breaker_7_8
   type: breaker
   params:
     "on": line_7_8
   at:
-  - 360.0
-  - 200.0
+  - 0.0
+  - 190.0
 - id: transformer_7_9
   type: transformer
   params:
@@ -430,30 +430,30 @@ blocks:
     shift: 30.0
     x: 1.3066666666666669
   at:
-  - 480.0
-  - 280.0
+  - 1200.0
+  - 110.0
 - id: breaker_7_9
   type: breaker
   params:
     "on": transformer_7_9
   at:
-  - 480.0
-  - 200.0
+  - 1200.0
+  - 190.0
 - id: line_7_10
   type: line
   params:
     r: 0.104
     x: 0.08
   at:
-  - 600.0
-  - 280.0
+  - 660.0
+  - 110.0
 - id: breaker_7_10
   type: breaker
   params:
     "on": line_7_10
   at:
-  - 600.0
-  - 200.0
+  - 660.0
+  - 190.0
 - id: transformer_10_11
   type: transformer
   params:
@@ -462,15 +462,15 @@ blocks:
     shift: 30.0
     x: 1.2613333333333334
   at:
-  - 480.0
-  - 400.0
+  - 200.0
+  - 110.0
 - id: breaker_10_11
   type: breaker
   params:
     "on": transformer_10_11
   at:
-  - 480.0
-  - 320.0
+  - 200.0
+  - 190.0
 - id: transformer_11_12
   type: transformer
   params:
@@ -479,15 +479,15 @@ blocks:
     shift: 30.0
     x: 1.5093333333333334
   at:
-  - 120.0
-  - 520.0
+  - 0.0
+  - 430.0
 - id: breaker_11_12
   type: breaker
   params:
     "on": transformer_11_12
   at:
-  - 120.0
-  - 440.0
+  - 0.0
+  - 510.0
 - id: transformer_11_13
   type: transformer
   params:
@@ -496,60 +496,60 @@ blocks:
     shift: 30.0
     x: 1.5093333333333334
   at:
-  - 240.0
-  - 520.0
+  - 0.0
+  - 750.0
 - id: breaker_11_13
   type: breaker
   params:
     "on": transformer_11_13
   at:
-  - 240.0
-  - 440.0
+  - 0.0
+  - 830.0
 - id: line_11_14
   type: line
   params:
     r: 1.5146666666666668
     x: 1.1626666666666667
   at:
-  - 360.0
-  - 520.0
+  - 180.0
+  - 750.0
 - id: breaker_11_14
   type: breaker
   params:
     "on": line_11_14
   at:
-  - 360.0
-  - 440.0
+  - 180.0
+  - 830.0
 - id: line_15_16
   type: line
   params:
     r: 0.17866666666666667
     x: 0.13333333333333333
   at:
-  - 480.0
-  - 640.0
+  - 800.0
+  - 750.0
 - id: breaker_15_16
   type: breaker
   params:
     "on": line_15_16
   at:
-  - 480.0
-  - 560.0
+  - 800.0
+  - 830.0
 - id: line_15_17
   type: line
   params:
     r: 0.20533333333333334
     x: 0.15733333333333333
   at:
-  - 600.0
-  - 640.0
+  - 1200.0
+  - 750.0
 - id: breaker_15_17
   type: breaker
   params:
     "on": line_15_17
   at:
-  - 600.0
-  - 560.0
+  - 1200.0
+  - 830.0
 - id: transformer_17_18
   type: transformer
   params:
@@ -558,30 +558,30 @@ blocks:
     shift: 30.0
     x: 1.5173333333333334
   at:
-  - 360.0
-  - 760.0
+  - 1040.0
+  - 430.0
 - id: breaker_17_18
   type: breaker
   params:
     "on": transformer_17_18
   at:
-  - 360.0
-  - 680.0
+  - 1040.0
+  - 510.0
 - id: line_18_19
   type: line
   params:
     r: 113.80000000000001
     x: 87.25066666666667
   at:
-  - 600.0
-  - 760.0
+  - 1000.0
+  - 110.0
 - id: breaker_18_19
   type: breaker
   params:
     "on": line_18_19
   at:
-  - 600.0
-  - 680.0
+  - 1000.0
+  - 190.0
 wires:
 - from: bus_1.t
   to: gen_1.t

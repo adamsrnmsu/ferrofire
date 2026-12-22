@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { download, type LadderVar, type Node, type Program } from "./api";
+import { Modal } from "./Modal";
 import { LadderSvg } from "./LadderSvg";
 import { type Cell, clearAllWrites, clearWrites, forceOf, forceWrites, importError, layout, live, parsePath, parseProgram, pathOf, setProgramOp } from "./ladder";
 import {
@@ -197,7 +198,8 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key;
     const handled = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter", "Delete", "Backspace", "Escape", "b", "l"].includes(k);
-    if (!handled) return;
+    // with nothing selected, Escape is the dialog's: it closes
+    if (!handled || (k === "Escape" && sel === undefined)) return;
     e.preventDefault();
     // the canvas listens on the document and would delete the selected block on Delete
     e.stopPropagation();
@@ -249,74 +251,72 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
   };
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog ladder" role="dialog" aria-label={`Ladder ${name}`}>
-        <h2>Ladder: {name}</h2>
-        <div className="ladder-tools" role="toolbar" aria-label="Ladder tools">
-          {running && <span className="sub">Stop the run to edit</span>}
-          {TOOLS.map(([t, label]) => (
-            <button key={t} className="btn" aria-label={label} disabled={off} onClick={() => useTool(t)}>
-              {label}
-            </button>
-          ))}
-          <span className="sep" />
-          <button className="btn" aria-label="Branch" disabled={off} onClick={doBranch}>Branch</button>
-          <button className="btn" aria-label="Add leg" disabled={off} onClick={doLeg}>Add leg</button>
-          <button className="btn" aria-label="Delete" disabled={off} onClick={del}>Delete</button>
-          <span className="sep" />
-          <button className="btn" aria-label="Add rung" disabled={off} onClick={() => { const i = rungOf(); void commit(addRung(shown, i), () => `r${i + 1}.s0`); }}>Add rung</button>
-          <button className="btn" aria-label="Delete rung" disabled={off} onClick={() => void commit(removeRung(shown, rungOf()))}>Delete rung</button>
-          <button className="btn" aria-label="Rung up" disabled={off} onClick={() => rungGo(-1)}>Rung up</button>
-          <button className="btn" aria-label="Rung down" disabled={off} onClick={() => rungGo(1)}>Rung down</button>
-          <span className="sep" />
-          <button className="btn" aria-label="Undo" disabled={off || past.length === 0} onClick={undo}>Undo</button>
-          <button className="btn" aria-label="Redo" disabled={off || future.length === 0} onClick={redo}>Redo</button>
-          <span className="sep" />
-          <button className="btn" aria-label="Import" disabled={off} onClick={() => fileRef.current?.click()}>Import</button>
-          <input ref={fileRef} type="file" accept=".xml,text/xml" hidden aria-label="Import file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importFile(f); }} />
-          <button className="btn" aria-label="Export" onClick={() => void exportXml()}>Export</button>
-          {running && (
-            <button className="btn" aria-label="Clear all forces" onClick={() => void send(clearAllWrites(block, Object.keys(forced)))}>Clear all forces</button>
-          )}
-        </div>
-        {picker !== undefined && !off && (
-          <TagPicker program={shown} role={roleOf(picker)} onPick={picked} onNew={created} onCancel={() => setPicker(undefined)} />
+    <Modal label={`Ladder ${name}`} className="ladder" onClose={onClose}>
+      <h2>Ladder: {name}</h2>
+      <div className="ladder-tools" role="toolbar" aria-label="Ladder tools">
+        {running && <span className="sub">Stop the run to edit</span>}
+        {TOOLS.map(([t, label]) => (
+          <button key={t} className="btn" aria-label={label} disabled={off} onClick={() => useTool(t)}>
+            {label}
+          </button>
+        ))}
+        <span className="sep" />
+        <button className="btn" aria-label="Branch" disabled={off} onClick={doBranch}>Branch</button>
+        <button className="btn" aria-label="Add leg" disabled={off} onClick={doLeg}>Add leg</button>
+        <button className="btn" aria-label="Delete" disabled={off} onClick={del}>Delete</button>
+        <span className="sep" />
+        <button className="btn" aria-label="Add rung" disabled={off} onClick={() => { const i = rungOf(); void commit(addRung(shown, i), () => `r${i + 1}.s0`); }}>Add rung</button>
+        <button className="btn" aria-label="Delete rung" disabled={off} onClick={() => void commit(removeRung(shown, rungOf()))}>Delete rung</button>
+        <button className="btn" aria-label="Rung up" disabled={off} onClick={() => rungGo(-1)}>Rung up</button>
+        <button className="btn" aria-label="Rung down" disabled={off} onClick={() => rungGo(1)}>Rung down</button>
+        <span className="sep" />
+        <button className="btn" aria-label="Undo" disabled={off || past.length === 0} onClick={undo}>Undo</button>
+        <button className="btn" aria-label="Redo" disabled={off || future.length === 0} onClick={redo}>Redo</button>
+        <span className="sep" />
+        <button className="btn" aria-label="Import" disabled={off} onClick={() => fileRef.current?.click()}>Import</button>
+        <input ref={fileRef} type="file" accept=".xml,text/xml" hidden aria-label="Import file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importFile(f); }} />
+        <button className="btn" aria-label="Export" onClick={() => void exportXml()}>Export</button>
+        {running && (
+          <button className="btn" aria-label="Clear all forces" onClick={() => void send(clearAllWrites(block, Object.keys(forced)))}>Clear all forces</button>
         )}
-        <div
-          ref={appRef}
-          className="ladder-draw"
-          role="application"
-          aria-label="Ladder editor"
-          tabIndex={0}
-          aria-activedescendant={here ? `ld-${here.path}` : undefined}
-          onKeyDown={onKey}
-        >
-          <LadderSvg program={shown} view={view} force={force} selected={selected} slots={slotPaths} onSelect={(p) => go(p)} />
-        </div>
-        {here && !off && <Props key={here.path} p={shown} path={here.path} refEl={propsRef} send={(e) => void commit(e, () => here.path)} />}
-        <div className="ladder-status" role="status" aria-live="polite">
-          {message ??
-            (here
-              ? `${range.length > 1 ? `${range.length} places selected, ending at ` : ""}${here.label}`
-              : `${shown.rungs.length} rung${shown.rungs.length === 1 ? "" : "s"}, ${shown.vars.length} variable${shown.vars.length === 1 ? "" : "s"}`)}
-        </div>
-        <details>
-          <summary>Advanced: JSON</summary>
-          <textarea className="paste" aria-label="Program text" value={text} onChange={(e) => setText(e.target.value)} />
-          <div className="acts">
-            <button className="btn pri" disabled={busy || running} onClick={() => void apply()}>
-              {busy ? "Applying…" : "Apply"}
-            </button>
-          </div>
-        </details>
-        {error && <div className="err">{error}</div>}
+      </div>
+      {picker !== undefined && !off && (
+        <TagPicker program={shown} role={roleOf(picker)} onPick={picked} onNew={created} onCancel={() => setPicker(undefined)} />
+      )}
+      <div
+        ref={appRef}
+        className="ladder-draw"
+        role="application"
+        aria-label="Ladder editor"
+        tabIndex={0}
+        aria-activedescendant={here ? `ld-${here.path}` : undefined}
+        onKeyDown={onKey}
+      >
+        <LadderSvg program={shown} view={view} force={force} selected={selected} slots={slotPaths} onSelect={(p) => go(p)} />
+      </div>
+      {here && !off && <Props key={here.path} p={shown} path={here.path} refEl={propsRef} send={(e) => void commit(e, () => here.path)} />}
+      <div className="ladder-status" role="status" aria-live="polite">
+        {message ??
+          (here
+            ? `${range.length > 1 ? `${range.length} places selected, ending at ` : ""}${here.label}`
+            : `${shown.rungs.length} rung${shown.rungs.length === 1 ? "" : "s"}, ${shown.vars.length} variable${shown.vars.length === 1 ? "" : "s"}`)}
+      </div>
+      <details>
+        <summary>Advanced: JSON</summary>
+        <textarea className="paste" aria-label="Program text" value={text} onChange={(e) => setText(e.target.value)} />
         <div className="acts">
-          <button className="btn" onClick={onClose}>
-            Close
+          <button className="btn pri" disabled={busy || running} onClick={() => void apply()}>
+            {busy ? "Applying…" : "Apply"}
           </button>
         </div>
+      </details>
+      {error && <div className="err">{error}</div>}
+      <div className="acts">
+        <button className="btn" onClick={onClose}>
+          Close
+        </button>
       </div>
-    </div>
+    </Modal>
   );
 }
 

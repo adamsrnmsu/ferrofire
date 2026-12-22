@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { HwCheck } from "./api";
 import { checkHardware } from "./live";
+import { Modal } from "./Modal";
 import { say } from "./store";
 
 export const STEPS = ["Warning", "Devices", "Check", "Confirm"] as const;
@@ -32,89 +33,87 @@ export function HardwareDialog({ name, onConfirm, onCancel, check = checkHardwar
 
   const devices = result?.devices ?? [];
   return (
-    <div className="scrim">
-      <div className="dialog" role="dialog" aria-label="Hardware mode">
-        <h2>Hardware mode</h2>
-        <ol className="steps" aria-label="Steps">
-          {STEPS.map((s, i) => (
-            <li key={s} aria-current={i === step ? "step" : undefined} className={i === step ? "on" : ""}>
-              {s}
-            </li>
+    <Modal label="Hardware mode" onClose={onCancel} outside={false}>
+      <h2>Hardware mode</h2>
+      <ol className="steps" aria-label="Steps">
+        {STEPS.map((s, i) => (
+          <li key={s} aria-current={i === step ? "step" : undefined} className={i === step ? "on" : ""}>
+            {s}
+          </li>
+        ))}
+      </ol>
+      <h3>{STEPS[step]}</h3>
+      {step === 0 && (
+        <p className="err">
+          Hardware mode makes this run write to real equipment. Outputs move, motors turn, relays close. Check the wiring and
+          keep the area clear. Disarm sets every output to its safe value at once.
+        </p>
+      )}
+      {step === 1 && (
+        <>
+          {!result && !failure && <p className="sub">Reading the devices…</p>}
+          {failure && <p className="err">{failure}</p>}
+          {devices.length === 0 && result && <p className="sub">This diagram has no hardware blocks.</p>}
+          {devices.map((d) => (
+            <div key={d.block} className="dev" aria-label={`Device ${d.block}`}>
+              <b>{d.block}</b> <span className="mono">{d.endpoint}</span>
+              <div>
+                watchdog: {d.watchdog ? "on (outputs rewritten every 200 ms)" : "off"}
+              </div>
+              <div>
+                {d.outputs.length === 0
+                  ? "no outputs written"
+                  : "outputs: " + d.outputs.map((o) => `${o.port} (safe ${o.safe})`).join(", ")}
+              </div>
+            </div>
           ))}
-        </ol>
-        <h3>{STEPS[step]}</h3>
-        {step === 0 && (
-          <p className="err">
-            Hardware mode makes this run write to real equipment. Outputs move, motors turn, relays close. Check the wiring and
-            keep the area clear. Disarm sets every output to its safe value at once.
-          </p>
-        )}
-        {step === 1 && (
-          <>
-            {!result && !failure && <p className="sub">Reading the devices…</p>}
-            {failure && <p className="err">{failure}</p>}
-            {devices.length === 0 && result && <p className="sub">This diagram has no hardware blocks.</p>}
-            {devices.map((d) => (
-              <div key={d.block} className="dev" aria-label={`Device ${d.block}`}>
-                <b>{d.block}</b> <span className="mono">{d.endpoint}</span>
-                <div>
-                  watchdog: {d.watchdog ? "on (outputs rewritten every 200 ms)" : "off"}
-                </div>
-                <div>
-                  {d.outputs.length === 0
-                    ? "no outputs written"
-                    : "outputs: " + d.outputs.map((o) => `${o.port} (safe ${o.safe})`).join(", ")}
-                </div>
-              </div>
-            ))}
-          </>
-        )}
-        {step === 2 && (
-          <>
-            {!result && !failure && <p className="sub">Checking…</p>}
-            {failure && <p className="err">Check failed: {failure}</p>}
-            {devices.map((d) => (
-              <div key={d.block} className="dev" aria-label={`Check ${d.block}`}>
-                <b>{d.block}</b> {d.ok ? <span className="pill ok">answered</span> : <span className="pill warn">no answer</span>}
-                {!d.ok && <div className="err">{d.error ?? "no answer"}</div>}
-                {d.ok && <div className="mono">{d.inputs.map((i) => `${i.port}=${i.value}`).join("  ")}</div>}
-              </div>
-            ))}
-            <button className="btn" onClick={() => setRound(round + 1)}>
-              Re-check
-            </button>
-          </>
-        )}
-        {step === 3 && (
-          <p>
-            {devices.some((d) => !d.ok)
-              ? "Some devices did not answer; the run connects to them as they come up and writes then. "
-              : ""}
-            Arm: the run starts with its outputs live, and a banner stays up until you Disarm or stop.
-          </p>
-        )}
-        <div className="acts">
-          <button className="btn" onClick={onCancel}>
-            Cancel
+        </>
+      )}
+      {step === 2 && (
+        <>
+          {!result && !failure && <p className="sub">Checking…</p>}
+          {failure && <p className="err">Check failed: {failure}</p>}
+          {devices.map((d) => (
+            <div key={d.block} className="dev" aria-label={`Check ${d.block}`}>
+              <b>{d.block}</b> {d.ok ? <span className="pill ok">answered</span> : <span className="pill warn">no answer</span>}
+              {!d.ok && <div className="err">{d.error ?? "no answer"}</div>}
+              {d.ok && <div className="mono">{d.inputs.map((i) => `${i.port}=${i.value}`).join("  ")}</div>}
+            </div>
+          ))}
+          <button className="btn" onClick={() => setRound(round + 1)}>
+            Re-check
           </button>
-          {step > 0 && (
-            <button className="btn" onClick={() => setStep(step - 1)}>
-              Back
-            </button>
-          )}
-          {step < STEPS.length - 1 && (
-            <button className="btn pri" onClick={() => setStep(step + 1)}>
-              Next
-            </button>
-          )}
-          {step === STEPS.length - 1 && (
-            <button className="btn red" disabled={!canConfirm(result)} onClick={onConfirm}>
-              Confirm
-            </button>
-          )}
-        </div>
+        </>
+      )}
+      {step === 3 && (
+        <p>
+          {devices.some((d) => !d.ok)
+            ? "Some devices did not answer; the run connects to them as they come up and writes then. "
+            : ""}
+          Arm: the run starts with its outputs live, and a banner stays up until you Disarm or stop.
+        </p>
+      )}
+      <div className="acts">
+        <button className="btn" onClick={onCancel}>
+          Cancel
+        </button>
+        {step > 0 && (
+          <button className="btn" onClick={() => setStep(step - 1)}>
+            Back
+          </button>
+        )}
+        {step < STEPS.length - 1 && (
+          <button className="btn pri" onClick={() => setStep(step + 1)}>
+            Next
+          </button>
+        )}
+        {step === STEPS.length - 1 && (
+          <button className="btn red" disabled={!canConfirm(result)} onClick={onConfirm}>
+            Confirm
+          </button>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }
 

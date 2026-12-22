@@ -40,12 +40,12 @@ async function pick(page, name, fresh = true) {
   await settled(page);
 }
 
-/** Wait (bounded) until every node has the same transform on two reads in a row. */
-async function settled(page) {
+/** Wait (bounded) until every node (or `sel`) has the same transform on two reads in a row. */
+async function settled(page, sel = ".react-flow__node") {
   let last = "";
   await expect
     .poll(async () => {
-      const now = await page.evaluate(() => JSON.stringify([...document.querySelectorAll(".react-flow__node")].map((n) => [n.dataset.id, n.style.transform])));
+      const now = await page.evaluate((s) => JSON.stringify([...document.querySelectorAll(s)].map((n) => [n.dataset.id, n.style.transform])), sel);
       const same = now === last;
       last = now;
       return same;
@@ -55,7 +55,7 @@ async function settled(page) {
 
 const canvas = (page) => page.locator(".react-flow").first();
 const inspector = (page) => page.locator("aside.insp");
-const drawer = (page) => page.locator(".bottom");
+const drawer = (page) => page.locator(".drawer");
 const plot = (page) => page.getByRole("img", { name: "Analog tags" });
 const HW = "gallery-hw";
 
@@ -77,6 +77,8 @@ export const views = [
     name: "ieee9 inspector",
     async open(page) {
       await pick(page, "ieee9");
+      await page.getByRole("button", { name: "Fit View" }).click(); // the one-line view before this one leaves ieee9 too wide to open whole
+      await settled(page, ".react-flow__viewport");
       await page.locator('.react-flow__node[data-id="gen_1"]').click();
       await expect(inspector(page)).toContainText("gen_1");
     },
@@ -120,6 +122,8 @@ export const views = [
     name: "block menu",
     async open(page) {
       await pick(page, "ieee9");
+      await page.getByRole("button", { name: "Fit View" }).click(); // the one-line view before this one leaves ieee9 too wide to open whole
+      await settled(page, ".react-flow__viewport");
       await page.locator('.react-flow__node[data-id="gen_1"]').click({ button: "right" });
       await expect(page.getByRole("menu", { name: "Block gen_1" })).toBeVisible();
     },

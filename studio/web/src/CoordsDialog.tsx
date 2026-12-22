@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Modal } from "./Modal";
 
 export type Coords = Record<string, [number, number]>;
 
@@ -30,21 +31,19 @@ export function CoordsDialog({ onClose, onArrange }: { onClose(): void; onArrang
     }
   };
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-label="Geographic coordinates">
-        <h2>Geographic layout</h2>
-        <p className="sub">One block or bus number per line: id, x, y (for example `bus_1, 10, 20` or `650 10 20`).</p>
-        <textarea className="paste" aria-label="Coordinates" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
-        {error && <div className="err">{error}</div>}
-        <div className="acts">
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn pri" onClick={go}>
-            Arrange
-          </button>
-        </div>
+    <Modal label="Geographic coordinates" onClose={onClose}>
+      <h2>Geographic layout</h2>
+      <p className="sub">One block or bus number per line: id, x, y (for example `bus_1, 10, 20` or `650 10 20`).</p>
+      <textarea className="paste" aria-label="Coordinates" autoFocus value={text} onChange={(e) => setText(e.target.value)} />
+      {error && <div className="err">{error}</div>}
+      <div className="acts">
+        <button className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="btn pri" onClick={go}>
+          Arrange
+        </button>
       </div>
-    </div>
+    </Modal>
   );
 }

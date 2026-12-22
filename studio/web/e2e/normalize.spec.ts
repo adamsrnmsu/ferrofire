@@ -37,7 +37,7 @@ test("Absolute value in the live drawer turns the negative line flows positive",
   await openEditor(page);
   await pick(page, "ieee9");
   await page.getByRole("button", { name: "▶ Run live" }).click();
-  const drawer = page.locator(".bottom");
+  const drawer = page.locator(".drawer");
   await expect(drawer.locator("svg path[stroke]").first()).toBeAttached();
   await drawer.getByText("Tags (", { exact: false }).click();
   await pickTags(drawer, "source_mw");

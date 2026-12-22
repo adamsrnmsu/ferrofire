@@ -47,6 +47,8 @@ export function App() {
   const [analyze, setAnalyze] = useState(false);
   // the panel belongs to one run: close it when the run ends
   useEffect(() => { if (!state.run) setAnalyze(false); }, [state.run]);
+  // a run takes the bottom drawer, and its plots stay there after Stop until Simulate or their own close
+  useEffect(() => { if (state.run) setSim(false); }, [state.run === undefined]); // eslint-disable-line react-hooks/exhaustive-deps
   // Range mode swaps the diagram editor for the range network; it is a mode, not a route
   const [rangeMode, setRangeMode] = useState(false);
   const [rangeHost, setRangeHost] = useState<string>();
@@ -270,7 +272,7 @@ export function App() {
               <ImpactPlot writes={range.writes} trace={range.trace} row={focusedWrite && range.writes.find((w) => w.host === focusedWrite.host && w.seq === focusedWrite.seq)} />
             </>
           )}
-          {!rangeMode && state.open && state.run && <LivePlots key={state.open.name} />}
+          {!rangeMode && state.open && (state.run || (!sim && state.plot.name === state.open.name && state.plot.hist.length > 0)) && <LivePlots key={state.open.name} />}
           {canvas && !state.run && sim && <RunPanel key={state.open!.name} onClose={() => setSim(false)} />}
         </div>
         {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} /> : analyze && state.run ? <AnalyzePanel key={state.run.name} name={state.run.name} onClose={() => setAnalyze(false)} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : <aside />}

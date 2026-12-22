@@ -47,6 +47,9 @@ function Num({ c, value, write }: { c: Extract<Control, { kind: "number" }>; val
   );
 }
 
+/** The state of a switch in words: a `.closed` tag is a breaker, which is closed or open. */
+export const switchWord = (tag: string, on: boolean): string => (tag.endsWith(".closed") ? (on ? "closed" : "open") : on ? "on" : "off");
+
 /** The inspector while a run goes: a control for every writable tag the run has, and the event log. */
 export function LivePanel() {
   const { state, dispatch } = useStore();
@@ -84,13 +87,16 @@ export function LivePanel() {
         <div className="row" key={c.tag}>
           <span className="tag">{c.tag}</span>
           {c.kind === "switch" ? (
-            <button
-              role="switch"
-              aria-label={c.tag}
-              aria-checked={run.values[c.tag] === 1}
-              className={`sw${run.values[c.tag] === 1 ? "" : " off"}`}
-              onClick={() => void write(c.tag, run.values[c.tag] !== 1)}
-            />
+            <span className="swt">
+              <span aria-hidden="true">{switchWord(c.tag, run.values[c.tag] === 1)}</span>
+              <button
+                role="switch"
+                aria-label={c.tag}
+                aria-checked={run.values[c.tag] === 1}
+                className={`sw${run.values[c.tag] === 1 ? "" : " off"}`}
+                onClick={() => void write(c.tag, run.values[c.tag] !== 1)}
+              />
+            </span>
           ) : c.kind === "mode" ? (
             <select
               className="pick"
@@ -133,24 +139,28 @@ export function LivePanel() {
   );
 }
 
-/** The bottom drawer while a run goes: rolling plots of the picked tags. */
+/** The bottom drawer: rolling plots of the picked tags while a run goes, and the last run's until they are closed. */
 export function LivePlots() {
   const { state, dispatch } = useStore();
   const o = state.open!;
-  const run = state.run!;
+  const run = state.run;
   const tags = useTags(o.name, o.rev);
   const { hist, picked } = state.plot;
   const [view, setView] = useState<"drawer" | "full" | "window">("drawer");
-  const live = useMemo(() => tags.filter((x) => x.tag in run.values), [tags, run.values]);
+  // after Stop the last sample stands in for the run
+  const end = hist[hist.length - 1];
+  const values = run?.values ?? end?.v ?? {};
+  const now = run?.t ?? end?.t ?? 0;
+  const live = useMemo(() => tags.filter((x) => x.tag in values), [tags, values]); // eslint-disable-line react-hooks/exhaustive-deps
   const groups = useMemo(() => tagGroups(live, o.diagram.blocks, state.registry), [live, o.diagram.blocks, state.registry]);
-  const chosen = picked ?? defaultTags(tags.filter((t) => t.tag in run.values));
-  const range: [number, number] = [Math.max(0, run.t - 120), Math.max(0, run.t - 120) + 120];
+  const chosen = picked ?? defaultTags(live);
+  const range: [number, number] = [Math.max(0, now - 120), Math.max(0, now - 120) + 120];
   const t = hist.map((s) => s.t);
   const [norm, setNorm] = useState<Normalize>("none");
   const lines = (kind: "analog" | "binary") =>
     chosen.filter((n) => (tags.find((x) => x.tag === n)?.kind ?? "analog") === kind).map((n) => ({ name: n, y: hist.map((s) => s.v[n] ?? NaN) }));
   const rating = (n: string) => {
-    const r = ratingTag(n, (x) => x in run.values);
+    const r = ratingTag(n, (x) => x in values);
     return r ? hist.map((s) => s.v[r] ?? NaN) : undefined;
   };
   const analog = normalize(lines("analog"), norm, rating);
@@ -161,7 +171,7 @@ export function LivePlots() {
   const content = (
     <div className={view === "drawer" ? "plots" : "plots fill"}>
       <div className="bar">
-        <b>Live</b>
+        <b>{run ? "Live" : "Last run"}</b>
         <PlotTagPicker tags={live} picked={chosen} groups={groups} onChange={(tags) => dispatch({ type: "plotTags", tags })} />
         <NormalizeSelect value={norm} onChange={setNorm} />
         {view !== "window" && (
@@ -173,6 +183,11 @@ export function LivePlots() {
               Open plots in a new window
             </button>
           </>
+        )}
+        {!run && (
+          <button className="x" aria-label="Close plots" onClick={() => dispatch({ type: "plotClear" })}>
+            ×
+          </button>
         )}
       </div>
       <div className="plotrow">
@@ -193,7 +208,7 @@ export function LivePlots() {
     </div>
   );
   return (
-    <div className={view === "full" ? "bottom full" : "bottom"}>
+    <div className={view === "full" ? "drawer full" : "drawer"}>
       {view === "window" ? (
         <>
           <div className="plots">

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api } from "./api";
+import { Modal } from "./Modal";
 import { say, useStore } from "./store";
 
 type Format = "py" | "m";
@@ -40,53 +41,51 @@ export function ImportDialog({ onClose }: { onClose(): void }) {
   };
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-label="Import a case">
-        <h2>Import a case</h2>
-        {warnings ? (
-          <>
-            <p>
-              Imported <b>{name}</b> with {warnings.length} {warnings.length === 1 ? "warning" : "warnings"}:
-            </p>
-            <ul className="warn" aria-label="Import warnings">
-              {warnings.map((w, i) => (
-                <li key={i}>{w}</li>
-              ))}
-            </ul>
-            <button className="btn pri" onClick={onClose}>
-              Done
+    <Modal label="Import a case" onClose={onClose}>
+      <h2>Import a case</h2>
+      {warnings ? (
+        <>
+          <p>
+            Imported <b>{name}</b> with {warnings.length} {warnings.length === 1 ? "warning" : "warnings"}:
+          </p>
+          <ul className="warn" aria-label="Import warnings">
+            {warnings.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+          <button className="btn pri" onClick={onClose}>
+            Done
+          </button>
+        </>
+      ) : (
+        <>
+          <label className="fld">
+            Name
+            <input className="in wide" aria-label="Diagram name" placeholder="ieee9" value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="fld">
+            Format
+            <select className="pick" aria-label="Format" value={format} onChange={(e) => setFormat(e.target.value as Format)}>
+              <option value="py">PYPOWER (.py)</option>
+              <option value="m">MATPOWER (.m)</option>
+            </select>
+          </label>
+          <label className="fld">
+            File
+            <input type="file" aria-label="Case file" accept=".py,.m,text/plain" onChange={(e) => void pick(e.target.files?.[0])} />
+          </label>
+          <textarea className="paste" aria-label="Case text" placeholder="…or paste the case here" value={text} onChange={(e) => setText(e.target.value)} />
+          {error && <div className="err">{error}</div>}
+          <div className="acts">
+            <button className="btn" onClick={onClose}>
+              Cancel
             </button>
-          </>
-        ) : (
-          <>
-            <label className="fld">
-              Name
-              <input className="in wide" aria-label="Diagram name" placeholder="ieee9" value={name} onChange={(e) => setName(e.target.value)} />
-            </label>
-            <label className="fld">
-              Format
-              <select className="pick" aria-label="Format" value={format} onChange={(e) => setFormat(e.target.value as Format)}>
-                <option value="py">PYPOWER (.py)</option>
-                <option value="m">MATPOWER (.m)</option>
-              </select>
-            </label>
-            <label className="fld">
-              File
-              <input type="file" aria-label="Case file" accept=".py,.m,text/plain" onChange={(e) => void pick(e.target.files?.[0])} />
-            </label>
-            <textarea className="paste" aria-label="Case text" placeholder="…or paste the case here" value={text} onChange={(e) => setText(e.target.value)} />
-            {error && <div className="err">{error}</div>}
-            <div className="acts">
-              <button className="btn" onClick={onClose}>
-                Cancel
-              </button>
-              <button className="btn pri" disabled={busy || !name || !text} onClick={() => void submit()}>
-                {busy ? "Importing…" : "Import"}
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+            <button className="btn pri" disabled={busy || !name || !text} onClick={() => void submit()}>
+              {busy ? "Importing…" : "Import"}
+            </button>
+          </div>
+        </>
+      )}
+    </Modal>
   );
 }

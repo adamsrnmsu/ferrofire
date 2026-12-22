@@ -1,4 +1,4 @@
-# IEEE 14-bus test case (MATPOWER case14), imported with `ferrofire import-case`; no hand edits.
+# IEEE 14-bus test case (MATPOWER case14), imported with `ferrofire import-case`; only the block positions are edited.
 version: 2
 dt: 0.1
 blocks:
@@ -23,16 +23,16 @@ blocks:
     vmax: 1.06
     vmin: 0.94
   at:
-  - 240.0
-  - 0.0
+  - 400.0
+  - 24.0
 - id: load_2
   type: load
   params:
     p_mw: 21.7
     q_mvar: 12.7
   at:
-  - 320.0
-  - 90.0
+  - 400.0
+  - 110.0
 - id: bus_3
   type: bus
   params:
@@ -43,16 +43,16 @@ blocks:
     vmax: 1.06
     vmin: 0.94
   at:
-  - 480.0
-  - 0.0
+  - 640.0
+  - 344.0
 - id: load_3
   type: load
   params:
     p_mw: 94.2
     q_mvar: 19.0
   at:
-  - 560.0
-  - 90.0
+  - 640.0
+  - 430.0
 - id: bus_4
   type: bus
   params:
@@ -63,16 +63,16 @@ blocks:
     vmax: 1.06
     vmin: 0.94
   at:
-  - 720.0
-  - 0.0
+  - 760.0
+  - 664.0
 - id: load_4
   type: load
   params:
     p_mw: 47.8
     q_mvar: -3.9
   at:
-  - 800.0
-  - 90.0
+  - 760.0
+  - 750.0
 - id: bus_5
   type: bus
   params:
@@ -84,15 +84,15 @@ blocks:
     vmin: 0.94
   at:
   - 0.0
-  - 240.0
+  - 320.0
 - id: load_5
   type: load
   params:
     p_mw: 7.6
     q_mvar: 1.6
   at:
-  - 80.0
-  - 330.0
+  - 0.0
+  - 430.0
 - id: bus_6
   type: bus
   params:
@@ -103,16 +103,16 @@ blocks:
     vmax: 1.06
     vmin: 0.94
   at:
-  - 240.0
-  - 240.0
+  - 0.0
+  - 640.0
 - id: load_6
   type: load
   params:
     p_mw: 11.2
     q_mvar: 7.5
   at:
-  - 320.0
-  - 330.0
+  - 0.0
+  - 750.0
 - id: bus_7
   type: bus
   params:
@@ -123,8 +123,8 @@ blocks:
     vmax: 1.06
     vmin: 0.94
   at:
-  - 480.0
-  - 240.0
+  - 1200.0
+  - 960.0
 - id: bus_8
   type: bus
   params:
@@ -135,8 +135,8 @@ blocks:
     vmax: 1.06
     vmin: 0.94
   at:
-  - 720.0
-  - 240.0
+  - 1200.0
+  - 368.0
 - id: bus_9
   type: bus
   params:
@@ -147,16 +147,16 @@ blocks:
     vmax: 1.06
     vmin: 0.94
   at:
-  - 0.0
-  - 480.0
+  - 960.0
+  - 1328.0
 - id: load_9
   type: load
   params:
     p_mw: 29.5
     q_mvar: 16.6
   at:
-  - 80.0
-  - 570.0
+  - 960.0
+  - 1390.0
 - id: bus_10
   type: bus
   params:
@@ -167,16 +167,16 @@ blocks:
     vmax: 1.06
     vmin: 0.94
   at:
-  - 240.0
-  - 480.0
+  - 800.0
+  - 1008.0
 - id: load_10
   type: load
   params:
     p_mw: 9.0
     q_mvar: 5.8
   at:
-  - 320.0
-  - 570.0
+  - 800.0
+  - 1070.0
 - id: bus_11
   type: bus
   params:
@@ -187,16 +187,16 @@ blocks:
     vmax: 1.06
     vmin: 0.94
   at:
-  - 480.0
-  - 480.0
+  - 400.0
+  - 984.0
 - id: load_11
   type: load
   params:
     p_mw: 3.5
     q_mvar: 1.8
   at:
-  - 560.0
-  - 570.0
+  - 400.0
+  - 1070.0
 - id: bus_12
   type: bus
   params:
@@ -207,16 +207,16 @@ blocks:
     vmax: 1.06
     vmin: 0.94
   at:
-  - 720.0
-  - 480.0
+  - 0.0
+  - 960.0
 - id: load_12
   type: load
   params:
     p_mw: 6.1
     q_mvar: 1.6
   at:
-  - 800.0
-  - 570.0
+  - 0.0
+  - 1070.0
 - id: bus_13
   type: bus
   params:
@@ -228,15 +228,15 @@ blocks:
     vmin: 0.94
   at:
   - 0.0
-  - 720.0
+  - 1280.0
 - id: load_13
   type: load
   params:
     p_mw: 13.5
     q_mvar: 5.8
   at:
-  - 80.0
-  - 810.0
+  - 0.0
+  - 1390.0
 - id: bus_14
   type: bus
   params:
@@ -247,16 +247,16 @@ blocks:
     vmax: 1.06
     vmin: 0.94
   at:
-  - 240.0
-  - 720.0
+  - 560.0
+  - 1304.0
 - id: load_14
   type: load
   params:
     p_mw: 14.9
     q_mvar: 5.0
   at:
-  - 320.0
-  - 810.0
+  - 560.0
+  - 1390.0
 - id: gen_1
   type: generator
   params:
@@ -270,8 +270,8 @@ blocks:
     - 20.0
     - 0.0
   at:
-  - -80.0
-  - 90.0
+  - 0.0
+  - 110.0
 - id: gen_2
   type: generator
   params:
@@ -286,8 +286,8 @@ blocks:
     - 20.0
     - 0.0
   at:
-  - 160.0
-  - 90.0
+  - 580.0
+  - 110.0
 - id: gen_3
   type: generator
   params:
@@ -300,8 +300,8 @@ blocks:
     - 40.0
     - 0.0
   at:
-  - 400.0
-  - 90.0
+  - 820.0
+  - 430.0
 - id: gen_6
   type: generator
   params:
@@ -315,8 +315,8 @@ blocks:
     - 40.0
     - 0.0
   at:
-  - 160.0
-  - 330.0
+  - 180.0
+  - 750.0
 - id: gen_8
   type: generator
   params:
@@ -330,8 +330,8 @@ blocks:
     - 40.0
     - 0.0
   at:
-  - 640.0
-  - 330.0
+  - 1200.0
+  - 430.0
 - id: line_1_2
   type: line
   params:
@@ -340,15 +340,15 @@ blocks:
     rate: 9900.0
     x: 0.05917
   at:
-  - 120.0
-  - 40.0
+  - 760.0
+  - 110.0
 - id: breaker_1_2
   type: breaker
   params:
     "on": line_1_2
   at:
-  - 120.0
-  - -40.0
+  - 760.0
+  - 190.0
 - id: line_1_5
   type: line
   params:
@@ -357,15 +357,15 @@ blocks:
     rate: 9900.0
     x: 0.22304
   at:
-  - 0.0
-  - 160.0
+  - 180.0
+  - 110.0
 - id: breaker_1_5
   type: breaker
   params:
     "on": line_1_5
   at:
-  - 0.0
-  - 80.0
+  - 180.0
+  - 190.0
 - id: line_2_3
   type: line
   params:
@@ -374,15 +374,15 @@ blocks:
     rate: 9900.0
     x: 0.19797
   at:
-  - 360.0
-  - 40.0
+  - 940.0
+  - 110.0
 - id: breaker_2_3
   type: breaker
   params:
     "on": line_2_3
   at:
-  - 360.0
-  - -40.0
+  - 940.0
+  - 190.0
 - id: line_2_4
   type: line
   params:
@@ -391,15 +391,15 @@ blocks:
     rate: 9900.0
     x: 0.17632
   at:
-  - 480.0
-  - 40.0
+  - 1120.0
+  - 110.0
 - id: breaker_2_4
   type: breaker
   params:
     "on": line_2_4
   at:
-  - 480.0
-  - -40.0
+  - 1120.0
+  - 190.0
 - id: line_2_5
   type: line
   params:
@@ -408,15 +408,15 @@ blocks:
     rate: 9900.0
     x: 0.17388
   at:
-  - 120.0
-  - 160.0
+  - 180.0
+  - 430.0
 - id: breaker_2_5
   type: breaker
   params:
     "on": line_2_5
   at:
-  - 120.0
-  - 80.0
+  - 180.0
+  - 510.0
 - id: line_3_4
   type: line
   params:
@@ -425,15 +425,15 @@ blocks:
     rate: 9900.0
     x: 0.17103
   at:
-  - 600.0
-  - 40.0
+  - 1000.0
+  - 430.0
 - id: breaker_3_4
   type: breaker
   params:
     "on": line_3_4
   at:
-  - 600.0
-  - -40.0
+  - 1000.0
+  - 510.0
 - id: line_4_5
   type: line
   params:
@@ -441,15 +441,15 @@ blocks:
     rate: 9900.0
     x: 0.04211
   at:
-  - 360.0
-  - 160.0
+  - 940.0
+  - 750.0
 - id: breaker_4_5
   type: breaker
   params:
     "on": line_4_5
   at:
-  - 360.0
-  - 80.0
+  - 940.0
+  - 830.0
 - id: transformer_4_7
   type: transformer
   params:
@@ -458,15 +458,15 @@ blocks:
     tap: 0.978
     x: 0.20912
   at:
-  - 600.0
-  - 160.0
+  - 1120.0
+  - 750.0
 - id: breaker_4_7
   type: breaker
   params:
     "on": transformer_4_7
   at:
-  - 600.0
-  - 80.0
+  - 1120.0
+  - 830.0
 - id: transformer_4_9
   type: transformer
   params:
@@ -475,15 +475,15 @@ blocks:
     tap: 0.969
     x: 0.55618
   at:
-  - 360.0
-  - 280.0
+  - 1300.0
+  - 750.0
 - id: breaker_4_9
   type: breaker
   params:
     "on": transformer_4_9
   at:
-  - 360.0
-  - 200.0
+  - 1300.0
+  - 830.0
 - id: transformer_5_6
   type: transformer
   params:
@@ -492,15 +492,15 @@ blocks:
     tap: 0.932
     x: 0.25202
   at:
-  - 120.0
-  - 280.0
+  - 360.0
+  - 430.0
 - id: breaker_5_6
   type: breaker
   params:
     "on": transformer_5_6
   at:
-  - 120.0
-  - 200.0
+  - 360.0
+  - 510.0
 - id: line_6_11
   type: line
   params:
@@ -509,14 +509,14 @@ blocks:
     x: 0.1989
   at:
   - 360.0
-  - 400.0
+  - 750.0
 - id: breaker_6_11
   type: breaker
   params:
     "on": line_6_11
   at:
   - 360.0
-  - 320.0
+  - 830.0
 - id: line_6_12
   type: line
   params:
@@ -524,15 +524,15 @@ blocks:
     rate: 9900.0
     x: 0.25581
   at:
-  - 480.0
-  - 400.0
+  - 180.0
+  - 1070.0
 - id: breaker_6_12
   type: breaker
   params:
     "on": line_6_12
   at:
-  - 480.0
-  - 320.0
+  - 180.0
+  - 1150.0
 - id: line_6_13
   type: line
   params:
@@ -540,15 +540,15 @@ blocks:
     rate: 9900.0
     x: 0.13027
   at:
-  - 120.0
-  - 520.0
+  - 540.0
+  - 750.0
 - id: breaker_6_13
   type: breaker
   params:
     "on": line_6_13
   at:
-  - 120.0
-  - 440.0
+  - 540.0
+  - 830.0
 - id: line_7_8
   type: line
   params:
@@ -556,15 +556,15 @@ blocks:
     rate: 9900.0
     x: 0.17615
   at:
-  - 600.0
-  - 280.0
+  - 1380.0
+  - 430.0
 - id: breaker_7_8
   type: breaker
   params:
     "on": line_7_8
   at:
-  - 600.0
-  - 200.0
+  - 1380.0
+  - 510.0
 - id: line_7_9
   type: line
   params:
@@ -572,15 +572,15 @@ blocks:
     rate: 9900.0
     x: 0.11001
   at:
-  - 240.0
-  - 400.0
+  - 1200.0
+  - 1070.0
 - id: breaker_7_9
   type: breaker
   params:
     "on": line_7_9
   at:
-  - 240.0
-  - 320.0
+  - 1200.0
+  - 1150.0
 - id: line_9_10
   type: line
   params:
@@ -588,15 +588,15 @@ blocks:
     rate: 9900.0
     x: 0.0845
   at:
-  - 120.0
-  - 520.0
+  - 1140.0
+  - 1390.0
 - id: breaker_9_10
   type: breaker
   params:
     "on": line_9_10
   at:
-  - 120.0
-  - 440.0
+  - 1140.0
+  - 1470.0
 - id: line_9_14
   type: line
   params:
@@ -604,15 +604,15 @@ blocks:
     rate: 9900.0
     x: 0.27038
   at:
-  - 120.0
-  - 640.0
+  - 740.0
+  - 1390.0
 - id: breaker_9_14
   type: breaker
   params:
     "on": line_9_14
   at:
-  - 120.0
-  - 560.0
+  - 740.0
+  - 1470.0
 - id: line_10_11
   type: line
   params:
@@ -620,15 +620,15 @@ blocks:
     rate: 9900.0
     x: 0.19207
   at:
-  - 360.0
-  - 520.0
+  - 980.0
+  - 1070.0
 - id: breaker_10_11
   type: breaker
   params:
     "on": line_10_11
   at:
-  - 360.0
-  - 440.0
+  - 980.0
+  - 1150.0
 - id: line_12_13
   type: line
   params:
@@ -636,15 +636,15 @@ blocks:
     rate: 9900.0
     x: 0.19988
   at:
-  - 360.0
-  - 640.0
+  - 180.0
+  - 1390.0
 - id: breaker_12_13
   type: breaker
   params:
     "on": line_12_13
   at:
-  - 360.0
-  - 560.0
+  - 180.0
+  - 1470.0
 - id: line_13_14
   type: line
   params:
@@ -652,15 +652,15 @@ blocks:
     rate: 9900.0
     x: 0.34802
   at:
-  - 120.0
-  - 760.0
+  - 360.0
+  - 1390.0
 - id: breaker_13_14
   type: breaker
   params:
     "on": line_13_14
   at:
-  - 120.0
-  - 680.0
+  - 360.0
+  - 1470.0
 wires:
 - from: bus_2.t
   to: load_2.t

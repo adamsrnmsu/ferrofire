@@ -35,6 +35,8 @@ export type Action =
   | { type: "event"; event: WsEvent }
   | { type: "run"; run: RunEvent | undefined }
   | { type: "plotTags"; tags: string[] | undefined }
+  /** close the plots of a run that ended; the picked tags stay */
+  | { type: "plotClear" }
   | { type: "issues"; name: string; issues: Issue[] }
   | { type: "conflictReloaded"; open: Open }
   | { type: "toast"; text: string }
@@ -120,6 +122,8 @@ function step(s: State, a: Action): State {
     }
     case "plotTags":
       return { ...s, plot: { ...s.plot, picked: a.tags } };
+    case "plotClear":
+      return { ...s, plot: { ...s.plot, hist: [] } };
     case "issues":
       // a validation of a diagram that is no longer the open one is dropped
       return s.open?.name === a.name ? { ...s, open: { ...s.open, issues: a.issues } } : s;

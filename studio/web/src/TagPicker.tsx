@@ -42,7 +42,7 @@ export function TagPicker({ program, role, onPick, onNew, onCancel }: {
         placeholder="name, address or description"
         onChange={(e) => (setQ(e.target.value), setActive(0))}
         onKeyDown={(e) => {
-          if (e.key === "Escape") return (e.stopPropagation(), onCancel());
+          if (e.key === "Escape") return (e.preventDefault(), e.stopPropagation(), onCancel()); // not the dialog's Escape
           if (e.key === "Enter") return (e.preventDefault(), choose(Math.min(active, items.length - 1)));
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
@@ -77,7 +77,7 @@ function NewTag({ program, role, name, onNew, onCancel }: { program: Program; ro
     <form
       className="tagpicker newtag"
       onSubmit={(e) => (e.preventDefault(), submit())}
-      onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onCancel())}
+      onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), e.stopPropagation(), onCancel())}
     >
       <label>
         Name <input aria-label="Name" className="in" value={n} onChange={(e) => setN(e.target.value)} />

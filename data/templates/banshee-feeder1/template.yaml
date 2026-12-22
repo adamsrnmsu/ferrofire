@@ -7,7 +7,7 @@ description: >-
   Testbed) microgrid: 19 buses at 13.8, 4.16, 0.48 and 0.208 kV, a stiff grid on bus 1, a 1.5 MW diesel genset on bus 16,
   18 branches (7 of them 30 degree delta-wye transformers with shunt losses) and the feeder loads as bus shunts, on a
   3.75 MVA base. It is the EPHCC case `Feeder1Banshee.m` (lines as simple RL, coupling and snubber impedances in, transformer
-  shunt losses in, measurement shunt resistors out), imported with `ferrofire import-case` and not edited. Bus voltages and
+  shunt losses in, measurement shunt resistors out), imported with `ferrofire import-case`, with only the block positions edited. Bus voltages and
   angles and the slack and genset power match the MATPOWER results printed in the benchmark's own MATPOWER versus Typhoon HIL
   comparison (its Case 2, "Data Collected - Fixed DG P") to the printed precision: 5e-4 pu, 5e-4 degrees, 5e-3 MW and Mvar. The
   comparison's genset sweep sheet is for the variant with measurement shunt resistors (`Feeder1BansheeFULL.m`, per its own

@@ -8,52 +8,52 @@ version: 2
 dt: 0.1
 blocks:
   # ---- water: upper pool, lower pool, dam, lock --------------------------------------------------------------------
-  - {id: river_in,   type: input, params: {tag: river.inflow, kind: analog, default: 300, min: 0}, at: [0, 0]}
-  - {id: upper_pool, type: tank, params: {area: 2000000, depth: 18, init: 15}, at: [220, 0]}
-  - {id: lower_pool, type: reservoir, params: {head: 5}, at: [880, 0]}
-  - {id: spillway,   type: spillway_gate, params: {width: 40, max_open: 10, crest: 5}, at: [440, 0]}
-  - {id: dam,        type: weir, params: {length: 300, crest: 16}, at: [440, 120]}
-  - {id: turbine,    type: turbine, params: {q_max: 200, h_rated: 10}, at: [440, 240]}
-  - {id: chamber,    type: tank, params: {area: 6130, depth: 18, init: 5}, at: [660, 480]}
-  - {id: fill_valve, type: valve, params: {cv: 65, stroke_s: 60}, at: [440, 480]}
-  - {id: empty_valve, type: valve, params: {cv: 65, stroke_s: 60}, at: [660, 640]}
-  - {id: upper_gate, type: miter_gate, params: {cv_open: 500}, at: [440, 360]}
-  - {id: lower_gate, type: miter_gate, params: {cv_open: 500}, at: [880, 480]}
-  - {id: vessel,     type: vessel, params: {n: 2, at: [100, 200], length: 300, speed: 2}, at: [660, 360]}
+  - {id: river_in,   type: input, params: {tag: river.inflow, kind: analog, default: 300, min: 0}, at: [0, 172]}
+  - {id: upper_pool, type: tank, params: {area: 2000000, depth: 18, init: 15}, at: [220, 172]}
+  - {id: lower_pool, type: reservoir, params: {head: 5}, at: [880, 172]}
+  - {id: spillway,   type: spillway_gate, params: {width: 40, max_open: 10, crest: 5}, at: [440, 172]}
+  - {id: dam,        type: weir, params: {length: 300, crest: 16}, at: [440, 310]}
+  - {id: turbine,    type: turbine, params: {q_max: 200, h_rated: 10}, at: [440, 425]}
+  - {id: chamber,    type: tank, params: {area: 6130, depth: 18, init: 5}, at: [660, 644]}
+  - {id: fill_valve, type: valve, params: {cv: 65, stroke_s: 60}, at: [440, 747]}
+  - {id: empty_valve, type: valve, params: {cv: 65, stroke_s: 60}, at: [660, 862]}
+  - {id: upper_gate, type: miter_gate, params: {cv_open: 500}, at: [440, 529]}
+  - {id: lower_gate, type: miter_gate, params: {cv_open: 500}, at: [880, 724]}
+  - {id: vessel,     type: vessel, params: {n: 2, at: [100, 200], length: 300, speed: 2}, at: [660, 540]}
   # ---- commands ------------------------------------------------------------------------------------------------------
-  - {id: spillway_cmd,  type: input, params: {tag: spillway.cmd, kind: analog, default: 0, min: 0, max: 1}, at: [220, 120]}
-  - {id: turbine_gate,  type: input, params: {tag: turbine.gate, kind: analog, default: 1, min: 0, max: 1}, at: [220, 240]}
-  - {id: upper_gate_cmd, type: input, params: {tag: upper_gate.cmd, kind: binary, default: 0}, at: [220, 360]}
-  - {id: fill_valve_cmd, type: input, params: {tag: fill_valve.cmd, kind: analog, default: 0, min: 0, max: 1}, at: [220, 480]}
-  - {id: empty_valve_cmd, type: input, params: {tag: empty_valve.cmd, kind: analog, default: 0, min: 0, max: 1}, at: [440, 640]}
-  - {id: lower_gate_cmd, type: input, params: {tag: lower_gate.cmd, kind: binary, default: 0}, at: [660, 480]}
-  - {id: vessel_go,     type: input, params: {tag: vessel.go, kind: binary, default: 1}, at: [440, 360]}
+  - {id: spillway_cmd,  type: input, params: {tag: spillway.cmd, kind: analog, default: 0, min: 0, max: 1}, at: [220, 310]}
+  - {id: turbine_gate,  type: input, params: {tag: turbine.gate, kind: analog, default: 1, min: 0, max: 1}, at: [220, 448]}
+  - {id: upper_gate_cmd, type: input, params: {tag: upper_gate.cmd, kind: binary, default: 0}, at: [220, 586]}
+  - {id: fill_valve_cmd, type: input, params: {tag: fill_valve.cmd, kind: analog, default: 0, min: 0, max: 1}, at: [220, 724]}
+  - {id: empty_valve_cmd, type: input, params: {tag: empty_valve.cmd, kind: analog, default: 0, min: 0, max: 1}, at: [440, 862]}
+  - {id: lower_gate_cmd, type: input, params: {tag: lower_gate.cmd, kind: binary, default: 0}, at: [660, 759]}
+  - {id: vessel_go,     type: input, params: {tag: vessel.go, kind: binary, default: 1}, at: [440, 632]}
   # ---- grid: 3 buses as data/models/pump-station.yaml, the turbine on bus 2, a breaker on line 2-3 -----------------------
-  - {id: b1, type: bus, params: {number: 1, type: slack, base_kv: 13.8}, at: [0, 700]}
-  - {id: b2, type: bus, params: {number: 2, type: pq, base_kv: 13.8}, at: [440, 700]}
-  - {id: b3, type: bus, params: {number: 3, type: pq, base_kv: 13.8}, at: [880, 700]}
-  - {id: l12, type: line, params: {r: 0.01, x: 0.05, rate: 40}, at: [220, 700]}
-  - {id: l23, type: line, params: {r: 0.02, x: 0.08, rate: 40}, at: [660, 700]}
-  - {id: brk23, type: breaker, params: {on: l23}, at: [660, 780]}
-  - {id: br23_in, type: input, params: {tag: br23.closed, kind: binary, default: 1}, at: [440, 780]}
-  - {id: slack, type: generator, params: {pg: 0, qg: 0, vg: 1.0, qmax: 50, qmin: -50, pmax: 50, pmin: 0}, at: [0, 800]}
-  - {id: hydro, type: generator, params: {pg: 0, vg: 1.0, qmax: 15, qmin: -15, pmax: 30, pmin: 0}, at: [440, 800]}
-  - {id: town, type: load, params: {p_mw: 0.4, q_mvar: 0.2}, at: [880, 800]}
-  - {id: v_min, type: constant, params: {value: 0.9}, at: [880, 880]}
-  - {id: powered, type: compare, params: {op: '>'}, at: [1100, 760]}
+  - {id: b1, type: bus, params: {number: 1, type: slack, base_kv: 13.8}, at: [0, 943]}
+  - {id: b2, type: bus, params: {number: 2, type: pq, base_kv: 13.8}, at: [440, 977]}
+  - {id: b3, type: bus, params: {number: 3, type: pq, base_kv: 13.8}, at: [880, 977]}
+  - {id: l12, type: line, params: {r: 0.01, x: 0.05, rate: 40}, at: [220, 1000]}
+  - {id: l23, type: line, params: {r: 0.02, x: 0.08, rate: 40}, at: [660, 1035]}
+  - {id: brk23, type: breaker, params: {on: l23}, at: [660, 1138]}
+  - {id: br23_in, type: input, params: {tag: br23.closed, kind: binary, default: 1}, at: [440, 1035]}
+  - {id: slack, type: generator, params: {pg: 0, qg: 0, vg: 1.0, qmax: 50, qmin: -50, pmax: 50, pmin: 0}, at: [0, 1092]}
+  - {id: hydro, type: generator, params: {pg: 0, vg: 1.0, qmax: 15, qmin: -15, pmax: 30, pmin: 0}, at: [440, 1138]}
+  - {id: town, type: load, params: {p_mw: 0.4, q_mvar: 0.2}, at: [880, 1081]}
+  - {id: v_min, type: constant, params: {value: 0.9}, at: [880, 1184]}
+  - {id: powered, type: compare, params: {op: '>'}, at: [1100, 1046]}
   # ---- published tags --------------------------------------------------------------------------------------------------
   - {id: o_upper_level, type: output, params: {tag: upper_pool.level}, at: [1320, 0]}
-  - {id: o_chamber_level, type: output, params: {tag: chamber.level}, at: [1320, 480]}
-  - {id: o_upper_gate_pos, type: output, params: {tag: upper_gate.position}, at: [1320, 360]}
-  - {id: o_upper_gate_blocked, type: output, params: {tag: upper_gate.blocked, kind: binary}, at: [1320, 400]}
-  - {id: o_lower_gate_pos, type: output, params: {tag: lower_gate.position}, at: [1320, 520]}
-  - {id: o_lower_gate_blocked, type: output, params: {tag: lower_gate.blocked, kind: binary}, at: [1320, 560]}
-  - {id: o_fill_pos, type: output, params: {tag: fill_valve.position}, at: [1320, 600]}
-  - {id: o_empty_pos, type: output, params: {tag: empty_valve.position}, at: [1320, 640]}
-  - {id: o_spillway_flow, type: output, params: {tag: spillway.flow}, at: [1320, 120]}
-  - {id: o_overtopping, type: output, params: {tag: dam.overtopping, kind: binary}, at: [1320, 160]}
-  - {id: o_turbine_p, type: output, params: {tag: turbine.p_mw}, at: [1320, 240]}
-  - {id: o_vessel_x, type: output, params: {tag: vessel.x}, at: [1320, 360]}
+  - {id: o_chamber_level, type: output, params: {tag: chamber.level}, at: [1320, 759]}
+  - {id: o_upper_gate_pos, type: output, params: {tag: upper_gate.position}, at: [1320, 437]}
+  - {id: o_upper_gate_blocked, type: output, params: {tag: upper_gate.blocked, kind: binary}, at: [1320, 644]}
+  - {id: o_lower_gate_pos, type: output, params: {tag: lower_gate.position}, at: [1320, 977]}
+  - {id: o_lower_gate_blocked, type: output, params: {tag: lower_gate.blocked, kind: binary}, at: [1320, 1184]}
+  - {id: o_fill_pos, type: output, params: {tag: fill_valve.position}, at: [1320, 862]}
+  - {id: o_empty_pos, type: output, params: {tag: empty_valve.position}, at: [1320, 1081]}
+  - {id: o_spillway_flow, type: output, params: {tag: spillway.flow}, at: [1320, 103]}
+  - {id: o_overtopping, type: output, params: {tag: dam.overtopping, kind: binary}, at: [1320, 218]}
+  - {id: o_turbine_p, type: output, params: {tag: turbine.p_mw}, at: [1320, 322]}
+  - {id: o_vessel_x, type: output, params: {tag: vessel.x}, at: [1320, 540]}
 wires:
   # water
   - {from: river_in.out, to: upper_pool.inflow}
