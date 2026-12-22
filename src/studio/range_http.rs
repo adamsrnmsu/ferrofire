@@ -11,6 +11,7 @@ use axum::extract::{Path as UrlPath, Query as Params, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -53,6 +54,12 @@ impl RangeState {
     pub fn with_audit(mut self, path: PathBuf) -> RangeState {
         self.arm = Arc::new(ArmGate::new(path));
         self
+    }
+
+    /// The Connect button and `--range-connect`: start polling the range held now, whichever it is later.
+    pub fn connect(self: &Arc<Self>) {
+        let range = self.clone();
+        self.hub.connect(move || range.get());
     }
 
     /// Studio stops (SIGINT or SIGTERM): polling ends and the arm record with it.
@@ -214,8 +221,7 @@ fn no_range() -> ApiErr {
 /// Start polling. No socket opens before this, and none opens while no page listens to `/api/events`.
 async fn connect(State(st): State<AppState>) -> Res {
     st.range.get().ok_or_else(no_range)?;
-    let range = st.range.clone();
-    st.range.hub.connect(move || range.get());
+    st.range.connect();
     Ok(Json(json!({ "connected": true })))
 }
 
@@ -224,19 +230,23 @@ async fn disconnect(State(st): State<AppState>) -> Res {
     Ok(Json(json!({ "connected": false })))
 }
 
-#[derive(Deserialize)]
-struct Since {
+#[derive(Deserialize, JsonSchema)]
+pub(crate) struct Since {
+    /// Only events with a number `n` above this one (default 0)
     #[serde(default)]
-    since: u64,
+    pub since: u64,
+}
+
+/// The events route and the `range_events` MCP tool answer this.
+pub(crate) fn events_after(hub: &RangeHub, since: u64) -> Value {
+    let (events, last) = hub.events_since(since);
+    json!({ "events": events, "values": hub.values(), "last": last })
 }
 
 /// What a page needs after a reload: the logged events after `since`, the last values and the last event number.
 async fn events(State(st): State<AppState>, Params(q): Params<Since>) -> Res {
     st.range.get().ok_or_else(no_range)?;
-    let (events, last) = st.range.hub.events_since(q.since);
-    Ok(Json(
-        json!({ "events": events, "values": st.range.hub.values(), "last": last }),
-    ))
+    Ok(Json(events_after(&st.range.hub, q.since)))
 }
 
 /// The last 120 s of each tag for the impact plot: `series` maps a tag to `[unix ms, value]` points, `now_ms` is the server clock.

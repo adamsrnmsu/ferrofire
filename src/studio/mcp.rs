@@ -566,6 +566,18 @@ impl StudioMcp {
 
     #[tool(
         annotations(read_only_hint = true),
+        description = "The logged events of the range after number since: {events, values, last}. Each event has a number n and a kind: status (the state of a host changed, with detail), write (a write in the ledger of a field device; it comes again with the same seq when its state changes) or moved (a provider tag that changed after the write write_seq; observed, not proof of cause). values holds the last value of each tag. For the next call pass last as since. Studio keeps the last 500 events, and records them only while it is connected and a Studio page listens: without both, nothing new appears. Read-only; it opens no socket. An error means no range was loaded (start studio with --range <dir>)."
+    )]
+    async fn range_events(&self, Parameters(a): Parameters<super::range_http::Since>) -> Out {
+        self.state.range.get().ok_or(NO_RANGE)?;
+        text(super::range_http::events_after(
+            &self.state.range.hub,
+            a.since,
+        ))
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
         description = "Sync check of the range: the ingest issues and the drift items found from the field device configs alone (a config that does not point at the provider the range names). Read-only; it opens no socket."
     )]
     async fn range_sync(&self) -> Out {
@@ -575,7 +587,7 @@ impl StudioMcp {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "The read-only test of one range host: Studio reaches each of its endpoints, the provider answers QUERY, every configured tag is served, the device reports its status. Every step that has its inputs runs. Each step has status (pass, fail, not_run), title, endpoint, ms, summary, kind (why it failed), items (failing tags with the reason) and endpoints (each one reached or not). Writes nothing. An error means no range, an unknown host, or Studio is not connected (the person presses Connect in the Range view first)."
+        description = "The read-only test of one range host: Studio reaches each of its endpoints, the provider answers QUERY, every configured tag is served, the device reports its status. Every step that has its inputs runs. Each step has status (pass, fail, not_run), title, endpoint, ms, summary, kind (why it failed), items (failing tags with the reason) and endpoints (each one reached or not). Writes nothing. An error means no range, an unknown host, or Studio is not connected (the person presses Connect in the Range view first, or starts studio with --range-connect)."
     )]
     async fn range_test(&self, Parameters(a): Parameters<RangeTestArgs>) -> Out {
         let r = self.state.range.get().ok_or(NO_RANGE)?;

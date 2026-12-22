@@ -778,6 +778,43 @@ mod web {
     }
 }
 
+fn studio(extra: &[&str]) -> Result<ferrofire::studio::http::AppState, clap::Error> {
+    #[derive(clap::Parser)]
+    struct W {
+        #[command(flatten)]
+        a: ferrofire::studio::StudioArgs,
+    }
+    let d = tmp(&format!("connect{}", extra.len()));
+    let mut v = vec!["studio", "--dir", d.to_str().unwrap()];
+    v.extend(extra);
+    let a = <W as clap::Parser>::try_parse_from(v)?.a;
+    Ok(ferrofire::studio::state(&a).unwrap())
+}
+
+#[test]
+fn range_connect_flag_connects_at_start() {
+    let st = studio(&["--range", SOAP]).unwrap();
+    assert!(!st.range.hub.connected());
+
+    let st = studio(&["--range", SOAP, "--range-connect"]).unwrap();
+    assert!(st.range.hub.connected());
+    // and it polls the loaded range once a page listens, as after the Connect button
+    let _page = st.range.hub.client();
+    let t = std::time::Instant::now();
+    while st.range.hub.events_since(0).1 == 0 {
+        assert!(t.elapsed().as_secs() < 30, "no poll");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    st.range.stop();
+
+    let e = studio(&["--range-connect"]).map(drop).unwrap_err();
+    assert_eq!(
+        e.kind(),
+        clap::error::ErrorKind::MissingRequiredArgument,
+        "{e}"
+    );
+}
+
 fn text(p: &str) -> String {
     std::fs::read_to_string(format!("{SOAP}/{p}")).unwrap()
 }

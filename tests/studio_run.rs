@@ -388,6 +388,7 @@ fn args(dir: &std::path::Path) -> StudioArgs {
         mcp_stdio: false,
         range: None,
         range_allow_loopback: false,
+        range_connect: false,
         sub: None,
     }
 }
