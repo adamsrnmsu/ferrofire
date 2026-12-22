@@ -185,11 +185,11 @@ impl Receiver {
             }
         }
         let (s, lt) = self.newest.unwrap_or((seq, t));
-        if seq + WINDOW <= s || self.seen.contains(&seq) {
+        if s.saturating_sub(seq) >= WINDOW || self.seen.contains(&seq) {
             return true;
         }
-        if seq > s + 1 {
-            self.gaps += seq - s - 1;
+        if seq > s {
+            self.gaps = self.gaps.saturating_add(seq - s - 1);
         } else if seq < s {
             self.gaps = self.gaps.saturating_sub(1);
         }

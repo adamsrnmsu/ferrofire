@@ -280,6 +280,36 @@ fn the_receiver_ignores_garbage_unknown_duplicate_and_old_datagrams() {
     assert_eq!(r.accept(&stock).unwrap().len(), 1);
 }
 
+/// Found by the fuzz job: any sender can put the largest number in `_ff.seq`.
+#[test]
+fn the_largest_sequence_number_is_a_number_like_any_other() {
+    let g = group_for("udp://239.0.0.1:40000");
+    let mut r = Receiver::new(&g, ["a"]);
+    let at = |seq: u64| dgram(&g, &format!("a:1,_ff.seq:{seq},_ff.cyc:1,_ff.t:100,"));
+    assert_eq!(r.accept(&at(u64::MAX)).unwrap().len(), 1);
+    assert_eq!(r.accept(&at(u64::MAX)), Err(Reject::Stale), "repeat");
+    // 255 behind the newest is late, 256 behind is too old
+    assert_eq!(r.accept(&at(u64::MAX - 255)).unwrap().len(), 1);
+    assert_eq!(r.accept(&at(u64::MAX - 256)), Err(Reject::Stale));
+    assert_eq!(r.gaps(), 0);
+
+    // 5, 6, 9, then a late 8: only 7 is missing
+    let mut r = Receiver::new(&g, ["a"]);
+    let gaps = [5, 6, 9, 8].map(|n| {
+        r.accept(&at(n)).unwrap();
+        r.gaps()
+    });
+    assert_eq!(gaps, [0, 0, 2, 1]);
+
+    // two leaps over the whole range, with a restart between them
+    let mut r = Receiver::new(&g, ["a"]);
+    for (seq, t) in [(0, 1), (u64::MAX, 1), (0, 2), (u64::MAX, 2)] {
+        let d = dgram(&g, &format!("a:1,_ff.seq:{seq},_ff.t:{t},"));
+        assert_eq!(r.accept(&d).unwrap().len(), 1, "{seq} at {t}");
+    }
+    assert_eq!(r.gaps(), u64::MAX);
+}
+
 /// ww-y87: a datagram captured from pybennu (bennu v2026.11.03 `Publisher`, endpoint udp://127.0.0.1:40000): RADIO frame, whole
 /// points, a trailing comma and NO NUL. A ferrofire field device must run behind the stock provider, so it is accepted.
 #[test]
