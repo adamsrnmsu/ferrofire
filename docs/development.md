@@ -40,9 +40,9 @@ How each component and protocol is tested, against what, and where the gaps are:
 
 A fuzz crash is written to `fuzz/artifacts/<target>/`; each one becomes a regression test in `tests/robust.rs` before the fix.
 `make mutate` runs each mutant's `cargo test` under `timeout` (`MUTATE_TIMEOUT`, default 1200 s), so a stalled test binary cannot hang the run.
-For a branch, `make mutate-changed BASE=main TESTS="<tests/ file names>"` mutates only the `src/` lines changed since `BASE`
+For a branch, `make mutate-changed BASE=main TESTS="<tests/ file names>"` mutates only the `src/` and `third_party/*/src/` lines changed since `BASE`
 (from `git diff -U0`), with coverage off and each file's test command scoped to its module's unit tests plus the named `tests/`
-binaries. Coverage was most of a scoped run's time (about 530 of 550 s for four mutants, 24 s without it).
+binaries. A changed `third_party/*/src/` line is not in ferrofire's lib, so it runs the named `tests/` binaries only, and `TESTS` must name one. Coverage was most of a scoped run's time (about 530 of 550 s for four mutants, 24 s without it).
 
 Logging and the `ferrofire log` control socket are described in [Tools](tools.md#log).
 

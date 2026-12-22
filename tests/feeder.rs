@@ -3,6 +3,7 @@
 use ferrofire::power::analyze::{BusStatus, Violation, ViolationKind};
 use ferrofire::power::feeder::report::{ElemRole, FeederReport, RANGE_A};
 use ferrofire::power::feeder::{assemble, read, report, Class, FeederFile, FEEDER_UNSOLVED};
+use ferrofire::power::lu::{lu_solve_csc, Csc};
 use ferrofire::power::Snap;
 use num_complex::Complex64 as C;
 use serde_json::{json, Value};
@@ -33,6 +34,48 @@ fn assert_y_matches(f: &FeederFile) {
             "Y[{r}][{c}] = {v}, OpenDSS {re}+{im}j"
         );
     }
+}
+
+/// Relative max error of the sparse LU against scipy `splu` on the real expansion of the feeder's Y (b and the golden x
+/// from `tests/golden/gen_lu.py --feeder`), with the golden's 1-norm condition estimate.
+fn lu_error(f: &FeederFile, golden: &str) -> (f64, f64) {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(golden);
+    let s = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let g: Value = serde_json::from_str(&s).unwrap();
+    let mut y = f.y.clone();
+    y.extend(f.floating.iter().map(|&i| (i, i, 1.0, 0.0))); // dead nodes, as the solver stamps them
+    let a = Csc::from_complex(f.nodes.len(), &y);
+    assert_eq!(g["n"].as_u64().unwrap() as usize, a.n);
+    let b: Vec<f64> = (0..a.n).map(|i| (7 * i % 13) as f64 - 6.0).collect();
+    let got = lu_solve_csc(&a, b).unwrap();
+    let want: Vec<f64> = serde_json::from_value(g["x"].clone()).unwrap();
+    let scale = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let err = (want.iter().zip(&got)).fold(0.0_f64, |m, (w, x)| m.max((w - x).abs())) / scale;
+    let cond = g["cond"].as_f64().unwrap();
+    println!(
+        "{golden}: n={} cond1 {cond:.3e}, max rel err {err:.3e}",
+        a.n
+    );
+    (err, cond)
+}
+
+#[test]
+fn lu_matches_scipy_splu_on_the_13_and_123_feeder_matrices() {
+    // measured 2.1e-9 and 3.4e-9 (cond1 3.1e8, 9.5e12); gates about 20x, under the backward-stable ceiling cond * eps
+    for (name, gate) in [("ieee13", 4e-8), ("ieee123", 7e-8)] {
+        let (err, cond) = lu_error(&load(name), &format!("tests/golden/lu/{name}.json"));
+        assert!(gate < cond * f64::EPSILON);
+        assert!(err < gate, "{name}: {err:e} >= {gate:e}");
+    }
+}
+
+#[test]
+#[ignore = "manual: make ieee8500 (needs make ieee8500-export and its scipy golden)"]
+fn lu_matches_scipy_splu_on_the_8500_matrix() {
+    let (err, cond) = lu_error(&load8500(), "target/ieee8500/lu.json");
+    // the backward-stable ceiling, capped so a huge cond cannot pass anything; no measured spread yet
+    let gate = (cond * f64::EPSILON).min(1e-6);
+    assert!(err < gate, "{err:e} >= {gate:e}");
 }
 
 #[test]

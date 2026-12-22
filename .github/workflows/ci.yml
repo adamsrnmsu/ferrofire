@@ -69,7 +69,7 @@ jobs:
       - name: Hand the restored grammar to root
         run: if [ -d target-linux/tree-sitter-grammars ]; then sudo chown -R 0:0 target-linux/tree-sitter-grammars; fi
       - name: Format, clippy, dryer, cargo-deny
-        run: make TARGET_VOLUME=0 fmt-check lint dry deny
+        run: make TARGET_VOLUME=0 fmt-check lint vendored-test dry deny
       # The container wrote the grammar as root; hand it to the runner user so it can be cached. (A hashFiles() test on it in
       # an if: failed the job outright on main, continue-on-error or not.)
       - name: Own the tree-sitter grammar

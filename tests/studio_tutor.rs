@@ -658,3 +658,18 @@ async fn simulate_reports_load_issues_and_bad_requests_as_tool_results() {
         assert_eq!(r(n)["is_error"], true, "{n}: {}", r(n));
     }
 }
+
+#[tokio::test]
+async fn a_run_only_lesson_is_refused_in_words_without_calling_the_provider() {
+    let p = fake(|_, _| say("x"));
+    let (app, _, _) = setup("runonly", Box::new(Sh(p.clone())), true);
+    set_key(&app).await;
+    let start = "/api/lessons/pump-station-trip/start";
+    let (code, body) = send(&app, "POST", start, "{}", Some(LOCAL)).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    let extra = json!({"diagram": "lesson-pump-station-trip", "lesson": "pump-station-trip"});
+    let (code, v) = ask(&app, extra).await;
+    assert!(code.is_client_error() || code.is_server_error(), "{v}");
+    assert!(v.to_string().contains("run-only model"), "{v}");
+    assert!(p.seen.lock().unwrap().is_empty(), "the provider was called");
+}
