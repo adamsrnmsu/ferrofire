@@ -1,3 +1,81 @@
+# [2026.12.22](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.20...v2026.12.22) - 2026-12-22
+
+### 🚀 Features
+
+- _(studio)_ undo and redo for every diagram (#178) [_(505f8b9)_](https://github.com/adamsrnmsu/ferrofire/commit/505f8b96b479861f74b350215c3eeabc41af76a9) ([PR 178](https://github.com/adamsrnmsu/ferrofire/pull/178))
+
+- _(studio)_ keep plots after Stop, close dialogs on Escape, tidy views (#172) [_(1e760e5)_](https://github.com/adamsrnmsu/ferrofire/commit/1e760e5a0d2ae87dabc18171e3d2466ca6a79870) ([PR 172](https://github.com/adamsrnmsu/ferrofire/pull/172))
+
+### 🐛 Bug Fixes
+
+- _(studio)_ keep every header button on screen in a narrow window (#182) [_(65e5c49)_](https://github.com/adamsrnmsu/ferrofire/commit/65e5c49262844abe3ee784fae6e6b626172aa5b5) ([PR 182](https://github.com/adamsrnmsu/ferrofire/pull/182))
+
+- _(power)_ suggest only fixes that can work, explain missing results (#181) [_(d9c314a)_](https://github.com/adamsrnmsu/ferrofire/commit/d9c314a80e5f4dec5853397e228f625da4d591d2) ([PR 181](https://github.com/adamsrnmsu/ferrofire/pull/181))
+
+- _(ladder)_ keep a place that is picked while an edit is saved (#179) [_(4395d9b)_](https://github.com/adamsrnmsu/ferrofire/commit/4395d9bcd6cbab4721eac0c2b3da317a73c210d6) ([PR 179](https://github.com/adamsrnmsu/ferrofire/pull/179))
+
+- _(datagram)_ accept sequence numbers near the 64-bit limit (#176) [_(2eb479d)_](https://github.com/adamsrnmsu/ferrofire/commit/2eb479d2b1ae9aaf5671f7c7e4937679a4564f90) ([PR 176](https://github.com/adamsrnmsu/ferrofire/pull/176))
+
+- _(studio)_ list every tag a write moves, also with a dead device (#180) [_(75d2f7a)_](https://github.com/adamsrnmsu/ferrofire/commit/75d2f7aff837bbd1a1640a09456cde601c6a58fc) ([PR 180](https://github.com/adamsrnmsu/ferrofire/pull/180))
+
+- _(log)_ keep a new process's control socket, stop random CI failures (#175) [_(04ebbdf)_](https://github.com/adamsrnmsu/ferrofire/commit/04ebbdff9f2bd27e174a4822ff406289c51b4590) ([PR 175](https://github.com/adamsrnmsu/ferrofire/pull/175))
+
+- _(power)_ refuse NaN and infinite values in a case file (#173) [_(2339a8d)_](https://github.com/adamsrnmsu/ferrofire/commit/2339a8d373749cfcdafb92f1b7a115d728fa6df8) ([PR 173](https://github.com/adamsrnmsu/ferrofire/pull/173))
+
+- _(fd)_ wait for a serial port that is missing when a server starts (#171) [_(376f761)_](https://github.com/adamsrnmsu/ferrofire/commit/376f761d352c49721f7a15d303ba2fcd0fe778ea) ([PR 171](https://github.com/adamsrnmsu/ferrofire/pull/171))
+
+- _(opc)_ send a keep-alive while a held value waits (#170) [_(234115d)_](https://github.com/adamsrnmsu/ferrofire/commit/234115d0dfe8d64ae6b2e3837c2f33e2d62b96df) ([PR 170](https://github.com/adamsrnmsu/ferrofire/pull/170))
+
+- _(studio)_ stop the Scenarios tab from overwriting or losing scenarios (#169) [_(b3579fe)_](https://github.com/adamsrnmsu/ferrofire/commit/b3579febc613914748d1ebf702a04a5dc551c2df) ([PR 169](https://github.com/adamsrnmsu/ferrofire/pull/169))
+
+### 🚜 Refactor
+
+- _(web)_ one run helper and one error formatter (#168) [_(2c7a5a6)_](https://github.com/adamsrnmsu/ferrofire/commit/2c7a5a64f71433eb696b3119c1b9c7de90e06a67) ([PR 168](https://github.com/adamsrnmsu/ferrofire/pull/168))
+
+- remove duplicate helpers (#152) [_(226cf83)_](https://github.com/adamsrnmsu/ferrofire/commit/226cf83925c2025d35daeed90d82892f30dea931) ([PR 152](https://github.com/adamsrnmsu/ferrofire/pull/152))
+
+### ⚡ Performance
+
+- _(bennu)_ cut analog publish time 5 to 24% with ryu (#166) [_(d93b417)_](https://github.com/adamsrnmsu/ferrofire/commit/d93b4179c816ce6759eb3de09d961c368a8e5803) ([PR 166](https://github.com/adamsrnmsu/ferrofire/pull/166))
+
+- _(expr)_ skip outputs with unchanged inputs, up to 83% faster (#165) [_(5732a60)_](https://github.com/adamsrnmsu/ferrofire/commit/5732a6047ad4b959b50060ebadd772e3c82d791b) ([PR 165](https://github.com/adamsrnmsu/ferrofire/pull/165))
+
+- _(power)_ run power flow 80-88 % faster with a sparse Jacobian (#164) [_(2c34d1c)_](https://github.com/adamsrnmsu/ferrofire/commit/2c34d1c10d620f523d000ae29e90feb2c4a43c3d) ([PR 164](https://github.com/adamsrnmsu/ferrofire/pull/164))
+
+- _(bennu)_ cut the publish tick up to 21% on the 8500-tag model (#163) [_(f0a90c4)_](https://github.com/adamsrnmsu/ferrofire/commit/f0a90c49b839c80e05a93c50db13a4015510a7dd) ([PR 163](https://github.com/adamsrnmsu/ferrofire/pull/163))
+
+- _(top)_ skip the tag table until a viewer attaches (#162) [_(afb956a)_](https://github.com/adamsrnmsu/ferrofire/commit/afb956a2d00bcbd23a38c4b9f3000ec5d3d8511f) ([PR 162](https://github.com/adamsrnmsu/ferrofire/pull/162))
+
+- _(fd)_ cut device receive CPU by 61% with one clock read per datagram (#161) [_(385da39)_](https://github.com/adamsrnmsu/ferrofire/commit/385da39d3811a483af98a5f99d39dfa11383f088) ([PR 161](https://github.com/adamsrnmsu/ferrofire/pull/161))
+
+- _(expr)_ cut ring200sf time 50% by finding island sums once a pass (#160) [_(023eede)_](https://github.com/adamsrnmsu/ferrofire/commit/023eede72bc4b468961f5e70017512a62f577068) ([PR 160](https://github.com/adamsrnmsu/ferrofire/pull/160))
+
+- _(ci)_ cut coverage build CPU time by 40 % with opt-level 1 (#159) [_(d51654e)_](https://github.com/adamsrnmsu/ferrofire/commit/d51654e7380a9ae441f3b5810307475e2cba4193) ([PR 159](https://github.com/adamsrnmsu/ferrofire/pull/159))
+
+- _(power)_ keep the minimum degree order for a repeated pattern (#158) [_(692d401)_](https://github.com/adamsrnmsu/ferrofire/commit/692d40146cf1a7223b46ee2b2d2e9e854d850286) ([PR 158](https://github.com/adamsrnmsu/ferrofire/pull/158))
+
+- add the runtime bench suite (make perf) (#157) [_(f5c7e50)_](https://github.com/adamsrnmsu/ferrofire/commit/f5c7e50a3f77174a34f021b1485d2d010612381b) ([PR 157](https://github.com/adamsrnmsu/ferrofire/pull/157))
+
+- _(build)_ rust-lld, line tables and no job cap for local docker builds (#156) [_(ae590f4)_](https://github.com/adamsrnmsu/ferrofire/commit/ae590f44fdd0ca2a9076854dc3e2d6e1301d2b30) ([PR 156](https://github.com/adamsrnmsu/ferrofire/pull/156))
+
+- _(test)_ cut make test from 266 s to 78 s with cargo-nextest (#154) [_(e88b407)_](https://github.com/adamsrnmsu/ferrofire/commit/e88b407c611048febe3e6a78a03f667a97aa454c) ([PR 154](https://github.com/adamsrnmsu/ferrofire/pull/154))
+
+### 📚 Documentation
+
+- _(perf)_ keep the release profile, no flag set gains over 0.7 % (#167) [_(bee1d1b)_](https://github.com/adamsrnmsu/ferrofire/commit/bee1d1b6303caea7a2d26cf5b326bc7e2b5b9b25) ([PR 167](https://github.com/adamsrnmsu/ferrofire/pull/167))
+
+### 🧪 Testing
+
+- stop random failures in the top and run budget tests (#183) [_(f146884)_](https://github.com/adamsrnmsu/ferrofire/commit/f146884c00fe0ce6898606081a8894b7ba593299) ([PR 183](https://github.com/adamsrnmsu/ferrofire/pull/183))
+
+- cover the inverter blocks, sparse LU and the patched OPC UA crate (#177) [_(e468b4f)_](https://github.com/adamsrnmsu/ferrofire/commit/e468b4f77da800938c28df634564840c250715c5) ([PR 177](https://github.com/adamsrnmsu/ferrofire/pull/177))
+
+- fewer test binaries and table-driven refusal tests (#153) [_(ab28879)_](https://github.com/adamsrnmsu/ferrofire/commit/ab28879d1e665b87be6592debe5377d2da84be11) ([PR 153](https://github.com/adamsrnmsu/ferrofire/pull/153))
+
+### ⏩ CI/CD
+
+- _(release)_ stop arm64 builds from failing on a broken toolchain (#174) [_(77473a9)_](https://github.com/adamsrnmsu/ferrofire/commit/77473a9c4d129a9f4cc7683e3fe5c2731965a53c) ([PR 174](https://github.com/adamsrnmsu/ferrofire/pull/174))
+
 # [2026.12.20](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.19...v2026.12.20) - 2026-12-20
 
 ### 🚀 Features
