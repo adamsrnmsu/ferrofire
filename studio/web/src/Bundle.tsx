@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, download } from "./api";
+import { keepInView } from "./ArrangeMenu";
 import { say, useStore } from "./store";
 
 const ARCHS = ["x86_64", "aarch64"] as const;
@@ -30,7 +31,7 @@ export function Bundle() {
         {busy ? "Bundling…" : "Bundle ▾"}
       </button>
       {menu && (
-        <div className="drop" role="menu">
+        <div ref={keepInView} className="drop" role="menu">
           {ARCHS.map((a) => (
             <button key={a} role="menuitem" className="btn" onClick={() => void build(a)}>
               {a}

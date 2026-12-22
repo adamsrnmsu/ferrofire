@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Issue } from "./api";
-import { ArrangeMenu } from "./ArrangeMenu";
+import { ArrangeMenu, keepInView } from "./ArrangeMenu";
 import { LadderContext, plcWithProgram } from "./BlockMenu";
 import { Ladder } from "./LadderDialog";
 import { Bundle } from "./Bundle";
@@ -203,7 +203,7 @@ export function App() {
               Ladder{plcs.length > 1 ? " ▾" : ""}
             </button>
             {ladderMenu && plcs.length > 1 && (
-              <div className="drop" role="menu" onKeyDown={(e) => e.key === "Escape" && setLadderMenu(false)}>
+              <div ref={keepInView} className="drop" role="menu" onKeyDown={(e) => e.key === "Escape" && setLadderMenu(false)}>
                 {plcs.map((id) => (
                   <button
                     key={id}
@@ -321,10 +321,12 @@ function IssuePill({ issues: all, select }: { issues: Issue[]; select(id: string
   const issues = all.filter((i) => i.severity !== "warning");
   if (issues.length === 0) return <span className="pill ok">valid</span>;
   const first = issues.find((i) => i.block !== null);
+  const where = first?.block ? ` · ${first.block}${first.port ? "." + first.port : ""}` : "";
+  const label = `${issues.length} ${issues.length === 1 ? "issue" : "issues"}${where}`;
+  // the header cuts a long label off, so the title carries it too
   return (
-    <button className="pill warn" title={issues.map((i) => i.message).join("\n")} onClick={() => first?.block && select(first.block)}>
-      {issues.length} {issues.length === 1 ? "issue" : "issues"}
-      {first?.block ? ` · ${first.block}${first.port ? "." + first.port : ""}` : ""}
+    <button className="pill warn" title={[label, ...issues.map((i) => i.message)].join("\n")} onClick={() => first?.block && select(first.block)}>
+      {label}
     </button>
   );
 }
