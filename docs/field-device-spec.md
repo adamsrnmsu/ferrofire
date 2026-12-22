@@ -172,7 +172,7 @@ holds only the map from HELICS keys and endpoints to points.
   external point value if the tag is an alias, else the internal value (`FD:DataManager.hpp:62-84`).
 - **Type mismatch**: stock `std::get<T>` on the wrong alternative throws; a published `true` for a double point overwrites the variant
   with a bool, after which a protocol read of that point throws inside an io thread (`FD:DataStore.hpp`, `MOD:io/InputModule.cpp:95-105`,
-  `P:` §2.1 and `R:docs/contract.md:82` record the same hazard). **Rust: never replicate.** Types are fixed at load from the `<binary>`/`<analog>` element; a
+  `P:` §2.1 and `R:docs/contract.md:84` record the same hazard). **Rust: never replicate.** Types are fixed at load from the `<binary>`/`<analog>` element; a
   mismatching published value is dropped and counted; a protocol mapping of the wrong type (a coil on an analog tag) is a load error.
 - **Updated-tag queues** (`FD:DataManager.hpp:134-251`): a write from a protocol (Modbus FC 5/6/15/16, DNP3 operate, 104 command) or a logic
   result goes into `updatedBinary/updatedAnalog[tag] = value`. They do **not** touch the store. Each scan cycle:
