@@ -60,19 +60,16 @@ pub async fn listen(ep: &str) -> Result<TcpListener, String> {
         .map_err(|e| format!("bind {addr}: {e}"))
 }
 
-/// A bound server endpoint: a TCP listener, a UDP socket, or a serial port, which is one connection for the life of the device.
+/// A bound server endpoint: a TCP listener, a UDP socket, or the path of a serial port, which `serial_loop` opens.
 pub enum Bound {
     Tcp(TcpListener),
     Udp(UdpSocket),
     #[cfg(feature = "proto-serial")]
-    Serial(String, tokio_serial::SerialStream),
+    Serial(String),
 }
 
 /// Bind a server endpoint that may be a serial device path (`<modbus-server>`, `<dnp3-server>`). A failure is the caller's to log.
-pub async fn bind(
-    ep: &str,
-    #[cfg_attr(not(feature = "proto-serial"), allow(unused_variables))] cfg: &Serial,
-) -> Result<Bound, String> {
+pub async fn bind(ep: &str) -> Result<Bound, String> {
     match parse(ep)? {
         Endpoint::Tcp(_) => listen(ep).await.map(Bound::Tcp),
         Endpoint::Udp(a) => UdpSocket::bind(a)
@@ -80,7 +77,7 @@ pub async fn bind(
             .map(Bound::Udp)
             .map_err(|e| format!("bind udp://{a}: {e}")),
         #[cfg(feature = "proto-serial")]
-        Endpoint::Serial(p) => open_serial(&p, cfg).map(|s| Bound::Serial(p, s)),
+        Endpoint::Serial(p) => Ok(Bound::Serial(p)),
         #[cfg(not(feature = "proto-serial"))]
         Endpoint::Serial(p) => Err(format!("serial endpoint {p}: built without proto-serial")),
     }
@@ -88,34 +85,33 @@ pub async fn bind(
 
 /// Serve a serial port until `stop`. The port is one connection that never ends on its own: when `serve` returns (a read error,
 /// such as EIO after a pty's other side closed, or a protocol close), the port is opened again after the accept pause. A failed
-/// reopen goes to `report` once per run of failures and is retried.
+/// open, the first one included (the device may appear after ferrofire starts), goes to `report` once per run of failures and is
+/// retried.
 #[cfg(feature = "proto-serial")]
 pub async fn serial_loop<F: std::future::Future<Output = ()>>(
     path: &str,
     cfg: &Serial,
-    port: tokio_serial::SerialStream,
     stop: &CancellationToken,
     mut serve: impl FnMut(Conn) -> F,
     report: impl Fn(&str),
 ) {
     const FIRST: Duration = Duration::from_millis(100);
-    let (mut port, mut pause) = (Some(port), None);
+    let mut failing: Option<Duration> = None;
     loop {
-        if let Some(p) = port.take() {
-            pause = None;
-            tokio::select! { _ = stop.cancelled() => return, _ = serve(Conn::Serial(p)) => {} }
-        }
-        let p = pause.map_or(FIRST, backoff);
-        tokio::select! { _ = stop.cancelled() => return, _ = tokio::time::sleep(p) => {} }
         match open_serial(path, cfg) {
-            Ok(s) => port = Some(s),
+            Ok(p) => {
+                failing = None;
+                tokio::select! { _ = stop.cancelled() => return, _ = serve(Conn::Serial(p)) => {} }
+            }
             Err(e) => {
-                if pause.is_none() {
+                if failing.is_none() {
                     report(&e);
                 }
-                pause = Some(p);
+                failing = Some(failing.map_or(FIRST, backoff));
             }
         }
+        let pause = failing.unwrap_or(FIRST);
+        tokio::select! { _ = stop.cancelled() => return, _ = tokio::time::sleep(pause) => {} }
     }
 }
 
@@ -515,8 +511,8 @@ mod tests {
     async fn a_serial_port_is_opened_again_after_its_session_ends() {
         let (_master, slave) = tokio_serial::SerialStream::pair().unwrap();
         let path = tokio_serial::SerialPort::name(&slave).unwrap();
-        let Ok(Bound::Serial(p, port)) = bind(&path, &Serial::default()).await else {
-            panic!("{path} should open as a serial endpoint")
+        let Ok(Bound::Serial(p)) = bind(&path).await else {
+            panic!("{path} should be a serial endpoint")
         };
         let (stop, n) = (CancellationToken::new(), std::cell::Cell::new(0));
         let session = |_c: Conn| {
@@ -526,16 +522,43 @@ mod tests {
             }
             async {}
         };
-        serial_loop(&p, &Serial::default(), port, &stop, session, |e| {
-            panic!("{e}")
-        })
-        .await;
+        serial_loop(&p, &Serial::default(), &stop, session, |e| panic!("{e}")).await;
         assert_eq!(n.get(), 3);
-        assert!(bind("/dev/no-such-tty", &Serial::default())
-            .await
-            .err()
-            .unwrap()
+        assert!(open_serial("/dev/no-such-tty", &Serial::default())
+            .unwrap_err()
             .starts_with("open /dev/no-such-tty"));
+    }
+
+    /// Opens of a missing port at 0, 100, 300, 700 and 1500 ms, and again from 100 ms after a session ends.
+    #[cfg(feature = "proto-serial")]
+    #[tokio::test(start_paused = true)]
+    async fn a_missing_serial_port_is_waited_for_and_each_run_of_failures_is_reported_once() {
+        let (_master, slave) = tokio_serial::SerialStream::pair().unwrap();
+        let pty = tokio_serial::SerialPort::name(&slave).unwrap();
+        let link = std::env::temp_dir().join(format!("ff-net-late-{}", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        let (path, stop) = (link.to_str().unwrap(), CancellationToken::new());
+        let (start, served) = (tokio::time::Instant::now(), std::cell::RefCell::new(vec![]));
+        let reports = std::cell::Cell::new(0);
+        let session = |_c: Conn| {
+            std::fs::remove_file(&link).unwrap();
+            served.borrow_mut().push(start.elapsed().as_millis());
+            if served.borrow().len() == 2 {
+                stop.cancel();
+            }
+            async {}
+        };
+        let report = |_: &str| reports.set(reports.get() + 1);
+        let appear = async {
+            for at in [750, 1750] {
+                tokio::time::sleep_until(start + Duration::from_millis(at)).await;
+                std::os::unix::fs::symlink(&pty, &link).unwrap();
+            }
+        };
+        // baud 0 leaves the speed alone: macOS refuses to set one on a pty
+        let cfg = line(0, Parity::None, 1);
+        tokio::join!(serial_loop(path, &cfg, &stop, session, report), appear);
+        assert_eq!((served.take(), reports.get()), (vec![1500, 1900], 2));
     }
 
     #[test]
@@ -598,7 +621,7 @@ mod tests {
     #[tokio::test]
     async fn a_udp_connection_sends_and_reads_whole_datagrams() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let Ok(Bound::Udp(server)) = bind("udp://127.0.0.1:0", &Serial::default()).await else {
+        let Ok(Bound::Udp(server)) = bind("udp://127.0.0.1:0").await else {
             panic!("udp:// should bind a UDP socket")
         };
         let ep = format!("udp://{}", server.local_addr().unwrap());

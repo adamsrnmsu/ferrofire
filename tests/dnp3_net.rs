@@ -299,19 +299,20 @@ async fn a_bind_failure_is_logged_and_does_not_panic() {
 }
 
 #[tokio::test]
-async fn a_serial_port_that_cannot_open_is_reported() {
+async fn a_serial_port_that_cannot_open_is_reported_and_waited_for() {
     let log = std::env::temp_dir()
         .join("dnp3-serial.log")
         .display()
         .to_string();
     let xml = config(1, &log).replace("tcp://127.0.0.1:1", "/dev/no-such-tty");
     let (out, store) = common::load(&xml);
-    timeout(
-        Duration::from_secs(3),
-        out.run(store, CancellationToken::new()),
-    )
-    .await
-    .expect("returns");
+    let stop = CancellationToken::new();
+    let run = tokio::spawn(out.run(store, stop.clone()));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!run.is_finished(), "the server waits for the port");
+    stop.cancel();
+    let ended = timeout(Duration::from_secs(3), run).await;
+    ended.expect("stop ends the wait").unwrap();
     assert!(std::fs::read_to_string(&log)
         .unwrap()
         .contains("open /dev/no-such-tty"));
