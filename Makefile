@@ -54,7 +54,7 @@ MUTATE_TIMEOUT ?= 1200
 MUTATE_TEST = timeout -k 10 $(MUTATE_TIMEOUT) cargo test
 
 ANALYZE_CASES := case9 case14 case30 case57 case118 case300
-.PHONY: test-one siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist opc-e2e bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bench-vol-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden golden-hw golden-analyze-committed golden-cpf-committed golden-opf-committed linux crap dry deny mutate mutate-changed fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu perf
+.PHONY: test-one vendored-test siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist opc-e2e bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bench-vol-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden golden-hw golden-analyze-committed golden-cpf-committed golden-opf-committed linux crap dry deny mutate mutate-changed fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu perf
 help:    # list targets
 	@grep -E '^[a-z0-9-]+:.*#' $(MAKEFILE_LIST) | sed -E 's/^([a-z0-9-]+):[^#]*#/\1\t/'
 src-free:   # fail fast while make mutate is rewriting src/
@@ -68,6 +68,8 @@ fmt-check: image src-free   # cargo fmt --check
 	$(IN) cargo fmt --check
 lint: image src-free   # cargo clippy --all-targets -D warnings
 	$(IN) cargo clippy --all-targets -- -D warnings
+vendored-test: image src-free   # the unit tests of the patched crate in third_party/ (it is not a workspace member, so cargo nextest skips them); the skipped one reads a file that the published crate lacks
+	$(IN) cargo test --manifest-path third_party/async-opcua-server/Cargo.toml --lib -- --skip server_conf_limits_match_struct_field_names
 golden:  # PYPOWER 5.1.19 and pandapower 3.5.6 reference results -> target/golden (needs uv and network or a warm uv cache for both PYPOWER and pandapower; generated, never committed; the offline set under tests/golden/committed/ needs neither and is what verify_power uses)
 	uv run --python 3.11 --with PYPOWER==5.1.19 --with 'numpy<2' --with 'scipy<1.14' python -I -W ignore tests/golden/gen_pypower.py target/golden
 	uv run --python 3.11 --with pandapower==3.5.6 --with numpy==2.4.6 --with scipy==1.17.1 --with pandas==2.3.3 python -I -W ignore tests/golden/gen_pandapower.py target/golden
@@ -129,7 +131,7 @@ mutate: golden image src-free   # mutator: mutation testing (slow, not part of c
 	@echo $$$$ > $(MUTATE_LOCK); trap 'rm -f $(MUTATE_LOCK)' EXIT; $(IN) mutator --test-command '$(MUTATE_TEST)' src
 BASE ?= main
 TESTS ?=
-mutate-changed: image src-free   # mutator on the src/ lines changed since BASE (default main), coverage off; TESTS="a b" adds those tests/ binaries; survivors exit 3
+mutate-changed: image src-free   # mutator on the src/ and third_party/*/src/ lines changed since BASE (default main), coverage off; TESTS="a b" adds those tests/ binaries; survivors exit 3
 	@echo $$$$ > $(MUTATE_LOCK); trap 'rm -f $(MUTATE_LOCK)' EXIT; IN='$(IN)' MUTATE_TIMEOUT=$(MUTATE_TIMEOUT) tools/mutate-changed.sh $(BASE) $(TESTS)
 bench: image   # historical zmq vs nng benchmark matrix (NNG dropped 2026-11-09; needs the old nng build, ~1.2 h) -> docs/bench/results/raw; then: make bench-report
 	python3 qa/bench/run.py
@@ -177,7 +179,7 @@ fuzz-smoke-ci: image
 	  printf "%s\n" $(FUZZ_TARGETS) | xargs -P2 -I{} bash -c "test -x $$d/{} && mkdir -p corpus/{} artifacts/{} && $$d/{} -max_total_time=$(FUZZ_SECS) -max_len=4096 -artifact_prefix=artifacts/{}/ corpus/{}"'
 fuzz: image   # one target until it finds something: make fuzz T=expr (T defaults to request); Ctrl-C to stop
 	$(INR) bash -c 'cd fuzz && cargo +nightly fuzz run $(or $(T),request)'
-check: fmt-check lint test crap dry deny   # every gate except mutate
+check: fmt-check lint test vendored-test crap dry deny   # every gate except mutate
 # The stock oracle image ffc-stock-2026.11.03:22.04 (bennu v2026.11.03) and ferrofire-testpeers live on Docker Desktop's daemon, so the
 # conformance targets use it. Override with TP_DOCKER_HOST=unix:///var/run/docker.sock (any daemon that has both images).
 TP_DOCKER_HOST ?= unix://$(HOME)/.docker/run/docker.sock
@@ -199,6 +201,7 @@ ieee123-export:   # the IEEE 123-node feeder file (load model 1) into target/iee
 ieee8500-export:   # the IEEE 8500 feeder and events files into target/ieee8500/ (git-ignored; about a minute)
 	sh tools/dss-export/export.sh 8500
 ieee8500: image src-free ieee8500-export   # the IEEE 8500 as a ferrofire model: the #[ignore] 8500 tests, ferrofire check and bench data/models/ieee8500.yaml --seconds 30 -> docs/bench/results/ieee8500-feeder.md (manual gate, not CI; needs make ieee8500-baseline's json for the side by side)
+	uv run --python 3.11 --with 'numpy<2' --with 'scipy<1.14' python -I tests/golden/gen_lu.py --feeder target/ieee8500/ieee8500.feeder.json target/ieee8500/lu.json
 	sh qa/bench/ieee8500/feeder.sh
 ieee8500-baseline:   # bennu's OpenDSS provider on the IEEE 8500: solve and publish times, bytes, tags (qa/bench/ieee8500/README.md); SECONDS_RUN=60 for a smoke run
 	sh qa/bench/ieee8500/run.sh
