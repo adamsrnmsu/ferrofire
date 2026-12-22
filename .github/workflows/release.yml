@@ -155,8 +155,13 @@ jobs:
         working-directory: studio/web
         # --ignore-scripts: no dependency install script runs in the job that builds the release binaries (none is needed).
         run: npm ci --ignore-scripts && npm run build
-      # rust-toolchain.toml pins the compiler; adding the target here installs that toolchain first.
-      - run: rustup target add ${{ matrix.target }}
+      # rust-toolchain.toml pins the compiler; adding the target here installs that toolchain first. Some arm64 runners start
+      # with a half-installed copy of it, which rustup fails to repair ("detected conflict: 'bin/cargo-clippy'"), so remove
+      # any copy first (no copy is fine).
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain uninstall "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          rustup target add ${{ matrix.target }}
       - name: Build
         run: cargo ${{ matrix.cargo || 'zigbuild' }} --release --locked --bin ferrofire --target ${{ matrix.zigtarget || matrix.target }}
       - name: Verify static and runnable
