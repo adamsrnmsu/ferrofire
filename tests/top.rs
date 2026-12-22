@@ -130,7 +130,14 @@ fn a_datagram_stream_fills_the_table_from_any_host() {
 fn a_silent_stream_with_a_stopped_provider_fails_fast() {
     let listen = format!("udp://239.0.0.8:{}", free_port());
     let r = spawn("silent", &listen);
-    unsafe { libc::kill(r.child.id() as i32, libc::SIGSTOP) };
+    // ferrofire-tzjd: kill() returns before the target has stopped (under load its threads ran on and answered the QUERY), so
+    // wait for the stop to be reported; this also fails for a child that already exited.
+    let (pid, mut status) = (r.child.id() as i32, 0);
+    unsafe {
+        assert_eq!(libc::kill(pid, libc::SIGSTOP), 0);
+        assert_eq!(libc::waitpid(pid, &mut status, libc::WUNTRACED), pid);
+    }
+    assert!(libc::WIFSTOPPED(status), "provider exited: {status}");
     let t = std::time::Instant::now();
     let out = top(
         &r.dir,

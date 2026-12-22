@@ -410,6 +410,13 @@ fn ring300() -> String {
     ring(300)
 }
 
+/// Every step that ends late is an overrun, so one stall of the machine for 1 s adds about 9 at once. A stall of
+/// the machine should hit one window, an analysis that blocks the run every window: measure three and judge the middle one.
+fn middle(mut grew: [u64; 3]) -> u64 {
+    grew.sort();
+    grew[1]
+}
+
 #[tokio::test]
 async fn the_run_keeps_its_budget_while_n1_runs() {
     let app = app("budget", &[("g", ring300())]);
@@ -421,7 +428,8 @@ async fn the_run_keeps_its_budget_while_n1_runs() {
             call(&app, "GET", "/api/diagrams/g/run", json!(null))
                 .await
                 .1["overruns"]
-                .clone()
+                .as_u64()
+                .unwrap()
         }
     };
     // Let the run take 20 steps (2 s of model time) before the first count.
@@ -437,18 +445,19 @@ async fn the_run_keeps_its_budget_while_n1_runs() {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let before = overruns(&app).await;
-    // Under llvm-cov on a busy CI runner one overrun can happen by chance. If N-1 starved the run for the whole
-    // 5 s window, the run would miss about 50 steps (dt 0.1 s), so a growth above 1 still fails.
-    let (s, v) = call(&app, "POST", ANALYZE, json!({"n1": true, "budget_s": 5})).await;
-    assert_eq!(s, StatusCode::OK, "{v}");
-    assert!(!v["n1"]["rows"].as_array().unwrap().is_empty());
-    let (b, a) = (
-        before.as_u64().unwrap(),
-        overruns(&app).await.as_u64().unwrap(),
-    );
-    eprintln!("overruns {b} -> {a}");
-    assert!(a <= b + 1, "overruns grew from {b} to {a}");
+    let mut grew = [0; 3];
+    for g in &mut grew {
+        let before = overruns(&app).await;
+        let t = Instant::now();
+        // One N-1 on ring300 can end within one step, too soon to show a starved run: repeat it for 2 s (20 steps).
+        while t.elapsed() < Duration::from_secs(2) {
+            let (s, v) = call(&app, "POST", ANALYZE, json!({"n1": true, "budget_s": 5})).await;
+            assert_eq!(s, StatusCode::OK, "{v}");
+            assert!(!v["n1"]["rows"].as_array().unwrap().is_empty());
+        }
+        *g = overruns(&app).await - before;
+    }
+    assert!(middle(grew) <= 1, "overruns grew by {grew:?}");
     call(&app, "DELETE", "/api/diagrams/g/run", json!(null)).await;
 }
 
@@ -818,18 +827,17 @@ async fn a_scenario_keeps_the_run_budget() {
     let app = app("sc-budget", &[("g", ring300())]);
     let (s, v) = call(&app, "POST", "/api/diagrams/g/run", json!({})).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    let e = event_after(&app, 2.0).await;
-    let before = e["overruns"].as_u64().unwrap();
+    let mut e = event_after(&app, 2.0).await;
     let body = json!({"edits": [{"kind": "outage", "element": "branch-1_1-2"}]});
-    let (s, v) = call(&app, "POST", SCEN, body).await;
-    assert_eq!(s, StatusCode::OK, "{v}");
-    let e = event_after(&app, e["t"].as_f64().unwrap() + 1.0).await;
-    let after = e["overruns"].as_u64().unwrap();
-    // one chance overrun is allowed under coverage, as in the N-1 budget test
-    assert!(
-        after <= before + 1,
-        "overruns grew from {before} to {after}"
-    );
+    let mut grew = [0; 3];
+    for g in &mut grew {
+        let before = e["overruns"].as_u64().unwrap();
+        let (s, v) = call(&app, "POST", SCEN, body.clone()).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        e = event_after(&app, e["t"].as_f64().unwrap() + 1.0).await;
+        *g = e["overruns"].as_u64().unwrap() - before;
+    }
+    assert!(middle(grew) <= 1, "overruns grew by {grew:?}");
     stop(&app).await;
 }
 
