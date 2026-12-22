@@ -21,14 +21,25 @@ import { ImpactPlot } from "./ImpactPlot";
 import { WriteFeed } from "./WriteFeed";
 import { TemplateDialog } from "./TemplateDialog";
 import { RunPanel } from "./RunPanel";
-import { say, useStore } from "./store";
+import { say, snapshot, useStore, type Step } from "./store";
 import { Toasts } from "./Toasts";
 
 const NEW = "\u0000new";
 const canvasOf = (o: { model?: string } | undefined) => o !== undefined && o.model === undefined;
 
+/** Undo or redo for a key press: Cmd or Ctrl with Z, with Shift+Z or with Y. None in a text field, which has its own, or in a dialog. */
+export function stepKey(e: KeyboardEvent): Step | undefined {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented) return undefined;
+  const t = e.target;
+  if (t instanceof Element && t.closest("input, textarea, select, [contenteditable]")) return undefined;
+  if (document.querySelector('[role="dialog"]')) return undefined;
+  const k = e.key.toLowerCase();
+  if (k === "z") return e.shiftKey ? "redo" : "undo";
+  return k === "y" && !e.shiftKey ? "redo" : undefined;
+}
+
 export function App() {
-  const { state, dispatch, open, create, toggleTheme } = useStore();
+  const { state, dispatch, open, create, step, toggleTheme } = useStore();
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
   const [selected, setSelected] = useState<string>();
@@ -88,6 +99,17 @@ export function App() {
   const running = state.open?.name;
   // a run-only model has no canvas: it runs, but there is nothing to validate, simulate or arrange
   const canvas = !rangeMode && state.open !== undefined && state.open.model === undefined;
+  useEffect(() => {
+    if (!canvas) return;
+    const onKey = (e: KeyboardEvent) => {
+      const s = stepKey(e);
+      if (!s) return;
+      e.preventDefault();
+      void step(s);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [canvas, step]);
   const go = async () => {
     if (!running) return;
     try {
@@ -142,6 +164,16 @@ export function App() {
           </form>
         )}
         {state.open && <span className="sub">rev {state.open.rev}</span>}
+        {canvas && (
+          <>
+            <button className="btn" aria-label="Undo" title="Undo your last edit (Cmd or Ctrl+Z)" disabled={!snapshot(state, "undo")} onClick={() => void step("undo")}>
+              ↶
+            </button>
+            <button className="btn" aria-label="Redo" title="Redo (Shift+Cmd or Ctrl+Z)" disabled={!snapshot(state, "redo")} onClick={() => void step("redo")}>
+              ↷
+            </button>
+          </>
+        )}
         {canvas && <IssuePill issues={state.open!.issues} select={setSelected} />}
         {canvas && (
           <button

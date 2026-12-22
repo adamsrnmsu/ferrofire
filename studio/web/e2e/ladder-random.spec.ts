@@ -80,7 +80,7 @@ test("300 random gestures leave a program the server accepts", async ({ page, re
     } else if (r < 0.92) {
       const b = rungs[below(rungs.length)]!;
       what = `button ${b}`;
-      const btn = page.getByRole("button", { name: b, exact: true });
+      const btn = page.getByRole("dialog").getByRole("button", { name: b, exact: true }); // the header has an Undo and a Redo too
       if (await btn.isEnabled()) await btn.click();
     } else {
       // an in-place field on whatever is selected, with a plausible or a bad value

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { auth, handle, json, node, openEditor, pick } from "./helpers";
 
-// the four specs build on one diagram, in order
+// the specs build on one diagram, in order
 test.describe.configure({ mode: "serial" });
 
 test("build a diagram by hand", async ({ page, request }) => {
@@ -39,6 +39,38 @@ test("build a diagram by hand", async ({ page, request }) => {
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByRole("img", { name: "Analog tags" })).toBeVisible();
   await expect(page.getByLabel("Refused writes")).toHaveCount(0);
+});
+
+test("undo and redo step your own edits", async ({ page, request }) => {
+  await openEditor(page);
+  await pick(page, "e2e1");
+  const [undo, redo] = [page.getByRole("button", { name: "Undo", exact: true }), page.getByRole("button", { name: "Redo", exact: true })];
+  await expect(undo).toBeDisabled();
+  await node(page, "output_1").click();
+  await page.keyboard.press("Delete");
+  await expect(node(page, "output_1")).toHaveCount(0);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(0);
+
+  // the block comes back with its wire and its parameters
+  await undo.click();
+  await expect(node(page, "output_1")).toBeVisible();
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+  await expect(undo).toBeDisabled();
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(node(page, "output_1")).toHaveCount(0);
+  await expect(redo).toBeDisabled();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(node(page, "output_1")).toBeVisible();
+  const { diagram } = await (await request.get("/api/diagrams/e2e1", { headers: auth })).json();
+  expect(diagram.blocks.find((b: { id: string }) => b.id === "output_1").params.tag).toBe("y");
+
+  // an edit from an agent in between: there is nothing of yours to step back to
+  await node(page, "output_1").click();
+  await page.getByLabel("tag", { exact: true }).fill("z");
+  await page.getByLabel("tag", { exact: true }).press("Enter");
+  await expect(undo).toBeEnabled();
+  await request.post("/api/diagrams/e2e1/ops", { headers: json, data: { ops: [{ op: "set_params", id: "output_1", params: { tag: "y" } }] } });
+  await expect(undo).toBeDisabled();
 });
 
 test("agent edit appears live", async ({ page, request }) => {

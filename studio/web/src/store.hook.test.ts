@@ -69,16 +69,46 @@ describe("lesson undo in the store", () => {
     await act(() => store.edit([{ op: "add_block", id: "g", type: "gain" }]));
     const before = store.state.undoStack.stack;
     putStatus = 409;
-    await act(() => store.undoLesson());
+    await act(() => store.step("undo"));
     expect(store.state.undoStack.stack).toEqual(before);
     expect(store.state.toasts.map((t) => t.text)).toEqual(["Can't undo: the diagram changed elsewhere since"]);
   });
 
   it("undo_pops_one_snapshot_and_restores_it", async () => {
     await act(() => store.edit([{ op: "add_block", id: "g", type: "gain" }]));
-    await act(() => store.undoLesson());
+    await act(() => store.step("undo"));
     expect(store.state.undoStack.stack).toHaveLength(0);
     expect(store.state.open!.diagram.blocks).toHaveLength(0);
+  });
+});
+
+describe("undo and redo of any diagram", () => {
+  const add = () => act(() => store.edit([{ op: "add_block", id: "g", type: "gain" }]));
+  const shown = () => store.state.open!.diagram.blocks.length;
+  beforeEach(() => act(() => store.open("plant")));
+
+  it("steps back and forward, one edit at a time", async () => {
+    await add();
+    await add();
+    await act(() => store.step("undo"));
+    expect(shown()).toBe(1);
+    await act(() => store.step("undo"));
+    expect(shown()).toBe(0);
+    await act(() => store.step("undo")); // nothing left
+    expect(store.state.open!.rev).toBe(5);
+    await act(() => store.step("redo"));
+    await act(() => store.step("redo"));
+    expect(shown()).toBe(2);
+    expect(store.state.undoStack.redo).toHaveLength(0);
+  });
+
+  it("leaves an edit from elsewhere alone", async () => {
+    await add();
+    server = { rev: 3, diagram: { ...server.diagram, blocks: [...server.diagram.blocks, { id: "agent", type: "gain" }] } };
+    await act(() => store.open("plant"));
+    await act(() => store.step("undo"));
+    expect(server.rev).toBe(3);
+    expect(shown()).toBe(2);
   });
 });
 

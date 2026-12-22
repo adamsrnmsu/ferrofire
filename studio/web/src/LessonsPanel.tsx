@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { api, type CheckResult, type Diagram, type LessonSummary, type LessonView, type Op, type ScoreResult, type Summary } from "./api";
 import { lessonDiagram, loadProgress, markFor, nextHint, saveProgress, scoreLine, type Progress } from "./lessons";
-import { say, useStore } from "./store";
+import { say, snapshot, useStore } from "./store";
 
 const enc = encodeURIComponent;
 
 /** The Lessons side panel: it renders what the lesson API returns and holds no block semantics. */
 export function LessonsPanel({ onClose }: { onClose(): void }) {
-  const { state, dispatch, open, undoLesson, restore, edit } = useStore();
+  const { state, dispatch, open, step: stepEdit, restore, edit } = useStore();
   const [list, setList] = useState<LessonSummary[]>([]);
   const [lesson, setLesson] = useState<LessonView>();
   const [progress, setProgress] = useState<Progress>();
@@ -141,7 +141,7 @@ export function LessonsPanel({ onClose }: { onClose(): void }) {
   const passed = results !== undefined && results.length > 0 && results.every((r) => r.ok);
   const last = lesson !== undefined && step === lesson.steps.length - 1;
   const used = progress?.hintsUsed[step] ?? 0;
-  const canUndo = state.undoStack.name === diagram && state.undoStack.stack.length > 0;
+  const canUndo = state.open?.name === diagram && snapshot(state, "undo") !== undefined;
   return (
     <aside className="lessons" aria-label="Lessons">
       <div className="bar">
@@ -205,7 +205,7 @@ export function LessonsPanel({ onClose }: { onClose(): void }) {
                     <button className="btn" onClick={() => void show()}>
                       Show me
                     </button>{" "}
-                    <button className="btn" disabled={!canUndo} onClick={() => void undoLesson()}>
+                    <button className="btn" disabled={!canUndo} onClick={() => void stepEdit("undo")}>
                       Undo
                     </button>{" "}
                     <button className="btn" onClick={() => void reset()}>

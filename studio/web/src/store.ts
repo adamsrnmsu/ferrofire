@@ -23,13 +23,14 @@ export interface State {
   theme: Theme;
   /** green or red per block from the last lesson check of the open diagram */
   marks: Record<string, "ok" | "fail">;
-  /** the lesson diagram's snapshots from before each accepted edit, newest last */
-  undoStack: { name: string; stack: Diagram[] };
+  /** the snapshots of diagram `name` from before each accepted edit, and those an undo took back, newest last; `rev` is the revision they belong to */
+  undoStack: { name: string; stack: Diagram[]; redo: Diagram[]; rev: number };
   /** bumped after an arrange, so the canvas fits the new layout */
   fit: number;
   /** the live plot's history and picked tags; `picked` undefined means the default pick */
   plot: { name: string; hist: Sample[]; picked?: string[] };
 }
+export type Step = "undo" | "redo";
 export type Action =
   | { type: "loaded"; registry?: BlockType[]; diagrams?: Summary[]; open?: Open | null }
   | { type: "event"; event: WsEvent }
@@ -44,11 +45,13 @@ export type Action =
   | { type: "dismiss"; id: number }
   | { type: "dismissUndo"; name: string; rev: number }
   | { type: "marks"; marks: Record<string, "ok" | "fail"> }
-  | { type: "pushUndo"; name: string; diagram: Diagram }
-  | { type: "popUndo"; name: string }
+  /** an edit took `diagram` from revision `base` to `rev` */
+  | { type: "pushUndo"; name: string; diagram: Diagram; base: number; rev: number }
+  /** an undo or a redo put a snapshot in place of `diagram`, which made revision `rev` */
+  | { type: "stepped"; name: string; step: Step; diagram: Diagram; rev: number }
   | { type: "theme"; theme: Theme };
 
-export const initial: State = { registry: [], diagrams: [], toasts: [], theme: "light", marks: {}, undoStack: { name: "", stack: [] }, fit: 0, plot: { name: "", hist: [] } };
+export const initial: State = { registry: [], diagrams: [], toasts: [], theme: "light", marks: {}, undoStack: { name: "", stack: [], redo: [], rev: 0 }, fit: 0, plot: { name: "", hist: [] } };
 
 let nextToast = 1;
 const withToast = (s: State, text: string): State => ({ ...s, toasts: [...s.toasts, { id: nextToast++, text }] });
@@ -69,7 +72,7 @@ function onEvent(s: State, e: WsEvent): State {
   const diagrams = summaries(s.diagrams, e);
   const here = s.open?.name === e.name;
   if (e.kind === "deleted") {
-    const next = { ...s, diagrams, open: here ? undefined : s.open, run: here ? undefined : s.run };
+    const next = { ...s, undoStack: s.undoStack.name === e.name ? initial.undoStack : s.undoStack, diagrams, open: here ? undefined : s.open, run: here ? undefined : s.run };
     return here ? withToast(next, `"${e.name}" was deleted`) : next;
   }
   if (e.kind === "error") return withToast({ ...s, diagrams }, `${e.name}: ${e.error ?? "error"}`);
@@ -83,21 +86,26 @@ function onEvent(s: State, e: WsEvent): State {
 }
 
 export function reducer(s: State, a: Action): State {
-  const n = step(s, a);
+  const n = apply(s, a);
   if (n.run === undefined) return n.runPrograms === undefined ? n : { ...n, runPrograms: undefined };
   return s.run === undefined ? { ...n, runPrograms: n.open?.diagram.programs ?? {} } : n;
 }
 
-function step(s: State, a: Action): State {
+function apply(s: State, a: Action): State {
   switch (a.type) {
     case "marks":
       return { ...s, marks: a.marks };
     case "pushUndo": {
-      const old = s.undoStack.name === a.name ? s.undoStack.stack : [];
-      return { ...s, undoStack: { name: a.name, stack: pushUndo(old, a.diagram) } };
+      // an edit from elsewhere lies between: the older snapshots would take it back too
+      const old = s.undoStack.name === a.name && (isLesson(a.name) || s.undoStack.rev === a.base) ? s.undoStack.stack : [];
+      return { ...s, undoStack: { name: a.name, stack: pushUndo(old, a.diagram), redo: [], rev: a.rev } };
     }
-    case "popUndo":
-      return s.undoStack.name === a.name ? { ...s, undoStack: { name: a.name, stack: s.undoStack.stack.slice(0, -1) } } : s;
+    case "stepped": {
+      if (s.undoStack.name !== a.name) return s;
+      const { stack, redo } = s.undoStack;
+      const next = a.step === "undo" ? { stack: stack.slice(0, -1), redo: [...redo, a.diagram] } : { stack: [...stack, a.diagram], redo: redo.slice(0, -1) };
+      return { ...s, undoStack: { name: a.name, ...next, rev: a.rev } };
+    }
     case "loaded":
       return {
         ...s,
@@ -108,6 +116,8 @@ function step(s: State, a: Action): State {
         open: a.open === undefined ? s.open : (a.open ?? undefined),
         // a run belongs to the open diagram
         run: a.open === undefined || s.run?.name === a.open?.name ? s.run : undefined,
+        // a restarted server counts revisions from 1 again, so the stack's revision means nothing any more
+        undoStack: a.open && a.open.name === s.undoStack.name && a.open.rev < s.undoStack.rev && !isLesson(a.open.name) ? initial.undoStack : s.undoStack,
         plot: a.open && a.open.name !== s.open?.name ? { name: a.open.name, hist: [] } : s.plot,
       };
     case "event":
@@ -140,6 +150,16 @@ function step(s: State, a: Action): State {
     case "theme":
       return { ...s, theme: a.theme };
   }
+}
+
+const isLesson = (name: string) => name.startsWith(lessonDiagram(""));
+
+/** The snapshot an undo or a redo of the open diagram puts back. None after an edit from elsewhere, which it would take back too. A
+ *  lesson keeps its snapshots: its diagram is only the learner's. */
+export function snapshot(s: State, step: Step): Diagram | undefined {
+  const { name, stack, redo, rev } = s.undoStack;
+  if (s.open?.name !== name || !(isLesson(name) || rev === s.open.rev)) return undefined;
+  return (step === "undo" ? stack : redo).at(-1);
 }
 
 /** Load a diagram with its ports and validation issues. */
@@ -176,15 +196,14 @@ interface Store {
   arrange(req: ArrangeReq): Promise<void>;
   /** Put an arrange back, if nothing else has been edited since. */
   undo(u: Undo): Promise<void>;
-  /** Lesson diagram: put the newest snapshot back at the current rev; a stale rev is refused with a toast. */
-  undoLesson(): Promise<void>;
+  /** Undo or redo one edit of the open diagram; a stale rev is refused with a toast. */
+  step(step: Step): Promise<void>;
   /** Lesson diagram: replace the whole diagram (Reset to step start); the diagram it replaces goes on the undo stack. */
   restore(d: Diagram): Promise<void>;
   toggleTheme(): void;
 }
 
 const enc = encodeURIComponent;
-const isLesson = (name: string) => name.startsWith(lessonDiagram(""));
 
 const Ctx = createContext<Store | null>(null);
 
@@ -252,11 +271,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // edits run one at a time, each from the rev the last reply gave, so a user's own edits never conflict
   const queue = useRef<Promise<void>>(Promise.resolve());
   const known = useRef<{ name: string; rev: number } | undefined>(undefined);
+  // the previous edit's reload may not have been rendered yet: wait for the canvas to reach its rev, so a snapshot is the diagram the next edit starts from
+  const settled = useCallback(async () => {
+    for (let i = 0; i < 50 && known.current && latest.current.open?.name === known.current.name && latest.current.open.rev < known.current.rev; i++) await new Promise((r) => setTimeout(r, 0));
+    return latest.current.open;
+  }, []);
   const run = useCallback(
     async (ops: Op[], opts: { base?: number; conflict?: string; done?(r: Edited, o: Open): void; onError?(e: unknown): void } = {}) => {
-      // the previous edit's reload may not have been rendered yet: wait for the canvas to reach its rev, so the undo snapshot is the diagram this edit starts from
-      for (let i = 0; i < 50 && known.current && latest.current.open?.name === known.current.name && latest.current.open.rev < known.current.rev; i++) await new Promise((r) => setTimeout(r, 0));
-      const o = latest.current.open;
+      const o = await settled();
       if (!o) return;
       const here = () => latest.current.open?.name === o.name;
       const base = opts.base ?? (known.current?.name === o.name ? Math.max(known.current.rev, o.rev) : o.rev);
@@ -264,7 +286,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const r = await api<Edited>("POST", `/api/diagrams/${enc(o.name)}/ops`, { ops, base_rev: base });
         known.current = { name: o.name, rev: r.rev };
         own.current = new Set([...own.current].filter((x) => x >= r.rev - 20)).add(r.rev);
-        if (isLesson(o.name)) dispatch({ type: "pushUndo", name: o.name, diagram: o.diagram });
+        // a canvas that never reached `base` does not show what this edit started from: no snapshot, and the next edit starts a new stack
+        if (o.rev === base || isLesson(o.name)) dispatch({ type: "pushUndo", name: o.name, diagram: o.diagram, base, rev: r.rev });
         // normally the change event has brought the canvas to r.rev already; if not, fetch it
         if (here() && (latest.current.open?.rev ?? 0) < r.rev) await open(o.name);
         opts.done?.(r, o);
@@ -288,7 +311,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [fail, open],
+    [fail, open, settled],
   );
   const enqueue = useCallback(
     (ops: Op[], opts?: Parameters<typeof run>[1]) => {
@@ -329,36 +352,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [enqueue],
   );
 
-  // whole-diagram writes of the lesson diagram, one at a time with the ops, from the rev the editor knows
+  // whole-diagram writes, one at a time with the ops, from the rev the editor knows
   const replaceWith = useCallback(
-    (d: Diagram, after: (o: Open) => void) => {
+    (pick: (s: State) => Diagram | undefined, after: (o: Open, rev: number) => void) => {
+      inflight.current++;
       const p = queue.current.then(async () => {
-        const o = latest.current.open;
-        if (!o || !isLesson(o.name)) return;
+        const o = await settled();
+        const d = pick(latest.current);
+        if (!o || !d) return;
         try {
           const base = known.current?.name === o.name ? Math.max(known.current.rev, o.rev) : o.rev;
           const r = await restoreDiagram(o.name, d, base);
           if (r === "stale") return fail(new ApiError(409, "Can't undo: the diagram changed elsewhere since"));
           known.current = { name: o.name, rev: r };
           own.current = new Set([...own.current].filter((x) => x >= r - 20)).add(r);
-          after(o);
+          after(o, r);
           await open(o.name);
         } catch (e) {
           fail(e);
         }
-      });
+      }).finally(() => void inflight.current--);
       queue.current = p;
       return p;
     },
-    [fail, open],
+    [fail, open, settled],
   );
-  const undoLesson = useCallback(async () => {
-    const { name, stack } = latest.current.undoStack;
-    const top = stack[stack.length - 1];
-    if (top === undefined || latest.current.open?.name !== name) return;
-    await replaceWith(top, (o) => dispatch({ type: "popUndo", name: o.name }));
-  }, [replaceWith]);
-  const restore = useCallback((d: Diagram) => replaceWith(d, (o) => dispatch({ type: "pushUndo", name: o.name, diagram: o.diagram })), [replaceWith]);
+  const step = useCallback(
+    (step: Step) => replaceWith((s) => snapshot(s, step), (o, rev) => dispatch({ type: "stepped", name: o.name, step, diagram: o.diagram, rev })),
+    [replaceWith],
+  );
+  const restore = useCallback(
+    (d: Diagram) => replaceWith((s) => (s.open && isLesson(s.open.name) ? d : undefined), (o, rev) => dispatch({ type: "pushUndo", name: o.name, diagram: o.diagram, base: o.rev, rev })),
+    [replaceWith],
+  );
 
   // the whole picture again: on first load, after a resync and after a reconnect
   const reload = useCallback(
@@ -427,7 +453,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     edit,
     arrange,
     undo,
-    undoLesson,
+    step,
     restore,
     toggleTheme: () => dispatch({ type: "theme", theme: toggleTheme() }),
   };
