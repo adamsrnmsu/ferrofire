@@ -16,7 +16,7 @@ const MU_THRESHOLD: f64 = 1e-5;
 const MAX_STEPSIZE: f64 = 1e10;
 /// A bound at or past this size is no bound.
 const BIG: f64 = 1e10;
-const EPS: f64 = f64::EPSILON;
+pub(super) const EPS: f64 = f64::EPSILON;
 
 /// One sparse row `(column, value)` for each constraint.
 pub type Rows = Vec<Vec<(usize, f64)>>;

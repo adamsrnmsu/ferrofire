@@ -322,7 +322,7 @@ test("the Stability view draws the PV and QV curves", async ({ page }) => {
   await expect(page.getByLabel("QV bus").locator("option")).toHaveCount(6); // the PQ buses of ieee9
   await page.getByRole("button", { name: "QV curve" }).click();
   await expect(page.getByRole("img", { name: /^QV curve of bus-/ })).toBeVisible();
-  await expect(page.getByText(/before the voltage collapses\.$|needs reactive power now\.$/).last()).toBeVisible();
+  await expect(page.getByText(/before the voltage collapses\.$|has no reactive power margin\.$/).last()).toBeVisible();
 });
 
 test("the OPF view runs the cheapest dispatch", async ({ page }) => {

@@ -606,7 +606,7 @@ fn n1_slot(runs: &Runs, n1: bool) -> Result<Option<N1Slot>, ApiErr> {
     let busy = || {
         refuse(
             StatusCode::CONFLICT,
-            "An N-1 or a fix search is already running. Try again when it ends.",
+            "An N-1, a fix search, a PV or QV curve or an OPF is already running. Try again when it ends.",
         )
     };
     n1.then(|| runs.n1_slot().ok_or_else(busy)).transpose()

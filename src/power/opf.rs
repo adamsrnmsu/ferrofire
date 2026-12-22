@@ -112,9 +112,9 @@ fn costs(case: &Case, n: &Net, gen_dev: &[String]) -> Result<Vec<[f64; 3]>, Stri
             ));
         }
         if !(g[PMIN].is_finite() && g[PMAX].is_finite()) {
+            let which = if g[PMIN].is_finite() { "PMAX" } else { "PMIN" };
             return Err(format!(
-                "OPF needs finite PMIN and PMAX for every generator in service. {who} has PMIN {} and PMAX {}.",
-                g[PMIN], g[PMAX]
+                "OPF needs finite PMIN and PMAX for every generator in service. {who} has no finite {which}."
             ));
         }
         out.push(cost(case.gencost.get(r).map_or(&[], Vec::as_slice), who)?);
@@ -279,7 +279,7 @@ pub fn dc_opf(case: &Case, gen_dev: &[String], branch_dev: &[String]) -> Result<
     let (n, unreached) = island(case, "OPF")?;
     let c = costs(case, &n, gen_dev)?;
     // the KKT matrix is singular when every Pg is fixed: the Pmis rows sum to the Pg rows
-    if n.gen.iter().all(|g| g[PMIN] == g[PMAX]) {
+    if (n.gen.iter()).all(|g| (g[PMAX] / n.base - g[PMIN] / n.base).abs() <= super::mips::EPS) {
         return Err("OPF needs a generator in service with PMIN below PMAX.".into());
     }
     let d = make_bdc(&n);

@@ -13,7 +13,7 @@ export function Opf({ opf, busy, run }: { opf: OpfResult | undefined; busy: bool
       </p>
       {opf && (
         <>
-          <p className="sub">Total cost: {fmtNum(opf.cost, 2)} $/h. Solved in {opf.iterations} iterations.</p>
+          <p className="sub">Total cost: {fmtNum(opf.cost, 2)} $/h. Solved in {opf.iterations} {opf.iterations === 1 ? "iteration" : "iterations"}.</p>
           <p className="sub">DC OPF: no losses, no reactive power, no voltage limits.</p>
           {opf.unreached.length > 0 && <p className="sub">Not connected to the grid: {opf.unreached.join(", ")}</p>}
           <table aria-label="Dispatch">
@@ -28,7 +28,7 @@ export function Opf({ opf, busy, run }: { opf: OpfResult | undefined; busy: bool
             </tbody>
           </table>
           <table aria-label="Prices">
-            <thead><tr><th>Bus</th><th>LMP ($/MWh)</th><th>Angle (deg)</th></tr></thead>
+            <thead><tr><th>Bus</th><th>Price ($/MWh)</th><th>Angle (deg)</th></tr></thead>
             <tbody>
               {opf.buses.map((b) => <tr key={b.name}><td>{b.name}</td><td>{fmtNum(b.lmp, 2)}</td><td>{fmtNum(b.va_deg, 2)}</td></tr>)}
             </tbody>
@@ -37,7 +37,7 @@ export function Opf({ opf, busy, run }: { opf: OpfResult | undefined; busy: bool
             <p className="sub">No limit binds.</p>
           ) : (
             <table aria-label="Binding limits">
-              <thead><tr><th>Element</th><th>Limit</th><th>Shadow price</th></tr></thead>
+              <thead><tr><th>Element</th><th>Limit</th><th>Price of the limit</th></tr></thead>
               <tbody>
                 {opf.binding.map((b) => <tr key={`${b.name}-${b.limit}`}><td>{b.name}</td><td>{LIMIT[b.limit]}</td><td>{fmtNum(b.mu, 2)}{b.limit.startsWith("ang") ? " $/h per degree" : " $/MWh"}</td></tr>)}
               </tbody>

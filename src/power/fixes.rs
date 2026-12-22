@@ -118,6 +118,7 @@ pub fn suggest(p: &Power, base: &[(usize, f64)], budget: Duration, threads: usiz
     let snap = p.scenario(base).1;
     let rep = report(&snap);
     let mut q = p.clone();
+    q.ramp = None; // as `Power::scenario`: a write takes its end value at once
     base.iter().for_each(|&(i, x)| q.set(i, x));
     let mut problems: Vec<Problem> = (rep.violations.iter())
         .map(|v| Problem::Violation {
@@ -133,7 +134,9 @@ pub fn suggest(p: &Power, base: &[(usize, f64)], budget: Duration, threads: usiz
     // the signed branch flows, which the report does not keep
     let flows = runpf_retry(&snap.case, &analyze::opts(&snap), snap.split)
         .map_or_else(|_| snap.case.clone(), |r| r.case);
-    let dc = dc_factors(&snap.case).ok();
+    // only the thermal rule reads them, and they are dense
+    let thermal = (rep.violations.iter()).any(|v| v.kind == ViolationKind::Thermal);
+    let dc = thermal.then(|| dc_factors(&snap.case).ok()).flatten();
     let mut ladders = vec![];
     for (n, problem) in problems.iter().enumerate() {
         let r = Rule {
@@ -176,7 +179,7 @@ fn dead(r: &Report, c: &Case) -> Vec<i64> {
 }
 
 /// What the rules of one problem read: `q` is the live model with the base written, `s` its snapshot, `flows` its solved case,
-/// `dc` the DC factors of `s` (`None` when they fail).
+/// `dc` the DC factors of `s` (`None` when no branch is overloaded or they fail).
 struct Rule<'a> {
     q: &'a Power,
     s: &'a Snapshot,
@@ -191,6 +194,16 @@ fn verb(up: f64) -> &'static str {
     } else {
         "Lower"
     }
+}
+
+/// Each unit that goes down with each that goes up. The same single unit on both sides moves alone, against the slack.
+fn pairs(downs: &[Option<usize>], ups: &[Option<usize>]) -> Vec<(Option<usize>, Option<usize>)> {
+    if downs == ups && ups.len() == 1 {
+        return vec![(downs[0], None), (None, ups[0])];
+    }
+    (downs.iter())
+        .flat_map(|&d| ups.iter().map(move |&u| (d, u)))
+        .collect()
 }
 
 impl Rule<'_> {
@@ -318,10 +331,17 @@ impl Rule<'_> {
         out.extend(loads.into_iter().filter_map(|b| self.shed(b)).take(NEAREST));
     }
 
+    /// Whether generator row `g` takes the balance. Without a unit on the REF bus the solver takes a PV bus as the slack.
+    fn is_slack(&self, g: usize) -> bool {
+        let c = &self.s.case;
+        self.row(c.gen[g][GEN_BUS])
+            .is_some_and(|b| c.bus[b][BUS_TYPE] == REF || self.dc.is_some_and(|d| d.slack == b))
+    }
+
     /// Move `mw` a step from each of the nearest non-slack generators to bus row `s` that can go down to each of the nearest to
-    /// `r` that can go up. With no generator on one side, the other side moves alone and the slack takes the rest. With `rel`
-    /// (the relief of each bus row), the generators with the lowest relief go down and those with the highest go up, and a
-    /// move is kept when it gains more than `MIN_RELIEF` (the slack has relief 0).
+    /// `r` that can go up. With no generator on one side, or the same single one on both, a generator moves alone and the slack
+    /// takes the rest. With `rel` (the relief of each bus row), the generators with the lowest relief go down and those with the
+    /// highest go up, and a move is kept when it gains more than `MIN_RELIEF` (the slack has relief 0).
     fn redispatch(
         &self,
         s: usize,
@@ -331,13 +351,9 @@ impl Rule<'_> {
         out: &mut Vec<Ladder>,
     ) {
         let c = &self.s.case;
-        let slack = |g: usize| {
-            self.row(c.gen[g][GEN_BUS])
-                .is_some_and(|b| c.bus[b][BUS_TYPE] == REF)
-        };
         let side = |b: usize, can: fn(&GenRow) -> bool, up: f64| {
             let g: Vec<_> = (self.candidates(b, rel, up).into_iter())
-                .filter(|&g| !slack(g) && can(&c.gen[g]))
+                .filter(|&g| !self.is_slack(g) && can(&c.gen[g]))
                 .take(NEAREST)
                 .map(Some)
                 .collect();
@@ -350,11 +366,8 @@ impl Rule<'_> {
         let downs = side(s, |g| g[PG] > g[PMIN], -1.0);
         let ups = side(r, |g| g[PG] < g[PMAX], 1.0);
         let name = |g: Option<usize>| g.map_or("the slack".into(), |g| self.s.gen_dev[g].clone());
-        for (&d, &u) in downs.iter().flat_map(|d| ups.iter().map(move |u| (d, u))) {
-            if d == u {
-                continue;
-            }
-            if !self.gains(rel, d, u) {
+        for (d, u) in pairs(&downs, &ups) {
+            if d == u || !self.gains(rel, d, u) {
                 continue;
             }
             let w: Vec<_> = [(d, -mw), (u, mw)]
@@ -365,6 +378,9 @@ impl Rule<'_> {
                     Some((i, c.gen[g][PG], by, (c.gen[g][PMIN], c.gen[g][PMAX])))
                 })
                 .collect();
+            if w.len() != usize::from(d.is_some()) + usize::from(u.is_some()) {
+                continue; // a unit with no `mw` tag
+            }
             let from = w[0].1;
             let (a, b) = (name(d), name(u));
             let text = move |v: f64| format!("Move {:.1} MW from {a} to {b}", (v - from).abs());
@@ -405,6 +421,11 @@ impl Rule<'_> {
     fn at(&self, name: &str) -> Option<(usize, f64)> {
         let i = self.q.tag_index(name)?;
         Some((i, self.q.get(i)))
+    }
+
+    /// Whether the `kind` (load or shunt) of bus `n` is switched on.
+    fn on(&self, kind: &str, n: i64) -> bool {
+        (self.at(&format!("{kind}-1_bus-{n}.active"))).is_none_or(|a| a.1 != 0.0)
     }
 
     /// A ladder of `last` steps of `size` each.
@@ -482,7 +503,9 @@ impl Rule<'_> {
             }
         }
         let n = c.bus[b][BUS_I] as i64;
-        if let Some((i, bs)) = self.at(&format!("bus-{n}.shunt_mvar")) {
+        // a write to a shunt that is off changes nothing
+        let new = (self.at(&format!("bus-{n}.shunt_mvar"))).filter(|_| self.on("shunt", n));
+        if let Some((i, bs)) = new {
             let what = if up > 0.0 { "capacitor" } else { "reactor" };
             let text = move |v: f64| {
                 format!(
@@ -503,7 +526,8 @@ impl Rule<'_> {
     /// Cut PD and QD at bus row `b` by the same part, when it has load.
     fn shed(&self, b: usize) -> Option<Ladder> {
         let n = self.s.case.bus[b][BUS_I] as i64;
-        let (ip, pd) = self.at(&format!("bus-{n}.load_mw")).filter(|l| l.1 > 0.0)?;
+        let (ip, pd) =
+            (self.at(&format!("bus-{n}.load_mw"))).filter(|l| l.1 > 0.0 && self.on("load", n))?;
         let (iq, qd) = self.at(&format!("bus-{n}.load_mvar"))?;
         let text = move |v| {
             format!(
@@ -627,4 +651,17 @@ pub fn rank(fixes: &mut Vec<Fix>) {
         fresh
     });
     fixes.truncate(MAX_FIXES);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_same_single_unit_on_both_sides_moves_alone() {
+        let (a, b, c) = (Some(0), Some(1), Some(2));
+        assert_eq!(pairs(&[a], &[a]), [(a, None), (None, a)]);
+        assert_eq!(pairs(&[a, b], &[c]), [(a, c), (b, c)]);
+        assert_eq!(pairs(&[a, b], &[a, b]), [(a, a), (a, b), (b, a), (b, b)]);
+    }
 }

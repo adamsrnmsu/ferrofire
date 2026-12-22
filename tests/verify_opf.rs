@@ -424,10 +424,34 @@ fn every_generator_fixed_is_an_error() {
         g[PMIN] = p;
         g[PMAX] = p;
     }
+    let want = "OPF needs a generator in service with PMIN below PMAX.";
+    assert_eq!(run(&case).unwrap_err(), want);
+    // one rounding step apart is fixed too, as the solver sees it per unit
+    case.gen
+        .iter_mut()
+        .for_each(|g| g[PMAX] = g[PMIN].next_up());
+    assert_eq!(run(&case).unwrap_err(), want);
+    // MATPOWER solves it
+    let mips = std::fs::read_to_string(dir().join("opf_mips.json")).unwrap();
+    let mips: Value = serde_json::from_str(&mips).unwrap();
+    assert_eq!(mips["case9_fixed"]["success"], 1);
+}
+
+#[test]
+fn an_inline_generator_without_pmax_is_an_error() {
+    let y = "buses: [{id: 1, type: slack}, {id: 2, type: pq, pd: 10}]\nbranches: [{from: 1, to: 2, r: 0, x: 0.05}]\ngens: [{bus: 1, cost: [1, 0]}]\n";
+    let case = |y: &str| {
+        serde_saphyr::from_str::<Inline>(y)
+            .unwrap()
+            .to_case()
+            .unwrap()
+    };
     assert_eq!(
-        run(&case).unwrap_err(),
-        "OPF needs a generator in service with PMIN below PMAX."
+        run(&case(y)).unwrap_err(),
+        "OPF needs PMAX for every generator in service. g0 has none."
     );
+    let r = ok(&case(&y.replace("cost:", "pmax: 50, cost:")));
+    assert!((r.gens[0].pg_mw - 10.0).abs() < 1e-6);
 }
 
 /// Review Focus 3.
@@ -503,11 +527,14 @@ fn an_infinite_generator_limit_is_an_error() {
     case.gen[1][PMAX] = f64::INFINITY;
     assert_eq!(
         run(&case).unwrap_err(),
-        "OPF needs finite PMIN and PMAX for every generator in service. g1 has PMIN 10 and PMAX inf."
+        "OPF needs finite PMIN and PMAX for every generator in service. g1 has no finite PMAX."
     );
     case.gen[1][PMAX] = 300.0;
     case.gen[1][PMIN] = f64::NEG_INFINITY;
-    assert!(run(&case).unwrap_err().contains("g1 has PMIN -inf"));
+    assert_eq!(
+        run(&case).unwrap_err(),
+        "OPF needs finite PMIN and PMAX for every generator in service. g1 has no finite PMIN."
+    );
 }
 
 fn finite(v: &Value) -> bool {

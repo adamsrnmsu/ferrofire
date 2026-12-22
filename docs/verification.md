@@ -360,6 +360,7 @@ hold the rows, tests and tolerances). `tests/it_studio/verification_doc.rs` fail
 | Ybus construction: branch pi model, charging, tap ratio and phase shift, bus shunts | Power flow |
 | Branch flows (PF/QF/PT/QT) and losses | Power flow |
 | DC power flow (makeBdc, dcpf) and the dc_fallback publish | Power flow |
+| DC sensitivity factors: PTDF (makePTDF) and LODF (makeLODF) of the reference island | Power flow |
 | Island handling: one reference per island, ranking, per-island solve, dead (de-energized) buses | Islands |
 | Sparse LU linear solve (Gilbert-Peierls left-looking, partial pivoting, minimum-degree column order, singularity threshold 1e-13) | Power flow |
 | Case construction from a model file: parsing .py/.m/inline YAML and per-unit conversion | Power flow |

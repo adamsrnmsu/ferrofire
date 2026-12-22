@@ -14,6 +14,7 @@ use super::pf::{bustypes, ext2int, make_bdc, reachable};
 use super::{runpf_retry, Snapshot};
 use serde::Serialize;
 
+/// The most items a list of `Sens` holds.
 pub const SENS_TOP: usize = 10;
 pub const FEEDER_DC: &str =
     "PTDF and LODF cover balanced cases. A feeder report has voltage and current only.";
@@ -49,7 +50,8 @@ pub fn dc_factors(case: &Case) -> Result<Dc, String> {
         .flat_map(|&r| keep.iter().map(move |&c| bm[r * nb + c]))
         .collect();
     let csc = lu::Csc::from_dense(&a, keep.len());
-    let f = lu::refactor(&lu::order(&csc), &csc)?;
+    let f = lu::refactor(&lu::order(&csc), &csc)
+        .map_err(|_| "DC factors: the network matrix is singular".to_string())?;
     // ponytail: dense rows (branches x buses), about 2000 buses as pf.rs; sparse rows when bigger cases come
     let h = (0..net.br.len())
         .map(|k| {
@@ -136,15 +138,20 @@ pub struct Screen {
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct OutageShare {
     pub element: String,
+    /// MW moved onto the branch per MW that `element` carried.
     pub lodf: f64,
+    /// The estimated flow of the branch after the outage.
     pub flow_mw: f64,
+    /// Percent of the rating at that flow; `None` with no rating.
     pub loading: Option<f64>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Sens {
     pub branch: String,
+    /// The base AC flow, positive from the from bus.
     pub flow_mw: f64,
+    /// PTDF of buses and generators: MW on the branch per MW injected there.
     pub buses: Vec<(String, f64)>,
     pub gens: Vec<(String, f64)>,
     pub outages: Vec<OutageShare>,
@@ -194,7 +201,7 @@ pub fn screen(s: &Snapshot) -> Result<Screen, String> {
                 worst: None,
                 overloads: 0,
             };
-            for &l in island.iter().filter(|_| !row.splits).filter(|&&l| l != k) {
+            for &l in island.iter().filter(|&&l| !row.splits && l != k) {
                 let x = dc.lodf(l, k).map(|d| br[l][PF] + d * br[k][PF]);
                 let Some(x) = x.and_then(|x| loading(&br[l], x)) else {
                     continue;
@@ -207,14 +214,9 @@ pub fn screen(s: &Snapshot) -> Result<Screen, String> {
             row
         })
         .collect();
-    let key = |r: &ScreenRow| {
-        (
-            r.splits,
-            r.worst.as_ref().is_none(),
-            r.worst.as_ref().map_or(0.0, |w| -w.1),
-        )
-    };
-    rows.sort_by(|a, b| key(a).partial_cmp(&key(b)).unwrap());
+    // worst first, then the rows with no rated branch, then the splits
+    let x = |r: &ScreenRow| r.worst.as_ref().map_or(f64::NEG_INFINITY, |w| w.1);
+    rows.sort_by(|a, b| (a.splits.cmp(&b.splits)).then(x(b).total_cmp(&x(a))));
     Ok(Screen { rows })
 }
 
@@ -224,7 +226,7 @@ pub fn sensitivity(s: &Snapshot, branch: &str) -> Result<Sens, String> {
         .ok_or_else(|| format!("No branch `{branch}` in this power model"))?;
     let (br, dc) = base(s, |dc| {
         dc.splits(l).map(drop).ok_or(format!(
-            "`{branch}` is not in service in the reference island"
+            "`{branch}` is out of service or not connected to the reference bus"
         ))
     })?;
     let bus_row = |n: f64| s.case.bus.iter().position(|b| b[BUS_I] == n);

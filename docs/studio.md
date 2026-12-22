@@ -933,12 +933,15 @@ island without the reference bus runs on a local reference, and this ignores the
 `shunt_mw` and `shunt_mvar`, the bus shunts at their solved voltage, so generation minus load, loss and shunt is zero.
 
 In the page, press Analyze while a run is going. The panel closes when the run stops. It has the sub-tabs Buses,
-Branches, Violations and N-1 (a feeder: Nodes, Elements, Violations). Each violation has a plot button that opens its tags. In N-1, press Run N-1 to start the
-outages. Press Analyze again to take a new copy of the case.
+Branches, Violations, N-1, Stability and OPF (a feeder: Nodes, Elements, Violations). Each violation has a plot button that
+opens its tags. In Violations, press Suggest fixes to list actions for the live case. In N-1, press Run N-1 to start the
+outages, Fast DC screen for an estimate of them, or Short circuit. A row with violations has a Suggest fixes button, and its
+list is titled "Fixes with <element> out". In Branches, press Sensitivity on a row. Press Analyze again to take a new copy
+of the case.
 
 The run thread gives the server a copy of the case between two steps. The analysis then runs on other threads, and one
 core stays free for the run. For one request, N-1 does not make the run miss its steps. The server runs one N-1 at a
-time. A second request with `n1` true, or a fix search, gets 409 until the first ends. Closing the page does not stop an N-1, so it holds
+time. A second request with `n1` true gets 409 until the first ends. A fix search, a PV or QV curve and an OPF use the same slot. Closing the page does not stop an N-1, so it holds
 the slot until it ends or its budget runs out. The base report is never refused. Up to 4 runs can go at once. On a host
 with one core, N-1 uses one thread. In these cases a run can miss steps. A panic in the analysis is a 500. It does not
 stop the server or the run.
@@ -959,7 +962,7 @@ Errors:
 
 - 404: the diagram has no live run.
 - 422: the diagram has no power model, or it is a feeder and `n1` is true.
-- 409: `n1` is true and another N-1 is running. The text says to try again when it ends.
+- 409: `n1` is true and an N-1, a fix search, a PV or QV curve or an OPF is running. The text says to try again when it ends.
 - 400: the body is not valid JSON.
 
 ## Analyze: Scenarios
@@ -1046,7 +1049,7 @@ The rules, for each problem:
 | --- | --- |
 | Low voltage at a bus | Raise the voltage setpoint of the 3 nearest generators. Move the tap of a transformer at the bus. Switch on a shunt that is off. Add new shunt capacity at the bus, 10 MVAr a step (a new capacitor, not in the model). Cut the load at the bus. |
 | High voltage at a bus | The same, in the other direction. Switch on a reactor, or add new reactor capacity. No load is cut. |
-| Thermal on a branch | Move generation from the 3 generators with the lowest relief to the 3 with the highest relief, never on the slack generator. Close an out-of-service branch near the branch. Cut load at the 3 loaded buses with the highest relief. |
+| Thermal on a branch | Move generation from the 3 generators with the lowest relief to the 3 with the highest relief, never on the slack generator. When only one generator can move, it moves against the slack. Close an out-of-service branch near the branch. Cut load at the 3 loaded buses with the highest relief. |
 | Q limit of a generator | The voltage actions at its bus, and a voltage setpoint move on the generator. |
 | Island | Close an out-of-service branch that joins a dead bus to a live bus. |
 | No convergence | Close an out-of-service branch. |
@@ -1060,7 +1063,9 @@ rule uses the nearest generators and loads, as the voltage rules do. Nearest mea
 Each action is a ladder. The search tries step 1, then step 2, and so on, and it keeps the first step that works. A
 setpoint moves 0.01 pu a step for 5 steps. A tap moves 0.00625 a step for 8 steps. New shunt capacity is 5 steps of 10
 MVAr. A load cut is 10 steps of 10 percent. A redispatch is 5 steps of 10 percent of the branch flow. A switch has one
-step. A step outside its range ends the ladder. A fix never writes a tag that a base edit writes.
+step. A step outside its range ends the ladder. A fix never writes a tag that a base edit writes. This compares tag names: a
+base edit of `load-1_bus-5.mw` does not stop a fix that writes `bus-5.load_mw`, and that fix starts from the base value. A load
+or a shunt that is switched off gets no ladder, because a write to it changes nothing.
 
 A fix is kept when the solve converges, it removes the problem, and it adds no new violation. A violation is new when
 the base does not have it, or when it is worse than in the base. For an island, the dead bus count must go down. For a
@@ -1069,9 +1074,9 @@ base that does not converge, the fix must converge.
 Fixes are ranked by violations removed, then by class (setpoint, switching, redispatch, shed), then by size, then by
 text. For a base that does not converge, the fewer violations come first.
 
-The search uses the N-1 slot. While an N-1 or a fix search runs, a second request gets 409. `budget_s` is the most time
-the search may take. It is 30 by default, and the server keeps it between 1 and 120. A ladder that did not start when
-the time ran out counts in `not_run`. The reply still lists every problem.
+The search uses the N-1 slot, so a second request gets 409. No new ladder starts after `budget_s` seconds. A ladder that
+runs then still ends. `budget_s` is 30 by default, and the server keeps it between 1 and 120. A ladder that did not start
+counts in `not_run`. The reply still lists every problem.
 
 Errors:
 
@@ -1079,20 +1084,20 @@ Errors:
 - 400: an edit is a `load_scale`, or the body is not valid JSON.
 - 422: the diagram has no power model, or it is a feeder, or an edit names a tag outside the power model, or a
   read-only power tag.
-- 409: an N-1 or a fix search is running.
+- 409: an N-1, a fix search, a PV or QV curve or an OPF is running.
 
 ## Analyze: DC screen and branch sensitivity
 
 A PTDF (power transfer distribution factor) tells how much the flow of one branch changes for 1 MW more injected at a
-bus. An LODF (line outage distribution factor) tells how much of the flow of branch k moves onto branch l when k opens.
+bus. The slack bus takes that MW out. An LODF (line outage distribution factor) tells how much of the flow of branch k moves onto branch l when k opens.
 Both come from the DC model: no losses, all voltages 1 pu.
 
 The route `POST /api/diagrams/{name}/analyze/screen` estimates every branch outage at once. It takes the signed AC flows
 of one base solve and adds the LODF share of the outage branch. The MVA of a branch is the estimated MW with the base
-MVAr. Loading is against `RATE_C` when it is above 0, else `RATE_A`. A branch with no rating has no loading. The reply is
+MVAr, at its from end only. Loading is against `RATE_C` when it is above 0, else `RATE_A`. A branch with no rating has no loading. The reply is
 `{rows}`, one row for each branch in the reference island. A row has `element`, `splits`, `worst` and `overloads`.
-`worst` is `[branch, loading percent]` for the other branch with the highest loading. `overloads` counts the branches
-above 100 percent. A branch whose outage splits the grid has `splits: true`, no `worst` and 0 `overloads`. Those rows
+`worst` is the other branch with the highest loading, as `[branch, loading percent]`. `overloads` counts the branches above
+100 percent. A branch whose outage splits the grid has `splits: true`, no `worst` and 0 `overloads`. Those rows
 come last. The other rows come worst first.
 
 The route `POST /api/diagrams/{name}/analyze/sensitivity` takes `{"branch": "<device>"}`. The reply has `branch`,
@@ -1108,8 +1113,9 @@ Errors:
 
 - 404: the diagram has no live run.
 - 400: the body of `sensitivity` has no `branch`.
-- 422: the diagram has no power model, or it is a feeder, or the base solve does not converge, or the branch is not in
-  service in the reference island.
+- 422: the diagram has no power model, or it is a feeder, or the base solve does not converge, or the network matrix is
+  singular. For `sensitivity`, also when no branch has that name, or the branch is out of service or not connected to the
+  reference bus.
 
 ## Analyze: Short circuit
 
@@ -1126,7 +1132,8 @@ positive sequence are not used.
 The reply is `{rows, unreached, zero_seq, assumed}`. A row has `bus`, `kv`, `ik3_pu`, `ik3_ka`, `sk3_mva`, `ik1_pu`,
 `ik1_ka`, `z1` and `z0`. `z1` and `z0` are `[re, im]`, the diagonal of the impedance matrices in per unit. The kA
 values and `kv` are `null` when `BASE_KV` is 0. `unreached` lists the buses with no path to a grid bus. `zero_seq`
-names the buses with no path to ground in the zero sequence network. Their `ik1_pu`, `ik1_ka` and `z0` are `null`.
+names the buses with no path to ground in the zero sequence network. Their `ik1_pu`, `ik1_ka` and `z0` are `null`. When that
+network is singular, `zero_seq` says so and these three are `null` at every bus.
 `assumed` lists what still uses a default value: `grid`, and the names of the generators and branches.
 
 A case has no sequence data, so each missing value has a default.
@@ -1139,7 +1146,9 @@ A case has no sequence data, so each missing value has a default.
 | Transformer | `vector_group`, `sn_mva` | `YNyn`, `baseMVA` |
 
 The key `power.short_circuit` in a model file replaces the defaults. It works for a balanced case in a version 1 model.
-A diagram has no such key. Every field is optional. Unknown fields and unknown device names stop the model from loading.
+A diagram has no such key. Every field is optional. Unknown fields and unknown device names stop the model from loading, and so does a value outside its
+range: `rx`, `r0x0`, `rdss`, `r0` and `x0` are 0 or above, `cos_phi` is above 0 and at most 1, `b0` is any number, and the
+others are above 0. The grid is not a machine, so a `gens` entry for the generator that stands for it has no effect. Use `grid`.
 
 ```yaml
 power:
@@ -1158,6 +1167,8 @@ refuses the key.
 
 Limits:
 
+- A transformer has ratio 1. Its tap and its phase shift are not used.
+- The zero sequence of a `YNyn` transformer is fixed, as pandapower `mag0_percent` 100, `mag0_rx` 0 and `si0_hv_partial` 0.9.
 - A transformer rating defaults to `baseMVA`, not `RATE_A`, because `RATE_A` is often a placeholder.
 - A second generator on a bus, and a generator on a PQ bus, are sources. pandapower makes them `sgen` elements.
 - A branch with different `BASE_KV`, no tap and no shift is a transformer here. pandapower makes it an `impedance`.
@@ -1183,6 +1194,7 @@ reference bus takes up the rest. `Q` of a generator is not scaled.
 The reply has these fields:
 
 - `buses`: each bus as `{name, load_bus}`, in case order. A load bus is a PQ bus with no generator in service.
+- `base_load_mw`: the load of the island at the start.
 - `lam`, `load_mw`: the growth and the total load at each point. `load_mw = base_load_mw (1 + lam)`.
 - `vm`: `vm[point][bus]`, the voltage at each point, in the order of `buses`.
 - `max_lam`, `margin_mw`: the growth at the last point, and the load margin in MW (`max_lam base_load_mw`).
@@ -1200,9 +1212,10 @@ Errors:
 
 - 404: the diagram has no live run.
 - 400: the body of `qv` has no `bus`.
-- 409: an N-1, a fix search or another curve is running.
+- 409: an N-1, a fix search, another curve or an OPF is running.
 - 422: the diagram has no power model, or it is a feeder, or the base case does not converge, or no reference bus has
-  a generator in service. For `pv`, also when nothing grows or the island has no load. For `qv`, also when the bus is
+  a generator in service. For `pv`, also when nothing grows, the island has no load, or the
+  curve cannot locate the nose. For `qv`, also when the bus is
   not in the case, is not connected to a reference bus, or is not a load bus.
 
 ## Analyze: OPF
@@ -1218,7 +1231,7 @@ must have a generator in service on its reference bus.
 
 A generator block takes the parameter `cost`: the coefficients of a polynomial, highest power first, in $/h with the
 power in MW. For example `cost: [0.11, 5, 150]` is `0.11 P^2 + 5 P + 150`. The degree must be 2 or less. Every
-generator in service needs a cost and a `pmax`. A missing `pmin` is 0. Imported cases get the `cost` of each generator.
+generator in service needs a cost and a `pmax` that is not infinite. A missing `pmin` is 0. Imported cases get the `cost` of each generator.
 A generator with no `pmax` is an error, because it would stay at 0 MW. The inline `power:` form takes `cost` on each
 entry of `gens`.
 
@@ -1240,8 +1253,8 @@ Errors:
 - 404: the diagram has no live run.
 - 409: an N-1, a fix search, a curve or another OPF is running.
 - 422: the diagram has no power model, or it is a feeder (OPF covers balanced cases), or a generator in service has no
-  cost or no `pmax`, or a cost has a degree above 2, or the generators cannot meet the load inside their limits, or
-  every generator in service has `pmin` equal to `pmax`, or the solver does not converge.
+  cost, no `pmax` or an infinite `pmin` or `pmax`, or a cost has a degree above 2, or the generators cannot meet the load inside their limits, or
+  every generator in service has `pmin` equal to `pmax` (MATPOWER solves that case), or the solver does not converge.
 
 ## Security
 
