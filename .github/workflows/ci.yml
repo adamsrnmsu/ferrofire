@@ -236,10 +236,6 @@ jobs:
     runs-on: macos-15
     # A hang fails within 40 minutes instead of the 6 h default.
     timeout-minutes: 40
-    env:
-      # One test thread: the runner has 3 cores, and parallel tests that run providers and clocks starve each other.
-      # tests/ports.rs is left out: its child processes inherit this and the parent waits for them for ever.
-      RUST_TEST_THREADS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -248,6 +244,17 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
+      # The version infra/docker/Dockerfile pins for the Linux jobs; the hash is the release asset's digest on GitHub.
+      - name: Install cargo-nextest
+        env:
+          NEXTEST: 0.9.152
+          SHA256: 2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/nextest.tar.gz" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST}/cargo-nextest-${NEXTEST}-universal-apple-darwin.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/nextest.tar.gz" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/nextest"
+          tar xzf "$RUNNER_TEMP/nextest.tar.gz" -C "$RUNNER_TEMP/nextest" cargo-nextest
+          echo "$RUNNER_TEMP/nextest" >> "$GITHUB_PATH"
       - name: Build the studio editor
         working-directory: studio/web
         run: npm ci --ignore-scripts && npm run build
@@ -268,15 +275,13 @@ jobs:
           mkdir -p .cargo
           printf '[profile.release.package.ferrofire]\nopt-level = 1\n' > .cargo/config.toml
       # Unit and integration tests in one call, so the crate compiles once (the studio binary is built along with them).
-      # The skip names are unique, so applying them to every test binary is harmless.
+      # Threads and timing limits: profile ci-macos in .config/nextest.toml. Each test is its own process. Doc tests do not
+      # run (--lib and --test name none). tests/ports.rs is not in the list: it hung under RUST_TEST_THREADS=1, which this
+      # job no longer sets; it has not been tried on macOS since.
       - name: Unit and integration tests that run on macOS
         run: >-
-          cargo test --release --locked --lib --test bench --test it_misc --test it_proto --test bennu --test cli --test diagram --test dnp3_golden --test explain --test feeder --test feeder_log --test gt --test helics --test hil_diagram --test hil_fd --test iccp_net --test iec104_master --test iec61850_net --test lu --test modbus_emfile --test modbus_golden --test modbus_net --test netns --test pull --test robust --test scpi_client --test scpi_golden --test scpi_hislip --test scpi_net --test scpi_transport_golden --test simulink --test snapshots --test studio_hw --test studio_run --test studio_workspace --test trace --test water --test waterway --
-          --skip fd::input::tests::serve_receives_from_a_multicast_group
-          --skip fd::net::tests::a_serial_port_is_opened_again_after_its_session_ends
-          --skip hw::device::tests::the_thread_polls_at_its_period_and_a_disarm_does_not_wait_for_the_next_one
-          --skip hw::device::tests::a_watchdog_device_is_rewritten_every_200_ms_whatever_the_period
-          --skip step_time_and_overruns_are_reported
+          cargo nextest run --profile ci-macos --release --locked --lib --test bench --test it_misc --test it_proto --test bennu --test cli --test diagram --test dnp3_golden --test explain --test feeder --test feeder_log --test gt --test helics --test hil_diagram --test hil_fd --test iccp_net --test iec104_master --test iec61850_net --test lu --test modbus_emfile --test modbus_golden --test modbus_net --test netns --test pull --test robust --test scpi_client --test scpi_golden --test scpi_hislip --test scpi_net --test scpi_transport_golden --test simulink --test snapshots --test studio_hw --test studio_run --test studio_workspace --test trace --test water --test waterway
+          -E 'not (test(=fd::input::tests::serve_receives_from_a_multicast_group) | test(=fd::net::tests::a_serial_port_is_opened_again_after_its_session_ends) | test(=hw::device::tests::the_thread_polls_at_its_period_and_a_disarm_does_not_wait_for_the_next_one) | test(=hw::device::tests::a_watchdog_device_is_rewritten_every_200_ms_whatever_the_period) | test(=step_time_and_overruns_are_reported))'
       - name: Prune workspace artefacts from the cache
         id: prune
         # Cache housekeeping never fails a gate: if the prune fails, the cache is simply not saved.
@@ -290,7 +295,7 @@ jobs:
         with:
           path: target/release
           key: ${{ runner.os }}-${{ runner.arch }}-macos-15-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      # cargo test builds target/release/ferrofire for the integration tests; a separate cargo build here recompiled the
+      # cargo nextest builds target/release/ferrofire for the integration tests; a separate cargo build here recompiled the
       # dependencies without the dev-dependency features (1.4 to 2.8 min) for no gain.
       - name: Studio serves the editor
         run: |
