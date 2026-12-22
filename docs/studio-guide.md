@@ -31,7 +31,8 @@ says which. `ieee9` and `lock-and-dam` are diagrams; `waterway` is run-only.
 ![The studio running the IEEE 9-bus grid live, generator 3 tripped and the frequency recovering](img/studio/ieee9-live-power-diagram.png)
 
 Press **▶ Run live**. The model starts stepping in real time on the server. The right-hand panel turns into live controls, a switch or a
-number box for every writable tag, and plots fill in below. Closing the browser does not stop the run; **■ Stop** does.
+number box for every writable tag, and plots fill in below. Closing the browser does not stop the run; **■ Stop** does. The plots of the
+last run stay below until you close them.
 
 On a model with many tags, open **Tags** under a plot and type in the filter: `bus 7 v` finds `bus7.v_pu`. **Select shown** plots the matches (at most 24 per chart), **Clear** unchecks everything and **Picked only** lists just what you ticked.
 

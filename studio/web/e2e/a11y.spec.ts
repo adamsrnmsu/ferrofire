@@ -5,8 +5,8 @@ import { json, openEditor, pick, plcDiagram, removeDiagram, stopRun } from "./he
 
 const HW = "a11y-hw";
 
-// The one-line view arranges ieee9 on the server (the inspector view relies on that layout: gen_1 is covered in the
-// shipped one). Put the shipped diagram back when the file is done, so later specs start from it.
+// The one-line view arranges ieee9 on the server, and the views after it get that layout.
+// Put the shipped diagram back when the file is done, so later specs start from it.
 let shipped: unknown;
 const studio = (playwright: { request: { newContext(o: object): Promise<import("@playwright/test").APIRequestContext> } }) =>
   playwright.request.newContext({ baseURL: test.info().project.use.baseURL, extraHTTPHeaders: json });

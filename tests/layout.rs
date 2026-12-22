@@ -63,6 +63,22 @@ fn no_overlap(d: &Diagram, at: &HashMap<String, [f64; 2]>) {
     }
 }
 
+#[test]
+fn templates_open_with_no_block_on_another() {
+    for t in ferrofire::templates::all() {
+        if t.manifest.form != ferrofire::templates::Form::Diagram {
+            continue;
+        }
+        for (_, text) in ferrofire::templates::instantiate(&t, "x").unwrap() {
+            let d = parse(&text).unwrap();
+            let at: HashMap<_, _> = (d.blocks.iter())
+                .map(|b| (b.id.clone(), b.at.expect("a template block has a place")))
+                .collect();
+            no_overlap(&d, &at);
+        }
+    }
+}
+
 const CHAIN: [(&str, &str); 4] = [
     ("input", "input"),
     ("gain", "gain"),

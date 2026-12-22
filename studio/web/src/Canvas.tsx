@@ -4,6 +4,8 @@ import {
   applyNodeChanges,
   Background,
   ConnectionMode,
+  Controls,
+  MiniMap,
   ReactFlow,
   ReactFlowProvider,
   useNodesInitialized,
@@ -41,6 +43,11 @@ interface Props {
 }
 
 const PAD = 30;
+const FIT = { padding: 0.15, maxZoom: 1 };
+/** below this zoom a block's name is hard to read, so a big diagram opens on its middle; the fit button shows all of it */
+const READABLE = 0.7;
+/** a diagram this big gets a map */
+const MAP_FROM = 20;
 /** a duplicate sits this far right and down: about a block, so the copy does not hide the original */
 const DUP = 160;
 
@@ -52,7 +59,7 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
   // fit once the blocks have been measured (the fitView prop ran too early with this many handles)
   const measured = useNodesInitialized();
   useEffect(() => {
-    if (measured) void rf.fitView({ padding: 0.15, maxZoom: 1 });
+    if (measured) void rf.fitView({ ...FIT, minZoom: READABLE });
   }, [measured, rf]);
   const sel = useRef(selected);
   sel.current = selected;
@@ -77,13 +84,19 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
   useEffect(() => {
     if (fit.current === state.fit) return;
     fit.current = state.fit;
-    const h = setTimeout(() => void rf.fitView({ padding: 0.15, maxZoom: 1 }), 50);
+    const h = setTimeout(() => void rf.fitView(FIT), 50);
     return () => clearTimeout(h);
   }, [state.fit, rf]);
   // the issue pill selects a block from outside; a click already did this, so it is then a no-op
   useEffect(() => {
-    if (selected !== undefined) setNodes((ns) => ns.map((n) => (n.selected === (n.id === selected) ? n : { ...n, selected: n.id === selected })));
-  }, [selected]);
+    if (selected === undefined) return;
+    setNodes((ns) => ns.map((n) => (n.selected === (n.id === selected) ? n : { ...n, selected: n.id === selected })));
+    // the pill may name a block outside the view: bring it in at the same zoom
+    const el = document.querySelector(`.react-flow__node[data-id="${CSS.escape(selected)}"]`);
+    const [n, v] = [el?.getBoundingClientRect(), el?.closest(".react-flow")?.getBoundingClientRect()];
+    if (n && v && (n.right < v.left || n.left > v.right || n.bottom < v.top || n.top > v.bottom))
+      void rf.fitView({ nodes: [{ id: selected }], minZoom: rf.getZoom(), maxZoom: rf.getZoom() });
+  }, [selected, rf]);
 
   const onNodesChange = useCallback((c: NodeChange<BlockNodeT>[]) => setNodes((ns) => applyNodeChanges(c, ns)), []);
   const onEdgesChange = useCallback((c: EdgeChange[]) => setEdges((es) => applyEdgeChanges(c, es)), []);
@@ -204,6 +217,8 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
       proOptions={{ hideAttribution: true }}
     >
       <Background color="var(--dot)" gap={20} size={1} />
+      <Controls showInteractive={false} fitViewOptions={FIT} />
+      {nodes.length >= MAP_FROM && <MiniMap style={{ width: 150, height: 110 }} pannable zoomable nodeColor="var(--wire)" />}
       {boxes.length > 0 && (
         <ViewportPortal>
           {boxes.map((b) => (

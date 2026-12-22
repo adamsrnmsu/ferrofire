@@ -188,7 +188,8 @@ on the event stream). The page and its files need no token; the data does.
 
 It has one screen, in two states:
 
-- **Editor.** A palette of every block type (grouped, searchable, drag or click to add), the canvas, and an inspector for
+- **Editor.** A palette of every block type (grouped, searchable, drag or click to add), the canvas (zoom and fit buttons, and a
+  map from 20 blocks up; a diagram too big to read whole opens on its middle, and the fit button shows all of it), and an inspector for
   the selected block (parameters, ports, and Explain for its tags). Double-click a block (or focus it and press Enter) to select it and
   land on its parameters: the inspector scrolls the Parameters table into view and focuses the first field, closing Tutor or Lessons if
   they covered the inspector. A block with 9 or more parameters (a sensor has 11) gets a **Filter parameters** box (words must all
@@ -227,8 +228,9 @@ It has one screen, in two states:
   A page that reattaches to a run snapshots the programs it loaded, which are the run's only if the diagram has not
   changed since the run started (the live panel's "Diagram changed since start" banner covers that case).
 - **Live run.** Run live starts a run (see "Live run"). The inspector becomes a list of switches and number inputs, one
-  per writable tag, plus an event log of writes and refusals. Blocks show their output values, and rolling plots fill
-  the drawer. Reloading the page, or opening it from another browser, finds the run still going, with Stop.
+  per writable tag, plus an event log of writes and refusals. A switch is blue when on and gray when off, with its state in
+  words (`closed` or `open` for a `.closed` tag); red is for faults and errors. Blocks show their output values, and rolling plots fill
+  the drawer. After Stop the plots stay as **Last run** until you close them, open Simulate, start a run or open another diagram. Reloading the page, or opening it from another browser, finds the run still going, with Stop.
 
 The ◐ button switches between light and dark. The page follows `prefers-color-scheme` until you press it; after that the
 choice is kept in `localStorage` (`ff-theme`).
@@ -250,7 +252,7 @@ Delete (Delete or Backspace) removes the element or an empty leg, a leg left emp
 flattens. Add, delete, up and down move whole rungs; the last rung is replaced by an empty placeholder so a program is
 never undrawable. Presets, operands, comparison and math operators, a counter's reset and a contact's or coil's tag, and a contact's Edge (none, `p` or `n`, drawn as a P or N letter) edit
 in a field row under the drawing (Enter or leaving the field sends it; Enter on a selected element focuses it). Enter on a
-slot opens the picker, Escape closes it or clears the selection.
+slot opens the picker, Escape closes it, then clears the selection, then closes the dialog.
 
 Every gesture is one `set_program` with the open `rev` as `base_rev` through the store's `edit`, so a 409 and the
 server's answer show in the status line (a live region) and the drawing keeps the stored program. The editor refuses

@@ -7,7 +7,7 @@ async function run(page: import("@playwright/test").Page) {
   await openEditor(page);
   await pick(page, "ieee9");
   await page.getByRole("button", { name: "▶ Run live" }).click();
-  await expect(page.locator(".bottom svg path[stroke]").first()).toBeAttached();
+  await expect(page.locator(".drawer svg path[stroke]").first()).toBeAttached();
 }
 
 test("Open plots in a new window streams the same plot, and closing it brings the plot back", async ({ page }) => {
@@ -23,13 +23,13 @@ test("Open plots in a new window streams the same plot, and closing it brings th
   // the plot fills the 700 px window, not the 190 px of the drawer
   await expect.poll(async () => (await win.locator("svg[role=img]").first().boundingBox())!.height).toBeGreaterThan(400);
   await win.close();
-  await expect(page.locator(".bottom svg path[stroke]").first()).toBeAttached();
+  await expect(page.locator(".drawer svg path[stroke]").first()).toBeAttached();
 });
 
 test("Expand plots makes the drawer and its plots taller, and Shrink plots gives them back", async ({ page }) => {
   await run(page);
-  const h = async () => (await page.locator(".bottom").boundingBox())!.height;
-  const plot = async () => (await page.locator(".bottom svg[role=img]").first().boundingBox())!.height;
+  const h = async () => (await page.locator(".drawer").boundingBox())!.height;
+  const plot = async () => (await page.locator(".drawer svg[role=img]").first().boundingBox())!.height;
   const before = await h();
   const plotBefore = await plot();
   await page.getByRole("button", { name: "Expand plots" }).click();

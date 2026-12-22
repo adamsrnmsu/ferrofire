@@ -186,6 +186,10 @@ describe("lesson undo", () => {
       s = reducer(s, { type: "run", run: { ...r(2), stopped: "done" } });
       expect(times(s)).toEqual([1]);
     });
+    it("plotClear drops the history and keeps the pick", () => {
+      const s = reducer(reducer(st(), { type: "run", run: r(1) }), { type: "plotTags", tags: ["x"] });
+      expect(reducer(s, { type: "plotClear" }).plot).toEqual({ name: "a", hist: [], picked: ["x"] });
+    });
     it("opening another diagram drops its history and pick", () => {
       let s = reducer(reducer(st(), { type: "run", run: r(1) }), { type: "plotTags", tags: ["x"] });
       s = reducer(s, { type: "loaded", open: { ...open(1), name: "b" } });

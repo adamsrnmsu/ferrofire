@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Category, type Created, type Summary, type TemplateInfo } from "./api";
+import { Modal } from "./Modal";
 import { say, useStore } from "./store";
 
 const TITLES: Record<Category, string> = { power: "Power", water: "Water", industrial: "Industrial" };
@@ -52,58 +53,56 @@ export function TemplateDialog({ onClose }: { onClose(): void }) {
 
   const groups = Object.entries(group(all)) as [Category, TemplateInfo[]][];
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-label="New from template">
-        <h2>New from template</h2>
-        {notice !== undefined ? (
-          <>
-            <p>
-              Created <b>{name}</b>. It needs data first:
-            </p>
-            <pre aria-label="Template notice">{notice}</pre>
-            <button className="btn pri" onClick={onClose}>
-              Done
-            </button>
-          </>
-        ) : (
-          <>
-            {groups.map(([cat, ts]) => (
-              <section key={cat}>
-                <h3>{TITLES[cat]}</h3>
-                {ts.map((t) => (
-                  <button key={t.name} className="btn" aria-pressed={picked?.name === t.name} onClick={() => pick(t)}>
-                    {t.title}
-                    {runOnlyLabel(t) && <span className="sub"> ({runOnlyLabel(t)})</span>}
-                  </button>
-                ))}
-              </section>
-            ))}
-            {picked && (
-              <div aria-label="Template details">
-                <p>{picked.description}</p>
-                {runOnlyLabel(picked) && <p className="sub">{runOnlyLabel(picked)}: run, plot and write tags; there is no diagram to edit.</p>}
-                <p className="sub">
-                  Source: <a href={picked.source.url} target="_blank" rel="noreferrer">{picked.source.citation}</a>. Licence: {picked.source.licence}
-                </p>
-                <p className="sub">Try first: {picked.try_first.join(" ")}</p>
-                <label className="fld">
-                  Name
-                  <input className="in wide" aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} />
-                </label>
-              </div>
-            )}
-            {error && <div className="err">{error}</div>}
-            <div className="acts">
-              <button className="btn" onClick={onClose}>
-                Cancel
-              </button>
-              <button className="btn pri" disabled={busy || !picked || !name} onClick={() => void submit()}>
-                {busy ? "Creating…" : "Create"}
-              </button>
+    <Modal label="New from template" onClose={onClose}>
+      <h2>New from template</h2>
+      {notice !== undefined ? (
+        <>
+          <p>
+            Created <b>{name}</b>. It needs data first:
+          </p>
+          <pre aria-label="Template notice">{notice}</pre>
+          <button className="btn pri" onClick={onClose}>
+            Done
+          </button>
+        </>
+      ) : (
+        <>
+          {groups.map(([cat, ts]) => (
+            <section key={cat}>
+              <h3>{TITLES[cat]}</h3>
+              {ts.map((t) => (
+                <button key={t.name} className="btn" aria-pressed={picked?.name === t.name} onClick={() => pick(t)}>
+                  {t.title}
+                  {runOnlyLabel(t) && <span className="sub"> ({runOnlyLabel(t)})</span>}
+                </button>
+              ))}
+            </section>
+          ))}
+          {picked && (
+            <div aria-label="Template details">
+              <p>{picked.description}</p>
+              {runOnlyLabel(picked) && <p className="sub">{runOnlyLabel(picked)}: run, plot and write tags; there is no diagram to edit.</p>}
+              <p className="sub">
+                Source: <a href={picked.source.url} target="_blank" rel="noreferrer">{picked.source.citation}</a>. Licence: {picked.source.licence}
+              </p>
+              <p className="sub">Try first: {picked.try_first.join(" ")}</p>
+              <label className="fld">
+                Name
+                <input className="in wide" aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} />
+              </label>
             </div>
-          </>
-        )}
-      </div>
-    </div>
+          )}
+          {error && <div className="err">{error}</div>}
+          <div className="acts">
+            <button className="btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button className="btn pri" disabled={busy || !picked || !name} onClick={() => void submit()}>
+              {busy ? "Creating…" : "Create"}
+            </button>
+          </div>
+        </>
+      )}
+    </Modal>
   );
 }

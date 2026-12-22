@@ -68,7 +68,7 @@ export function RunPanel({ onClose }: { onClose(): void }) {
   };
   const analog = trace ? normalize(series(names.filter((n) => kind(n) === "analog")), norm, rating) : { lines: [], skipped: [] };
   return (
-    <div className="bottom sim">
+    <div className="drawer sim">
       <div className="simin">
         <div className="bar">
           <b>Simulate</b>

@@ -14,44 +14,44 @@ dt: 0.1
 params: {A1: 28, A2: 32, A3: 28, A4: 32, a1: 0.071, a2: 0.057, a3: 0.071, a4: 0.057, g: 981}
 blocks:
   # ---- inputs ------------------------------------------------------------------------------------------------------
-  - {id: g1,   type: input, params: {tag: valve.gamma1, kind: analog, default: 0.70, min: 0, max: 1}, at: [0, 0]}
-  - {id: g2,   type: input, params: {tag: valve.gamma2, kind: analog, default: 0.60, min: 0, max: 1}, at: [0, 80]}
-  - {id: k1,   type: input, params: {tag: pump1.k, kind: analog, default: 3.33, min: 0}, at: [0, 160]}
-  - {id: k2,   type: input, params: {tag: pump2.k, kind: analog, default: 3.35, min: 0}, at: [0, 240]}
-  - {id: sp1,  type: input, params: {tag: h1.sp, kind: analog, default: 12.4, min: 0}, at: [0, 320]}
-  - {id: sp2,  type: input, params: {tag: h2.sp, kind: analog, default: 12.7, min: 0}, at: [0, 400]}
-  - {id: auto, type: input, params: {tag: loop.auto, kind: binary, default: 1}, at: [0, 480]}
-  - {id: vm1,  type: input, params: {tag: pump1.v_man, kind: analog, default: 3.00, min: 0, max: 10}, at: [0, 560]}
-  - {id: vm2,  type: input, params: {tag: pump2.v_man, kind: analog, default: 3.00, min: 0, max: 10}, at: [0, 640]}
+  - {id: g1,   type: input, params: {tag: valve.gamma1, kind: analog, default: 0.70, min: 0, max: 1}, at: [0, 34]}
+  - {id: g2,   type: input, params: {tag: valve.gamma2, kind: analog, default: 0.60, min: 0, max: 1}, at: [0, 138]}
+  - {id: k1,   type: input, params: {tag: pump1.k, kind: analog, default: 3.33, min: 0}, at: [0, 241]}
+  - {id: k2,   type: input, params: {tag: pump2.k, kind: analog, default: 3.35, min: 0}, at: [0, 356]}
+  - {id: sp1,  type: input, params: {tag: h1.sp, kind: analog, default: 12.4, min: 0}, at: [0, 460]}
+  - {id: sp2,  type: input, params: {tag: h2.sp, kind: analog, default: 12.7, min: 0}, at: [0, 564]}
+  - {id: auto, type: input, params: {tag: loop.auto, kind: binary, default: 1}, at: [0, 678]}
+  - {id: vm1,  type: input, params: {tag: pump1.v_man, kind: analog, default: 3.00, min: 0, max: 10}, at: [0, 782]}
+  - {id: vm2,  type: input, params: {tag: pump2.v_man, kind: analog, default: 3.00, min: 0, max: 10}, at: [0, 897]}
   # ---- tanks: level = integral of eq. (1) / A, held at or above 0 ----------------------------------------------------
-  - {id: d1, type: expression, params: {n: 5, expr: '(-a1*sqrt(2*g*max(in1,0)) + a3*sqrt(2*g*max(in2,0)) + in3*in4*in5)/A1'}, at: [660, 0]}
-  - {id: d2, type: expression, params: {n: 5, expr: '(-a2*sqrt(2*g*max(in1,0)) + a4*sqrt(2*g*max(in2,0)) + in3*in4*in5)/A2'}, at: [660, 120]}
-  - {id: d3, type: expression, params: {n: 4, expr: '(-a3*sqrt(2*g*max(in1,0)) + (1-in2)*in3*in4)/A3'}, at: [660, 240]}
-  - {id: d4, type: expression, params: {n: 4, expr: '(-a4*sqrt(2*g*max(in1,0)) + (1-in2)*in3*in4)/A4'}, at: [660, 360]}
-  - {id: t1, type: integrator, params: {k: 1, init: 12.4, min: 0}, at: [880, 0]}
-  - {id: t2, type: integrator, params: {k: 1, init: 12.7, min: 0}, at: [880, 120]}
-  - {id: t3, type: integrator, params: {k: 1, init: 1.8, min: 0}, at: [880, 240]}
-  - {id: t4, type: integrator, params: {k: 1, init: 1.4, min: 0}, at: [880, 360]}
+  - {id: d1, type: expression, params: {n: 5, expr: '(-a1*sqrt(2*g*max(in1,0)) + a3*sqrt(2*g*max(in2,0)) + in3*in4*in5)/A1'}, at: [660, 92]}
+  - {id: d2, type: expression, params: {n: 5, expr: '(-a2*sqrt(2*g*max(in1,0)) + a4*sqrt(2*g*max(in2,0)) + in3*in4*in5)/A2'}, at: [660, 195]}
+  - {id: d3, type: expression, params: {n: 4, expr: '(-a3*sqrt(2*g*max(in1,0)) + (1-in2)*in3*in4)/A3'}, at: [660, 310]}
+  - {id: d4, type: expression, params: {n: 4, expr: '(-a4*sqrt(2*g*max(in1,0)) + (1-in2)*in3*in4)/A4'}, at: [690, 529]}
+  - {id: t1, type: integrator, params: {k: 1, init: 12.4, min: 0}, at: [880, 92]}
+  - {id: t2, type: integrator, params: {k: 1, init: 12.7, min: 0}, at: [880, 230]}
+  - {id: t3, type: integrator, params: {k: 1, init: 1.8, min: 0}, at: [880, 368]}
+  - {id: t4, type: integrator, params: {k: 1, init: 1.4, min: 0}, at: [890, 506]}
   # ---- level loops: error, PI deviation, plus the manual voltage, clamped to 0..10 V, manual when loop.auto is off ---
-  - {id: e1,    type: sum, params: {signs: '+-'}, at: [220, 320]}
-  - {id: e2,    type: sum, params: {signs: '+-'}, at: [220, 480]}
-  - {id: ea1,   type: expression, params: {n: 2, expr: 'in1*in2'}, at: [280, 320]}
-  - {id: ea2,   type: expression, params: {n: 2, expr: 'in1*in2'}, at: [280, 480]}
-  - {id: pid1,  type: pid, params: {kp: 1.0, ki: 0.02, kd: 0, tf: 1, min: -10, max: 10}, at: [340, 320]}
-  - {id: pid2,  type: pid, params: {kp: 1.0, ki: 0.02, kd: 0, tf: 1, min: -10, max: 10}, at: [340, 480]}
-  - {id: bias1, type: sum, params: {signs: '++'}, at: [460, 320]}
-  - {id: bias2, type: sum, params: {signs: '++'}, at: [460, 480]}
-  - {id: lim1,  type: saturation, params: {min: 0, max: 10}, at: [560, 320]}
-  - {id: lim2,  type: saturation, params: {min: 0, max: 10}, at: [560, 480]}
-  - {id: sw1,   type: switch, params: {}, at: [660, 520]}
-  - {id: sw2,   type: switch, params: {}, at: [660, 640]}
+  - {id: e1,    type: sum, params: {signs: '+-'}, at: [220, 288]}
+  - {id: e2,    type: sum, params: {signs: '+-'}, at: [220, 610]}
+  - {id: ea1,   type: expression, params: {n: 2, expr: 'in1*in2'}, at: [270, 506]}
+  - {id: ea2,   type: expression, params: {n: 2, expr: 'in1*in2'}, at: [280, 828]}
+  - {id: pid1,  type: pid, params: {kp: 1.0, ki: 0.02, kd: 0, tf: 1, min: -10, max: 10}, at: [290, 391]}
+  - {id: pid2,  type: pid, params: {kp: 1.0, ki: 0.02, kd: 0, tf: 1, min: -10, max: 10}, at: [290, 713]}
+  - {id: bias1, type: sum, params: {signs: '++'}, at: [490, 518]}
+  - {id: bias2, type: sum, params: {signs: '++'}, at: [490, 632]}
+  - {id: lim1,  type: saturation, params: {min: 0, max: 10}, at: [560, 414]}
+  - {id: lim2,  type: saturation, params: {min: 0, max: 10}, at: [560, 747]}
+  - {id: sw1,   type: switch, params: {}, at: [690, 632]}
+  - {id: sw2,   type: switch, params: {}, at: [660, 851]}
   # ---- published tags ----------------------------------------------------------------------------------------------
   - {id: o_h1, type: output, params: {tag: tank1.h}, at: [1100, 0]}
-  - {id: o_h2, type: output, params: {tag: tank2.h}, at: [1100, 40]}
-  - {id: o_h3, type: output, params: {tag: tank3.h}, at: [1100, 80]}
-  - {id: o_h4, type: output, params: {tag: tank4.h}, at: [1100, 120]}
-  - {id: o_v1, type: output, params: {tag: pump1.v}, at: [1100, 520]}
-  - {id: o_v2, type: output, params: {tag: pump2.v}, at: [1100, 560]}
+  - {id: o_h2, type: output, params: {tag: tank2.h}, at: [1100, 103]}
+  - {id: o_h3, type: output, params: {tag: tank3.h}, at: [1100, 322]}
+  - {id: o_h4, type: output, params: {tag: tank4.h}, at: [1100, 218]}
+  - {id: o_v1, type: output, params: {tag: pump1.v}, at: [1100, 656]}
+  - {id: o_v2, type: output, params: {tag: pump2.v}, at: [1100, 770]}
 wires:
   # tank 1: h1, h3, gamma1, k1, v1;  tank 2: h2, h4, gamma2, k2, v2;  tank 3: h3, gamma2, k2, v2;  tank 4: h4, gamma1, k1, v1
   - {from: t1.out, to: d1.in1}

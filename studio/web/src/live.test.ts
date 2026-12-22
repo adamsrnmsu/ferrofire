@@ -1,3 +1,4 @@
+import { switchWord } from "./LivePanel";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -33,6 +34,13 @@ describe("controls", () => {
       { tag: "load", kind: "number", min: 0, max: 100 },
       { tag: "free", kind: "number", min: null, max: null },
     ]);
+  });
+});
+
+describe("switchWord", () => {
+  it("names a breaker closed or open, and anything else on or off", () => {
+    expect([true, false].map((on) => switchWord("br23.closed", on))).toEqual(["closed", "open"]);
+    expect([true, false].map((on) => switchWord("bus-1.active", on))).toEqual(["on", "off"]);
   });
 });
 
