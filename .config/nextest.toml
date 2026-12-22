@@ -32,3 +32,13 @@ test-group = 'helics'
 [[profile.default.overrides]]
 filter = 'binary(studio_analyze) & test(/keeps_its_budget|keeps_the_run_budget/)'
 threads-required = 4
+
+# The macOS CI job (3-core runner): one test per core. Each test is its own process.
+[profile.ci-macos]
+test-threads = 3
+fail-fast = false
+
+# The tests with the tightest wall-clock limits run alone, as every test did when this job ran one test thread.
+[[profile.ci-macos.overrides]]
+filter = 'binary(studio_run) | binary(studio_hw) | test(/^hw::device::/)'
+threads-required = "num-test-threads"
