@@ -259,7 +259,7 @@ impl Module for Outstation {
     }
 
     async fn run(self, store: Store, stop: CancellationToken) {
-        let bound = match net::bind(&self.endpoint, &net::Serial::default()).await {
+        let bound = match net::bind(&self.endpoint).await {
             Ok(b) => b,
             Err(e) => {
                 self.log.log(
@@ -288,7 +288,7 @@ impl Module for Outstation {
             net::Bound::Tcp(l) => accept(l, ctx).await,
             net::Bound::Udp(s) => udp(s, ctx).await,
             #[cfg(feature = "proto-serial")]
-            net::Bound::Serial(path, port) => serial(&path, port, ctx).await,
+            net::Bound::Serial(path) => serial(&path, ctx).await,
         }
     }
 }
@@ -365,21 +365,13 @@ async fn udp(sock: tokio::net::UdpSocket, ctx: Ctx) {
 
 /// Serve the one master on a serial port until `stop` (no CloseNew slot: the port is one connection).
 #[cfg(feature = "proto-serial")]
-async fn serial(path: &str, port: tokio_serial::SerialStream, ctx: Ctx) {
+async fn serial(path: &str, ctx: Ctx) {
     let session = |c| serve(c, ctx.clone());
     let report = |e: &str| {
         ctx.log
-            .log("error", "dnp3 serial", format!("{e}; retrying"))
+            .say("error", "dnp3 serial", &format!("{e}; retrying"))
     };
-    net::serial_loop(
-        path,
-        &net::Serial::default(),
-        port,
-        &ctx.stop,
-        session,
-        report,
-    )
-    .await;
+    net::serial_loop(path, &net::Serial::default(), &ctx.stop, session, report).await;
 }
 
 /// Frees the one master slot when the connection task ends, however it ends.

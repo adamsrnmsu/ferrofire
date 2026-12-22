@@ -200,7 +200,7 @@ impl Module for Server {
     }
 
     async fn run(self, store: Store, stop: CancellationToken) {
-        let bound = match net::bind(&self.endpoint, &self.line.serial).await {
+        let bound = match net::bind(&self.endpoint).await {
             Ok(b) => b,
             Err(e) => {
                 self.log.log(
@@ -224,7 +224,7 @@ impl Module for Server {
                 return tracing::error!("modbus-server: udp:// is DNP3 only");
             }
             #[cfg(feature = "proto-serial")]
-            net::Bound::Serial(path, port) => {
+            net::Bound::Serial(path) => {
                 let session = |c| {
                     serve(
                         c,
@@ -235,8 +235,8 @@ impl Module for Server {
                         stop.clone(),
                     )
                 };
-                let report = |e: &str| log.log("error", "modbus serial", format!("{e}; retrying"));
-                return net::serial_loop(&path, &line.serial, port, &stop, session, report).await;
+                let report = |e: &str| log.say("error", "modbus serial", &format!("{e}; retrying"));
+                return net::serial_loop(&path, &line.serial, &stop, session, report).await;
             }
         };
         let on_conn = |stream: TcpStream| {

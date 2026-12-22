@@ -15,7 +15,7 @@ The only dependency is `tokio-serial` (feature `proto-serial`, default on; no ud
 application layers, the 104 client the server's APCI and ASDU codec (`src/fd/proto/modbus/client.rs`, `src/fd/proto/dnp3/master.rs`,
 `src/fd/proto/iec104/client.rs` and `client_shell.rs`, shared parts in `src/fd/proto/client.rs`), and the command interface is a `zeromq` REP socket (`src/fd/cmdif.rs`).
 
-**Serial endpoints.** An `<endpoint>` without `tcp://` is a device path. `net::connect` opens it with `net::open_serial` (`src/fd/net.rs`). The port runs at 9600 8N1, no flow control, raw, unless `<baud>`, `<parity>` and `<stop-bits>` say otherwise (Modbus only). A bad value is a config error that names the endpoint. Stock bennu ignores these keys, so the same XML still loads there.
+**Serial endpoints.** An `<endpoint>` without `tcp://` is a device path. `net::connect` opens it with `net::open_serial` (`src/fd/net.rs`). The port runs at 9600 8N1, no flow control, raw, unless `<baud>`, `<parity>` and `<stop-bits>` say otherwise (Modbus only). A bad value is a config error that names the endpoint. Stock bennu ignores these keys, so the same XML still loads there. A Modbus or DNP3 server whose device cannot be opened logs it once and tries again, after 100 ms at first and then up to once a second, so the device may appear after ferrofire starts.
 
 Modbus uses MBAP framing on the port by default: no slave byte and no CRC, as stock does (`SerialChannel.cpp`). `<framing>rtu</framing>` selects RTU framing instead. It needs a serial endpoint. Stock stores 9600 8N1 and never applies it, so its port runs at the OS defaults and ours at 9600 8N1. The request timeout is 1000 ms as on TCP (stock `SerialClient.hpp`).
 
