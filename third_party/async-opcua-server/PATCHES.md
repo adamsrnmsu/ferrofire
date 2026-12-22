@@ -12,10 +12,12 @@ The patch also compares the status. The test `tests/it_fd/opcua_server.rs` cover
 
 ## 2. A value held by the sampling interval is sent when no new change comes
 
-Files: `src/subscriptions/subscription.rs` in `tick_monitored_items`, and `src/subscriptions/monitored_item.rs` (`has_skipped_value`).
+Files: `src/subscriptions/subscription.rs` in `notify_data_value`, `release_held_values`, `tick` and `tick_monitored_items`, and `src/subscriptions/monitored_item.rs` (`has_skipped_value`).
 
 The crate holds a change that comes sooner than the sampling interval after the last one. It moves the source timestamp of the held value to the next sample. A publish tick sends the held value only when that time has come. But each tick removed the item from the set of notified items, also when the held value was not due yet. Then only a new change sent the held value. When the held value was the last change, the client kept the old value. FUXA samples at 1000 ms, and the gateway changes a node about once a second. So FUXA showed 14.525 for 51 s while the lock level stood at 15 (bead ferrofire-z9mh.28).
 
-The patch keeps the item in the set while it holds a value. While the item waits, the subscription sends no keep-alive. For a normal sampling interval and a steady clock, the wait is one sampling interval at most. The test `a_last_change_inside_the_sampling_interval_still_comes` in `tests/it_fd/opcua_server.rs` covers it.
+The patch keeps the items that hold a value in their own set, `held_monitored_items`. At each publish tick, `release_held_values` queues every held value whose time has come and marks its item as notified. An item that waits is not in the set of notified items, so the subscription still sends keep-alives (bead ferrofire-z9mh.31). This is also true when the wait has no end, for example with a very long sampling interval.
+
+These tests in `tests/it_fd/opcua_server.rs` cover it: `a_last_change_inside_the_sampling_interval_still_comes` and `a_held_value_does_not_stop_keep_alives`. Two unit tests in `src/subscriptions/subscription.rs` check the exact publish times: `a_held_value_does_not_stop_keep_alives` and `a_new_value_after_a_due_one_is_held_in_its_place`. The gates do not run the tests of this crate (bead ferrofire-mhto). Run them in this folder with `cargo test --lib subscriptions`.
 
 These patches are local only. The project does not send patch 1 upstream (user decision, 2026-12-12). Nobody has decided yet whether to send patch 2 upstream. When you update the crate, apply the patches again, or remove this folder if a release fixes the bugs.
