@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   state: {} as Record<string, unknown>,
   sent: [] as unknown[][],
   refuse: undefined as string | undefined,
+  /** The answer of the server waits for this. */
+  hold: undefined as Promise<void> | undefined,
 }));
 const w = vi.hoisted(() => ({ writes: [] as unknown[], downloads: [] as string[][], refused: [] as { tag: string; reason: string }[], fail: undefined as string | undefined }));
 vi.mock("./live", () => ({
@@ -35,6 +37,7 @@ vi.mock("./store", () => ({
         const names = [...doc.getElementsByTagName("pou")].map((p) => p.getAttribute("name")!.toLowerCase());
         for (const n of op.into !== undefined ? [op.into] : names) programs[n] = { vars: [], rungs: [[{ coil: "z" }]] };
       } else if (op.op === "set_program") programs[op.name] = op.program;
+      await h.hold;
       o?.done?.();
     },
   }),
@@ -76,6 +79,7 @@ beforeEach(async () => {
   w.refused = [];
   w.fail = undefined;
   h.refuse = undefined;
+  h.hold = undefined;
   set(structuredClone(base));
   host = document.createElement("div");
   document.body.append(host);
@@ -105,6 +109,21 @@ describe("ladder dialog", () => {
     await mount();
     const slots = [...host.querySelectorAll('svg [data-path*=".s"]')].map((g) => g.getAttribute("aria-label"));
     expect(new Set(slots).size).toBe(slots.length);
+  });
+
+  it("a place picked while an edit is saved stays picked", async () => {
+    let answer = () => {};
+    h.hold = new Promise((ok) => (answer = ok));
+    await click(at("r0.0"));
+    await key("b"); // Branch picks the new empty leg when it is saved
+    await click(at("r0.s1"));
+    await act(async () => answer());
+    expect(h.sent).toHaveLength(1);
+    expect(at("r0.s1").getAttribute("aria-selected")).toBe("true");
+    // with no click in between, the new leg is picked
+    await click(at("r0.1"));
+    await key("b");
+    expect(at("r0.1.1.s0").getAttribute("aria-selected")).toBe("true");
   });
 
   it("arrows move between elements and slots, Escape clears", async () => {
