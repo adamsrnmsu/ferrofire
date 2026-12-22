@@ -30,24 +30,22 @@ RUN mkdir -p /out/bin /out/licenses \
 
 # Independent TASE.2/ICCP stacks (ICCP conformance, both directions). Young projects, possibly AI-assisted: agreement with them is evidence, not proof.
 # Each runs as its own process; they are never in ferrofire's Cargo graph and none of their code is copied. Pinned by commit.
-#   igs-iec-tase2 + igs-iso9506-mms (aklira), Apache-2.0: igstase2-server, igstase2-client (the MMS stack is a sibling path dependency)
+#   igs-iec-tase2 + igs-iso9506-mms (aklira), Apache-2.0: igstase2-server, igstase2-client. Both repositories were deleted from GitHub (404 on
+#     2026-12-22), so the binaries come from our own published testpeers image, which built them from igs-iec-tase2 66a7a581 and
+#     igs-iso9506-mms 075a7984. Keep the v0.0.0-test.1 package version on GHCR: it is the only copy we know of.
 #   telcon-tase2 (janfietz), MIT OR Apache-2.0: tase2-server and tase2-client, the JSON-controlled daemons of crates/tase2-test-tools
+FROM ghcr.io/adamsrnmsu/ferrofire-testpeers:v0.0.0-test.1@sha256:ef2cb2427034492b3e3e59e79384c56654cd46c0bbf6e3aefa7c18962f2bbee7 AS igspeers
+
 FROM rust:1-trixie AS rustpeers
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates >/dev/null
-ARG IGS_TASE2=66a7a581b109e33a098aa234f25f832a178ac5b4
-ARG IGS_MMS=075a7984564e18b288646e43d01417d1148b9730
 ARG TELCON=c84e119564d80d2b5484fbb211ff0565945104c5
 RUN fetch() { git init -q "$3" && git -C "$3" fetch -q --depth 1 "$1" "$2" && git -C "$3" checkout -q FETCH_HEAD; } \
- && fetch https://github.com/aklira/igs-iec-tase2 $IGS_TASE2 /src/igs-iec-tase2 \
- && fetch https://github.com/aklira/igs-iso9506-mms $IGS_MMS /src/igs-iso9506-mms \
  && fetch https://github.com/janfietz/telcon-tase2 $TELCON /src/telcon-tase2
-RUN cd /src/igs-iec-tase2 && cargo build --release --locked -p igstase2-server -p igstase2-client >/dev/null 2>&1 \
- || (cd /src/igs-iec-tase2 && cargo build --release -p igstase2-server -p igstase2-client 2>&1 | tail -20; false)
 RUN cd /src/telcon-tase2 && cargo build --release --locked -p tase2-test-tools --bins >/dev/null 2>&1 \
  || (cd /src/telcon-tase2 && cargo build --release -p tase2-test-tools --bins 2>&1 | tail -20; false)
 RUN mkdir -p /out/bin /out/licenses \
- && cp /src/igs-iec-tase2/target/release/igstase2-server /src/igs-iec-tase2/target/release/igstase2-client /src/telcon-tase2/target/release/tase2-server /src/telcon-tase2/target/release/tase2-client /out/bin/ \
- && cp /src/igs-iec-tase2/LICENSE /out/licenses/igs-APACHE-2.0 && cp /src/telcon-tase2/LICENSE-MIT /out/licenses/telcon-MIT && cp /src/telcon-tase2/LICENSE-APACHE /out/licenses/telcon-APACHE-2.0; ls /out/licenses /out/bin
+ && cp /src/telcon-tase2/target/release/tase2-server /src/telcon-tase2/target/release/tase2-client /out/bin/ \
+ && cp /src/telcon-tase2/LICENSE-MIT /out/licenses/telcon-MIT && cp /src/telcon-tase2/LICENSE-APACHE /out/licenses/telcon-APACHE-2.0; ls /out/licenses /out/bin
 
 # otfabric/go-iec61850 v1.16.2 (MIT): a Go MMS + GOOSE stack independent of libiec61850 and iec61850-rs. goiec/ is our ~100-line client over it
 # (go.sum pins the module graph); it runs as its own process (qa/conformance/iec61850) and is never in ferrofire's Cargo graph.
@@ -135,4 +133,6 @@ COPY --from=build /out/bin/ /usr/local/bin/
 COPY --from=build /out/licenses/ /usr/share/doc/ferrofire-testpeers/
 COPY --from=scpipeer /out/bin/ /usr/local/bin/
 COPY --from=scpipeer /out/licenses/ /usr/share/doc/ferrofire-testpeers/
+COPY --from=igspeers /usr/local/bin/igstase2-server /usr/local/bin/igstase2-client /usr/local/bin/
+COPY --from=igspeers /usr/share/doc/ferrofire-testpeers/igs-APACHE-2.0 /usr/share/doc/ferrofire-testpeers/
 CMD ["bash"]
