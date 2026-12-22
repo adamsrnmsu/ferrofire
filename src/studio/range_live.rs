@@ -292,7 +292,13 @@ impl Stat {
     }
 
     fn feed(&mut self, x: f64) {
-        self.noise = 0.8 * self.noise + 0.2 * (x - self.last).abs();
+        // an on/off tag does not jitter: each change of it is one, however often it was switched
+        let on_off = |v: f64| v == 0.0 || v == 1.0;
+        let step = match on_off(x) && on_off(self.last) {
+            true => 0.0,
+            false => (x - self.last).abs(),
+        };
+        self.noise = 0.8 * self.noise + 0.2 * step;
         (self.min, self.max, self.last) = (self.min.min(x), self.max.max(x), x);
     }
 }
@@ -399,6 +405,8 @@ struct Live {
     out: ValuesOut,
     /// When a ledger entry for each tag was last seen, on the clock of the poll.
     last_write: BTreeMap<String, u64>,
+    /// The hosts that did not answer the last time. `retry` asks them, so that `tick` does not wait for their timeout.
+    silent: BTreeSet<String>,
     /// Tags the provider said it does not have: they are not asked for again (that drift shows in Sync).
     /// ponytail: kept until Studio restarts; a tag the provider gains later is read after a restart.
     gone: BTreeSet<String>,
@@ -497,7 +505,7 @@ impl RangeHub {
     }
 
     /// Start polling `get()`'s range, if not started. The thread ends on `disconnect`.
-    pub fn connect(self: &Arc<Self>, get: impl Fn() -> Option<Arc<Range>> + Send + 'static) {
+    pub fn connect(self: &Arc<Self>, get: impl Fn() -> Option<Arc<Range>> + Send + Sync + 'static) {
         if self.connected.swap(true, SeqCst) {
             return;
         }
@@ -509,15 +517,18 @@ impl RangeHub {
         // the plot of the new session has none of the values of the last one
         l.hist.clear();
         drop(l);
-        let (hub, me) = (self.clone(), self.epoch.fetch_add(1, SeqCst) + 1);
-        std::thread::spawn(move || {
-            while hub.connected() && hub.epoch.load(SeqCst) == me {
-                if let Some(r) = get() {
-                    hub.tick(&r, hub.now_ms());
+        let (me, get) = (self.epoch.fetch_add(1, SeqCst) + 1, Arc::new(get));
+        for poll in [Self::tick, Self::retry] {
+            let (hub, get) = (self.clone(), get.clone());
+            std::thread::spawn(move || {
+                while hub.connected() && hub.epoch.load(SeqCst) == me {
+                    if let Some(r) = get() {
+                        poll(&hub, &r, hub.now_ms());
+                    }
+                    std::thread::sleep(PERIOD);
                 }
-                std::thread::sleep(PERIOD);
-            }
-        });
+            });
+        }
     }
 
     pub fn disconnect(&self) {
@@ -613,17 +624,44 @@ impl RangeHub {
         let _ = self.tx.send(s);
     }
 
-    /// One poll of every node. Returns false, and opens nothing, unless connected with a client listening.
-    pub fn tick(&self, r: &Range, now_ms: u64) -> bool {
-        if !self.connected() || self.clients.load(SeqCst) == 0 {
+    fn watched(&self) -> bool {
+        self.connected() && self.clients.load(SeqCst) > 0
+    }
+
+    /// The devices that did (`silent` false) or did not answer the last time.
+    fn devices<'r>(&self, r: &'r Range, silent: bool) -> Vec<&'r RNode> {
+        let l = self.st.lock().unwrap();
+        (r.nodes.iter())
+            .filter(|n| n.endpoints.control.is_some() && l.silent.contains(&n.host) == silent)
+            .collect()
+    }
+
+    /// Poll the devices that did not answer the last time. Returns false, and opens nothing, unless connected with a client
+    /// listening. Half of the requests stay free for `tick`.
+    pub fn retry(&self, r: &Range, now_ms: u64) -> bool {
+        if !self.watched() {
             return false;
         }
-        let fds: Vec<&RNode> = r
-            .nodes
-            .iter()
-            .filter(|n| n.endpoints.control.is_some())
-            .collect();
-        let next = AtomicUsize::new(0);
+        let (fds, next) = (self.devices(r, true), AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..(IN_FLIGHT / 2).min(fds.len()) {
+                s.spawn(|| {
+                    while let Some(n) = fds.get(next.fetch_add(1, SeqCst)) {
+                        self.poll_fd(r, n, now_ms);
+                    }
+                });
+            }
+        });
+        true
+    }
+
+    /// One poll of the provider and of every device but the silent ones (`retry`). Returns false, and opens nothing, unless
+    /// connected with a client listening.
+    pub fn tick(&self, r: &Range, now_ms: u64) -> bool {
+        if !self.watched() {
+            return false;
+        }
+        let (fds, next) = (self.devices(r, false), AtomicUsize::new(0));
         // the provider is read while the devices are polled; what it says is applied after them, so a write seen in
         // this poll still starts its watch from the values of the poll before
         let fetched = std::thread::scope(|s| {
@@ -687,12 +725,18 @@ impl RangeHub {
         let st = self.status(r, ep);
         let res = (st.as_ref()).map(|s| provider_ok(s).map_or_else(|e| e, |_| "ok".into()));
         self.report(&n.host, self.stamp(now_ms), res.map_err(|e| e.clone()));
-        if let Ok(s) = st {
+        if let Ok(s) = &st {
             self.poll_log(r, n, ep, s["uptime_ms"].as_u64(), now_ms);
             if n.role == "opc-gateway" {
                 self.read_gateway(r, n, ep);
             }
         }
+        // last: from here on the other thread may poll this host
+        let mut l = self.st.lock().unwrap();
+        match st {
+            Ok(_) => l.silent.remove(&n.host),
+            Err(_) => l.silent.insert(n.host.clone()),
+        };
     }
 
     /// `READ=` of the tags of a gateway on its control port. The values are keyed `<host>:<tag>`: a provider tag never holds a
