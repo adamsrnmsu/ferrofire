@@ -592,7 +592,7 @@ link never draws from a dry tank (`level > 0` on its source end), so a tank stop
 | `tank` | fluid `w`; in `inflow` (optional); out `level`, `head`, `full` | `area`, `depth`, `init` (required), `elev` (0) | `level' = (inflow + flows in - flows out) / area`, kept in `[0, depth]`; `full = level >= depth - 0.01` |
 | `reservoir` | fluid `w`; in `head` (optional); out `head` | `head` (required unless the input is wired) | fixed head, never changed by flows |
 | `valve` | fluid `a`, `b`; in `cmd` (0-1), `powered` (optional); out `position`, `flow` | `cv` (required), `stroke_s` (60), `init` (0) | `position` follows `clamp(cmd, 0, 1)` at `1/stroke_s` while powered; `flow = cv * position * sq(dh)` |
-| `spillway_gate` | fluid `a`, `b`; in `cmd` (0-1), `powered`; out `opening`, `flow` | `width`, `max_open`, `crest` (required), `cd` (0.61), `stroke_s` (300), `init` (0, metres) | `opening` follows `cmd * max_open` at `max_open/stroke_s`; `flow = cd * width * opening * sqrt(2g) * sqp(ha - crest - opening / 2)` (head to the centre of the opening, so zero until `ha > crest + opening / 2`; see [water-coefficients](water-coefficients.md)) |
+| `spillway_gate` | fluid `a`, `b`; in `cmd` (0-1), `powered`; out `opening`, `flow` | `width`, `max_open`, `crest` (required), `cd` (0.61), `stroke_s` (300), `init` (0, metres) | `opening` follows `cmd * max_open` at `max_open/stroke_s`; `flow = min(weir, orifice)` with `h = ha - crest`, `x = opening`: `weir` is the weir block law at its default `cw`, `orifice = cd * width * x * sqrt(2g) * sqp(max(h - x / 2, x / 2))`. Low water runs free over the sill; see [water-coefficients](water-coefficients.md) |
 | `weir` | fluid `a`, `b`; out `flow`, `overtopping` | `length`, `crest` (required), `cw` (1.6197 = 0.95 * (2/3) * sqrt(2g/3)) | `flow = cw * length * (ha - crest) * sqp(ha - crest)` ([sources](water-coefficients.md)); `overtopping = flow > 0` |
 | `turbine` | fluid `a`, `b`; in `gate` (0-1); out `flow`, `p_mw`, `head` | `q_max`, `h_rated` (required), `eta` (0.9) | `flow = q_max * clamp(gate, 0, 1) * sqp(dh) / sqrt(h_rated)`; `head = max(dh, 0)`; `p_mw = 1000 * 9.81 * flow * head * eta / 1e6` |
 | `miter_gate` | fluid `a`, `b`; in `cmd` (binary: open), `powered`; out `position`, `open`, `closed`, `blocked`, `flow` | `cv_open` (required), `stroke_s` (90), `max_head` (0.3), `init` (0) | `position` follows `cmd` at `1/stroke_s`, but a closed gate does not start to open while `|dh| > max_head`; `flow = cv_open * position^2 * sq(dh)`; `open = position >= 0.99`, `closed = position <= 0.01`, `blocked = cmd && closed && |dh| > max_head`. Closing is always allowed. |
@@ -602,7 +602,8 @@ An unwired `powered` means always powered; a false one freezes the actuator wher
 `position`, `opening`, `x`) can be published with an `output` block of the same tag.
 
 **Stability check.** Each link has a bounded slope `k` of flow against head (valve `cv / 0.1`, miter gate `cv_open /
-0.1`, turbine `q_max / sqrt(h_rated * 0.01)`, spillway `cd * width * max_open * sqrt(2g) / 0.1`, weir
+0.1`, turbine `q_max / sqrt(h_rated * 0.01)`, spillway the larger of `cd * width * max_open * sqrt(2g) / 0.1` and its free-flow weir
+`1.6197 * width * max(1.5 * sqrt(r), 0.2)` with `r = max_open * max(1, cd * sqrt(2g) / 1.6197)`, weir
 `cw * length * max(1.5 * sqrt(max(over, 0.01)), 2 * sqrt(0.01))` with `over = elev + depth - crest` of its upstream tank). A tank needs `dt / substeps * sum(k) / area < 1`
 over the links touching it (a weir or spillway only counts on its upstream tank; reservoirs are never checked). A model
 below the bound is refused at load, for example `tank chamber needs substeps >= 4 at dt 0.1 (has 1)`; set `substeps`

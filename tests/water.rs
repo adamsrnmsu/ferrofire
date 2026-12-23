@@ -511,6 +511,96 @@ fn each_link_bounds_its_tank_step() {
     }
 }
 
+/// Substeps the guard asks for with a tank of area 1 at dt 0.1: the link's slope bound is below `10 * n`.
+fn bound_of(link: &str) -> f64 {
+    let e = guard(link);
+    let n = e
+        .split("substeps >= ")
+        .nth(1)
+        .and_then(|s| s.split(' ').next());
+    n.map_or(10.0, |n| 10.0 * n.parse::<f64>().expect("a count"))
+}
+
+/// The steepest `d flow / d head` of the gate, at every opening, over heads up to 4 `max_open`.
+fn steepest(cd: f64, width: f64, max: f64) -> f64 {
+    let mut steep = 0.0_f64;
+    for part in [0.1, 0.5, 1.0] {
+        let gate = format!(
+            "{{id: s, type: spillway_gate, params: {{width: {width}, max_open: {max}, crest: 0, cd: {cd}, init: {}}}}}",
+            part * max
+        );
+        let mut m = load(
+            &[
+                "{id: up, type: reservoir}",
+                "{id: dn, type: reservoir, params: {head: -1}}",
+                &gate,
+                &input("h", 0.0),
+                &input("c", part),
+            ],
+            &[
+                "{from: s.a, to: up.w}",
+                "{from: s.b, to: dn.w}",
+                "{from: h.out, to: up.head}",
+                "{from: c.out, to: s.cmd}",
+            ],
+        );
+        let dh = (4.0 * max).max(0.04) / 800.0;
+        let mut last = 0.0;
+        for i in 1..=800 {
+            m.apply_writes(&[("h".into(), Value::Analog(f64::from(i) * dh))]);
+            run(&mut m, 1);
+            let q = peek(&m, "s.flow");
+            assert!(q >= last - 1e-9 * q, "falls: cd {cd} max {max} h {i}*{dh}");
+            steep = steep.max((q - last) / dh);
+            last = q;
+        }
+    }
+    steep
+}
+
+#[test]
+fn spillway_slope_bound_covers_the_free_flow_weir() {
+    for cd in [0.05, 0.3, 0.61, 1.0, 3.0] {
+        for width in [1.0, 1000.0] {
+            for max in [0.001, 0.012, 0.1, 1.0, 10.0] {
+                let gate = format!(
+                    "type: spillway_gate, params: {{width: {width}, max_open: {max}, crest: 0, cd: {cd}}}"
+                );
+                let (steep, bound) = (steepest(cd, width, max), bound_of(&gate));
+                assert!(
+                    steep <= bound,
+                    "cd {cd} w {width} max {max}: {steep} > {bound}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_small_or_weak_gate_is_bounded_by_its_weir() {
+    // the orifice term alone would ask for 325 and 23
+    for (link, n) in [
+        (
+            "type: spillway_gate, params: {width: 10000, max_open: 0.001, crest: 0}",
+            324,
+        ),
+        (
+            "type: spillway_gate, params: {width: 10000, max_open: 0.012, crest: 0}",
+            344,
+        ),
+        (
+            "type: spillway_gate, params: {width: 100, max_open: 1, crest: 0, cd: 0.05}",
+            25,
+        ),
+    ] {
+        let e = guard(link);
+        assert!(
+            e.contains(&format!("tank t needs substeps >= {n} at dt 0.1")),
+            "{link}: {e}"
+        );
+    }
+}
+
 const VESSEL: &str = "{id: v, type: vessel, params: {n: 2, at: [100, 200], length: 300, speed: 5}}";
 
 /// A vessel with the two barrier commands and an optional `go` input wired.
