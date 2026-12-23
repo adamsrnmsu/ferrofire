@@ -12,7 +12,7 @@ use super::case::*;
 use super::lu::Csc;
 use super::pf::{
     branch_y, bustypes, initial_voltages, jacobian, lu_solve_csc, make_sbus, make_ybus, matvec,
-    mismatch, newtonpf, norm_inf, step_voltages, Net, Opts, Ybus,
+    mismatch, newton_retry, newtonpf, norm_inf, step_voltages, Net, Opts, Ybus,
 };
 use super::sc::{bus_name, island};
 use num_complex::Complex64 as C;
@@ -87,10 +87,11 @@ fn solve(g: &Grid, v0: &[C], (pv, pq): (&[usize], &[usize])) -> Option<Vec<C>> {
     }
 }
 
-/// The island of `case` and its base case solved by Newton from the case VM and VA, generator buses at VG.
+/// The island of `case` and its base case solved by Newton from the case VM and VA, generator buses at VG,
+/// with the shifted retry of the power flow.
 fn base(case: &Case, what: &str) -> Result<Grid, String> {
     let (net, unreached) = island(case, what)?;
-    let (_, pv, pq) = bustypes(&net)?;
+    let (ref_, pv, pq) = bustypes(&net)?;
     let ybus = make_ybus(&net, &branch_y(&net));
     let sbus = make_sbus(&net);
     let v0 = initial_voltages(&net, &pq);
@@ -103,8 +104,11 @@ fn base(case: &Case, what: &str) -> Result<Grid, String> {
         pq,
         v: vec![],
     };
-    g.v = solve(&g, &v0, (&g.pv, &g.pq))
-        .ok_or_else(|| format!("{what}: the base case does not converge"))?;
+    let sets = (&ref_[..], &g.pv[..], &g.pq[..]);
+    g.v = match newton_retry(&g.net, (&g.ybus, &g.sbus, &v0), sets, &Opts::default()) {
+        Ok((v, true)) => v,
+        _ => return Err(format!("{what}: the base case does not converge")),
+    };
     Ok(g)
 }
 
@@ -432,6 +436,12 @@ mod tests {
             steps,
             rollbacks,
         }
+    }
+
+    #[test]
+    fn a_flat_case_behind_several_shifts_has_a_base_case() {
+        let pv = pv_curve(&crate::power::pf::tests::shifted_feeder()).unwrap();
+        assert!(pv.lam.len() > 1);
     }
 
     #[test]

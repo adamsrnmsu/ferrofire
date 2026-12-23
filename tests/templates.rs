@@ -488,6 +488,53 @@ fn ieee14_opening_the_bus_1_to_2_breaker_moves_the_flow_to_line_1_5() {
     assert!(analog(&m, "flow.line_1_5") > before + 50.0);
 }
 
+/// The template solves to the committed case's published values, at the tolerances of
+/// `verify_power::kundur_two_area_load_flow_matches_the_book` (half a printed unit; G2..G4 angles one printed unit).
+#[test]
+fn kundur_two_area_template_matches_the_book() {
+    let p =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/committed/kundur_two_area.json");
+    let k: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+    let (mut m, _) = load("kundur-two-area");
+    run(&mut m, 5.0);
+    let unit = |key: &str| 10f64.powi(-(k[format!("{key}_digits")].as_i64().unwrap() as i32));
+    for i in 0..4 {
+        let n = i + 1;
+        for (key, tag) in [
+            ("VM", format!("bus-{n}.voltage")),
+            ("VA", format!("bus-{n}.angle")),
+            ("PG", format!("generator-1_bus-{n}.mw")),
+            ("QG", format!("generator-1_bus-{n}.mvar")),
+        ] {
+            let gate = if key == "VA" && i > 0 { 1.0 } else { 0.5 };
+            let (got, want) = (analog(&m, &tag), k[key][i].as_f64().unwrap());
+            assert!(
+                (got - want).abs() <= gate * unit(key),
+                "{tag}: {got} vs printed {want}"
+            );
+        }
+    }
+    // the Dynawo run printed beside the book: all 11 voltages and angles, to its 3 decimals
+    for (key, field) in [("VM", "voltage"), ("VA", "angle")] {
+        for i in 0..11 {
+            let tag = format!("bus-{}.{field}", i + 1);
+            let want = k["dynawo_run"][key][i].as_f64().unwrap();
+            assert!((analog(&m, &tag) - want).abs() <= 0.5e-3 + 1e-9, "{tag}");
+        }
+    }
+    let transfer =
+        |m: &Model| analog(m, "branch-1_7-8.source_mw") + analog(m, "branch-2_7-8.source_mw");
+    let want = k["transfer_MW"].as_f64().unwrap();
+    assert!((transfer(&m) - want).abs() <= 0.5 * unit("transfer"));
+    // try_first: one circuit of the 7-8 pair opens and bus 8 sags
+    let before = analog(&m, "bus-8.voltage");
+    write(&mut m, "branch-1_7-8.active", 0.0);
+    run(&mut m, 1.0);
+    let after = analog(&m, "bus-8.voltage");
+    println!("bus 8: {before:.4} -> {after:.4}");
+    assert!(after < before - 0.01, "{before} -> {after}");
+}
+
 /// A feeder template written to a scratch directory with `fixture` (a committed feeder file) as its data.
 fn feeder_template_with(name: &str, fixture: &str) -> (Model, PathBuf) {
     let dir = scratch(name);
@@ -892,6 +939,37 @@ fn banshee_feeder1_matches_the_published_matpower_case_2() {
     );
 }
 
+/// The same diagram as drawn from scratch: no bus start angles, so Newton's flat start fails through the 30 degree
+/// shifts and the solver retries from them. Same answer as with the importer's angles.
+#[test]
+fn banshee_feeder1_without_start_angles_solves_to_the_same_answer() {
+    let (mut with, dir) = load("banshee-feeder1");
+    let text = std::fs::read_to_string(dir.join("banshee-feeder1.yaml")).unwrap();
+    let bare: String = (text.lines())
+        .filter(|l| !l.trim_start().starts_with("va:"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_ne!(bare, text);
+    let d = diagram::parse(&bare).unwrap();
+    let mut m = Model::load_in(&diagram::to_yaml(&d), Some(&dir)).unwrap();
+    run(&mut with, 1.0);
+    run(&mut m, 1.0);
+    assert_banshee_matches(
+        &m,
+        &BANSHEE_CASE_2,
+        (2.55, 2.9),
+        (1.5, -1.1),
+        (5e-4, 5e-4, 5e-3),
+    );
+    for (i, ..) in BANSHEE_CASE_2 {
+        for q in ["voltage", "angle"] {
+            let tag = format!("bus-{i}.{q}");
+            let (a, b) = (analog(&m, &tag), analog(&with, &tag));
+            assert!((a - b).abs() < 1e-6, "{tag}: {a} vs {b}");
+        }
+    }
+}
+
 #[test]
 fn banshee_feeder1_with_the_diesel_at_0_5_mw_matches_pypower() {
     let (mut m, _) = load("banshee-feeder1");
@@ -941,10 +1019,10 @@ fn banshee_feeder1_has_19_buses_and_18_branches() {
 }
 
 #[test]
-fn ten_templates_ship() {
+fn eleven_templates_ship() {
     let mut names: Vec<String> = all().into_iter().map(|t| t.manifest.name).collect();
     names.sort();
-    let mut want = "ieee9 ieee14 ieee13 ieee123 ieee8500 waterway lock-and-dam pump-station quadruple-tank banshee-feeder1"
+    let mut want = "ieee9 ieee14 ieee13 ieee123 ieee8500 waterway lock-and-dam pump-station quadruple-tank banshee-feeder1 kundur-two-area"
         .split(' ')
         .map(String::from)
         .collect::<Vec<_>>();

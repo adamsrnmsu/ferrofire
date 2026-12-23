@@ -1058,6 +1058,8 @@ fn compile_states(
     let (mut odes, mut towards, mut bounds) = (vec![], vec![], vec![]);
     for (st, &slot) in doc.states.0.iter().zip(slots) {
         match compile_state(st, slot, syms, v)? {
+            // a zero derivative (the close_angle latch) holds its value: left out, it costs RK4 no evaluations
+            Dynamics::Ode(o) if matches!(o.f, Node::Num(x) if x == 0.0) => {}
             Dynamics::Ode(o) => odes.push(o),
             Dynamics::Toward(t) => towards.push(t),
         }
@@ -1982,6 +1984,16 @@ mod tests {
         assert_eq!(m.get("a"), Some(Value::Analog(10.5)));
         assert_eq!(m.get("b"), Some(Value::Analog(11.5)));
         assert_eq!(m.get("f"), Some(Value::Binary(true)));
+    }
+
+    #[test]
+    fn a_state_with_a_zero_derivative_is_held_and_not_integrated() {
+        let y = "version: 1\ndt: 0.1\nstates:\n  held: {ode: \"0\", init: 3}\n  ramp: {ode: \"1\", init: 0}\n";
+        let mut m = Model::load(y).unwrap();
+        assert_eq!(m.odes.len(), 1);
+        m.step(0.1);
+        assert_eq!(m.peek("held"), Some(3.0));
+        assert!((m.peek("ramp").unwrap() - 0.1).abs() < 1e-12);
     }
 
     /// Every input of an output is a slot, so an output that reads time, a clock or a random draw is found again

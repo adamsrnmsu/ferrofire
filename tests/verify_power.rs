@@ -3,6 +3,7 @@
 //! tol 1e-12 too. A missing golden is a failure, not a skip.
 use ferrofire::power::case::*;
 use ferrofire::power::pf;
+use ferrofire::power::{Islands, Power};
 use std::path::PathBuf;
 
 const CASES: [&str; 6] = ["case9", "case14", "case30", "case57", "case118", "case300"];
@@ -238,24 +239,24 @@ fn two_bus_shifter(r: f64, x: f64, tau: f64, shift: f64, pd: f64) -> Case {
 
 #[test]
 fn lossless_shifter_matches_matpowers_branch_model() {
-    // measured 7e-15 to 1e-12 (flows, MW); gate 1e-9, a round value far above round-off, not 10x measured.
+    // measured (MW) 7.1e-15 against the formula: gate 5e-11 (1e-12 of 50 MW); 1.2e-12 against the 50 MW load: gate 1e-10, the solver stop.
     // P_f = V_f V_t sin(theta_f - theta_t - theta_shift) / (tau x), per unit on 100 MVA; the whole 50 MW load flows through it.
     for (tau, shift) in [(1.0, 10.0), (0.95, -7.0), (1.05, 25.0)] {
         let s = solved(&two_bus_shifter(0.0, 0.1, tau, shift, 50.0));
         let (vf, vt, af, at) = (s.bus[0][VM], s.bus[1][VM], s.bus[0][VA], s.bus[1][VA]);
         let pf = 100.0 * vf * vt * (af - at - shift).to_radians().sin() / (tau * 0.1);
         assert!(
-            (s.branch[0][PF] - pf).abs() < 1e-9,
+            (s.branch[0][PF] - pf).abs() < 5e-11,
             "tau {tau} shift {shift}: {} vs {pf}",
             s.branch[0][PF]
         );
-        assert!((s.branch[0][PF] - 50.0).abs() < 1e-9 && (s.branch[0][PT] + 50.0).abs() < 1e-9);
+        assert!((s.branch[0][PF] - 50.0).abs() < 1e-10 && (s.branch[0][PT] + 50.0).abs() < 1e-10);
     }
 }
 
 #[test]
 fn dc_shifter_injection_matches_the_closed_form() {
-    // measured 7e-15 to 1e-12; gate 1e-9, a round value far above round-off, not 10x measured.
+    // measured 2.8e-14 MW and 1.3e-15 deg: gates 5e-11 MW (1e-12 of 50 MW) and 2e-11 deg (near the round-off floor).
     // DC: P_f = (theta_f - theta_t - shift) / (x tau) in per unit on 100 MVA; with 50 MW through it, theta_f - theta_t = shift + 0.5 x tau.
     let (x, tau, shift) = (0.1, 0.95, 10.0_f64);
     let o = pf::Opts {
@@ -267,11 +268,11 @@ fn dc_shifter_injection_matches_the_closed_form() {
     let (af, at) = (s.case.bus[0][VA], s.case.bus[1][VA]);
     let pf = 100.0 * (af - at - shift).to_radians() / (x * tau);
     assert!(
-        (s.case.branch[0][PF] - pf).abs() < 1e-9 && (pf - 50.0).abs() < 1e-9,
+        (s.case.branch[0][PF] - pf).abs() < 5e-11 && (pf - 50.0).abs() < 5e-11,
         "{} {pf}",
         s.case.branch[0][PF]
     );
-    assert!((af - at - shift - (0.5 * x * tau).to_degrees()).abs() < 1e-9);
+    assert!((af - at - shift - (0.5 * x * tau).to_degrees()).abs() < 2e-11);
 }
 
 /// The same 2-port written from the other end: f and t swapped, shift negated, ratio inverted, r and x times tau^2 (b must be 0).
@@ -294,7 +295,8 @@ fn reversed(mut c: Case, rows: &[usize]) -> Case {
 
 #[test]
 fn reversed_shifter_branch_gives_the_same_solution() {
-    // Review Focus 5. Measured 1.7e-13 on the flows; gates 1e-9 (VM, VA) and 1e-7 (flows) are round values, not 10x measured.
+    // Review Focus 5. Measured: VM 4.4e-16, VA 2.7e-14 deg, PF 1.7e-13 MW, QF 1.6e-13 MVAr. The gates are 1e-12 of the
+    // largest value (1 pu, 17 deg, 163 MW, 11 MVAr), which is looser than 10x measured.
     let mut checked = 0;
     for name in ["case9_shift", "case14_shift"] {
         let g = golden(&format!("{name}.tight"));
@@ -308,17 +310,17 @@ fn reversed_shifter_branch_gives_the_same_solution() {
         let (a, b) = (solved(&base), solved(&reversed(base.clone(), &rows)));
         for (x, y) in a.bus.iter().zip(&b.bus) {
             assert!(
-                (x[VM] - y[VM]).abs() < 1e-9 && (x[VA] - y[VA]).abs() < 1e-9,
+                (x[VM] - y[VM]).abs() < 1e-12 && (x[VA] - y[VA]).abs() < 2e-11,
                 "{name}"
             );
         }
         for &i in &rows {
             assert!(
-                (a.branch[i][PF] - b.branch[i][PT]).abs() < 1e-7,
+                (a.branch[i][PF] - b.branch[i][PT]).abs() < 2e-10,
                 "{name} row {i}"
             );
             assert!(
-                (a.branch[i][QF] - b.branch[i][QT]).abs() < 1e-7,
+                (a.branch[i][QF] - b.branch[i][QT]).abs() < 2e-11,
                 "{name} row {i}"
             );
             checked += 1;
@@ -329,7 +331,7 @@ fn reversed_shifter_branch_gives_the_same_solution() {
     let c = two_bus_shifter(0.02, 0.1, 0.95, 10.0, 50.0);
     let (a, b) = (solved(&c), solved(&reversed(c.clone(), &[0])));
     for (x, y) in a.bus.iter().zip(&b.bus) {
-        assert!((x[VM] - y[VM]).abs() < 1e-9 && (x[VA] - y[VA]).abs() < 1e-9);
+        assert!((x[VM] - y[VM]).abs() < 1e-12 && (x[VA] - y[VA]).abs() < 2e-11);
     }
 }
 
@@ -491,6 +493,40 @@ fn a_pv_bus_past_its_q_limit_becomes_pq_at_the_limit() {
         "{} vs {want}",
         s.case.bus[1][VM]
     );
+}
+
+/// Known difference 2 (docs/verification.md). The fixture is a capture of stock bennu's PyPower provider
+/// (tests/golden/gen_bennu_pv.py, `make golden-pv-committed`): any write makes every PV bus PQ, here one to the load of PV
+/// bus 2 of case14, so Q is frozen and |V| leaves the set point. ferrofire keeps it PV, and matches PYPOWER run with the bus
+/// left PV.
+#[test]
+fn a_written_pv_bus_stays_pv_where_stock_bennu_makes_it_pq() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/committed");
+    let text = std::fs::read_to_string(dir.join("bennu_pv_write_case14.json")).unwrap();
+    let g: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let f = |v: &serde_json::Value| v.as_f64().unwrap();
+    let (before, after) = (&g["stock"]["before"], &g["stock"]["after"]);
+    let case = load_file(&dir.join("case14.py")).unwrap();
+    let mut p = Power::new(case, Islands::Fail, false, &[], &[]).unwrap();
+    let tag = |p: &Power, n: &str| p.tag_index(n).unwrap();
+    let (v, q) = (tag(&p, "bus-2.voltage"), tag(&p, "generator-1_bus-2.mvar"));
+    let set_point = f(&before["voltage"]);
+    assert!((p.get(q) - f(&before["mvar"])).abs() < 1e-4);
+
+    p.set(tag(&p, g["tag"].as_str().unwrap()), f(&g["value"]));
+    p.solve();
+
+    // stock: PV (2) buses 2, 3, 6 and 8 all became PQ (1); at bus 2, Q did not move and |V| did
+    assert_eq!(before["pv_bus_types"], serde_json::json!([2, 2, 2, 2]));
+    assert_eq!(after["pv_bus_types"], serde_json::json!([1, 1, 1, 1]));
+    assert!((f(&after["mvar"]) - f(&before["mvar"])).abs() < 1e-9);
+    assert!((f(&after["voltage"]) - set_point).abs() > 0.005, "{after}");
+    // ferrofire: |V| held, Q moved to hold it
+    assert!((p.get(v) - set_point).abs() < 1e-9, "V {}", p.get(v));
+    assert!((p.get(v) - f(&g["pypower_pv"]["voltage"])).abs() < 1e-6);
+    let want = f(&g["pypower_pv"]["mvar"]);
+    assert!((p.get(q) - want).abs() < 1e-4, "Q {} vs {want}", p.get(q));
+    assert!((want - f(&after["mvar"])).abs() > 10.0, "Q {want}");
 }
 
 struct Lcg(u64);

@@ -66,7 +66,7 @@ fn flow_of_weir_default(up: f64, crest: f64) -> f64 {
 fn spillway_uses_centreline_head_and_cited_cd() {
     // up 15, crest 5, opening 1 (cmd 0.5 of max_open 2), cd default 0.61 (USBR WMM ch. 9)
     let want = 0.61 * 10.0 * 1.0 * (2.0 * 9.81_f64).sqrt() * (15.0 - 5.0 - 0.5_f64).sqrt();
-    assert!(rel(flow_of_spillway(15.0, 0.5), want) < 1e-9);
+    assert!(rel(flow_of_spillway(15.0, 0.5), want) < 1e-12);
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn spillway_is_a_weir_while_the_water_is_clear_of_the_gate() {
     for h in [0.25_f64, 0.5, 1.0, 1.3] {
         let q = flow_of_spillway(5.0 + h, 0.5);
         let want = CW * 10.0 * (5.0 + h - 5.0).powf(1.5);
-        assert!(rel(q, want) < 1e-9, "h {h}: {q} {want}");
+        assert!(rel(q, want) < 1e-12, "h {h}: {q} {want}");
         assert!(rel(q, flow_of_weir_default(5.0 + h, 5.0)) < 1e-12, "h {h}");
     }
 }
@@ -117,7 +117,7 @@ fn spillway_is_shut_when_the_gate_is() {
 #[test]
 fn weir_default_is_the_cited_coefficient() {
     let want = CW * 10.0 * 0.5_f64.powf(1.5);
-    assert!(rel(flow_of_weir_default(16.5, 16.0), want) < 1e-9);
+    assert!(rel(flow_of_weir_default(16.5, 16.0), want) < 1e-12);
 }
 
 #[test]
@@ -178,8 +178,8 @@ fn torricelli_drain_through_a_valve() {
         }
     }
     assert!(n > 250, "{n} checks");
-    // measured 1.7e-13 m (RK4, dt 0.1): gate 1e-9 m, well inside the plan's 1e-6 m and far above round-off
-    assert!(worst < 1e-9, "worst {worst:e} m");
+    // measured 1.7e-13 m (RK4, dt 0.1): gate 1e-11 m, about 1e-12 of the 9 m level
+    assert!(worst < 1e-11, "worst {worst:e} m");
 }
 
 #[test]
@@ -216,8 +216,8 @@ fn weir_holds_the_closed_form_steady_level() {
     (0..5000).for_each(|_| m.step(0.1));
     let want = (600.0 / (CW * 300.0)).powf(2.0 / 3.0) + 16.0;
     let got = m.peek("t.level").unwrap();
-    // measured 4e-14 m after 500 s: gate 1e-9 m, inside the plan's 1e-4 m
-    assert!((got - want).abs() < 1e-9, "{got} vs {want}");
+    // measured 4.3e-14 m after 500 s: gate 2e-11 m, about 1e-12 of the 17 m level
+    assert!((got - want).abs() < 2e-11, "{got} vs {want}");
 }
 
 /// data/models/lock-and-dam.yaml with `extra` blocks and wires spliced in and `edits` (old, new) applied first.
@@ -270,9 +270,9 @@ fn full_lock_fill_time_is_within_its_stated_deviation() {
     let pool = chamber_fill_time(&mut lock_and_dam(&[OPEN_FILL, instant], &[], &[])) - reduced;
     let full = chamber_fill_time(&mut lock_and_dam(&[OPEN_FILL], &[], &[])) - reduced;
     // measured: (2) alone +1.49 s, both +31.09 s (the stroke's 30 s is less the head it saves while the valve is part
-    // open); gates +-0.5 s, five 0.1 s steps, since the fill time is read at step ends
-    assert!((pool - 1.49).abs() < 0.5, "pool {pool}");
-    assert!((full - 31.09).abs() < 0.5, "full {full}");
+    // open); gates +-0.01 s: measured 1.2e-3 s off these two-decimal values, and one 0.1 s step of change fails
+    assert!((pool - 1.49).abs() < 0.01, "pool {pool}");
+    assert!((full - 31.09).abs() < 0.01, "full {full}");
 }
 
 // ---- volume bookkeeping (spec settled call 4): a clamp-leak test, not proof of the flow laws -----------------------
@@ -337,8 +337,8 @@ fn lock_and_dam_volume_balance_is_bookkeeping() {
         moved = moved.max(integral.abs()).max((volume(&m) - v0).abs());
     }
     assert!(moved > 1e4, "the run moves water: {moved} m3");
-    // measured 1.7e-7 m3 (round-off on 3e7 m3 stored) of 5.7e5 m3 moved: gate 1e-9 of the volume moved (5.7e-4 m3)
-    assert!(worst < 1e-9 * moved, "{worst:e} m3 of {moved:e} moved");
+    // measured 1.7e-7 m3 (round-off on 3e7 m3 stored) of 5.7e5 m3 moved: gate 1e-11 of the volume moved (5.7e-6 m3)
+    assert!(worst < 1e-11 * moved, "{worst:e} m3 of {moved:e} moved");
 }
 
 /// Relative error of the clamp-loss growth rate against `30 - 2 sqrt(5)` for a tank clamped at its 5 m depth, at `dt`.
@@ -372,7 +372,7 @@ fn clamp_leak_error(dt: f64) -> f64 {
         before = before.max(lost(&m).abs()); // read before each step, so the step that first hits 5 m is not counted
         m.step(dt);
     }
-    assert!(before < 1e-9, "no loss before the clamp: {before:e} m3");
+    assert!(before < 1e-10, "no loss before the clamp: {before:e} m3");
     assert!(
         lost(&m) > 0.0 && lost(&m) < 30.0 * dt,
         "one step of inflow at most"

@@ -1,12 +1,13 @@
 # Templates
 
-Ten starter models, each with a manifest naming its source, licence and what to try first (`data/templates/<name>/template.yaml` in the repository).
+Eleven starter models, each with a manifest naming its source, licence and what to try first (`data/templates/<name>/template.yaml` in the repository).
 They ship inside the binary; data whose terms are unclear is fetched, never bundled.
 
 | Template | Category | Form | Title | Data |
 |---|---|---|---|---|
 | `ieee9` | power | diagram | IEEE 9-bus grid (WSCC) | in the binary |
 | `ieee14` | power | diagram | IEEE 14-bus grid | in the binary |
+| `kundur-two-area` | power | diagram | Kundur two-area system | in the binary |
 | `ieee13` | power | run-only | IEEE 13-node feeder | fetched: `make ieee13-export` |
 | `ieee123` | power | run-only | IEEE 123-node feeder | fetched: `make ieee123-export` |
 | `ieee8500` | power | run-only | IEEE 8500-node feeder | fetched: `make ieee8500-export` |
@@ -22,6 +23,7 @@ They ship inside the binary; data whose terms are unclear is fetched, never bund
 
 - `ieee9`: <https://github.com/rwl/PYPOWER/blob/master/pypower/case9.py>. Licence: model: MIT (this repository); case data: no explicit licence found (unverified).
 - `ieee14`: <https://github.com/MATPOWER/matpower/blob/master/data/case14.m>. Licence: model: MIT (this repository); case data: no explicit licence found (unverified); attribution kept.
+- `kundur-two-area`: <https://colib.net/testCases/kundur_two_area_system/>. Kundur, Example 12.6. Licence: model: MIT (this repository); case data: CC-BY-4.0 as tabulated on Colib (M. Franke, Fraunhofer IEE).
 - `ieee13`: <https://github.com/dss-extensions/electricdss-tst>. Licence: repository code BSD-3 (EPRI, DSS-Extensions); no licence found for the IEEE data itself (unverified): fetched, not bundled.
 - `ieee123`: <https://github.com/dss-extensions/electricdss-tst>. Licence: repository code BSD-3 (EPRI, DSS-Extensions); no licence found for the IEEE data itself (unverified): fetched, not bundled.
 - `ieee8500`: <https://github.com/dss-extensions/electricdss-tst>. Licence: repository code BSD-3 (EPRI, DSS-Extensions); no licence found for the IEEE data itself (unverified): fetched, not bundled.
@@ -42,6 +44,8 @@ The three feeder templates need their data fetched before they run: `make ieee13
 (these need Docker and the `ff-physics:22.04` image, which you build from `qa/bench/physics/Dockerfile` in the repository; see `qa/bench/physics/README.md`). Creating the template works without the data: it writes the model and prints the command to run.
 Studio refuses to run a model over 50,000 tags (the 8500 has 367,921); use `ferrofire run` or `ferrofire top`.
 
-Not here yet: EPANET Net1, which needs a pressurized pipe network solver, and the Kundur two-area system.
+The `kundur-two-area` template is a load flow only. It has no machine data, so it has no frequency or oscillation dynamics.
+
+Not here yet: EPANET Net1, which needs a pressurized pipe network solver.
 
 The template API and the Studio dialog are described in [Studio](studio.md#templates). Guided lessons that use these models are listed under [Lessons](studio.md#lessons).

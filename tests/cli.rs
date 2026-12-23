@@ -632,6 +632,7 @@ fn template_list_prints_every_template() {
         "waterway",
         "lock-and-dam",
         "pump-station",
+        "kundur-two-area",
     ] {
         assert!(
             out.lines().any(|l| l.split_whitespace().nth(1) == Some(n)),

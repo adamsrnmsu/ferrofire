@@ -968,14 +968,15 @@ impl Power {
         self.bus_isl.iter().copied().max().unwrap_or(0)
     }
 
+    /// The lowest-row generator of island `k`.
+    fn island_unit(&self, k: usize) -> Option<usize> {
+        self.gen_isl.iter().position(|&i| i == k)
+    }
+
     /// Angle offset of every island number (index 0 dead): island k's lowest-row generator angle less island 1's.
     /// The reference island and a dead one are never shifted.
     fn angle_shifts(&self) -> Vec<f64> {
-        let off = |k: usize| {
-            (0..self.gen_isl.len())
-                .find(|&g| self.gen_isl[g] == k)
-                .map_or(0.0, |g| self.gen_angle[g])
-        };
+        let off = |k| self.island_unit(k).map_or(0.0, |g| self.gen_angle[g]);
         (0..=self.n_islands())
             .map(|k| if k < 2 { 0.0 } else { off(k) - off(1) })
             .collect()
@@ -984,7 +985,8 @@ impl Power {
     /// Set the angle of generator `g` (degrees): every bus of the other islands that rides on it moves with it at once.
     /// Returns whether any bus angle moved (never when the grid is not split).
     pub fn set_gen_angle(&mut self, g: usize, deg: f64) -> bool {
-        if self.n_islands() < 2 {
+        // only an island's lowest-row unit moves buses (see `angle_shifts`), and none does on an unsplit grid
+        if self.island_unit(self.gen_isl[g]) != Some(g) || self.n_islands() < 2 {
             self.gen_angle[g] = deg;
             return false;
         }

@@ -268,7 +268,8 @@ fn ungoverned_frequency_follows_the_first_order_closed_form() {
         worst = worst.max((analog(m, "dw") - want).abs());
     });
     println!("worst |dw - closed form| {worst:e}");
-    assert!(worst < 1e-9, "{worst}");
+    // measured 9.4e-16 pu: gate 2e-13, 1e-12 of the 0.2 pu final value
+    assert!(worst < 2e-13, "{worst}");
 }
 
 /// A governor alone: `dw` from an input held at -0.01, rating 100 MW, r 0.05, tg 0.5, set point 100 MW, limits `p_max`.
@@ -296,7 +297,8 @@ fn governor_lag_reaches_63_percent_at_tg() {
     let rise = analog(&m, "pm") - 100.0;
     let want = 20.0 * (1.0 - (-1.0_f64).exp());
     println!("rise {rise}, closed form {want}");
-    assert!((rise - want).abs() < 1e-6, "{rise} vs {want}");
+    // measured 1.0e-8 MW (RK4 truncation)
+    assert!((rise - want).abs() < 1e-7, "{rise} vs {want}");
     assert!((rise / 20.0 - 0.632).abs() < 1e-3);
 }
 
@@ -326,8 +328,9 @@ fn droop_and_swing_bases_differ_when_rating_differs_from_base() {
     let want = -(dp / 100.0) / (250.0 / (100.0 * 0.05));
     let dw = analog(&m, "dw");
     println!("first-step dP {dp0}, settled dP {dp}, dw {dw}, closed form {want}");
-    assert!((dw - want).abs() < 1e-6 * want.abs(), "{dw} vs {want}");
-    assert!((dp - dp0).abs() < 1e-9 * dp0.abs(), "{dp} vs {dp0}");
+    // measured 3.0e-17 pu and 9.2e-14 MW: gates at 1e-12 relative
+    assert!((dw - want).abs() < 1e-12 * want.abs(), "{dw} vs {want}");
+    assert!((dp - dp0).abs() < 1e-12 * dp0.abs(), "{dp} vs {dp0}");
 }
 
 // ---- independent ODE references (Task 8) ---------------------------------------------------------------------------
@@ -504,7 +507,8 @@ fn wscc9_unit_3_trip_settles_near_59_66_hz() {
         "settled {hz} vs printed 59.66 (gap {:.4} Hz); slide closed form {slide}; with the {loss_drop:.4} MW change in losses {with_losses}",
         hz - 59.66
     );
-    assert!((before - 60.0).abs() < 1e-9, "{before}");
+    assert!((before - 60.0).abs() < 6e-11, "{before}");
     assert!((hz - 59.66).abs() < 0.005, "{hz}");
-    assert!((hz - with_losses).abs() < 1e-6, "{hz} vs {with_losses}");
+    // measured 0: gate 6e-11 Hz, 1e-12 of 60 Hz
+    assert!((hz - with_losses).abs() < 6e-11, "{hz} vs {with_losses}");
 }
