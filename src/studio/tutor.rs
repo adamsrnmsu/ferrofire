@@ -284,7 +284,7 @@ fn tool_defs(build: bool) -> Vec<Value> {
         ),
         tool(
             "simulate",
-            "Run the diagram for `seconds`; returns a summary of each series. `writes` set input tags at times.",
+            "Run the diagram for `seconds`; returns a summary of each series. `writes` set input tags at times: {t, tag, value}, where value is a number, a bool or, for a tag with modes, a mode name.",
             json!({"seconds": {"type": "number"}, "tags": {"type": "array", "items": {"type": "string"}},
                 "writes": {"type": "array", "items": {"type": "object"}}}),
             &["seconds"],

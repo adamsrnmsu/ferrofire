@@ -2005,3 +2005,69 @@ async fn set_program_takes_timer_compare_math_and_the_served_program_goes_back()
     let (s, v) = call(&app, "POST", "/api/diagrams/a/ops", Some(op)).await;
     assert_eq!(s, StatusCode::OK, "{v}");
 }
+
+#[tokio::test]
+async fn scenarios_take_a_mode_name_and_list_the_modes_when_they_refuse() {
+    const MODES: &str = "ok, stuck, fail_high, fail_low, drift";
+    let (app, _, _) = app("scenario-modes");
+    make(&app, "a", SENSOR).await;
+    let url = "/api/diagrams/a/analyze/scenarios";
+    let edit = |v: Value| json!([{"kind": "write", "tag": "s.fault", "value": v}]);
+    let saved = |v: Value| json!({"scenarios": [{"edits": edit(v)}]});
+    let (s, v) = call(&app, "PUT", url, Some(saved(json!("stuck")))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = call(&app, "GET", url, None).await;
+    assert_eq!((s, v), (StatusCode::OK, saved(json!("stuck"))));
+    for bad in [json!("jam"), json!(null)] {
+        let (s, v) = call(&app, "PUT", url, Some(saved(bad))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+        assert!(v["error"].as_str().unwrap().contains(MODES), "{v}");
+    }
+    let (s, v) = call(&app, "POST", "/api/diagrams/a/run", Some(json!({}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let run = |v: Value| json!({"edits": edit(v), "seconds": 0.5, "tags": ["o"]});
+    let (s, v) = call(&app, "POST", url, Some(run(json!("fail_high")))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["scenario"]["refused"], json!([]), "{v}");
+    let o = v["scenario"]["series"]["o"].as_array().unwrap();
+    assert_eq!(o.last(), Some(&json!(10.0)), "{v}");
+    let (s, v) = call(&app, "POST", url, Some(run(json!("jam")))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v["error"].as_str().unwrap().contains(MODES), "{v}");
+    let fixes = json!({"edits": edit(json!("jam"))});
+    let (s, v) = call(&app, "POST", "/api/diagrams/a/analyze/fixes", Some(fixes)).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v["error"].as_str().unwrap().contains(MODES), "{v}");
+    call(&app, "DELETE", "/api/diagrams/a/run", None).await;
+}
+
+#[tokio::test]
+async fn a_saved_mode_name_does_not_make_the_list_unloadable_when_its_block_goes() {
+    let (app, _, _) = app("scenario-modes-gone");
+    // `x` hangs off the input, so the diagram still loads without it
+    let y = SENSOR.replace(
+        "wires:\n",
+        "  - {id: x, type: sensor, params: {min: 0, max: 10}}\nwires:\n  - {from: i.out, to: x.in}\n",
+    );
+    make(&app, "a", &y).await;
+    let url = "/api/diagrams/a/analyze/scenarios";
+    let edit = |tag: &str, v: Value| json!({"edits": [{"kind": "write", "tag": tag, "value": v}]});
+    let list = json!({"scenarios": [edit("x.fault", json!("stuck")), edit("i", json!(1.0))]});
+    let (s, v) = call(&app, "PUT", url, Some(list.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    // first the tag goes (`x`), then the diagram stops loading (`s`, which feeds the output)
+    for (id, loads) in [("x", true), ("s", false)] {
+        let ops = json!({"ops": [{"op": "remove_block", "id": id}]});
+        let (s, v) = call(&app, "POST", "/api/diagrams/a/ops", Some(ops)).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let (s, v) = call(&app, "GET", url, None).await;
+        assert_eq!((s, &v), (StatusCode::OK, &list), "{id}");
+        let (s, v) = call(&app, "PUT", url, Some(list.clone())).await;
+        assert_eq!(s, StatusCode::OK, "{id}: {v}");
+        // a tag the diagram still has, without modes, takes no name
+        let bad = json!({"scenarios": [edit("i", json!("on"))]});
+        let (s, v) = call(&app, "PUT", url, Some(bad)).await;
+        let want = [StatusCode::OK, StatusCode::BAD_REQUEST][usize::from(loads)];
+        assert_eq!(s, want, "{id}: {v}");
+    }
+}

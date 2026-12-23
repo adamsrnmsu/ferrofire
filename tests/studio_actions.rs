@@ -871,3 +871,31 @@ fn preview_with_no_published_tag_to_trace_is_refused() {
         r => panic!("{r:?}"),
     }
 }
+
+#[test]
+fn simulate_takes_a_mode_name_and_every_refusal_of_a_mode_tag_lists_the_modes() {
+    const MODES: &str = "ok, stuck, fail_high, fail_low, drift";
+    let y = "version: 2\ndt: 0.1\nblocks:\n  - {id: c, type: constant, params: {value: 5}}\n  - {id: s, type: sensor, params: {min: 0, max: 100}}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: c.out, to: s.in}\n  - {from: s.out, to: o.in}\n";
+    let run = |value: serde_json::Value| {
+        let mut r = req(0.5);
+        r.writes = vec![TimedWrite {
+            t: 0.0,
+            tag: "s.fault".into(),
+            value,
+        }];
+        sim(y, &r)
+    };
+    let t = run(json!("fail_high")).unwrap();
+    assert_eq!((t.series["o"].last(), t.refused.len()), (Some(&100.0), 0));
+    for bad in [json!("jam"), json!(null)] {
+        let e = match run(bad) {
+            Err(SimError::Bad(m)) => m,
+            r => panic!("{r:?}"),
+        };
+        assert!(e.contains("s.fault") && e.contains(MODES), "{e}");
+    }
+    for bad in [json!(9), json!(-1), json!(true)] {
+        let t = run(bad).unwrap();
+        assert!(t.refused[0].contains(MODES), "{:?}", t.refused);
+    }
+}

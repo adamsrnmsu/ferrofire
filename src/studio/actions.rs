@@ -7,7 +7,7 @@ use crate::lessons::{self, Lesson, LessonSource, Step, StepKind};
 use crate::model::diagram::{
     block_ports, import as case_import, to_yaml, Diagram, Dir, Param, PortKind,
 };
-use crate::model::{Kind, Model, Value};
+use crate::model::{Kind, Model, Value, WriteSpec};
 use crate::power::case::{parse_m, parse_py};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -110,7 +110,7 @@ pub fn validate(d: &Diagram, dir: &Path) -> Vec<Issue> {
 pub struct TimedWrite {
     pub t: f64,
     pub tag: String,
-    /// A number or a bool.
+    /// A number, a bool, or a mode name of a tag with modes.
     pub value: serde_json::Value,
 }
 
@@ -141,14 +141,40 @@ const MAX_STEPS: f64 = 200_000.0;
 const MAX_WORK: u64 = 2_000_000;
 const MAX_SAMPLES: usize = 5_000;
 
-pub(crate) fn write_value(tag: &str, v: &serde_json::Value) -> Result<Value, SimError> {
-    match v {
-        serde_json::Value::Bool(b) => Ok(Value::Binary(*b)),
-        serde_json::Value::Number(n) => Ok(Value::Analog(n.as_f64().unwrap_or(f64::NAN))),
-        _ => Err(SimError::Bad(format!(
-            "write to `{tag}`: value must be a number or a bool"
-        ))),
-    }
+/// A write as a model value, for every studio write path. A mode name of `modes` is its index; the refusal lists them.
+pub(crate) fn write_value(
+    tag: &str,
+    v: &serde_json::Value,
+    modes: Option<&[String]>,
+) -> Result<Value, String> {
+    let val = match v {
+        serde_json::Value::Bool(b) => Some(Value::Binary(*b)),
+        serde_json::Value::Number(n) => n.as_f64().map(Value::Analog),
+        serde_json::Value::String(s) => (modes.into_iter().flatten())
+            .position(|m| m == s)
+            .map(|i| Value::Analog(i as f64)),
+        _ => None,
+    };
+    val.ok_or_else(|| match modes {
+        Some(m) => format!(
+            "write to `{tag}`: value must be a number or a mode name ({})",
+            m.join(", ")
+        ),
+        None => format!("write to `{tag}`: value must be a number or a bool"),
+    })
+}
+
+/// `spec.check`, the refusal of a tag with modes listing them.
+pub(crate) fn check_write(
+    spec: WriteSpec,
+    tag: &str,
+    v: Value,
+    modes: Option<&[String]>,
+) -> Result<(), String> {
+    spec.check(tag, v).map_err(|e| match modes {
+        Some(m) => format!("{e} (modes: {})", m.join(", ")),
+        None => e,
+    })
 }
 
 /// What a run, a simulation or a tag list is made from: a diagram, or the text of a run-only (version 1) model,
@@ -261,7 +287,8 @@ fn pick_tags(m: &Model, asked: &[String]) -> Result<Vec<String>, SimError> {
 
 /// Latch one write; the reason when the model refuses it.
 fn apply(m: &mut Model, tag: &str, v: Value) -> Option<String> {
-    if let Some(e) = m.write_spec(tag).and_then(|s| s.check(tag, v).err()) {
+    let modes = m.input_modes(tag);
+    if let Some(e) = (m.write_spec(tag)).and_then(|s| check_write(s, tag, v, modes).err()) {
         return Some(e);
     }
     let rejected = !m.apply_writes(&[(tag.to_string(), v)]).is_empty();
@@ -279,8 +306,11 @@ fn plot(v: Option<Value>) -> f64 {
     }
 }
 
-/// The writes in time order, with their values checked to be a number or a bool.
-fn sorted_writes(ws: &[TimedWrite]) -> Result<Vec<(f64, &str, Value)>, SimError> {
+/// The writes in time order, with their values read by `write_value`.
+fn sorted_writes<'a>(
+    ws: &'a [TimedWrite],
+    m: &Model,
+) -> Result<Vec<(f64, &'a str, Value)>, SimError> {
     let mut v = ws
         .iter()
         .map(|w| {
@@ -290,7 +320,8 @@ fn sorted_writes(ws: &[TimedWrite]) -> Result<Vec<(f64, &str, Value)>, SimError>
                     w.t
                 )));
             }
-            Ok((w.t, w.tag.as_str(), write_value(&w.tag, &w.value)?))
+            let v = write_value(&w.tag, &w.value, m.input_modes(&w.tag)).map_err(SimError::Bad)?;
+            Ok((w.t, w.tag.as_str(), v))
         })
         .collect::<Result<Vec<_>, SimError>>()?;
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -314,27 +345,22 @@ fn apply_due(m: &mut Model, writes: &mut Writes, now: f64, dt: f64, refused: &mu
 }
 
 pub fn simulate(src: impl Into<Source>, dir: &Path, r: &SimRequest) -> Result<Trace, SimError> {
-    trace(
-        &src.into(),
-        dir,
-        r.seconds,
-        sorted_writes(&r.writes)?,
-        &r.tags,
-    )
+    let writes = |m: &Model| sorted_writes(&r.writes, m);
+    trace(&src.into(), dir, r.seconds, writes, &r.tags)
 }
 
-fn trace(
+fn trace<'a>(
     src: &Source,
     dir: &Path,
     seconds: f64,
-    writes: Vec<(f64, &str, Value)>,
+    writes: impl FnOnce(&Model) -> Result<Vec<(f64, &'a str, Value)>, SimError>,
     tags: &[String],
 ) -> Result<Trace, SimError> {
     let mut m = load_source(src, dir).map_err(|i| SimError::Load(vec![i]))?;
     let (dt, substeps) = src.timing(&m);
     let steps = step_count(seconds, dt, substeps)?;
     let tags = pick_tags(&m, tags)?;
-    let mut writes = writes.into_iter().peekable();
+    let mut writes = writes(&m)?.into_iter().peekable();
     let k = steps.div_ceil(MAX_SAMPLES).max(1);
     let mut out = Trace {
         t: vec![],
@@ -384,8 +410,8 @@ pub fn preview(
     }
     let at0 = writes.iter().map(|(t, v)| (0.0, t.as_str(), *v)).collect();
     Ok(Preview {
-        base: trace(&src, dir, seconds, vec![], &tags)?,
-        scenario: trace(&src, dir, seconds, at0, &tags)?,
+        base: trace(&src, dir, seconds, |_| Ok(vec![]), &tags)?,
+        scenario: trace(&src, dir, seconds, |_| Ok(at0), &tags)?,
     })
 }
 

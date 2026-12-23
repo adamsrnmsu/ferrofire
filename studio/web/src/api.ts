@@ -246,7 +246,7 @@ export const analyzePower = (name: string, n1: boolean): Promise<AnalyzeReply> =
 export type Edit =
   | { kind: "outage"; element: string }
   | { kind: "load_scale"; factor: number }
-  | { kind: "write"; tag: string; value: number | boolean };
+  | { kind: "write"; tag: string; value: number | boolean | string };
 export interface BusDelta { bus: number; vm: number; va: number }
 export interface BranchDelta { device: string; mva: number; loading: number | null; loss_mw: number }
 export interface Delta { buses: BusDelta[]; branches: BranchDelta[]; totals: PowerTotals; added: Violation[]; removed: Violation[] }

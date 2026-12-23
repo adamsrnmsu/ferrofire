@@ -740,7 +740,7 @@ struct FixesReq {
 }
 
 /// The writes of a fix request: its edits, which may be none, and never a load factor.
-fn fix_writes(es: Vec<Edit>) -> Result<Vec<(String, MValue)>, ApiErr> {
+fn fix_writes(es: Vec<Edit>, modes: &Modes) -> Result<Vec<(String, MValue)>, ApiErr> {
     if (es.iter()).any(|e| matches!(e, Edit::LoadScale { .. })) {
         let m = "Fix suggestions take outage and write edits only.";
         return Err(refuse(StatusCode::BAD_REQUEST, m));
@@ -748,7 +748,7 @@ fn fix_writes(es: Vec<Edit>) -> Result<Vec<(String, MValue)>, ApiErr> {
     Ok(if es.is_empty() {
         vec![]
     } else {
-        edits(es)?.writes
+        edits(es, modes)?.writes
     })
 }
 
@@ -769,7 +769,8 @@ fn fix_copy(m: &Model, writes: &[(String, MValue)]) -> Result<(Power, Vec<(usize
 async fn analyze_fixes(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
     let r: FixesReq = body(&b)?;
     let budget = Duration::from_secs_f64(r.budget_s.unwrap_or(30.0).clamp(1.0, 120.0));
-    let writes = fix_writes(r.edits)?;
+    let modes = edit_modes(&st, &name, r.edits.iter()).await?;
+    let writes = fix_writes(r.edits, &modes)?;
     let runs = st.runs.clone();
     let slot = n1_slot(&runs, true)?;
     let v = blocking(move || {
@@ -809,7 +810,46 @@ struct Edits {
     power_only: bool,
 }
 
-fn edits(es: Vec<Edit>) -> Result<Edits, ApiErr> {
+/// Tag -> mode names (`None`: no modes), for every tag of a diagram.
+type Modes = HashMap<String, Option<Vec<String>>>;
+
+/// The `Modes` the edits need. The diagram is loaded only when a written value is not a number or a bool (a mode name, or a
+/// mistake); one that does not load has no tags.
+async fn edit_modes<'a>(
+    st: &AppState,
+    name: &str,
+    mut es: impl Iterator<Item = &'a Edit>,
+) -> Result<Modes, ApiErr> {
+    let named = es.any(
+        |e| matches!(e, Edit::Write { value, .. } if !(value.is_number() || value.is_boolean())),
+    );
+    if !named {
+        return Ok(Modes::new());
+    }
+    let (src, _) = st.ws.lock().unwrap().source(name)?;
+    let dir = st.cfg.dir.clone();
+    let tags = blocking(move || actions::tags(src, &dir)).await?;
+    Ok(tags
+        .into_iter()
+        .flatten()
+        .map(|t| (t.tag, t.modes))
+        .collect())
+}
+
+/// The check of a saved list. A name written to a tag the diagram no longer has (or to a diagram that does not load) is
+/// kept, so one stale scenario does not lock the list; the run refuses it.
+fn check_saved(mut es: Vec<Edit>, modes: &Modes) -> Result<(), ApiErr> {
+    for e in &mut es {
+        if let Edit::Write { tag, value } = e {
+            if value.is_string() && !modes.contains_key(tag) {
+                *value = json!(0);
+            }
+        }
+    }
+    edits(es, modes).map(drop)
+}
+
+fn edits(es: Vec<Edit>, modes: &Modes) -> Result<Edits, ApiErr> {
     let bad = |m: &str| refuse(StatusCode::BAD_REQUEST, m);
     if es.is_empty() {
         return Err(bad("A scenario needs at least one edit."));
@@ -837,7 +877,9 @@ fn edits(es: Vec<Edit>) -> Result<Edits, ApiErr> {
                 out.factor = Some(product);
             }
             Edit::Write { tag, value } => {
-                let v = actions::write_value(&tag, &value)?;
+                let v =
+                    actions::write_value(&tag, &value, modes.get(&tag).and_then(|m| m.as_deref()))
+                        .map_err(|m| bad(&m))?;
                 out.writes.push((tag, v));
             }
         }
@@ -887,7 +929,8 @@ fn scenario_reply(
 /// offline twice. Nothing is written to the live run.
 async fn analyze_scenarios(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
     let r: ScenarioReq = body(&b)?;
-    let e = edits(r.edits)?;
+    let modes = edit_modes(&st, &name, r.edits.iter()).await?;
+    let e = edits(r.edits, &modes)?;
     let (src, _) = st.ws.lock().unwrap().source(&name)?;
     let (runs, dir) = (st.runs.clone(), st.cfg.dir.clone());
     let seconds = r.seconds.unwrap_or(PREVIEW_S);
@@ -930,8 +973,9 @@ async fn get_scenarios(State(st): State<AppState>, Path(name): Path<String>) -> 
         let m = format!("scenarios/{name}.yaml does not parse: {e}");
         refuse(StatusCode::UNPROCESSABLE_ENTITY, &m)
     })?;
+    let modes = edit_modes(&st, &name, s.scenarios.iter().flat_map(|c| &c.edits)).await?;
     for sc in &s.scenarios {
-        edits(sc.edits.clone()).map_err(|ApiErr(_, v)| {
+        check_saved(sc.edits.clone(), &modes).map_err(|ApiErr(_, v)| {
             let m = format!(
                 "scenarios/{name}.yaml: {}",
                 v["error"].as_str().unwrap_or("")
@@ -958,8 +1002,9 @@ fn store_scenarios(path: &FsPath, s: &Saved) -> std::io::Result<()> {
 async fn put_scenarios(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
     let s: Saved = body(&b)?;
     st.ws.lock().unwrap().source(&name)?;
+    let modes = edit_modes(&st, &name, s.scenarios.iter().flat_map(|c| &c.edits)).await?;
     for sc in &s.scenarios {
-        edits(sc.edits.clone())?;
+        check_saved(sc.edits.clone(), &modes)?;
     }
     let path = scenarios_path(&st.cfg.dir, &name);
     let (p, l) = (path, s.clone());

@@ -127,7 +127,7 @@ struct WriteArg {
     t: f64,
     /// Published tag to write
     tag: String,
-    /// A number or a bool
+    /// A number, a bool, or a mode name for a tag that has `modes` (see list_tags)
     value: Value,
 }
 
@@ -189,7 +189,7 @@ struct RunStartArgs {
 struct RunWriteArg {
     /// Tag to write
     tag: String,
-    /// A number or a bool
+    /// A number, a bool, or a mode name for a tag that has `modes` (see list_tags)
     value: Value,
 }
 
@@ -440,7 +440,7 @@ impl StudioMcp {
     }
 
     #[tool(
-        description = "List a diagram's published tags in publish order: kind (analog or binary), whether it is writable, its min and max (null when unlimited) and, when not writable, why. Fails with the issues when the diagram does not load."
+        description = "List a diagram's published tags in publish order: kind (analog or binary), whether it is writable, its min and max (null when unlimited), its `modes` names when it has them (value 0, 1, 2 ...) and, when not writable, why. Fails with the issues when the diagram does not load."
     )]
     async fn list_tags(&self, Parameters(a): Parameters<Name>) -> Out {
         let (src, _) = self.state.ws.lock().unwrap().source(&a.name).map_err(ws)?;
@@ -452,7 +452,7 @@ impl StudioMcp {
     }
 
     #[tool(
-        description = "Start a live run of a diagram: the model steps in real time (1.0x) on the server, whatever else is connected, until run_stop, the diagram's deletion or the server exits. One run per diagram, four at a time. Uses the diagram as it is now. Returns the tags (kind, writable, min, max) that run_write accepts."
+        description = "Start a live run of a diagram: the model steps in real time (1.0x) on the server, whatever else is connected, until run_stop, the diagram's deletion or the server exits. One run per diagram, four at a time. Uses the diagram as it is now. Returns the tags (kind, writable, min, max, modes) that run_write accepts."
     )]
     async fn run_start(&self, Parameters(a): Parameters<RunStartArgs>) -> Out {
         let (src, rev) = self.state.ws.lock().unwrap().source(&a.name).map_err(ws)?;
@@ -470,7 +470,7 @@ impl StudioMcp {
     }
 
     #[tool(
-        description = "Write tags of a running diagram (switch a breaker, move a setpoint). Each write is checked on its own against the tag's kind, writability and limits; the refused ones come back as `refused` with their reasons, and the run goes on."
+        description = "Write tags of a running diagram (switch a breaker, move a setpoint). Each write is checked on its own against the tag's kind, writability and limits; a tag with `modes` also takes a mode name; the refused ones come back as `refused` with their reasons, and the run goes on."
     )]
     async fn run_write(&self, Parameters(a): Parameters<RunWriteArgs>) -> Out {
         let writes: Vec<_> = a.writes.into_iter().map(|w| (w.tag, w.value)).collect();
@@ -507,7 +507,7 @@ impl StudioMcp {
     }
 
     #[tool(
-        description = "Simulate a diagram for some seconds and return the time axis and one series per tag. Refused writes are listed in `refused`."
+        description = "Simulate a diagram for some seconds and return the time axis and one series per tag. A write to a tag with `modes` also takes a mode name. Refused writes are listed in `refused`."
     )]
     async fn simulate(&self, Parameters(a): Parameters<SimArgs>) -> Out {
         let (src, _) = self.state.ws.lock().unwrap().source(&a.name).map_err(ws)?;

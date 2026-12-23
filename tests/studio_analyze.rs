@@ -975,7 +975,7 @@ async fn a_bad_scenario_list_is_400_and_the_file_stays() {
     let bad = [
         json!({"scenarios": [{"edits": []}]}),
         json!({"scenarios": [{"edits": [{"kind": "load_scale", "factor": 0}]}]}),
-        json!({"scenarios": [{"edits": [{"kind": "write", "tag": "t", "value": "x"}]}]}),
+        json!({"scenarios": [{"edits": [{"kind": "write", "tag": "bus-5.voltage", "value": "x"}]}]}),
         json!({"scenarios": [{"edits": [{"kind": "load_scale", "factor": 1e200}, {"kind": "load_scale", "factor": 1e200}]}]}),
     ];
     for b in bad {
@@ -1008,7 +1008,7 @@ async fn a_hand_written_scenario_file_with_a_bad_edit_is_422_with_the_reason() {
     let bad = [
         "scenarios: [{edits: []}]",
         "scenarios: [{edits: [{kind: load_scale, factor: 0}]}]",
-        "scenarios: [{edits: [{kind: write, tag: t, value: x}]}]",
+        "scenarios: [{edits: [{kind: write, tag: bus-5.voltage, value: x}]}]",
         "scenarios: [{edits: [{kind: load_scale, factor: 1e200}, {kind: load_scale, factor: 1e200}]}]",
     ];
     for (i, text) in bad.iter().enumerate() {
