@@ -668,7 +668,9 @@ listed in `QUERY` and the provider does not publish it, because the tag list sta
 existing model's tag query is unchanged; a Modbus read of the register returns the device's own copy of the last write. An input without `modes:` is still refused.
 
 Write by name where a write is parsed from text: the run writes API takes `"jam"` for `belt1.fault` (a refusal lists
-the modes), and `ferrofire check --write belt1.fault=jam@40`. The simulate API takes numbers only.
+the modes), and `ferrofire check --write belt1.fault=jam@40`. Every Studio write takes the name: run writes, simulate
+writes, scenario writes, saved scenarios and their MCP tools. When Studio refuses a write to a tag with modes, the reason
+lists the mode names.
 
 ## Hardware blocks
 
@@ -988,7 +990,7 @@ The body is `{"edits": [...], "tags": [...], "seconds": number}`. `edits` must h
 ```
 
 An `outage` takes a branch or a generator out. It is the write `<element>.active = false`. A `load_scale` multiplies
-every bus load. Each factor must be above 0, and several factors multiply. The product must stay finite and above 0 (no overflow or underflow). A `write` sets a tag to a number or a bool.
+every bus load. Each factor must be above 0, and several factors multiply. The product must stay finite and above 0 (no overflow or underflow). A `write` sets a tag to a number, a bool or, for a tag with modes, a mode name.
 
 The edits decide the path:
 
@@ -1008,7 +1010,8 @@ diagram, which can differ from the diagram that the live run started from.
 
 The scenario list of a diagram is a file, `<dir>/scenarios/<name>.yaml`, beside `bundles/`. It lives longer than a page
 reload. A later campaign runner can read it. `GET` and `PUT` on the same route read and write it. They need no live run and work on a run-only (version 1) model too.
-`PUT` checks every edit as the run route does. If one is not valid, the file does not change. `GET` checks them too. A file with a bad edit answers 422 with the reason. An empty list removes the
+`PUT` checks every edit as the run route does. If one is not valid, the file does not change. `GET` checks them too. A file with a bad edit answers 422 with the reason. One case is not checked: a mode name for a tag that the diagram
+no longer has, or for a diagram that does not load. The list keeps it, and the run refuses it. An empty list removes the
 file. Deleting the diagram removes its file. The workspace poll does not read the folder.
 
 ```yaml
@@ -1022,14 +1025,14 @@ scenarios:
 
 Errors:
 
-- 400: the body is not valid, there is no edit, a factor is not above 0, a value is not a number or a bool, or the
+- 400: the body is not valid, there is no edit, a factor is not above 0, a value is not a number, a bool or a mode name, or the
   preview has no tag to trace.
 - 404: no diagram, or no live run.
 - 422: a write to a read-only power tag, an `outage` or `load_scale` on the cyber path, or an offline model that does not
   load.
 
 The Analyze panel has a Scenarios tab for this route. The form builds a list of edits: Outage, Generator out, Load
-growth or Tag write. "Run scenario" sends the list. On the power path, the tab shows the load and loss of the base and
+growth or Tag write. For a tag with modes, Tag write offers the mode names. "Run scenario" sends the list. On the power path, the tab shows the load and loss of the base and
 the scenario, then the bus and branch changes with the largest change first, then the new and cleared violations. On the
 cyber path, it shows one plot for each traced tag with a base line and a scenario line. The list is saved with the `PUT`
 route above, so it stays after a page reload. Each row of the N-1 table has a "run as scenario" button for its outage.

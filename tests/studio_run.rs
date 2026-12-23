@@ -676,5 +676,17 @@ fn a_run_write_accepts_a_mode_name_and_lists_the_modes_when_it_refuses() {
         "{:?}",
         refused[0]
     );
+    // a bad number and a bad type list the modes too
+    for bad in [json!(9), json!(-1), json!(true), json!(null), json!([1])] {
+        let w = [("s.fault".to_string(), bad.clone())];
+        let refused = r.write("a", &w).unwrap();
+        assert!(
+            refused[0]
+                .reason
+                .contains("ok, stuck, fail_high, fail_low, drift"),
+            "{bad}: {:?}",
+            refused[0]
+        );
+    }
     r.stop("a", "stopped").unwrap();
 }

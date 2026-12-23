@@ -38,12 +38,14 @@ function Form({ tags, busy, run }: Pick<Scen, "tags" | "busy"> & { run(edits: Ed
   const [bad, setBad] = useState<string>();
   const k = kinds.includes(kind) ? kind : kinds[0]!;
   const elements = k === "Outage" ? branches : gens;
+  const target = tag || writable[0];
+  const modes = tags.find((t) => t.tag === target)?.modes;
   const add = () => {
     const f = Number(factor);
-    const v = parseValue(value);
+    const v = modes?.length ? (modes.includes(value) ? value : undefined) : parseValue(value);
     const e: Edit | string =
       k === "Load growth" ? (Number.isFinite(f) && f > 0 ? { kind: "load_scale", factor: f } : "The load factor must be a number above 0.")
-      : k === "Tag write" ? (!(tag || writable[0]) ? "This diagram has no writable tag." : v === undefined ? "The value must be a number, true or false." : { kind: "write", tag: tag || writable[0]!, value: v })
+      : k === "Tag write" ? (!target ? "This diagram has no writable tag." : v === undefined ? (modes?.length ? `Choose a mode: ${modes.join(", ")}.` : "The value must be a number, true or false.") : { kind: "write", tag: target, value: v })
       : { kind: "outage", element: element || elements[0]! };
     if (typeof e === "string") return setBad(e);
     setBad(undefined);
@@ -56,8 +58,10 @@ function Form({ tags, busy, run }: Pick<Scen, "tags" | "busy"> & { run(edits: Ed
       {k === "Load growth" && <label>Load factor <input aria-label="Load factor" value={factor} size={5} onChange={(e) => setFactor(e.target.value)} /></label>}
       {k === "Tag write" && (
         <>
-          <label>Tag <select aria-label="Tag" value={tag} onChange={(e) => setTag(e.target.value)}>{writable.map((x) => <option key={x}>{x}</option>)}</select></label>{" "}
-          <label>Value <input aria-label="Value" value={value} size={8} onChange={(e) => setValue(e.target.value)} /></label>
+          <label>Tag <select aria-label="Tag" value={tag} onChange={(e) => { setTag(e.target.value); setValue(""); }}>{writable.map((x) => <option key={x}>{x}</option>)}</select></label>{" "}
+          <label>Value {modes?.length
+            ? <select aria-label="Value" value={value} onChange={(e) => setValue(e.target.value)}><option value="">mode…</option>{modes.map((m) => <option key={m}>{m}</option>)}</select>
+            : <input aria-label="Value" value={value} size={8} onChange={(e) => setValue(e.target.value)} />}</label>
         </>
       )}{" "}
       <button type="button" className="btn" onClick={add}>Add edit</button>

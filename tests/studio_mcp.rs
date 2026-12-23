@@ -1065,3 +1065,34 @@ async fn mcp_range_events_returns_the_log_after_since() {
     assert!(e["events"].as_array().unwrap().is_empty(), "{e}");
     hub.disconnect();
 }
+
+#[tokio::test]
+async fn simulate_and_run_write_tools_take_a_mode_name_and_list_the_modes_when_they_refuse() {
+    let d = dir("modes");
+    let st = state(&d, None);
+    let y = "version: 2\ndt: 0.05\nblocks:\n  - {id: c, type: constant, params: {value: 5}}\n  - {id: s, type: sensor, params: {min: 0, max: 10}}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: c.out, to: s.in}\n  - {from: s.out, to: o.in}\n";
+    st.ws
+        .lock()
+        .unwrap()
+        .create("a", Some(ferrofire::model::diagram::parse(y).unwrap()))
+        .unwrap();
+    let c = client(st.clone()).await;
+    let sim = |v: &str| json!({"name": "a", "seconds": 0.2, "writes": [{"t": 0.0, "tag": "s.fault", "value": v}]});
+    let v = ok(&c, "simulate", sim("fail_high")).await;
+    assert_eq!(v["refused"], json!([]), "{v}");
+    let (err, text) = tool(&c, "simulate", sim("jam")).await;
+    assert!(err && text.contains("fail_high, fail_low"), "{text}");
+    ok(&c, "run_start", json!({"name": "a"})).await;
+    let w = json!({"name": "a", "writes": [{"tag": "s.fault", "value": "stuck"}, {"tag": "s.fault", "value": 9}]});
+    let v = ok(&c, "run_write", w).await;
+    let r = v["refused"].as_array().unwrap();
+    assert_eq!(r.len(), 1, "{v}");
+    assert!(
+        r[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("fail_high, fail_low"),
+        "{v}"
+    );
+    ok(&c, "run_stop", json!({"name": "a"})).await;
+}
