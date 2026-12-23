@@ -110,3 +110,34 @@ export async function openLadder(page: Page, name: string) {
   await page.getByRole("button", { name: "Edit ladder", exact: true }).click();
   await expect(page.getByRole("application", { name: "Ladder editor" })).toBeVisible();
 }
+
+/** Small layout: what is wrong with the header, the More menu open or shut. */
+export const smallFaults = (page: Page) =>
+  page.evaluate(() => {
+    const header = document.querySelector("header")!;
+    const out: string[] = [];
+    const shown = [...header.querySelectorAll("h1, select, button, a, .status")].filter((e) => e.checkVisibility({ visibilityProperty: true }));
+    const panel = header.querySelector(".more-items");
+    for (const e of shown) {
+      const r = e.getBoundingClientRect();
+      const name = e.getAttribute("aria-label") ?? e.textContent!.slice(0, 30);
+      if (r.left < 0 || r.right > innerWidth + 0.5 || r.top < 0) out.push(`${name} is off screen`);
+      // the menu scrolls inside itself when the screen is short, so only its box must end on screen
+      if (!panel?.contains(e) && r.bottom > header.getBoundingClientRect().bottom + 0.5) out.push(`${name} is below the header`);
+      if (e.matches("select, button, a") && (r.height < 40 || r.width < 40)) out.push(`${name} is ${r.width}x${r.height}, under 40px`);
+    }
+    if (panel?.checkVisibility({ visibilityProperty: true }) && panel.getBoundingClientRect().bottom > innerHeight) out.push("the menu ends below the screen");
+    // two rows of 40px controls, their gap, padding and border
+    if (header.getBoundingClientRect().height > 100) out.push(`header is ${header.getBoundingClientRect().height}px high`);
+    if (document.documentElement.scrollWidth > innerWidth) out.push(`the page is ${document.documentElement.scrollWidth}px wide`);
+    // main scrolls down on a phone, so a sideways overflow in it does not widen the page: look at it and at every control
+    const main = document.querySelector("main")!;
+    if (main.scrollWidth > main.clientWidth) out.push(`main is ${main.scrollWidth}px wide`);
+    for (const e of document.querySelectorAll("main button, main select, main input, main summary, .toast")) {
+      // the canvas pans, so its nodes may lie outside it
+      if (e.closest(".react-flow__viewport") || !e.checkVisibility({ visibilityProperty: true })) continue;
+      const r = e.getBoundingClientRect();
+      if (r.left < -0.5 || r.right > innerWidth + 0.5) out.push(`${e.getAttribute("aria-label") ?? e.textContent!.slice(0, 30)} is cut off`);
+    }
+    return out;
+  });

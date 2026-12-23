@@ -26,7 +26,14 @@ export function Bundle() {
     }
   };
   return (
-    <span className="menu">
+    <span
+      className="menu bundle"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !menu) return;
+        setMenu(false);
+        e.currentTarget.querySelector("button")?.focus();
+      }}
+    >
       <button className="btn" disabled={busy} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
         {busy ? "Bundling…" : "Bundle ▾"}
       </button>
