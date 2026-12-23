@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { api, ApiError, type Block, type Param, type ParamSpec, type TagInfo } from "./api";
 import { paramOp } from "./graph";
 import { Ladder } from "./LadderDialog";
@@ -7,6 +7,9 @@ import { useStore, type Open } from "./store";
 
 /** the allowed words of a Text param with a fixed vocabulary */
 const VOCAB: Record<string, string> = { noise: "none, jitter or gaussian" };
+
+/** `Num` params that validation reads as literals, so no expression either (`literal` in ibr.rs, `check_belt` in industrial.rs). */
+const LITERAL = new Set(["soc_min", "soc_max", "rrpwr", "rrpwr_dn", "length", "pitch", "eye_window"]);
 
 const shown = (v: Param | undefined) => (v === undefined ? "" : Array.isArray(v) ? v.join(", ") : String(v));
 
@@ -24,7 +27,17 @@ function ParamRow({ spec, value, commit, o, block, hidden }: { spec: ParamSpec; 
       live = false;
     };
   }, [spec.kind, spec.name, o.name, o.rev, block]);
-  const done = () => text.trim() !== shown(value) && commit(text);
+  const [refused, setRefused] = useState<string>();
+  const why = useId();
+  const done = () => {
+    const t = text.trim();
+    if (t === shown(value)) return; // no edit: a refusal stays on screen
+    // text that validation would call "must be a number" is not saved; other `Num` text is an expression
+    const bad = t !== "" && (spec.kind === "Const" || LITERAL.has(spec.name)) && !Number.isFinite(Number(t));
+    setRefused(bad ? `"${t}" is not a number. ${spec.name} did not change.` : undefined);
+    if (bad) setText(shown(value));
+    else commit(text);
+  };
   return (
     <tr hidden={hidden}>
       <td>
@@ -42,7 +55,14 @@ function ParamRow({ spec, value, commit, o, block, hidden }: { spec: ParamSpec; 
           onChange={(e) => setText(e.target.value)}
           onBlur={done}
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          aria-invalid={refused !== undefined || undefined}
+          aria-describedby={refused === undefined ? undefined : why}
         />
+        {refused !== undefined && (
+          <p id={why} className="err" role="alert">
+            {refused}
+          </p>
+        )}
         {names.length > 0 && (
           <datalist id={`names-${block}-${spec.name}`}>
             {names.map((n) => (
