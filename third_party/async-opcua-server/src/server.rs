@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
 use opcua_core::{config::Config, handle::AtomicHandle};
-use opcua_crypto::CertificateStore;
+use opcua_crypto::{CertificateStore, SecurityPolicy};
 
 use crate::{
     diagnostics::ServerDiagnostics,
@@ -131,7 +131,13 @@ impl Server {
                 application_description,
             );
 
-        if server_certificate.is_none() || server_pkey.is_none() {
+        // a None endpoint uses the key only when its passwords are encrypted.
+        // The certificate store returns both the certificate and the key, or neither.
+        let needs_certificate = config.endpoints.values().any(|e| {
+            e.security_policy() != SecurityPolicy::None
+                || e.password_security_policy() != SecurityPolicy::None
+        });
+        if needs_certificate && server_pkey.is_none() {
             warn!("Server is missing its application instance certificate and/or its private key. Encrypted endpoints will not function correctly.");
         }
 
@@ -550,5 +556,88 @@ impl Server {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use opcua_crypto::SecurityPolicy;
+    use opcua_types::MessageSecurityMode;
+    use tracing::{field, span, Event, Level, Metadata, Subscriber};
+
+    use crate::{ServerBuilder, ServerEndpoint, ANONYMOUS_USER_TOKEN_ID};
+
+    /// The text of every WARN event, and nothing else of `tracing`.
+    #[derive(Clone, Default)]
+    struct Warns(Arc<Mutex<Vec<String>>>);
+
+    impl field::Visit for Warns {
+        fn record_debug(&mut self, _: &field::Field, value: &dyn std::fmt::Debug) {
+            self.0.lock().unwrap().push(format!("{value:?}"));
+        }
+    }
+
+    impl Subscriber for Warns {
+        fn enabled(&self, meta: &Metadata<'_>) -> bool {
+            *meta.level() == Level::WARN
+        }
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+        fn event(&self, event: &Event<'_>) {
+            event.record(&mut self.clone());
+        }
+        fn enter(&self, _: &span::Id) {}
+        fn exit(&self, _: &span::Id) {}
+    }
+
+    /// Whether building a server on `pki`, with `endpoint` besides the None one, warns of a missing certificate or key.
+    fn warns_of_no_certificate(pki: &std::path::Path, endpoint: Option<ServerEndpoint>) -> bool {
+        let mut builder = ServerBuilder::new_anonymous("t")
+            .application_uri("urn:t")
+            .pki_dir(pki.to_path_buf());
+        if let Some(e) = endpoint {
+            builder = builder.add_endpoint("more", e);
+        }
+        let warns = Warns::default();
+        tracing::subscriber::with_default(warns.clone(), || {
+            builder.build().map(drop).unwrap();
+        });
+        let seen = warns.0.lock().unwrap();
+        seen.iter()
+            .any(|w| w.contains("missing its application instance certificate"))
+    }
+
+    #[tokio::test]
+    async fn a_missing_certificate_is_a_warning_only_when_an_endpoint_needs_one() {
+        let tokens = [ANONYMOUS_USER_TOKEN_ID.to_string()];
+        let pki = std::env::temp_dir().join(format!("opcua-no-cert-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&pki);
+        assert!(!warns_of_no_certificate(&pki, None));
+        let encrypted = ServerEndpoint::new(
+            "/",
+            SecurityPolicy::Basic256Sha256,
+            MessageSecurityMode::SignAndEncrypt,
+            &tokens,
+        );
+        assert!(warns_of_no_certificate(&pki, Some(encrypted.clone())));
+        // a None channel whose passwords are encrypted needs the private key too
+        let mut passwords = ServerEndpoint::new_none("/pw", &tokens);
+        passwords.password_security_policy = Some(SecurityPolicy::Basic256Sha256.to_string());
+        assert!(warns_of_no_certificate(&pki, Some(passwords)));
+        // with a certificate and its key there is nothing to say
+        ServerBuilder::new_anonymous("t")
+            .application_uri("urn:t")
+            .pki_dir(pki.clone())
+            .create_sample_keypair(true)
+            .build()
+            .map(drop)
+            .unwrap();
+        assert!(!warns_of_no_certificate(&pki, Some(encrypted)));
+        std::fs::remove_dir_all(&pki).unwrap();
     }
 }

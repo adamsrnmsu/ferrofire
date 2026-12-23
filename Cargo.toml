@@ -104,5 +104,5 @@ opt-level = 2
 # iec61850-rs 0.4.0 plus one fix (Initiate nesting level negotiated up); see third_party/iec61850-rs/PATCHES.md. Remove when upstream releases it.
 [patch.crates-io]
 iec61850-rs = { path = "third_party/iec61850-rs" }
-# async-opcua-server 0.19.0 plus two fixes (no filter notifies on a status change, and a held last change is sent); see third_party/async-opcua-server/PATCHES.md. Local only.
+# async-opcua-server 0.19.0 plus three fixes (no filter notifies on a status change, a held last change is sent, no certificate warning for None-only endpoints); see third_party/async-opcua-server/PATCHES.md. Local only.
 async-opcua-server = { path = "third_party/async-opcua-server" }

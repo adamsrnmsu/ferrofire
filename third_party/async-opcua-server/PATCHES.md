@@ -20,4 +20,10 @@ The patch keeps the items that hold a value in their own set, `held_monitored_it
 
 These tests in `tests/it_fd/opcua_server.rs` cover it: `a_last_change_inside_the_sampling_interval_still_comes` and `a_held_value_does_not_stop_keep_alives`. Two unit tests in `src/subscriptions/subscription.rs` check the exact publish times: `a_held_value_does_not_stop_keep_alives` and `a_new_value_after_a_due_one_is_held_in_its_place`. `make vendored-test` runs the unit tests, and so does CI. `make mutate-changed TESTS="it_fd"` mutates changed lines here against the unit tests of this crate and the named ferrofire integration tests.
 
-These patches are local only. The project does not send patch 1 upstream (user decision, 2026-12-12). Nobody has decided yet whether to send patch 2 upstream. When you update the crate, apply the patches again, or remove this folder if a release fixes the bugs.
+## 3. No missing-certificate warning when no endpoint needs one
+
+File: `src/server.rs`, in `Server::new_from_builder`.
+
+The crate warned about a missing application instance certificate at every start. ferrofire serves only `SecurityPolicy` None endpoints, where nothing uses the certificate, so the warning was misleading. The patch warns only when an endpoint has a security policy or a password security policy other than None. The unit test `a_missing_certificate_is_a_warning_only_when_an_endpoint_needs_one` in `src/server.rs` covers it.
+
+These patches are local only. The project does not send patch 1 upstream (user decision, 2026-12-12). Nobody has decided yet whether to send patches 2 and 3 upstream. When you update the crate, apply the patches again, or remove this folder if a release fixes the bugs.
