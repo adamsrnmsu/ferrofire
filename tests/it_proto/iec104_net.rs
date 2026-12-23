@@ -43,7 +43,8 @@ struct Device {
     log: String,
 }
 
-/// A server whose report comes every `rpoll` s (3600: once, at a connection's open, before it can be started).
+/// A server whose report comes every `rpoll` s (0: every 100 ms tick; 3600: once, at a connection's open, before it can be
+/// started).
 fn start(rpoll: u32) -> Device {
     let port = free_port();
     let log = std::env::temp_dir()
@@ -213,12 +214,13 @@ async fn startdt_gi_command_over_tcp() {
     d.stop.cancel();
 }
 
-/// Whether a report (an I-frame with COT 1) reached each master in a 2 s window, after what was in flight is drained.
+/// Whether a report (an I-frame with COT 1) reached each master, after what was in flight is drained. The server of this test
+/// reports every 100 ms tick, so the window (200 ms and the reads, 500 ms or more) holds at least 5 reports.
 async fn reported(ms_: &mut [&mut Master]) -> Vec<bool> {
     for m in ms_.iter_mut() {
         m.asdus(ms(300)).await;
     }
-    tokio::time::sleep(ms(1700)).await;
+    tokio::time::sleep(ms(200)).await;
     let mut out = vec![];
     for m in ms_.iter_mut() {
         out.push(m.asdus(ms(300)).await.iter().any(|a| a[2] & 0x3F == 1));
@@ -230,7 +232,7 @@ async fn reported(ms_: &mut [&mut Master]) -> Vec<bool> {
 /// connection opened last while it is started; any close stops it until a connection opens.
 #[tokio::test]
 async fn two_masters_periodic_goes_to_the_last_opened() {
-    let d = start(1);
+    let d = start(0); // <rpoll-rate> 0: a report every tick
     let mut a = Master::connect(d.port).await;
     a.startdt().await;
     assert_eq!(reported(&mut [&mut a]).await, [true]);

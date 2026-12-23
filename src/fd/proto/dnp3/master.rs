@@ -416,6 +416,12 @@ pub struct Client {
     pub conns: Vec<Conn>,
     pub cmdif: Option<String>,
     pub cycle: Duration,
+    /// `RESPONSE_TIMEOUT` (responses only: the connect keeps the const) and `START_TIMEOUT`; no config key sets them, only a
+    /// test changes them.
+    #[doc(hidden)]
+    pub response_timeout: Duration,
+    #[doc(hidden)]
+    pub start_timeout: Duration,
 }
 
 const KINDS: [(&str, Kind, bool); 4] = [
@@ -506,6 +512,8 @@ impl Module for Client {
             conns,
             cmdif: text(node, "command-interface"),
             cycle: shared::cycle(node),
+            response_timeout: RESPONSE_TIMEOUT,
+            start_timeout: START_TIMEOUT,
         })
     }
 
@@ -546,8 +554,9 @@ impl Module for Client {
                 timeout: if fep.is_some() {
                     FEP_TIMEOUT
                 } else {
-                    RESPONSE_TIMEOUT
+                    self.response_timeout
                 },
+                start_timeout: self.start_timeout,
                 fep,
                 answered: false,
             };
@@ -917,6 +926,8 @@ struct Session {
     due: Vec<Instant>,
     /// How long a response may take.
     timeout: Duration,
+    /// How long a queued command may wait to start.
+    start_timeout: Duration,
     fep: Option<FepState>,
     /// The connection in use has brought at least one response.
     answered: bool,
@@ -1040,8 +1051,12 @@ impl Session {
 
     async fn run_task(&mut self, wire: &mut Wire, seq: &mut u8, task: Task) -> Result<(), Lost> {
         match task {
-            Task::Command(c) if c.given.elapsed() > START_TIMEOUT => {
-                tracing::warn!("dnp3-client: {}: dropped a command that did not start within {START_TIMEOUT:?}", self.name);
+            Task::Command(c) if c.given.elapsed() > self.start_timeout => {
+                tracing::warn!(
+                    "dnp3-client: {}: dropped a command that did not start within {:?}",
+                    self.name,
+                    self.start_timeout
+                );
                 Ok(())
             }
             Task::Command(c) => self.command(wire, seq, &c).await.map(|_| ()),
@@ -1732,6 +1747,7 @@ mod tests {
             (c.mode, c.local, c.cmdif.as_deref()),
             (Mode::Bennu, 1, Some("tcp://127.0.0.1:1330"))
         );
+        assert_eq!((c.response_timeout, c.start_timeout), (s(5), s(10)));
         let conn = &c.conns[0];
         assert_eq!(
             (conn.endpoint.as_str(), conn.remote, &conn.fep),
