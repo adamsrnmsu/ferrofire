@@ -458,7 +458,7 @@ The image built before 2026-11-10 lacks the control client and the GOOSE subscri
 | `java -cp '/opt/iec61850bean/*' com.beanit.iec61850bean.app.ConsoleClient -h H -p 102` (stdin: `m`, `ga`, `q`) | iec61850bean 1.9.0, Maven Central, sha256-pinned | Apache-2.0 | independent IEC 61850 MMS client (Java, own ASN.1 codec) |
 | `ffgoiec ADDR IFACE [REF...]` | ours (`infra/docker/testpeers/goiec/`) over otfabric/go-iec61850 v1.16.2 | MIT | independent MMS client and GOOSE subscriber (Go) |
 | `/opt/dnp3py/bin/python` with `dnp3` | dnp3py 0.6.0 (PNNL), pip in a venv | MIT | independent DNP3 master (pure Python) |
-| `igstase2-client`, `igstase2-server` | aklira/igs-iec-tase2 + igs-iso9506-mms, pinned commits | Apache-2.0 | independent TASE.2 client and server (ICCP conformance) |
+| `igstase2-client`, `igstase2-server` | aklira/igs-iec-tase2 + igs-iso9506-mms (deleted from GitHub), binaries from our published testpeers image, pinned by digest | Apache-2.0 | independent TASE.2 client and server (ICCP conformance) |
 | `tase2-client`, `tase2-server` (daemons, JSON on a Unix socket) | janfietz/telcon-tase2 `tase2-test-tools`, pinned commit | MIT OR Apache-2.0 | independent TASE.2 client and server (ICCP conformance); `jq` is in the image for them |
 | tshark 4.4, tcpdump, nmap 7.95 (`iec61850-mms`, `iec-identify`, `s7-info`, `bacnet-info`, `enip-info`, `modbus-discover`) | Debian | | analysis |
 | Zeek 9.0.1 + icsnpp-dnp3, modbus, bacnet, s7comm, enip, opcua-binary, synchrophasor | CISA | | `/etc/ff-testpeers.zeek-packages` lists what installed |

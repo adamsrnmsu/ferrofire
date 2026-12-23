@@ -290,7 +290,7 @@ decodes), `tools/wireshark/iccp.lua` and the Zeek analyzer:
 
 1. libiec61850's `mms_utility` (domains, identity, directory, three reads) and our thin client (browse, read, write, data set,
    transfer set, three reports) against our server. As before.
-2. **igstase2-client** ([aklira/igs-iec-tase2](https://github.com/aklira/igs-iec-tase2) with igs-iso9506-mms, Apache-2.0) against our
+2. **igstase2-client** (aklira/igs-iec-tase2 with igs-iso9506-mms, Apache-2.0, since deleted from GitHub) against our
    server: associates with a Bilateral Table (it checks `Bilateral_Table_ID`, `TASE2_Version` 2000.08 and the length of
    `Supported_Features` itself), GetNameList, read of data values and a type, write of a plain real, create / delete a data set, and a
    client whose table id differs. Concludes.
