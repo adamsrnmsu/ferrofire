@@ -1,8 +1,8 @@
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HwCheck } from "./api";
-import { canConfirm, HardwareDialog, HardwareToggle, STEPS } from "./HardwareDialog";
+import { canConfirm, HardwareAsk, HardwareDialog, HardwareToggle, STEPS } from "./HardwareDialog";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -29,6 +29,17 @@ const render = (el: ReturnType<typeof createElement>) => act(async () => root.re
 const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement;
 const click = (label: string) => act(async () => button(label).click());
 const heading = () => host.querySelector("h3")?.textContent;
+
+/** The button and its dialog as the app wires them: the app holds whether the dialog is open. */
+function Switch({ on, onChange }: { on: boolean; onChange(on: boolean): void }) {
+  const [asking, setAsking] = useState(false);
+  return createElement(
+    "div",
+    null,
+    createElement(HardwareToggle, { on, onChange, onAsk: () => setAsking(true) }),
+    asking && createElement(HardwareAsk, { name: "d", check: async () => t4, onChange, onClose: () => setAsking(false) }),
+  );
+}
 
 describe("HardwareDialog", () => {
   it("walks four steps in order, each saying what the operator needs", async () => {
@@ -101,8 +112,8 @@ describe("HardwareDialog", () => {
 describe("HardwareToggle", () => {
   it("Cancel leaves the toggle off, Confirm turns it on, and the button turns it off", async () => {
     const changes: boolean[] = [];
-    const props = { name: "d", check: async () => t4, onChange: (v: boolean) => changes.push(v) };
-    await render(createElement(HardwareToggle, { ...props, on: false }));
+    const props = { onChange: (v: boolean) => changes.push(v) };
+    await render(createElement(Switch, { ...props, on: false }));
     expect(button("Hardware mode").getAttribute("aria-pressed")).toBe("false");
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     await click("Hardware mode");
@@ -115,7 +126,7 @@ describe("HardwareToggle", () => {
     await click("Confirm");
     expect(changes).toEqual([true]);
     expect(host.querySelector('[role="dialog"]')).toBeNull();
-    await render(createElement(HardwareToggle, { ...props, on: true }));
+    await render(createElement(Switch, { ...props, on: true }));
     expect(button("Hardware mode").getAttribute("aria-pressed")).toBe("true");
     await click("Hardware mode");
     expect(changes).toEqual([true, false]);

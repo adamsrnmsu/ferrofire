@@ -62,6 +62,42 @@ test("an armed Hardware mode keeps the small header at two rows", async ({ page 
   }
 });
 
+for (const [first, second] of [[414, 896], [896, 414]] as const) {
+  test(`the Hardware dialog stays on its step from ${first} to ${second} and back`, async ({ page, request }) => {
+    await openEditor(page);
+    await pick(page, "hw");
+    const turn = async (width: number) => {
+      await page.setViewportSize({ width, height: width === 414 ? 896 : 414 });
+      await expect(page.locator("header .more")).toHaveCount(width <= 700 ? 1 : 0);
+    };
+    await turn(first);
+    const more = page.locator("header").getByRole("button", { name: "More" });
+    if (first === 414) await more.click();
+    await page.getByRole("button", { name: "Hardware mode" }).click();
+    const dlg = page.getByRole("dialog", { name: "Hardware mode" });
+    await dlg.getByRole("button", { name: "Next" }).click();
+    await dlg.getByRole("button", { name: "Next" }).click();
+    await expect(dlg).toContainText("ain0=1.5");
+    for (const width of [second, first]) {
+      await turn(width);
+      await expect(dlg.getByRole("heading", { name: "Check" })).toBeVisible();
+      await expect(dlg).toContainText("ain0=1.5");
+      if (width === 414) expect((await dlg.getByRole("button", { name: "Cancel" }).boundingBox())!.height).toBeGreaterThanOrEqual(40);
+    }
+    await turn(second);
+    await dlg.getByRole("button", { name: "Cancel" }).click();
+    await expect(second === 414 ? more : page.getByRole("button", { name: "Hardware mode" })).toBeFocused();
+    // a run takes the button away, and the dialog with it; it does not come back after Stop
+    if (second === 414) await more.click();
+    await page.getByRole("button", { name: "Hardware mode" }).click();
+    expect((await request.post("/api/diagrams/hw/run", { headers: json, data: {} })).ok()).toBeTruthy();
+    await expect(dlg).toHaveCount(0);
+    await stopRun(request, "hw");
+    await expect(page.locator(".pill.live")).toHaveCount(0);
+    await expect(dlg).toHaveCount(0);
+  });
+}
+
 test("arm_walkthrough_and_banner", async ({ page }) => {
   await openEditor(page);
   await pick(page, "hw");

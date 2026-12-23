@@ -96,14 +96,15 @@ header .sel { background: #1e293b; border-color: #334155; color: #e2e8f0; }
   header > .sel { flex: 1 1 120px; width: 0; }
   /* the issue label takes what room is left and never forces a row */
   header .pill.warn { flex: 1 1 76px; min-width: 76px; max-width: max-content; overflow: hidden; text-overflow: ellipsis; }
-  /* hidden, not removed: a dialog opened from an item is still drawn */
   .drop.more-items { left: auto; right: 8px; top: 100%; z-index: 20; min-width: 200px; max-height: calc(100vh - 110px); max-height: calc(100dvh - 110px); overflow-y: auto; visibility: hidden; }
-  .drop.more-items.open, .more-items .scrim { visibility: visible; }
+  .drop.more-items.open { visibility: visible; }
   .more-items .menu { flex-direction: column; align-items: stretch; }
   /* a submenu opens in place: the menu scrolls, and would cut off a box beside it */
   .more-items .menu .drop { position: static; }
   .more-items a.btn { display: flex; align-items: center; }
   .more-items .theme { margin-left: 0; }
+  /* dialogs opened from the header keep its touch targets */
+  .dialog.touch .btn { min-height: 40px; min-width: 40px; }
 }
 /* 320px: Hardware mode, Run live, More and Range stay in one row */
 @media (max-width: 360px) {

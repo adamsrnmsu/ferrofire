@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Issue } from "./api";
-import { ArrangeMenu, keepInView } from "./ArrangeMenu";
+import { ArrangeMenu, GeographicDialog, keepInView } from "./ArrangeMenu";
 import { inField, LadderContext, plcWithProgram } from "./BlockMenu";
 import { Ladder } from "./LadderDialog";
-import { Bundle } from "./Bundle";
+import { Bundle, useBundle } from "./Bundle";
 import { Canvas } from "./Canvas";
-import { HardwareToggle } from "./HardwareDialog";
+import { HardwareAsk, HardwareToggle } from "./HardwareDialog";
 import { ImportDialog } from "./ImportDialog";
 import { Inspector } from "./Inspector";
 import { LessonsPanel } from "./LessonsPanel";
@@ -123,6 +123,15 @@ export function App() {
     }
   };
 
+  // the header folds and unfolds at 700px (a phone turned on its side), which remounts its buttons: what they open is held here
+  const bundle = useBundle(rangeMode ? undefined : running);
+  const hwShown = !rangeMode && !!state.open && !state.run && hasHardware;
+  const [asking, setAsking] = useState(false);
+  const [coords, setCoords] = useState(false);
+  // a dialog goes when its button does, and does not come back with it
+  useEffect(() => setAsking(false), [hwShown, running]);
+  useEffect(() => setCoords(false), [canvas, running]);
+
   // the header's buttons, in groups: a small screen keeps run and issues in sight and puts the rest under More
   const small = useSmallScreen();
   const folded = small && !rangeMode;
@@ -205,7 +214,7 @@ export function App() {
   );
   const hw = (
     <>
-      {!rangeMode && state.open && !state.run && hasHardware && <HardwareToggle name={state.open.name} on={hardware} onChange={setHardware} />}
+      {hwShown && <HardwareToggle on={hardware} onChange={setHardware} onAsk={() => setAsking(true)} />}
     </>
   );
   const run = (
@@ -224,8 +233,8 @@ export function App() {
   );
   const rest = (
     <>
-      {canvas && <ArrangeMenu picked={picked} subsystems={subsystems} onSubsystems={setSubsystems} />}
-      {!rangeMode && state.open && <Bundle key={state.open.name} />}
+      {canvas && <ArrangeMenu picked={picked} subsystems={subsystems} onSubsystems={setSubsystems} onGeographic={() => setCoords(true)} />}
+      {!rangeMode && state.open && <Bundle key={state.open.name} {...bundle} />}
       {!rangeMode && (
         <>
           <button className="btn" onClick={() => setTemplating(true)}>
@@ -369,6 +378,8 @@ export function App() {
         </div>
         {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} /> : analyze && state.run ? <AnalyzePanel key={state.run.name} name={state.run.name} onClose={() => setAnalyze(false)} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : <aside />}
       </main>
+      {asking && hwShown && <HardwareAsk name={state.open!.name} onChange={setHardware} onClose={() => setAsking(false)} />}
+      {coords && canvas && <GeographicDialog picked={picked} onClose={() => setCoords(false)} />}
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
       {templating && <TemplateDialog onClose={() => setTemplating(false)} />}
       {ladder && <Ladder key={ladder.block} name={ladder.program} block={ladder.block} onClose={() => setLadder(undefined)} />}
