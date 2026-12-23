@@ -81,7 +81,7 @@ Judged three ways, all against the same server: byte for byte against stock, by 
     make diff-modbus                    # our binary vs the recorded stock transcripts, live in containers (rebuilds target-linux/debug/ferrofire first)
     make differential PROTO=modbus WHO=stock SET=edges   # re-record one set from the stock image (also: diff, waterway, q4, divergent)
     make conformance PROTO=modbus       # pymodbus, mbpoll and nmap modbus-discover vs the stock oracle; DUT=rust for ours
-    cargo test --test modbus_golden --test modbus_net --test it_proto --test modbus_emfile
+    cargo test --test it_proto --test modbus_emfile
 
 **Differential sets** (`qa/conformance/modbus/`, helpers in `modbusprobe.py`; every request is one `#T` trace record, replayed with no sockets by
 `tests/modbus_golden.rs`, which also compares the provider payloads and the event log, and whether the connection was closed):

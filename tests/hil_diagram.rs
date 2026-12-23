@@ -1,7 +1,7 @@
 //! Hardware blocks in version 2 diagrams (docs/hil.md): lowering to the `hardware:` key, ports, refusals, and a diagram driving
 //! a fake of the UNO Q map on 127.0.0.1. No test here opens any other address.
 
-mod common;
+use crate::common;
 
 use common::fake_labjack::FakeT4;
 use ferrofire::model::{Model, Value};

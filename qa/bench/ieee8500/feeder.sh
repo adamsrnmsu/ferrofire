@@ -8,7 +8,7 @@ SECONDS_RUN=${SECONDS_RUN:-30}; OUT=${OUT:-target/ieee8500-out}; MD=${MD:-docs/b
 vol=""; [ "${TARGET_VOLUME:-1}" = 0 ] || vol="-v $(tools/target-volume.sh):/src/target-linux"  # ferrofire-649; the binary runs in the same container
 IN="docker run --rm --platform linux/arm64 -v $PWD:/src $vol -w /src -e CARGO_TARGET_DIR=/src/target-linux -e CARGO_BUILD_JOBS=${CARGO_JOBS:-4} ff-rust:22.04"
 mkdir -p "$OUT"
-$IN cargo test --release --test feeder -- --ignored 8500 --nocapture > "$OUT/feeder-tests.txt" 2>&1 || { tail -30 "$OUT/feeder-tests.txt"; exit 1; }
+$IN cargo test --release --test it_misc feeder:: -- --ignored 8500 --nocapture > "$OUT/feeder-tests.txt" 2>&1 || { tail -30 "$OUT/feeder-tests.txt"; exit 1; }
 $IN cargo build --release --bin ferrofire
 $IN ./target-linux/release/ferrofire check data/models/ieee8500.yaml --steps 0 2> "$OUT/feeder-check.txt" > /dev/null
 $IN ./target-linux/release/ferrofire bench data/models/ieee8500.yaml --seconds "$SECONDS_RUN" --json > "$OUT/feeder-bench.json" || true

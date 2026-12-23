@@ -2,10 +2,9 @@
 //! data sets, and transfer sets reporting by interval and by change.
 #![cfg(feature = "proto-iccp")]
 
-mod common;
+use crate::common;
+use crate::iccp_client;
 use common::ports::free_port;
-#[path = "common/iccp_client.rs"]
-mod iccp_client;
 
 use ferrofire::fd::proto::iccp::Server;
 use ferrofire::fd::proto::Module;

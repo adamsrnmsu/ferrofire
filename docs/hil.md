@@ -46,7 +46,7 @@ cycle-time is the cycle-time, and a smaller cycle-time shortens the delay from a
 
 ### Delay
 
-Measured by `cargo test --test hil_fd -- --ignored --nocapture` against a fake T4 on 127.0.0.1 and a `ferrofire run` model publishing every
+Measured by `make test-one T=hil_fd ARGS="-- --ignored --nocapture"` against a fake T4 on 127.0.0.1 and a `ferrofire run` model publishing every
 0.1 s ([the HIL delay report](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/bench/results/hil-fd.md)), next to Siren's figures from `make siren-check`.
 
 ## Hardware blocks in the model

@@ -1,8 +1,7 @@
 //! `ferrofire top --once` against the real binary: a local `ferrofire run` over its control socket, the datagram
 //! stream, and a replayed `probe record` CSV.
 
-#[path = "common/ports.rs"]
-mod ports;
+use crate::common::ports;
 use ports::free_port;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::Duration;

@@ -427,7 +427,7 @@ Mosquitto inside the `ferrofire-testpeers` image with the peers below.
   NBIRTH and its NCMD write reaches the provider.
 - Wire: tshark finds 158 MQTT packets and 0 malformed, `expert,warn` empty; Zeek's built-in analyzer writes `mqtt_connect.log`
   (client ids, will topic), `mqtt_subscribe.log` and `mqtt_publish.log` rows for our topics.
-- Mutation: `mutator --test-command 'cargo test --lib --test mqtt_net' src/fd/proto/mqtt` (not the whole `make mutate`): 101 sites, 101 killed, 0 survivors. The test command must not contain `&&`: the mutator does not run it through a shell, and the first run silently skipped the integration tests.
+- Mutation: `mutator --test-command 'cargo test --lib --test it_fd' src/fd/proto/mqtt` (not the whole `make mutate`): 101 sites, 101 killed, 0 survivors. The test command must not contain `&&`: the mutator does not run it through a shell, and the first run silently skipped the integration tests.
 - Fuzz: `fd_mqtt` feeds arbitrary bytes as an NCMD and as a plain command through `Engine::message` and the decoder; invariants: no panic,
   a read-only point is never queued, a queued analog is within its limits.
 
@@ -517,8 +517,8 @@ instrument (scpi-parser, below).
   bytes in the capture (`*IDN?` and its answer, the -222 and -363 responses, the `;`-joined answer of a compound query); Zeek's `conn.log` has
   the connections (no analyzer exists).
 - Mutation, scoped to the SCPI code (the whole-tree `make mutate` relinks every test binary per mutant, which took over 3 minutes a
-  mutant here): `mutator --max-workers 2 --no-coverage --test-command 'cargo test --lib scpi && cargo test --test scpi_golden --test
-  scpi_transport_golden --test scpi_hislip --test it_proto --test scpi_net --test scpi_client' src/scpi src/fd/proto/scpi` with
+  mutant here): `mutator --max-workers 2 --no-coverage --test-command 'cargo test --lib scpi && cargo test --test it_proto
+  --test scpi_net' src/scpi src/fd/proto/scpi` with
   `CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_DEV_DEBUG=0` (a separate target dir; the tests do not need the optimized build):
   **482 sites, 482 killed, 0 survived, 0 uncovered** (device.rs, hislip.rs, vxi11.rs, mod.rs, syntax.rs, rpc.rs, client.rs, transport.rs).
   Things the survivors taught: `cargo test --lib scpi` filters by name every target it is given, so the integration tests have to

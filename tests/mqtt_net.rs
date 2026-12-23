@@ -5,7 +5,7 @@
 
 #![cfg(feature = "proto-mqtt")]
 
-mod common;
+use crate::common;
 
 use common::clients::free_port;
 use common::load_as;

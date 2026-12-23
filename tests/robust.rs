@@ -1,7 +1,6 @@
 //! Nothing falls over: hostile requests, a panicking handler, lost replies, failing UDP sends, garbage datagrams.
 
-#[path = "common/ports.rs"]
-mod ports;
+use crate::common::ports;
 use ferrofire::bennu::{frame, group_for, handle, Meta, Shared};
 use ferrofire::datagram::{Receiver, Reject};
 use ferrofire::model::Model;

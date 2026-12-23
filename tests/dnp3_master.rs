@@ -3,7 +3,7 @@
 //! (client-dnp3.golden) must get the stock reply. A scripted outstation covers what ours never does: an unsolicited response,
 //! a response with another sequence number, a refused select.
 
-mod common;
+use crate::common;
 
 use common::clients::*;
 use common::unhex;

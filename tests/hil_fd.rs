@@ -1,7 +1,7 @@
 //! The field device bridging a LabJack T4 (docs/hil.md part 1), against a fake T4 on 127.0.0.1: 32-bit float points, fast scans,
 //! both directions, and the shipped example config against a running `ferrofire run`. No test here opens any other address.
 
-mod common;
+use crate::common;
 
 use common::clients::*;
 use common::fake_labjack::FakeT4;
@@ -264,7 +264,7 @@ async fn a_dead_t4_leaves_the_model_alone() {
     let _ = std::fs::remove_file(model);
 }
 
-// ---- delay, measured (make no claims in CI: `cargo test --test hil_fd -- --ignored --nocapture`) -------------------------
+// ---- delay, measured (make no claims in CI: `make test-one T=hil_fd ARGS="-- --ignored --nocapture"`) -------------------------
 
 const TAGS: &str = "branch-1_243-244.active,generator-1_bus-243.mw";
 

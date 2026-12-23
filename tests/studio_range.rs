@@ -1,5 +1,4 @@
-#[path = "common/ports.rs"]
-mod ports;
+use crate::common::ports;
 use ferrofire::pull::tags_from_file;
 use ferrofire::studio::range::{
     diff, health, load, load_posted, load_text, Health, Query, RNode, Range, Reach, Tag,

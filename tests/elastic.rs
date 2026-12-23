@@ -4,7 +4,7 @@
 //! conformance PROTO=elastic`.
 #![cfg(feature = "elastic")]
 
-mod common;
+use crate::common;
 use common::ports::free_port;
 
 use common::es::FakeEs;

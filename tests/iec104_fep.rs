@@ -3,7 +3,7 @@
 //! commands, never writing a polled value back (docs/field-device-clients.md, "`fep` mode"). A relay between the two (`Tap`) shows
 //! what the FEP sent.
 
-mod common;
+use crate::common;
 
 use common::clients::*;
 use ferrofire::fd::config::{Config, Opts};
@@ -425,7 +425,7 @@ fn bennu_mode_scan_rate_is_a_warning_and_an_error_under_strict() {
 ///   "cd /tmp && { python3 /c/bacnet/feed.py /tmp/provider.log 'bus-1.gen_mw:300.7,load-1_bus-1.mw:250.5,generator-1_bus-1.active:true,load-1_bus-1.active:false,' & } \
 ///    && LD_LIBRARY_PATH=/usr/local/lib bennu-field-device --f /c/stock/server-iec104.xml"
 /// docker run --rm --network container:ff-104-stock -v $PWD:/src -w /src -e CARGO_TARGET_DIR=/src/target-linux ff-rust:22.04 \
-///   cargo test --test iec104_fep -- --ignored --nocapture
+///   make test-one T=iec104_fep ARGS="-- --ignored --nocapture"
 /// docker stop ff-104-stock
 /// ```
 #[tokio::test(flavor = "multi_thread")]

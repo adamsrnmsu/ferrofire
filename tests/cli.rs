@@ -1,11 +1,7 @@
 //! The `ferrofire` binary as an operator runs it: `run` (REP + UDP RADIO until SIGTERM) and `check` (offline trace).
 
-#[path = "common/clients.rs"]
-mod clients;
-#[path = "common/opcua.rs"]
-mod opcua_client;
-#[path = "common/ports.rs"]
-mod ports;
+use crate::common::clients;
+use crate::common::opcua as opcua_client;
 use clients::free_port;
 use ferrofire::bennu::{group_for, unframe};
 use std::io::Read;

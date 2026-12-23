@@ -4,7 +4,7 @@
 //! The one family of rows that differs on purpose is SPEC Q4 (a value outside its range): `q4` below states the rule, and the
 //! test fails if a differing word is anything else. Frames our server refuses (`probe_divergent.py`) are asserted at the end.
 
-mod common;
+use crate::common;
 
 use ferrofire::fd::config::Opts;
 use ferrofire::fd::eventlog::EventLog;
