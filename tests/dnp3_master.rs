@@ -145,9 +145,8 @@ async fn the_startup_frames_and_the_commands_are_the_stock_masters_bytes() {
 async fn every_command_of_the_stock_transcript_gets_the_stock_reply() {
     let (port, cmdif) = (free_port(), free_port());
     let t = tap(port).await;
-    // the replay waits for scan after scan: 1 s, the shortest <scan-rate>
-    let xml = client_xml(t.port, cmdif).replace("<scan-rate>2<", "<scan-rate>1<");
-    let _client = modules(&xml);
+    // a write and the read after it must fall between two scans: with a <scan-rate> of 1 s a slow runner misses that
+    let _client = modules(&client_xml(t.port, cmdif));
     let mut server = None;
     let mut n = 0;
     for line in transcript(GOLDEN) {
@@ -540,10 +539,10 @@ async fn an_outstation_that_never_answers_the_status_read_is_not_asked_again_and
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_that_waits_past_the_start_timeout_is_dropped() {
-    // an outstation that never answers: each request waits out the response timeout, so the commands' turns come about 1, 2 and
-    // 3 response timeouts after the first request. Given at 0, 0.6 and 0.6 of one, they have waited 1, 1.4 and 2.4 of one: only
-    // the third is past a start timeout of 2, and is not sent (ww-8k4). The master's timers are a quarter of opendnp3's 5 s and
-    // 10 s, which the module's unit tests hold as the defaults
+    // an outstation that never answers: the first request waits out the 6 s response timeout, and both commands get their turn
+    // then. The one given at the start has waited 6 s, past the 3 s start timeout, and is not sent (ww-8k4). The one given 4 s
+    // in has waited 2 s and is. A slow runner can hand over each command 2 s late and change nothing. The defaults are
+    // opendnp3's 5 s and 10 s, which the module's unit tests hold
     let o = scripted(|_, _| vec![]).await;
     let cmdif = free_port();
     let xml = client_xml(o.port, cmdif);
@@ -554,23 +553,27 @@ async fn a_command_that_waits_past_the_start_timeout_is_dropped() {
     let node = doc.descendants().find(|n| n.has_tag_name("dnp3-client"));
     let mut client =
         master::Client::parse(node.unwrap(), &mut Tags::default(), &Opts::default()).unwrap();
-    client.response_timeout = Duration::from_millis(1250);
-    client.start_timeout = Duration::from_millis(2500);
+    client.response_timeout = Duration::from_secs(6);
+    client.start_timeout = Duration::from_secs(3);
     tokio::spawn(client.run(store, Default::default()));
     until("the first request", Duration::from_secs(2), || {
         !o.got().is_empty()
     })
     .await;
+    let start = tokio::time::Instant::now();
     command(cmdif, "WRITE=load-breaker-toggle:true").await;
-    tokio::time::sleep(Duration::from_millis(750)).await;
+    tokio::time::sleep_until(start + Duration::from_secs(4)).await;
     command(cmdif, "WRITE=load-breaker-toggle:false").await;
-    command(cmdif, "WRITE=load-breaker-toggle:true").await;
-    // the third's turn comes 3 s after the second and third were given
-    tokio::time::sleep(Duration::from_millis(3500)).await;
-    let funcs: Vec<u8> = o.got().iter().map(|f| f[1]).collect();
-    assert_eq!(
-        funcs.iter().filter(|f| **f == 5).count(),
-        2,
-        "functions sent: {funcs:?}"
-    );
+    // commands go in the order given, so the first one's turn is over when the second is seen
+    let operated = || {
+        let got = o.got();
+        got.into_iter().filter(|f| f[1] == 5).collect::<Vec<_>>()
+    };
+    until("the second command", Duration::from_secs(5), || {
+        !operated().is_empty()
+    })
+    .await;
+    // the control code: 3 is latch on (true), 4 latch off (false)
+    let codes: Vec<u8> = operated().iter().map(|f| f[9]).collect();
+    assert_eq!(codes, [4], "only the second command is sent");
 }
