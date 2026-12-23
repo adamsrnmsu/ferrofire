@@ -733,7 +733,7 @@ raises an error at run time. The corners, each pinned by `tests/verify_engine.rs
 - `^` and `pow` of a negative base with a fractional exponent are NaN: `(-8)^(1/3)` is NaN, as are `sqrt(-1)` and `ln(-1)`; `ln(0)` is `-inf`.
 - Overflow and division by zero give infinities, not errors: `exp(1000)` is `inf`, `1 / 0` is `inf`, `0 / 0` is NaN.
 - NaN `==` anything is `0` and `!=` is `1`; `sign(NaN)` and `step(NaN)` are `0`; `!NaN` is `0`; `NaN ? a : b` is `a` (any value other than `0` is true).
-- A NaN or infinity in a published output goes to the wire as Rust prints it (see `datagram-v1.md`).
+- A NaN or infinity in a published output does not go to the wire. The last finite value is sent (see `datagram-v1.md`). A Studio run stops with an error that names it.
 
 ## Ladder blocks
 

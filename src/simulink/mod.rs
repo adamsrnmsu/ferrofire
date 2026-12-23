@@ -85,8 +85,10 @@ impl Io {
     }
 
     /// Write every publish point into its slot; a point the model does not publish reads 0 (as the old solver did).
-    fn publish(&self, m: &Model) {
-        let snap = m.snapshot();
+    fn publish(&self, m: &mut Model) {
+        let mut held = std::mem::take(&mut m.held);
+        let mut snap = m.snapshot();
+        held.apply(&mut snap, |line| println!("{line}"));
         for (n, tag) in self.points.iter().enumerate() {
             let v = snap
                 .iter()
@@ -94,6 +96,8 @@ impl Io {
                 .map_or(Value::Analog(0.0), |(_, v)| *v);
             self.points_shm.write(n * MAX_MSG_LEN, &encode_dto(tag, v));
         }
+        drop(snap);
+        m.held = held;
     }
 
     /// Drain the updates FIFO under the updates semaphore and latch the writes into the model.
@@ -152,7 +156,7 @@ pub fn main(args: &[String]) {
     let gt = crate::gt::start(addr, crate::gt::STALE_AFTER)
         .unwrap_or_else(|e| die("ground truth page", e));
     let io = Io::open(read_points(&model));
-    io.publish(&model);
+    io.publish(&mut model);
     io.publish_sem.post();
     io.updates_sem.post();
     let dt = model.dt;

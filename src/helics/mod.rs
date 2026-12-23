@@ -734,7 +734,7 @@ fn collect_commands(
 fn publish_state(plan: &Plan, model: &Model, fed: &mut dyn Federate) -> Result<(), String> {
     for (i, p) in plan.pubs.iter().enumerate() {
         if let Some(v) = model.get(&p.tag) {
-            fed.publish(i, v)?;
+            fed.publish(i, model.held_value(&p.tag, v))?;
         }
     }
     Ok(())
@@ -1064,6 +1064,22 @@ mod tests {
         let (res, _) = drive(&mut m, &mut f, 100);
         assert_eq!(res, Err("boom".into()));
         assert!(f.finalized);
+    }
+
+    #[test]
+    fn a_publication_that_is_not_finite_sends_the_last_finite_value() {
+        let mut m = Model::load("version: 1\ndt: 0.1\ninputs:\n  u: {type: analog, default: 200}\noutputs:\n  y: {type: analog, expr: 'u > 100 ? 0/0 : u'}\nhelics:\n  publish: [{tag: y, key: k}]\n").unwrap();
+        let plan = m.helics.clone().unwrap().plan(&m, "t").unwrap();
+        let (sh, mut snap) = (std::sync::Mutex::default(), vec![]);
+        let mut f = Fake::default();
+        // bad before any good value, good, bad
+        for (k, u) in [200.0, 7.0, 200.0].into_iter().enumerate() {
+            m.apply_writes(&[("u".to_string(), Value::Analog(u))]);
+            crate::bennu::tick_and_publish(&mut m, &sh, &[], &mut snap, k as u64, 1);
+            publish_state(&plan, &m, &mut f).unwrap();
+        }
+        let sent: Vec<_> = f.published.iter().map(|(_, v)| *v).collect();
+        assert_eq!(sent, [0.0, 7.0, 7.0].map(Value::Analog));
     }
 
     #[test]
