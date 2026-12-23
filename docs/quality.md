@@ -3,13 +3,17 @@
 The gates come from [ub-mode](https://github.com/unclebob/ub-mode): [crapper](https://github.com/unclebob/crapper)
 (CRAP per function), [dryer](https://github.com/unclebob/dryer) (duplication) and
 [mutator](https://github.com/unclebob/mutator) (mutation testing). They run in the `ff-rust:22.04` container at the
-commits pinned in `infra/docker/Dockerfile`, scoped to `src` (the Python conformance probes are not Rust code).
+commits pinned in `infra/docker/Dockerfile`, scoped to `src` (the Python conformance probes are not Rust code). Mutation testing has a narrower scope (see below).
 
 ```
 make check    # fmt-check, clippy -D warnings, tests, crap (< 10 per function), dry (< 0.8), deny (cargo-deny)
-make mutate   # slow: every covered mutation site reruns the suite; exit 3 if a mutant survives
-make mutate-changed BASE=main TESTS="fd_ladder"   # only the src/ and third_party/*/src/ lines changed since BASE, coverage off; seconds, not minutes
+make mutate   # whole tree, not part of the routine any more; exit 3 if a mutant survives
+make mutate-changed BASE=main TESTS="fd_ladder"   # only the changed lines in the mutation scope, coverage off; seconds, not minutes
 ```
+
+Mutation testing runs only on changed lines of physics and math, protocol and hardware code and `third_party/` patches. There a
+wrong operator gives a wrong number and no error. The list is in `tools/mutate-changed.sh`. The whole-tree `make mutate` is not part
+of the routine any more; the target and the dated records below stay.
 
 Thresholds are fixed in the `Makefile` (`CRAP_MAX := 9.99`, `DRY_MIN := 0.8`) and were not relaxed to pass. Nothing is
 excluded: tests (`tests/`, `mod tests`) are the only code the tools skip, as ub-mode allows.
@@ -119,7 +123,7 @@ Highest CRAP now:
 
 ```
 make check     # fmt, clippy, tests, crap, dry, deny (about 2 minutes after the image is built)
-make mutate    # mutation testing; exit 3 means a mutant survived
+make mutate    # whole-tree mutation testing, not part of the routine any more; exit 3 means a mutant survived
 ```
 
 `.metrics/` (crap.edn, dry.edn, mutate/) is generated and git-ignored.

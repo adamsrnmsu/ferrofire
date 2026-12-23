@@ -7,6 +7,7 @@
 //! that stops reading overflows its queue and is dropped.
 
 use super::eventlog::EventLog;
+use super::net;
 use crate::hint::lock;
 use iec61850_rs::common::{monotonic_now, Instant};
 use iec61850_rs::proto::mms::association::{
@@ -170,36 +171,27 @@ impl<H: Handler> Mms<H> {
     /// Accept associations on `listener` until `stop`.
     pub async fn serve(self, listener: TcpListener, log: Arc<EventLog>, stop: CancellationToken) {
         tokio::spawn(ticker(self.clone(), stop.clone()));
-        let mut failing = false;
-        loop {
-            let accepted =
-                tokio::select! { _ = stop.cancelled() => return, r = listener.accept() => r };
-            match accepted {
-                Ok((stream, addr)) => {
-                    failing = false;
-                    let peer = match addr.ip() {
-                        std::net::IpAddr::V4(a) => a.octets().to_vec(),
-                        std::net::IpAddr::V6(a) => a.octets().to_vec(),
-                    };
-                    // a full house closes the socket (an IED has a few association slots)
-                    if let Some((id, rx)) = self.admit(peer) {
-                        tokio::spawn(connection(self.clone(), id, stream, rx, stop.clone()));
-                    }
-                }
-                Err(e) => {
-                    // out of descriptors or memory: say so once, wait, and keep accepting
-                    if !failing {
-                        log.log(
-                            "error",
-                            "mms accept",
-                            format!("accept failed: {e}; retrying"),
-                        );
-                    }
-                    failing = true;
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
+        let on_conn = |stream: TcpStream| {
+            // a client already gone has no address: drop it, or a peer row without one would take it
+            let Ok(addr) = stream.peer_addr() else { return };
+            let peer = match addr.ip() {
+                std::net::IpAddr::V4(a) => a.octets().to_vec(),
+                std::net::IpAddr::V6(a) => a.octets().to_vec(),
+            };
+            // a full house closes the socket (an IED has a few association slots)
+            if let Some((id, rx)) = self.admit(peer) {
+                tokio::spawn(connection(self.clone(), id, stream, rx, stop.clone()));
             }
-        }
+        };
+        // out of descriptors or memory
+        let report = |e: &std::io::Error| {
+            log.log(
+                "error",
+                "mms accept",
+                format!("accept failed: {e}; retrying"),
+            )
+        };
+        net::accept_loop(&listener, &stop, on_conn, report).await;
     }
 }
 

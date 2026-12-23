@@ -46,9 +46,12 @@ Linux only. Give a file its own `[[test]]` in `Cargo.toml` only when it needs it
 A test fails when a file is in neither place.
 
 `make mutate` runs each mutant's `cargo test` under `timeout` (`MUTATE_TIMEOUT`, default 1200 s), so a stalled test binary cannot hang the run.
-For a branch, `make mutate-changed BASE=main TESTS="<tests/ file names>"` mutates only the `src/` and `third_party/*/src/` lines changed since `BASE`
+For a branch, `make mutate-changed BASE=main TESTS="<tests/ file names>"` mutates only the changed lines, since `BASE`, of physics and math, protocol and hardware code and `third_party/` patches:
+there a wrong operator gives a wrong number and no error (the list is in `tools/mutate-changed.sh`, the reason in [Testing](testing.md#quality-gates)).
+It names the other changed `src/` files and skips them. It takes the lines
 (from `git diff -U0`), with coverage off and each file's test command scoped to its module's unit tests plus the named `tests/`
-binaries. A changed `third_party/*/src/` line is not in ferrofire's lib, so it runs the named `tests/` binaries only, and `TESTS` must name one. Coverage was most of a scoped run's time (about 530 of 550 s for four mutants, 24 s without it).
+binaries. A changed `third_party/*/src/` line is not in ferrofire's lib, so it runs the unit tests of its own crate, plus any named `tests/` binaries. Coverage was most of a scoped run's time (about 530 of 550 s for four mutants, 24 s without it).
+The whole-tree `make mutate` is not part of the routine any more.
 
 Logging and the `ferrofire log` control socket are described in [Tools](tools.md#log).
 

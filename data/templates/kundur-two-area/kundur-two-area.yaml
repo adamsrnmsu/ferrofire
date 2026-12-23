@@ -1,0 +1,452 @@
+# Kundur two-area system, load flow of Example 12.6. `ferrofire import-case` of tests/golden/committed/kundur_two_area.m,
+# then only the block positions edited.
+version: 2
+dt: 0.1
+blocks:
+- id: bus_1
+  type: bus
+  params:
+    base_kv: 20.0
+    number: 1.0
+    type: slack
+    va: 20.2
+    vm: 1.03
+    vmax: 1.1
+    vmin: 0.9
+  at:
+  - 0.0
+  - 1160.0
+- id: bus_2
+  type: bus
+  params:
+    base_kv: 20.0
+    number: 2.0
+    type: pv
+    va: 10.5
+    vm: 1.01
+    vmax: 1.1
+    vmin: 0.9
+  at:
+  - 0.0
+  - 760.0
+- id: bus_3
+  type: bus
+  params:
+    base_kv: 20.0
+    number: 3.0
+    type: pv
+    va: -6.8
+    vm: 1.03
+    vmax: 1.1
+    vmin: 0.9
+  at:
+  - 2000.0
+  - 1160.0
+- id: bus_4
+  type: bus
+  params:
+    base_kv: 20.0
+    number: 4.0
+    type: pv
+    va: -17.0
+    vm: 1.01
+    vmax: 1.1
+    vmin: 0.9
+  at:
+  - 2000.0
+  - 760.0
+- id: bus_5
+  type: bus
+  params:
+    base_kv: 230.0
+    number: 5.0
+    type: pq
+    vm: 1.0
+    vmax: 1.1
+    vmin: 0.9
+  at:
+  - 560.0
+  - 1160.0
+- id: bus_6
+  type: bus
+  params:
+    base_kv: 230.0
+    number: 6.0
+    type: pq
+    vm: 1.0
+    vmax: 1.1
+    vmin: 0.9
+  at:
+  - 500.0
+  - 760.0
+- id: bus_7
+  type: bus
+  params:
+    base_kv: 230.0
+    bs: 200.0
+    number: 7.0
+    type: pq
+    vm: 1.0
+    vmax: 1.1
+    vmin: 0.9
+  at:
+  - 520.0
+  - 400.0
+- id: load_7
+  type: load
+  params:
+    p_mw: 967.0
+    q_mvar: 100.0
+  at:
+  - 500.0
+  - 500.0
+- id: bus_8
+  type: bus
+  params:
+    base_kv: 230.0
+    number: 8.0
+    type: pq
+    vm: 1.0
+    vmax: 1.1
+    vmin: 0.9
+  at:
+  - 880.0
+  - 0.0
+- id: bus_9
+  type: bus
+  params:
+    base_kv: 230.0
+    bs: 350.0
+    number: 9.0
+    type: pq
+    vm: 1.0
+    vmax: 1.1
+    vmin: 0.9
+  at:
+  - 1240.0
+  - 400.0
+- id: load_9
+  type: load
+  params:
+    p_mw: 1767.0
+    q_mvar: 100.0
+  at:
+  - 1580.0
+  - 500.0
+- id: bus_10
+  type: bus
+  params:
+    base_kv: 230.0
+    number: 10.0
+    type: pq
+    vm: 1.0
+    vmax: 1.1
+    vmin: 0.9
+  at:
+  - 1380.0
+  - 760.0
+- id: bus_11
+  type: bus
+  params:
+    base_kv: 230.0
+    number: 11.0
+    type: pq
+    vm: 1.0
+    vmax: 1.1
+    vmin: 0.9
+  at:
+  - 1440.0
+  - 1160.0
+- id: gen_1
+  type: generator
+  params:
+    pg: 700.0
+    pmax: 2000.0
+    qmax: 9999.0
+    qmin: -9999.0
+    vg: 1.03
+  at:
+  - 40.0
+  - 1260.0
+- id: gen_2
+  type: generator
+  params:
+    pg: 700.0
+    pmax: 2000.0
+    qmax: 9999.0
+    qmin: -9999.0
+    vg: 1.01
+  at:
+  - 40.0
+  - 860.0
+- id: gen_3
+  type: generator
+  params:
+    pg: 719.0
+    pmax: 2000.0
+    qmax: 9999.0
+    qmin: -9999.0
+    vg: 1.03
+  at:
+  - 2040.0
+  - 1260.0
+- id: gen_4
+  type: generator
+  params:
+    pg: 700.0
+    pmax: 2000.0
+    qmax: 9999.0
+    qmin: -9999.0
+    vg: 1.01
+  at:
+  - 2040.0
+  - 860.0
+- id: line_1_5
+  type: line
+  params:
+    r: 0.0
+    x: 0.0166666666666667
+  at:
+  - 280.0
+  - 1000.0
+- id: breaker_1_5
+  type: breaker
+  params:
+    "on": line_1_5
+  at:
+  - 280.0
+  - 1080.0
+- id: line_2_6
+  type: line
+  params:
+    r: 0.0
+    x: 0.0166666666666667
+  at:
+  - 280.0
+  - 600.0
+- id: breaker_2_6
+  type: breaker
+  params:
+    "on": line_2_6
+  at:
+  - 280.0
+  - 680.0
+- id: line_3_11
+  type: line
+  params:
+    r: 0.0
+    x: 0.0166666666666667
+  at:
+  - 1800.0
+  - 1000.0
+- id: breaker_3_11
+  type: breaker
+  params:
+    "on": line_3_11
+  at:
+  - 1800.0
+  - 1080.0
+- id: line_4_10
+  type: line
+  params:
+    r: 0.0
+    x: 0.0166666666666667
+  at:
+  - 1800.0
+  - 600.0
+- id: breaker_4_10
+  type: breaker
+  params:
+    "on": line_4_10
+  at:
+  - 1800.0
+  - 680.0
+- id: line_5_6
+  type: line
+  params:
+    b: 0.04375
+    r: 0.0025
+    x: 0.025
+  at:
+  - 780.0
+  - 880.0
+- id: breaker_5_6
+  type: breaker
+  params:
+    "on": line_5_6
+  at:
+  - 780.0
+  - 960.0
+- id: line_6_7
+  type: line
+  params:
+    b: 0.0175
+    r: 0.001
+    x: 0.01
+  at:
+  - 780.0
+  - 540.0
+- id: breaker_6_7
+  type: breaker
+  params:
+    "on": line_6_7
+  at:
+  - 780.0
+  - 620.0
+- id: line_7_8
+  type: line
+  params:
+    b: 0.1925
+    r: 0.011
+    x: 0.11
+  at:
+  - 800.0
+  - 140.0
+- id: breaker_7_8
+  type: breaker
+  params:
+    "on": line_7_8
+  at:
+  - 800.0
+  - 220.0
+- id: line_7_8_2
+  type: line
+  params:
+    b: 0.1925
+    r: 0.011
+    x: 0.11
+  at:
+  - 520.0
+  - 140.0
+- id: breaker_7_8_2
+  type: breaker
+  params:
+    "on": line_7_8_2
+  at:
+  - 520.0
+  - 220.0
+- id: line_8_9
+  type: line
+  params:
+    b: 0.1925
+    r: 0.011
+    x: 0.11
+  at:
+  - 1280.0
+  - 140.0
+- id: breaker_8_9
+  type: breaker
+  params:
+    "on": line_8_9
+  at:
+  - 1280.0
+  - 220.0
+- id: line_8_9_2
+  type: line
+  params:
+    b: 0.1925
+    r: 0.011
+    x: 0.11
+  at:
+  - 1560.0
+  - 140.0
+- id: breaker_8_9_2
+  type: breaker
+  params:
+    "on": line_8_9_2
+  at:
+  - 1560.0
+  - 220.0
+- id: line_9_10
+  type: line
+  params:
+    b: 0.0175
+    r: 0.001
+    x: 0.01
+  at:
+  - 1300.0
+  - 540.0
+- id: breaker_9_10
+  type: breaker
+  params:
+    "on": line_9_10
+  at:
+  - 1300.0
+  - 620.0
+- id: line_10_11
+  type: line
+  params:
+    b: 0.04375
+    r: 0.0025
+    x: 0.025
+  at:
+  - 1300.0
+  - 880.0
+- id: breaker_10_11
+  type: breaker
+  params:
+    "on": line_10_11
+  at:
+  - 1300.0
+  - 960.0
+wires:
+- from: bus_7.t
+  to: load_7.t
+- from: bus_9.t
+  to: load_9.t
+- from: bus_1.t
+  to: gen_1.t
+- from: bus_2.t
+  to: gen_2.t
+- from: bus_3.t
+  to: gen_3.t
+- from: bus_4.t
+  to: gen_4.t
+- from: bus_1.t
+  to: line_1_5.a
+- from: line_1_5.b
+  to: bus_5.t
+- from: bus_2.t
+  to: line_2_6.a
+- from: line_2_6.b
+  to: bus_6.t
+- from: bus_3.t
+  to: line_3_11.a
+- from: line_3_11.b
+  to: bus_11.t
+- from: bus_4.t
+  to: line_4_10.a
+- from: line_4_10.b
+  to: bus_10.t
+- from: bus_5.t
+  to: line_5_6.a
+- from: line_5_6.b
+  to: bus_6.t
+- from: bus_6.t
+  to: line_6_7.a
+- from: line_6_7.b
+  to: bus_7.t
+- from: bus_7.t
+  to: line_7_8.a
+- from: line_7_8.b
+  to: bus_8.t
+- from: bus_7.t
+  to: line_7_8_2.a
+- from: line_7_8_2.b
+  to: bus_8.t
+- from: bus_8.t
+  to: line_8_9.a
+- from: line_8_9.b
+  to: bus_9.t
+- from: bus_8.t
+  to: line_8_9_2.a
+- from: line_8_9_2.b
+  to: bus_9.t
+- from: bus_9.t
+  to: line_9_10.a
+- from: line_9_10.b
+  to: bus_10.t
+- from: bus_10.t
+  to: line_10_11.a
+- from: line_10_11.b
+  to: bus_11.t

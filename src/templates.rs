@@ -134,6 +134,14 @@ const TABLE: &[Row] = &[
         )],
     ),
     (
+        "kundur-two-area",
+        include_str!("../data/templates/kundur-two-area/template.yaml"),
+        &[(
+            "kundur-two-area.yaml",
+            include_str!("../data/templates/kundur-two-area/kundur-two-area.yaml"),
+        )],
+    ),
+    (
         "quadruple-tank",
         include_str!("../data/templates/quadruple-tank/template.yaml"),
         &[(

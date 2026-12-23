@@ -695,7 +695,7 @@ bacnet-stack, open62541, OpENer, Mosquitto, python-snap7 and lib60870 group, whi
 
 ## Quality gates
 
-These apply to the whole of `src/`, from [ub-mode](https://github.com/unclebob/ub-mode); numbers and history are in
+These apply to the whole of `src/`, except mutation testing (see below), from [ub-mode](https://github.com/unclebob/ub-mode); numbers and history are in
 [the quality report](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/quality.md).
 
 | Gate | What it checks | Run |
@@ -704,9 +704,14 @@ These apply to the whole of `src/`, from [ub-mode](https://github.com/unclebob/u
 | `crap` | [crapper](https://github.com/unclebob/crapper): CRAP (complexity and coverage) per function must be below 10 (`CRAP_MAX 9.99`); a complex function needs tests that cover it | `make crap` |
 | `dry` | [dryer](https://github.com/unclebob/dryer): no duplicate-code candidate scoring 0.8 or more | `make dry` |
 | `deny` | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny): licence allowlist, RustSec advisories, yanked crates, wildcard dependencies, sources (needs network for the advisory database) | `make deny` |
-| `mutate` | [mutator](https://github.com/unclebob/mutator): every covered mutation site reruns the suite; a surviving mutant fails (exit 3). Slow, so not in `check`. Last recorded run: 690 killed, 0 survived, 1 uncovered site (the daemon fork) | `make mutate` |
+| `mutate` | [mutator](https://github.com/unclebob/mutator): every covered mutation site reruns the suite; a surviving mutant fails (exit 3). Slow, so not in `check`, and not part of the routine any more (see below). Last recorded run: 690 killed, 0 survived, 1 uncovered site (the daemon fork) | `make mutate` |
 | `test` | every unit and integration test, run with [cargo-nextest](https://nextest.rs) (`cargo nextest run --no-fail-fast`): all test binaries run at once, not one after the other. Doctests do not run (none exist in `src/`; add `cargo test --doc` if one appears). `make test-one` still uses `cargo test`. Limits are in `.config/nextest.toml` | `make test` |
 | `check` | fmt-check, lint, test, crap, dry, deny; CI runs it on every push, then `make fuzz-smoke` | `make check` |
+
+**Where mutation testing runs.** Only on the changed lines of physics and math, protocol encoding and decoding, hardware output and
+`third_party/` patches: `make mutate-changed` (the list is in `tools/mutate-changed.sh`). There a wrong operator gives a wrong
+number and no error. Elsewhere (studio and web, CLI, tools, docs, wiring) a new test that fails without the change is enough.
+The records of 200 pull requests show about five real finds, so the whole-tree `make mutate` is not part of the routine any more.
 
 What the gates do not say. Mutation testing shows the tests notice changes to the code that exists; it does not show the code
 matches a standard. The recorded mutation numbers predate the field-device modules (`quality.md` covers the engine and transport

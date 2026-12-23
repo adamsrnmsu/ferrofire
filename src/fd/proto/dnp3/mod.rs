@@ -296,36 +296,25 @@ impl Module for Outstation {
 /// Serve masters from a TCP listener until `stop`, one at a time.
 async fn accept(listener: tokio::net::TcpListener, ctx: Ctx) {
     let busy = Arc::new(AtomicBool::new(false));
-    let mut failing = false;
-    loop {
-        let accepted =
-            tokio::select! { _ = ctx.stop.cancelled() => return, r = listener.accept() => r };
-        match accepted {
-            Ok((stream, _)) => {
-                failing = false;
-                if busy.swap(true, Ordering::SeqCst) {
-                    continue; // ServerAcceptMode::CloseNew: a second master is closed, the first is served on
-                }
-                let (ctx, free) = (ctx.clone(), Release(busy.clone()));
-                tokio::spawn(async move {
-                    serve(net::Conn::Tcp(stream), ctx).await;
-                    drop(free);
-                });
-            }
-            Err(e) => {
-                // out of descriptors or memory: say so once, wait, and keep accepting
-                if !failing {
-                    ctx.log.log(
-                        "error",
-                        "dnp3 accept",
-                        format!("accept failed: {e}; retrying"),
-                    );
-                }
-                failing = true;
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
+    let on_conn = |stream: tokio::net::TcpStream| {
+        if busy.swap(true, Ordering::SeqCst) {
+            return; // ServerAcceptMode::CloseNew: a second master is closed, the first is served on
         }
-    }
+        let (ctx, free) = (ctx.clone(), Release(busy.clone()));
+        tokio::spawn(async move {
+            serve(net::Conn::Tcp(stream), ctx).await;
+            drop(free);
+        });
+    };
+    // out of descriptors or memory
+    let report = |e: &std::io::Error| {
+        ctx.log.log(
+            "error",
+            "dnp3 accept",
+            format!("accept failed: {e}; retrying"),
+        );
+    };
+    net::accept_loop(&listener, &ctx.stop, on_conn, report).await;
 }
 
 /// Serve masters on a UDP socket until `stop`: each datagram is fed as a TCP read is, and the reply goes back to its sender as one

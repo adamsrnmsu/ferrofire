@@ -27,7 +27,7 @@ provider and field-device layers of a SCEPTRE range, in Rust, with models in pla
 
 - **Studio**: a block-diagram editor in the browser with live runs, an MCP server for AI agents, and a [ladder-logic editor](docs/ladder.md) for PLC programs.
 - **Process and power models**: tanks, valves, pumps, locks, water blocks, and AC/DC power flow checked against PYPOWER 5.1.19. See the [model format](docs/model-format.md).
-- **Templates and lessons**: ten starter models (IEEE grids and feeders, a lock and dam, a pump station, the quadruple tank) and five guided lessons.
+- **Templates and lessons**: eleven starter models (IEEE grids and feeders, the Kundur two-area system, a lock and dam, a pump station, the quadruple tank) and five guided lessons.
 - **Field devices and protocols**: Modbus, DNP3, IEC 61850, IEC 104, ICCP, MQTT/Sparkplug B, SCPI, BACnet and an OPC UA gateway ([docs](docs/opc-gateway.md)). See [protocols](docs/protocols.md).
 - **HELICS**: join a HELICS federation as a provider or a field device ([docs](docs/helics.md)).
 - **Hardware in the loop**: exchange values with real Modbus devices ([docs](docs/hil.md)).
@@ -39,7 +39,7 @@ provider and field-device layers of a SCEPTRE range, in Rust, with models in pla
 | <img src="docs/img/studio/ladder-editor-live.png" alt="Ladder editor mid-run" width="440"> | <img src="docs/img/studio/lessons-panel.png" alt="Lessons panel" width="440"> |
 | *Ladder logic, live: energized rungs and a running timer.* | *A guided lesson with checks, hints and a tutor.* |
 | <img src="docs/img/studio/lock-and-dam-live.png" alt="Lock and dam running live" width="440"> | <img src="docs/img/studio/new-from-template.png" alt="New from template dialog" width="440"> |
-| *Water and power in one model, with live controls.* | *Ten templates, one click each.* |
+| *Water and power in one model, with live controls.* | *Eleven templates, one click each.* |
 
 ![ferrofire top on a live range: tag values, age and staleness](docs/img/top.png)
 

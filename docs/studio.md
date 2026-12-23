@@ -13,7 +13,7 @@ The browser editor is built from `studio/web` (`make web`, Node on the host) and
 `cargo build`. A binary built without it serves a short notice at `GET /` instead. The release binaries have the editor built in.
 
 The editor has, in one place: a block canvas with live runs, a ladder-logic editor ([Ladder logic](ladder.md)), a hardware mode,
-ten starter [templates](templates.md), five guided [lessons](#lessons) with a tutor, and suggestions. Each is described under its own
+eleven starter [templates](templates.md), five guided [lessons](#lessons) with a tutor, and suggestions. Each is described under its own
 heading below. The API table in this page lists the core routes; the lessons, suggest and tutor routes are under their headings.
 
 A diagram can also be run live: the model steps in real time on the server and its values stream over the same event
@@ -460,7 +460,7 @@ The set (sources and licences are in [templates](templates.md) and each `data/te
 
 | Category | Diagram | Run-only model |
 |---|---|---|
-| power | `ieee9`, `ieee14`, `banshee-feeder1` | `ieee13`, `ieee123`, `ieee8500` (data fetched: `make ieee13-export` and so on) |
+| power | `ieee9`, `ieee14`, `banshee-feeder1`, `kundur-two-area` | `ieee13`, `ieee123`, `ieee8500` (data fetched: `make ieee13-export` and so on) |
 | water | `lock-and-dam` | `waterway`, `pump-station` |
 | industrial | `quadruple-tank` | |
 

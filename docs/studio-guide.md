@@ -22,7 +22,7 @@ required for any address that is not loopback.
 
 ![The New from template dialog](img/studio/new-from-template.png)
 
-Choose **New from template…** in the top bar. The dialog lists the [ten starter models](templates.md) by category. Pick one to read its
+Choose **New from template…** in the top bar. The dialog lists the [eleven starter models](templates.md) by category. Pick one to read its
 description, its source and licence, and what to try first, give it a name and choose **Create**. The model opens in the editor.
 
 A template is either a *diagram* (blocks and wires you can edit) or a *run-only model* (a YAML file that runs but has no canvas). The dialog

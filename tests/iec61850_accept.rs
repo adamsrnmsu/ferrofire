@@ -3,21 +3,14 @@
 #![cfg(feature = "proto-iec61850")]
 
 mod common;
+use common::fds::{connect, exhaust, set_limit};
 use common::ports::free_port;
 
 use ferrofire::fd::proto::iec61850::Server;
 use ferrofire::fd::proto::Module;
 use iec61850_rs::client::Client;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
-
-fn set_limit(n: u64) {
-    let lim = libc::rlimit {
-        rlim_cur: n,
-        rlim_max: n.max(4096),
-    };
-    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lim) }, 0);
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_listener_survives_running_out_of_descriptors() {
@@ -34,19 +27,17 @@ async fn the_listener_survives_running_out_of_descriptors() {
     );
     let (srv, store) = common::load_as::<Server>(&xml, "iec61850-server");
     let stop = CancellationToken::new();
-    tokio::spawn(srv.run(store, stop.clone()));
+    let server = tokio::spawn(srv.run(store, stop.clone()));
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    let used = std::fs::read_dir("/proc/self/fd").unwrap().count() as u64;
-    set_limit(used + 3);
-    let hoard: Vec<_> = (0..2)
-        .map_while(|_| std::fs::File::open("/dev/null").ok())
-        .collect();
-    let s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap(); // completed by the kernel, never accepted
-    tokio::time::sleep(Duration::from_millis(600)).await; // accept() fails with EMFILE a few times
+    let (sock, hoard) = exhaust();
+    let s = connect(sock, port);
+    // accept() fails at 0, 100, 300, 700 and 1500 ms: the next try is at 2500 ms
+    tokio::time::sleep(Duration::from_millis(1800)).await;
     drop(hoard);
     drop(s);
     set_limit(4096);
+    let freed = Instant::now();
 
     let dir = tokio::task::spawn_blocking(move || {
         let mut c = Client::connect(&format!("127.0.0.1:{port}")).unwrap();
@@ -54,12 +45,16 @@ async fn the_listener_survives_running_out_of_descriptors() {
     })
     .await
     .unwrap();
+    let waited = freed.elapsed();
+    assert!(
+        waited > Duration::from_millis(300),
+        "the pause grew: {waited:?}"
+    );
     assert_eq!(
         dir,
         ["simpleIOGenericIO"],
         "the server answered once descriptors came back"
     );
-    stop.cancel();
     let text = std::fs::read_to_string(&log).unwrap();
     assert!(
         text.contains("accept failed"),
@@ -70,4 +65,14 @@ async fn the_listener_survives_running_out_of_descriptors() {
         1,
         "once per outage: {text}"
     );
+
+    // stop ends the server in the middle of a pause, with no descriptor free
+    let (sock, hoard) = exhaust();
+    let _waiting = connect(sock, port);
+    tokio::time::sleep(Duration::from_millis(1800)).await;
+    stop.cancel();
+    let ended = tokio::time::timeout(Duration::from_millis(300), server).await;
+    drop(hoard);
+    set_limit(4096);
+    ended.expect("stop did not wait out the pause").unwrap();
 }

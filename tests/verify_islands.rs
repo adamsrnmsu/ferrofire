@@ -503,7 +503,8 @@ fn a_single_bus_island_matches_the_closed_form() {
     assert_ne!(s.island[bus], 0, "the unit keeps the bus energized");
     assert_eq!(s.island.iter().filter(|&&i| i == s.island[bus]).count(), 1);
     let v2 = vg * vg;
-    let near = |a: f64, b: f64, what: &str| assert!((a - b).abs() < 1e-9, "{what}: {a} vs {b}");
+    // measured 2.7e-15: gate 1e-11, about 1e-12 of the largest value (PG 9 MW)
+    let near = |a: f64, b: f64, what: &str| assert!((a - b).abs() < 1e-11, "{what}: {a} vs {b}");
     near(s.case.bus[bus][VM], vg, "VM");
     near(s.case.gen[g][PG], pd + gs * v2, "PG");
     near(s.case.gen[g][QG], qd - bs * v2, "QG");

@@ -610,6 +610,65 @@ pub(super) fn initial_voltages(n: &Net, pq: &[usize]) -> Vec<C> {
     v0
 }
 
+/// Give every bus the branches reach from a known one the angle (degrees) the phase shifts imply: a branch's far side
+/// lags its near side by `shift`.
+pub(crate) fn follow_shifts(brs: &[&BranchRow], va: &mut HashMap<i64, f64>) {
+    while spread(brs, va) {}
+}
+
+/// One pass over the branches: a bus next to a known one gets its angle. True when it learnt a bus.
+fn spread(brs: &[&BranchRow], va: &mut HashMap<i64, f64>) -> bool {
+    let before = va.len();
+    for r in brs {
+        let (f, t) = (r[F_BUS] as i64, r[T_BUS] as i64);
+        if let Some(a) = va.get(&f).copied() {
+            va.entry(t).or_insert(a - r[SHIFT]);
+        } else if let Some(a) = va.get(&t).copied() {
+            va.insert(f, a + r[SHIFT]);
+        }
+    }
+    va.len() > before
+}
+
+/// Start voltages for a second Newton try: the flat `v0` turned by the transformer shifts from the reference buses
+/// (Newton from a flat start fails through several 30 degree shifts). `None` when there is no shift or `v0` carries
+/// angles of its own.
+fn shifted_start(n: &Net, v0: &[C], ref_: &[usize]) -> Option<Vec<C>> {
+    let flat = (0..v0.len()).all(|i| v0[i].im == 0.0 || ref_.contains(&i));
+    if !flat || n.br.iter().all(|r| r[SHIFT] == 0.0) {
+        return None;
+    }
+    let bus = |i: usize| n.bus[i][BUS_I] as i64;
+    let mut va = ref_
+        .iter()
+        .map(|&r| (bus(r), v0[r].arg().to_degrees()))
+        .collect();
+    follow_shifts(&n.br.iter().collect::<Vec<_>>(), &mut va);
+    let turn = |(i, v): (usize, &C)| {
+        va.get(&bus(i))
+            .map_or(*v, |a| C::from_polar(v.norm(), a.to_radians()))
+    };
+    Some(v0.iter().enumerate().map(turn).collect())
+}
+
+/// `newtonpf` from `v0`; when that fails, once more from `shifted_start`. When that fails too, the first result stands.
+pub(super) fn newton_retry(
+    n: &Net,
+    (ybus, sbus, v0): (&Ybus, &[C], &[C]),
+    (ref_, pv, pq): (&[usize], &[usize], &[usize]),
+    o: &Opts,
+) -> Result<(Vec<C>, bool), String> {
+    let solved = newtonpf(ybus, sbus, v0, (pv, pq), o);
+    if matches!(solved, Ok((_, true))) {
+        return solved;
+    }
+    let again = shifted_start(n, v0, ref_).map(|v| newtonpf(ybus, sbus, &v, (pv, pq), o));
+    match again {
+        Some(r @ Ok((_, true))) => r,
+        _ => solved,
+    }
+}
+
 /// Newton solve and pfsoln for the current bus types and gen statuses.
 fn newton_pass(
     net: &mut Net,
@@ -618,7 +677,7 @@ fn newton_pass(
     o: &Opts,
 ) -> Result<bool, String> {
     let sbus = make_sbus(net);
-    let (v, ok) = newtonpf(ybus, &sbus, v0, (pv, pq), o)?;
+    let (v, ok) = newton_retry(net, (ybus, &sbus, v0), (ref_, pv, pq), o)?;
     pfsoln(net, ybus, y, &v, ref_);
     Ok(ok)
 }
@@ -930,7 +989,7 @@ pub fn runpf(case: &Case, o: &Opts) -> Result<Solved, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// case9 with its generators and bus types: the network, branch admittances, bus sets and a start that is not flat.
@@ -943,6 +1002,71 @@ mod tests {
             .map(|k| C::from_polar(1.0 + 0.01 * k as f64, 0.05 * k as f64))
             .collect();
         (net, y, sets, v)
+    }
+
+    /// A radial feeder of six buses behind five 30 degree shifts, the reference at 10 degrees and one branch written
+    /// from its far side.
+    pub(crate) fn shifted_feeder() -> Case {
+        let n = 6;
+        let mut case = Case {
+            base_mva: 100.0,
+            ..Default::default()
+        };
+        for i in 1..=n {
+            let mut b = [0.0; 13];
+            (b[BUS_I], b[BUS_TYPE], b[VM]) = (i as f64, PQ, 1.0);
+            case.bus.push(b);
+        }
+        (case.bus[0][BUS_TYPE], case.bus[0][VA]) = (REF, 10.0);
+        case.bus[n - 1][PD] = 10.0;
+        let mut g = [0.0; 21];
+        (g[GEN_BUS], g[VG], g[GEN_STATUS]) = (1.0, 1.0, 1.0);
+        case.gen.push(g);
+        for i in 1..n {
+            let mut r = [0.0; 17];
+            (r[F_BUS], r[T_BUS], r[SHIFT]) = (i as f64, i as f64 + 1.0, 30.0);
+            (r[BR_X], r[BR_STATUS]) = (0.05, 1.0);
+            case.branch.push(r);
+        }
+        let r = &mut case.branch[2];
+        (r[F_BUS], r[T_BUS], r[SHIFT]) = (4.0, 3.0, -30.0);
+        case
+    }
+
+    /// Newton from the flat start fails on the shifted feeder, the shifted start converges.
+    #[test]
+    fn a_flat_start_behind_several_shifts_is_tried_again_from_the_shifts() {
+        let case = shifted_feeder();
+        let n = case.bus.len();
+        let net = ext2int(&case, &vec![false; n]).unwrap();
+        let (ref_, pv, pq) = bustypes(&net).unwrap();
+        let ybus = make_ybus(&net, &branch_y(&net));
+        let v0 = initial_voltages(&net, &pq);
+        let flat = newtonpf(&ybus, &make_sbus(&net), &v0, (&pv, &pq), &Opts::default());
+        assert!(!matches!(flat, Ok((_, true))), "{flat:?}");
+        // the start follows the shifts from the reference angle, and keeps the magnitudes
+        let start = shifted_start(&net, &v0, &ref_).unwrap();
+        for (k, v) in start.iter().enumerate() {
+            let want = C::from_polar(v0[k].norm(), (10.0 - 30.0 * k as f64).to_radians());
+            assert!((v - want).norm() < 1e-12, "bus {k}: {v} vs {want}");
+        }
+        let s = runpf(&case, &Opts::default()).unwrap();
+        assert!(s.success);
+        for (k, b) in s.case.bus.iter().enumerate() {
+            let lag = 10.0 - 30.0 * k as f64;
+            let off = (b[VA] - lag + 180.0).rem_euclid(360.0) - 180.0;
+            assert!(off <= 0.0 && off > -2.0, "bus {k}: {} vs {lag}", b[VA]);
+        }
+        // no second try for a start with angles of its own, or a case with no shift
+        let mut own = v0.clone();
+        own[1] = C::from_polar(1.0, 0.1);
+        assert!(shifted_start(&net, &own, &ref_).is_none());
+        // the first bus counts too: its 10 degrees are its own angle when it is not the reference
+        assert!(shifted_start(&net, &v0, &[1]).is_none());
+        let mut plain = case.clone();
+        plain.branch.iter_mut().for_each(|r| r[SHIFT] = 0.0);
+        let net = ext2int(&plain, &vec![false; n]).unwrap();
+        assert!(shifted_start(&net, &v0, &ref_).is_none());
     }
 
     /// The dense Ybus, row-major: the reference the sparse one must equal.

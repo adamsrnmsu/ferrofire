@@ -8,6 +8,7 @@
 
 use super::{Block, Diagram, Param, Wire};
 use crate::power::case::{self, Case};
+use crate::power::pf;
 use std::collections::{BTreeMap, HashMap};
 
 const GRID: f64 = 240.0;
@@ -83,7 +84,8 @@ impl Out {
 /// Start angles (degrees) that follow the transformer phase shifts down from the reference buses, for a case whose
 /// bus angles are all zero (a case with no solved angles). Newton from a flat start does not converge through
 /// several 30 degree shifts (MATPOWER's own Banshee run uses fast-decoupled for that reason), but from these it does.
-/// Empty when the case has no shift or carries its own angles. A branch's far side lags its near side by `shift`.
+/// The solver retries from them by itself; writing them into the diagram saves that failed first try.
+/// Empty when the case has no shift or carries its own angles.
 fn start_angles(case: &Case) -> HashMap<i64, f64> {
     let brs: Vec<&case::BranchRow> = (case.branch.iter())
         .filter(|r| r[case::BR_STATUS] > 0.0)
@@ -96,22 +98,8 @@ fn start_angles(case: &Case) -> HashMap<i64, f64> {
         .filter(|b| b[case::BUS_TYPE] == case::REF)
         .map(|b| (b[case::BUS_I] as i64, b[case::VA]))
         .collect();
-    while spread(&brs, &mut va) {}
+    pf::follow_shifts(&brs, &mut va);
     va
-}
-
-/// One pass over the branches: a bus next to a known one gets its angle. True when it learnt a bus.
-fn spread(brs: &[&case::BranchRow], va: &mut HashMap<i64, f64>) -> bool {
-    let before = va.len();
-    for r in brs {
-        let (f, t) = (r[case::F_BUS] as i64, r[case::T_BUS] as i64);
-        if let Some(a) = va.get(&f).copied() {
-            va.entry(t).or_insert(a - r[case::SHIFT]);
-        } else if let Some(a) = va.get(&t).copied() {
-            va.insert(f, a + r[case::SHIFT]);
-        }
-    }
-    va.len() > before
 }
 
 /// A bus block per live bus, and a load block where it has demand; returns their grid positions.

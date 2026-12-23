@@ -1,0 +1,30 @@
+{
+ "tag": "bus-2.load_mvar",
+ "value": 0.0,
+ "stock": {
+  "before": {
+   "voltage": 1.045,
+   "mvar": 43.55710013352855,
+   "pv_bus_types": [
+    2,
+    2,
+    2,
+    2
+   ]
+  },
+  "after": {
+   "voltage": 1.0512631549228428,
+   "mvar": 43.55710013352946,
+   "pv_bus_types": [
+    1,
+    1,
+    1,
+    1
+   ]
+  }
+ },
+ "pypower_pv": {
+  "voltage": 1.045,
+  "mvar": 30.857100133528547
+ }
+}
