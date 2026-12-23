@@ -1576,6 +1576,38 @@ async fn opf_route_on_ieee9() {
 }
 
 #[tokio::test]
+async fn opf_route_takes_a_mode() {
+    let app = app_of("opf-mode", ieee9_text());
+    live_ieee9(&app, None).await;
+    let (s, dc) = call(&app, "POST", OPF, json!({ "mode": "dc" })).await;
+    assert_eq!(s, StatusCode::OK, "{dc}");
+    assert_eq!(call(&app, "POST", OPF, json!({})).await.1, dc);
+    // `call` always sends JSON, so build the empty body here.
+    let r = Request::post(OPF).header("host", "127.0.0.1:7654");
+    let r = r.header("content-type", "application/json");
+    let r = r.body(Body::empty()).unwrap();
+    let r = app.clone().oneshot(r).await.unwrap();
+    let b = to_bytes(r.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&b).unwrap(), dc);
+    assert!(dc["buses"][0].get("vm_pu").is_none(), "{dc}");
+    let (s, ac) = call(&app, "POST", OPF, json!({ "mode": "ac" })).await;
+    assert_eq!(s, StatusCode::OK, "{ac}");
+    // AC pays the losses that DC leaves out.
+    let cost = |v: &Value| v["cost"].as_f64().unwrap();
+    assert!(cost(&ac) > cost(&dc), "{ac}");
+    let vm = ac["buses"][0]["vm_pu"].as_f64().unwrap();
+    assert!((0.9..=1.1 + 1e-6).contains(&vm), "{ac}");
+    assert!(ac["gens"][0]["qg_mvar"].is_f64(), "{ac}");
+    let loss: f64 = (ac["branches"].as_array().unwrap().iter())
+        .map(|b| b["pf_mw"].as_f64().unwrap() + b["pt_mw"].as_f64().unwrap())
+        .sum();
+    assert!(loss > 0.0, "{ac}");
+    let (s, v) = call(&app, "POST", OPF, json!({ "mode": "socp" })).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    stop(&app).await;
+}
+
+#[tokio::test]
 async fn opf_route_refuses_a_feeder() {
     let app = app_of("opf-feeder", feeder_yaml(&ieee13_path(), ""));
     run_tags(&app).await;

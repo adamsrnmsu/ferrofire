@@ -586,6 +586,7 @@ fn belt(params: &str) -> Model {
         "on_belt",
         "blocked",
         "jammed",
+        "tripped",
     ];
     let o: String = outs
         .iter()
@@ -716,6 +717,47 @@ fn belt_jam_stops_and_resumes_in_order() {
 }
 
 #[test]
+fn belt_slip_loses_a_share_of_the_demand() {
+    for (params, want) in [("", 1.0), (", slip: 0.25", 1.5), (", slip: 1", 0.0)] {
+        let mut m = belt(&format!("length: 100, max_speed: 2, accel_s: 1{params}"));
+        put(&mut m, "b.fault", 2.0);
+        bstep(&mut m, 100);
+        near(get(&m, "speed"), want, 1e-9);
+        assert_eq!((get(&m, "jammed"), get(&m, "tripped")), (0.0, 0.0));
+        // the share applies to the demand, not to max_speed
+        put(&mut m, "run", 0.5);
+        bstep(&mut m, 100);
+        near(get(&m, "speed"), 0.5 * want, 1e-9);
+        put(&mut m, "run", 1.0);
+        put(&mut m, "b.fault", 0.0);
+        bstep(&mut m, 100);
+        near(get(&m, "speed"), 2.0, 1e-9);
+    }
+}
+
+#[test]
+fn belt_overload_trips_until_reset() {
+    let mut m = belt("length: 100, max_speed: 2, accel_s: 1");
+    bstep(&mut m, 100);
+    assert_eq!(get(&m, "tripped"), 0.0);
+    put(&mut m, "b.fault", 3.0);
+    bstep(&mut m, 100);
+    assert_eq!(get(&m, "speed"), 0.0);
+    assert_eq!((get(&m, "tripped"), get(&m, "jammed")), (1.0, 0.0));
+    // cycling the run command does not reset the trip
+    put(&mut m, "run", 0.0);
+    m.step(DT);
+    assert_eq!(get(&m, "tripped"), 1.0);
+    put(&mut m, "run", 1.0);
+    bstep(&mut m, 100);
+    assert_eq!(get(&m, "speed"), 0.0);
+    put(&mut m, "b.fault", 0.0);
+    bstep(&mut m, 100);
+    assert_eq!(get(&m, "tripped"), 0.0);
+    near(get(&m, "speed"), 2.0, 1e-9);
+}
+
+#[test]
 fn belt_eye_high_only_while_lead_item_in_window() {
     let mut m = belt("length: 10, max_speed: 1, accel_s: 0.1, eye_window: 1");
     put(&mut m, "feed", 1.0);
@@ -796,10 +838,13 @@ fn belt_run_clamped_0_to_1() {
 fn belt_fault_tag_range() {
     let m = belt("length: 10, max_speed: 1");
     let s = m.write_spec("b.fault").unwrap();
-    assert_eq!((s.min, s.max), (0.0, 1.0));
-    assert!(s.check("b.fault", Value::Analog(2.0)).is_err());
+    assert_eq!((s.min, s.max), (0.0, 3.0));
+    assert!(s.check("b.fault", Value::Analog(4.0)).is_err());
     assert!(s.check("b.fault", Value::Analog(0.6)).is_ok());
-    assert_eq!(m.input_modes("b.fault").unwrap(), ["ok", "jam"]);
+    assert_eq!(
+        m.input_modes("b.fault").unwrap(),
+        ["ok", "jam", "slip", "overload"]
+    );
 }
 
 #[test]
@@ -820,12 +865,17 @@ fn belt_validation() {
     bad("length: 5, max_speed: 1, max_items: 2.5", "max_items");
     bad("length: 5, max_speed: 1, pitch: -1", "pitch");
     bad("length: 5, max_speed: 1, eye_window: 0", "eye_window");
+    bad("length: 5, max_speed: 1, slip: -0.1", "slip");
+    bad("length: 5, max_speed: 1, slip: 1.1", "slip");
     bad("max_speed: 1", "length");
+    for s in ["0", "1"] {
+        belt(&format!("length: 5, max_speed: 1, slip: {s}"));
+    }
 }
 
 #[test]
 fn belt_refuses_expressions_where_a_literal_is_needed() {
-    for p in ["length", "pitch", "eye_window", "max_items"] {
+    for p in ["length", "pitch", "eye_window", "max_items", "slip"] {
         let others = ["length: 5", "max_speed: 1"];
         let params = others
             .iter()
@@ -863,7 +913,8 @@ fn registry_has_industrial_belt() {
             "count_out",
             "on_belt",
             "blocked",
-            "jammed"
+            "jammed",
+            "tripped"
         ]
     );
     assert_eq!(registry().len(), 50);

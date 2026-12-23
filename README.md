@@ -90,7 +90,7 @@ outputs:
 
 ## What it is not
 
-Not an electromagnetic-transient or transient-stability simulator, and not a full Simulink replacement. No optimal power flow and no `.mat` case files.
+Not an electromagnetic-transient or transient-stability simulator, and not a full Simulink replacement. No `.mat` case files.
 
 ## Documentation
 

@@ -679,6 +679,30 @@ fn p_set_below_zero_floors_for_dc_source() {
 }
 
 #[test]
+fn p_curt_without_p_dc_is_what_p_set_asked_for_and_did_not_get() {
+    let curt =
+        |params: &str, ins: &[(&str, f64)]| peek(&inv_plant(params, ins, true, 10.0), "x.p_curt");
+    let limits = [("p_hi", 20.0), ("p_lo", -20.0)];
+    let battery = |set: f64| curt("mbase: 10", &[limits[0], limits[1], ("p_set", set)]);
+    near(battery(0.0), 0.0, 0.0);
+    near(battery(-5.0), 0.0, 0.0);
+    // cut by the MVA limit
+    near(battery(15.0), 5.0, 1e-3);
+    // above `p_hi` is not available, so it is not curtailed
+    near(
+        curt("mbase: 10", &[("p_hi", 4.0), ("p_set", 9.0)]),
+        0.0,
+        1e-3,
+    );
+    // without `p_hi` the limit is `pmax * mbase`
+    let q_first = "mbase: 10, priority: q";
+    near(curt(q_first, &[("p_set", 9.0), ("q_set", 6.0)]), 1.0, 1e-3);
+    near(curt("mbase: 10", &[("p_set", 50.0)]), 0.0, 1e-3);
+    near(curt("mbase: 10, pmax: 0.5", &[("p_set", 9.0)]), 0.0, 1e-3);
+    near(curt("mbase: 10", &[("p_set", -5.0)]), 0.0, 0.0);
+}
+
+#[test]
 fn p_set_alone_uses_pmax_and_pmin() {
     let p = |set: f64, extra: &[(&str, f64)]| {
         let mut ins = vec![("p_set", set)];
@@ -875,6 +899,16 @@ fn a_load_block_and_inverters_share_a_bus() {
     // a write to the shared tag is refused
     assert!(m2.write_refusal("load-1_bus-2.mw").is_some());
     m.step(0.1);
+}
+
+#[test]
+fn a_raw_active_write_on_the_bus_load_also_drops_the_inverter() {
+    let mut m = inv_plant("mbase: 10", &[("p_set", 5.0)], false, 10.0);
+    near(peek(&m, "g1.p"), -5.0, 0.1);
+    m.apply_writes(&[("load-1_bus-2.active".into(), Value::Binary(false))]);
+    run(&mut m, 3.0);
+    near(peek(&m, "g1.p"), 0.0, 0.1);
+    near(peek(&m, "x.p"), 5.0, 1e-3);
 }
 
 #[test]
@@ -1171,6 +1205,14 @@ fn ibr_plant_curtailment_inputs() {
     run(&mut m, 10.0);
     near(peek(&m, "pv_inv.p"), 2.0, 1e-2);
     near(peek(&m, "pv_inv.p_curt"), 3.0, 1e-2);
+    // the battery charges, then idles with its P still below 0: nothing is curtailed
+    write(&mut m, "bess.cmd", -2.0);
+    run(&mut m, 10.0);
+    near(peek(&m, "bess_inv.p_curt"), 0.0, 0.0);
+    write(&mut m, "bess.cmd", 0.0);
+    run(&mut m, 0.1);
+    assert!(peek(&m, "bess_inv.p") < -0.001);
+    near(peek(&m, "bess_inv.p_curt"), 0.0, 0.0);
     write(&mut m, "wind.en", 0.0);
     run(&mut m, 10.0);
     near(peek(&m, "wind_inv.p"), 0.0, 1e-2);

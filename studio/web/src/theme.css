@@ -424,6 +424,7 @@ aside.analyze .scroll { overflow: auto; min-height: 0; flex: 1; }
 aside.analyze table { width: 100%; border-collapse: collapse; font-size: 13px; }
 aside.analyze th { text-align: left; color: var(--sub); font-size: 11px; text-transform: uppercase; position: sticky; top: 0; background: var(--panel); }
 aside.analyze td { white-space: nowrap; }
+aside.analyze table + table { margin-top: 12px; }
 aside.analyze h3 { font-size: 13px; margin: 12px 0 4px; }
 aside.analyze form label { display: inline-block; margin: 0 6px 6px 0; color: var(--sub); font-size: 12px; }
 aside.analyze td, aside.analyze th { padding: 4px 6px; border-bottom: 1px solid var(--border); }

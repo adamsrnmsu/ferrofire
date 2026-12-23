@@ -76,10 +76,12 @@ def tail_device():
         try:
             with open(path) as f:
                 f.seek(pos)
-                for line in f.read().splitlines():
+                text = f.read()
+                text = text[:text.rfind("\n") + 1]  # Siren may be in the middle of the last line
+                for line in text.splitlines():
                     ns, pin, val = line.split()
                     dev.rows.append((int(ns), pin, float(val)))
-                pos = f.tell()
+                pos += len(text)  # ASCII
         except FileNotFoundError:
             pass
         time.sleep(0.0002)
@@ -164,7 +166,7 @@ for _ in range(N):
     time.sleep(random.uniform(0.0, 0.3))
 else:
     check(abs(float(rep.read(MW)) - v) < 1e-3, f"READ {MW} = {v} after AIN0 changed {N} times")
-    stats("device AIN0 -> ferrofire generator-1_bus-243.mw (Siren polls every 0.5 s)", lat)
+    stats(f"device AIN0 -> ferrofire generator-1_bus-243.mw (Siren polls every {os.environ.get('POLL', '0.5')} s)", lat)
 settle()
 
 # 3. breaker, device -> provider: FIO6 low opens the line; the solve follows (bus 244 voltage moves), FIO4 follows the publish

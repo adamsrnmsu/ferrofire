@@ -210,6 +210,11 @@ impl Ybus {
     fn col(&self, c: usize) -> std::ops::Range<usize> {
         self.ptr[c]..self.ptr[c + 1]
     }
+
+    /// Every stored entry as (row, column, value).
+    pub(super) fn entries(&self) -> impl Iterator<Item = (usize, usize, C)> + '_ {
+        (0..self.n).flat_map(move |c| self.col(c).map(move |e| (self.row[e], c, self.val[e])))
+    }
 }
 
 pub(super) fn make_ybus(n: &Net, y: &[[C; 4]]) -> Ybus {

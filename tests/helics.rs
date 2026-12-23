@@ -66,11 +66,12 @@ fn lib() -> Option<(Arc<Lib>, Closing)> {
 /// A port whose successor is free too (the zmq broker binds `port` and `port + 1`). Scanned from a start that differs per test
 /// process and never the same twice (libhelics reuses an in-process core for an address it has seen), below the ephemeral
 /// range: after a busy test run that range is full, so asking the kernel for a port is slow and a scan up there finds nothing.
+/// Also below 12000, where the ports of all other tests start: a HELICS core binds more ports past the pair.
 fn free_port_pair() -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
     let free = |p: u16| std::net::TcpListener::bind(("127.0.0.1", p)).is_ok();
-    let start = 12000 + (std::process::id() % 8000) as u16 + NEXT.fetch_add(10, Ordering::SeqCst);
-    (start..32000)
+    let start = 10000 + (std::process::id() % 1500) as u16 + NEXT.fetch_add(10, Ordering::SeqCst);
+    (start..11900)
         .find(|&p| free(p) && free(p + 1))
         .expect("no free port pair")
 }

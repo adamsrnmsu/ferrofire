@@ -3,7 +3,7 @@
 set -u
 IP=$(hostname -i | awk '{print $1}')
 mkdir -p /tmp/siren /tmp/hil /out; cd /tmp/siren || exit 1
-sed "s/@IP@/$IP/" /siren/siren.json > siren.json; cp /siren/s7-labjack.json .
+sed "s/@IP@/$IP/; /device_polling_time/s/0\.5/${POLL:-0.5}/" /siren/siren.json > siren.json; cp /siren/s7-labjack.json .
 echo 1 > /tmp/hil/FIO6; echo 4.2 > /tmp/hil/AIN0   # breaker closed, 84 MW: the first poll writes both, so start where the model is
 ferrofire run /models/soap.yaml --server tcp://127.0.0.1:5555 --publish "udp://$IP;239.0.0.1:40000" --stamp-writes > /out/ferrofire.log 2>&1 &
 sleep 2

@@ -77,7 +77,7 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/analyze/short_circuit` | empty or `{}` | the IEC 60909 short circuit currents of the live power case, see [Analyze: Short circuit](#analyze-short-circuit) |
 | `POST /api/diagrams/{name}/analyze/pv` | empty or `{}` | the PV curve of the live power case, see [Analyze: PV and QV curves](#analyze-pv-and-qv-curves) |
 | `POST /api/diagrams/{name}/analyze/qv` | `{bus}` | the QV curve of one load bus, see [Analyze: PV and QV curves](#analyze-pv-and-qv-curves) |
-| `POST /api/diagrams/{name}/analyze/opf` | empty or `{}` | the DC optimal power flow of the live power case, see [Analyze: OPF](#analyze-opf) |
+| `POST /api/diagrams/{name}/analyze/opf` | empty, `{}` or `{"mode": "ac"}` | the DC or AC optimal power flow of the live power case, see [Analyze: OPF](#analyze-opf) |
 | `POST /api/diagrams/{name}/analyze/scenarios` | `{edits, tags?, seconds?}` | base, scenario and change of the live power case, or two offline traces, see [Analyze: Scenarios](#analyze-scenarios) |
 | `GET /api/diagrams/{name}/analyze/scenarios` | | `{scenarios: [{edits}]}`, the saved list, empty when there is no file, see [Analyze: Scenarios](#analyze-scenarios); 422 if the file does not parse or has a bad edit |
 | `PUT /api/diagrams/{name}/analyze/scenarios` | `{scenarios: [{edits}]}` | the list as saved; 400 if a scenario has no edit or an edit is not valid, an empty list removes the file |
@@ -391,13 +391,13 @@ floored at 0 (a curtailment command); `p_set` alone is clamped to `[p_lo, p_hi]`
 the MVA limit: `priority: p` keeps P (cut to `mbase`) and limits `|q|` to `sqrt(mbase^2 - p^2)`; `priority: q` the
 mirror. Example: `mbase` 10, `p_set` 9, `q_set` 6 gives p 9, q 4.359 with P priority and q 6, p 8 with Q priority. P and
 Q are each a first-order lag of their target with time constant `tg` (at least twice the diagram step); one constant
-for both keeps the pair inside the MVA circle. `p_avail` is `max(p_dc, 0)`, else `p_hi`, else 0; `p_curt =
-max(p_avail - p, 0)`. The bus voltage read is the last solve's: a bus below 0.01 pu or `enable` 0 reads `p`, `q`,
-`status` 0 and `p_curt` the whole `p_avail` of a DC source (0 for a `p_set`-only one); the inverter keeps no island
-alive (an island with no generator is at 0 V as before).
-
-Caveat on a battery's inverter: `p_avail` there is `p_hi` (the discharge limit), so `p_curt` stays at that limit (2 MW in
-the sample) while the battery is idle or charging. It is not curtailment; ignore it on a SCADA trend of a battery.
+for both keeps the pair inside the MVA circle. `p_avail` is `max(p_dc, 0)`, else `p_hi`, else 0. With `p_dc` wired,
+`p_curt = max(p_avail - p, 0)`. Without it, `p_curt` is the discharge that `p_set` asked for and the inverter did not
+deliver: `max(min(p_set, limit) - max(p, 0), 0)`, where `limit` is `p_hi`, else `pmax * mbase`. An idle or charging
+battery reads 0, and a command cut by the MVA limit, the ramp or frequency-watt reads the MW held back. It also reads
+the gap for a short time while `p` rises to a new command. The bus voltage read is the last solve's: a bus below 0.01
+pu or `enable` 0 reads `p`, `q`, `status` 0 and `p_curt` the whole `p_avail` of a DC source (0 for a `p_set`-only one);
+the inverter keeps no island alive (an island with no generator is at 0 V as before).
 
 Grid response. `hz` is `f0 * (1 + dw)` of the island the inverter's bus is in (`f0` from the `system_frequency` block,
 whose island speeds the generators drive), 60 with no such block. Volt-var: `vv_v` (4 strictly increasing voltages, pu of bus
@@ -418,9 +418,10 @@ parameter documents were not reachable from the build host, so the curve points 
 Injection rule (a deliberate deviation from the design's one load row per inverter, so that diagrams without an
 inverter publish unchanged bytes): the bus has one load device, `load-1_bus-N`, so its `mw` and `mvar` are driven as the bus's own load (its `load` block, else 0) less every
 inverter's `p` and `q`; the load block's `p` and `q` outputs still read its own value, and a write to that tag is
-refused. A raw write to the bus-wide `load-1_bus-N.active` also switches off every inverter's share of that bus (one load
-device per bus), so do not write it on a bus that has an inverter. Several inverters per bus add up; a `slack` or `pv`
-bus is refused. Diagrams without an inverter lower as before.
+refused. A raw write to the bus-wide `load-1_bus-N.active` also switches off every inverter's share of that bus (one
+load device per bus). The inverter's own `p` and `q` still read their values. Do not write it on a bus that has an
+inverter. Several inverters per bus add up; a `slack` or `pv` bus is refused. Diagrams without an inverter lower as
+before.
 
 Recipes. A solar or wind plant: `pv.p_dc` (or `wind_turbine.p_dc`) to `inverter.p_dc`, the inverter's `t` on a `pq` bus; wire
 `inverter.p_set` as well to curtail it (`p_curt` reads what was held back). A battery: a command to `inverter.p_set`,
@@ -653,7 +654,7 @@ and the `modes:` list on input tags. Each device publishes a writable **fault ta
 |---|---|---|---|
 | `sensor` | in `in`; out `out`, `ok` | `min`, `max` (required, `min < max`), `gain` (1), `offset` (0), `t` (no lag), `step` (no quantising), `noise` (`none`; `jitter` or `gaussian`), `amplitude` (0, only with noise), `seed` (0), `drift_rate` ((max - min) / 100 per s), `init` (`min`, the lag start) | per step, in this order: `c = gain * in + offset`; a first-order lag of time constant `t` from `init`; plus noise; rounded to the nearest `step`; clamped to `[min, max]`; then the fault mode. `ok` is 1 while the mode is `ok` |
 | `actuator` | in `cmd`, `powered` (optional); out `position`, `error`, `at_limit`, `ok` | `min` (0), `max` (1), `stroke_s` (10, time to travel the full span), `deadband` (0), `init` (`min`) | `position` moves toward `clamp(cmd, min, max)` at `(max - min) / stroke_s` per second, and ignores a command within `deadband` of the position (except one at an end of travel, which is always reached); `powered` low stops it mid-travel (as for `valve`). `error` is the clamped command minus the position, `at_limit` is 1 at either end, `ok` is 1 while the mode is `ok`. Modes `ok stuck fail_min fail_max`: `stuck` stays put, the others drive to an end at the normal rate |
-| `belt` | in `run`, `feed` (optional); out `speed`, `travel`, `eye`, `exit`, `count_in`, `count_out`, `on_belt`, `blocked`, `jammed` | `length` (m), `max_speed` (m/s) required; `accel_s` (2), `max_items` (64, 1 to 4096), `pitch` (`length / max_items`), `eye_window` (`pitch`) | `speed` follows `clamp(run, 0, 1) * max_speed` at `max_speed / accel_s` per second; `travel` is its integral. Each rising edge of `feed` through 0.5 puts one item on (a `feed` held high is one item); it leaves when `travel` has moved `length` since then. `eye` is 1 while an item is within `eye_window` of the end, `exit` 1 on a step in which one left, `blocked` 1 on a step in which a put was refused (belt full or items closer than `pitch`). `jammed` is 1 while the mode is `jam` and `run` is above 0. Modes `ok jam`: `jam` ramps the speed to 0 while `run` stays on; items stay where they are and resume in order |
+| `belt` | in `run`, `feed` (optional); out `speed`, `travel`, `eye`, `exit`, `count_in`, `count_out`, `on_belt`, `blocked`, `jammed`, `tripped` | `length` (m), `max_speed` (m/s) required; `accel_s` (2), `max_items` (64, 1 to 4096), `pitch` (`length / max_items`), `eye_window` (`pitch`), `slip` (0.5, 0 to 1) | `speed` follows `clamp(run, 0, 1) * max_speed` at `max_speed / accel_s` per second; `travel` is its integral. Each rising edge of `feed` through 0.5 puts one item on (a `feed` held high is one item); it leaves when `travel` has moved `length` since then. `eye` is 1 while an item is within `eye_window` of the end, `exit` 1 on a step in which one left, `blocked` 1 on a step in which a put was refused (belt full or items closer than `pitch`). `jammed` is 1 while the mode is `jam` and `run` is above 0, `tripped` 1 while the mode is `overload`. Modes `ok jam slip overload`: `jam` ramps the speed to 0 while `run` stays on; `slip` ramps it to `1 - slip` times the demand (`speed`, `travel` and the items move at that speed); `overload` is a drive trip: the speed ramps to 0 and `tripped` stays 1, whatever `run` does, until the mode is written back to `ok`. With `jam` and `overload`, items stay where they are and resume in order |
 
 The belt moves **discrete items**, not a flow, in a `lines:` transport line (`<id>.q`, see the model format): items
 store the distance travelled when they were put on, so a stop holds them and a ramp moves them by the integral of
@@ -1258,20 +1259,28 @@ Errors:
 
 ## Analyze: OPF
 
-`POST /api/diagrams/{name}/analyze/opf` (the body is ignored) finds the generator dispatch with the lowest cost that
-meets the load and keeps every generator and branch inside its limits. It is a DC OPF: no losses, no reactive power,
-no voltage limits. It ports the legacy MATPOWER 8.1 path (`rundcopf`) on a Rust port of the MATPOWER Interior Point
-Solver (MIPS). It takes the N-1 slot, because a large case can run for seconds. A second request while one runs is a 409
-with the busy text.
+`POST /api/diagrams/{name}/analyze/opf` finds the generator dispatch with the lowest cost that meets the load and keeps
+every generator and branch inside its limits. The body chooses the model: `{"mode": "dc"}` or `{"mode": "ac"}`. An empty
+body and `{}` mean DC. The OPF view has the same choice.
+
+- DC: no losses, no reactive power, no voltage limits. It ports the legacy MATPOWER 8.1 path (`rundcopf`).
+- AC: polar voltages and the full power balance, with limits on bus voltage, generator P and Q, branch MVA (`rate`) and
+  branch angle. It ports the legacy MATPOWER 8.1 path (`runopf`). The OPF chooses the voltages. It does not use the
+  voltage set points of the generators.
+
+Both run on a Rust port of the MATPOWER Interior Point Solver (MIPS). The call takes the N-1 slot, because a large case
+can run for seconds. A second request while one runs is a 409 with the busy text.
 
 The solver works on the island of the reference bus. Other buses have no flow in it and go in `unreached`. The island
 must have a generator in service on its reference bus.
 
 A generator block takes the parameter `cost`: the coefficients of a polynomial, highest power first, in $/h with the
 power in MW. For example `cost: [0.11, 5, 150]` is `0.11 P^2 + 5 P + 150`. The degree must be 2 or less. Every
-generator in service needs a cost and a `pmax` that is not infinite. A missing `pmin` is 0. Imported cases get the `cost` of each generator.
-A generator with no `pmax` is an error, because it would stay at 0 MW. The inline `power:` form takes `cost` on each
-entry of `gens`.
+generator in service needs a cost and a `pmax` that is not infinite. A missing `pmin` is 0. Imported cases get the
+`cost` of each generator.
+A generator with no `pmax` is an error, because it would stay at 0 MW. For AC, a missing `qmin` or `qmax` is 0, so a
+generator with neither makes no reactive power. A bus with no `vmin` or `vmax` gets 0.9 or 1.1. The inline `power:` form
+takes `cost` on each entry of `gens`.
 
 The reply has these fields:
 
@@ -1282,17 +1291,32 @@ The reply has these fields:
 - `branches`: each branch as `{name, pf_mw, rate_a_mw, mu_sf, mu_st, mu_angmin, mu_angmax}`. `rate_a_mw` is `null` for a
   branch with no flow limit (`rate` 0). The `mu` values are the prices of the limits.
 - `binding`: the limits that bind, largest `mu` first, as `{name, limit, mu}`. `limit` is `pmin`, `pmax`, `flow_from`,
-  `flow_to`, `ang_min` or `ang_max`. A limit binds when its `mu` is above 0.0001, as in MATPOWER `printpf`. `mu` is in
-  $/MWh, or $/h per degree for an angle limit.
+  `flow_to`, `ang_min` or `ang_max`, and for AC also `qmin`, `qmax`, `vmin` or `vmax`. A limit binds when its `mu` is
+  above 0.0001, as in MATPOWER `printpf`. `mu` is in $/MWh, or $/h per degree for an angle limit. For AC, a Q limit is in
+  $/MVArh, a flow limit in $/MVAh and a voltage limit in $/h per p.u.
 - `unreached`: buses outside the island.
+
+An AC reply has these fields too:
+
+- on each bus: `vm_pu`, `vmin_pu`, `vmax_pu`, `lmp_q` (the price of reactive power in $/MVArh), `mu_vmin`, `mu_vmax`.
+- on each generator: `qg_mvar`, `qmin_mvar`, `qmax_mvar` (`null` for no limit), `mu_qmin`, `mu_qmax`.
+- on each branch: `qf_mvar`, `pt_mw`, `qt_mvar`. The losses of a branch are `pf_mw + pt_mw`. `rate_a_mw` is then a
+  limit in MVA, and `mu_sf` and `mu_st` are per MVA.
+
+The AC OPF does not cover PQ capability curves: a generator with a nonzero `PC1` or `PC2` in an imported case is a 422,
+also where MATPOWER finds the curve not binding. It has no flow limits on current or on P alone. A dispatchable load
+(`pmin` below 0, `pmax` 0) keeps a constant power factor, as in MATPOWER.
 
 Errors:
 
 - 404: the diagram has no live run.
 - 409: an N-1, a fix search, a curve or another OPF is running.
+- 400: the body is not JSON, or `mode` is not `dc` or `ac`.
 - 422: the diagram has no power model, or it is a feeder (OPF covers balanced cases), or a generator in service has no
-  cost, no `pmax` or an infinite `pmin` or `pmax`, or a cost has a degree above 2, or the generators cannot meet the load inside their limits, or
-  every generator in service has `pmin` equal to `pmax` (MATPOWER solves that case), or the solver does not converge.
+  cost, no `pmax` or an infinite `pmin` or `pmax`, or a cost has a degree above 2, or the generators cannot meet the load
+  inside their limits, or the case is too large for the dense solver (512 MB), or the solver does not converge. For DC
+  also when every generator in service has `pmin` equal to `pmax` (MATPOWER solves that case). For AC also for a PQ
+  capability curve, or a dispatchable load that is not at its power factor.
 
 ## Security
 

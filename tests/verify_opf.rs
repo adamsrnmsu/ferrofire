@@ -3,6 +3,7 @@
 //! with an angle limit. A missing golden is a failure, not a skip.
 use ferrofire::power::case::*;
 use ferrofire::power::opf::*;
+use ferrofire::power::pf::{runpf, Opts as PfOpts};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -569,4 +570,459 @@ fn non_finite_costs_are_errors() {
             "OPF needs finite cost coefficients. g1 has one that is not."
         );
     }
+}
+
+// ---- AC OPF against MATPOWER 8.1 `runopf` (MIPS, `opf.violation` default) --------------------------------------------
+
+const AC_GOLDENS: [&str; 8] = [
+    "case9",
+    "case14",
+    "case9_congested",
+    "case9_voltage",
+    "case9_angle",
+    "case9_load",
+    "case9_qmax",
+    "case9_vmin",
+];
+/// MW, MVAr: 10x the largest difference measured over the eight goldens.
+const AC_POWER: f64 = 6.1e-10; // measured 6.09e-11 (case9_congested)
+/// Vm in p.u. and Va in degrees.
+const AC_VOLT: f64 = 3.8e-11; // measured 3.78e-12 (case9_congested)
+/// LMPs and mu of P, Q, flow and angle limits.
+const AC_PRICE: f64 = 4.0e-10; // measured 4.04e-11 (case9_vmin)
+/// mu of a voltage limit, $/h per p.u. (values in the thousands).
+const AC_VMU: f64 = 6.3e-7; // measured 6.27e-8 (case9_vmin, mu near 1.3e5)
+/// runpf stops at a mismatch of 1e-8 p.u., the OPF at a scaled 5e-6: 10x the largest difference between the two states
+/// measured over the eight goldens, in p.u. and degrees, then MW and MVAr.
+const PF_VOLT: f64 = 6.9e-5; // measured 6.81e-6 (case9_congested)
+const PF_POWER: f64 = 1.6e-3; // measured 1.54e-4 (case9_congested)
+const AC_TAIL: &str = "Make sure that the generators can meet the load inside the generator, voltage and branch limits.";
+
+fn ac_golden(c: &str) -> Value {
+    let p = dir().join(format!("acopf_{c}.json"));
+    serde_json::from_str(
+        &std::fs::read_to_string(&p)
+            .unwrap_or_else(|e| panic!("{}: {e} (run `make golden-opf-committed`)", p.display())),
+    )
+    .unwrap()
+}
+
+/// A dispatchable load of 40 MW at bus 5 and a cost for every Qg, as `gen_opf.m`.
+fn with_load(mut case: Case) -> Case {
+    let mut g = [0.0; 21];
+    g[..10].copy_from_slice(&[5.0, 0.0, 0.0, 0.0, -20.0, 1.0, 100.0, 1.0, 0.0, -40.0]);
+    case.gen.push(g);
+    case.gencost.push(vec![2.0, 0.0, 0.0, 3.0, 0.0, 27.0, 0.0]);
+    let q = vec![2.0, 0.0, 0.0, 3.0, 0.01, 0.5, 2.0];
+    case.gencost.extend(vec![q; case.gen.len()]);
+    case
+}
+
+/// The case of an AC golden with its `edit` applied.
+fn ac_case(c: &str) -> Case {
+    let g = ac_golden(c);
+    let mut case = case_of(c.split('_').next().unwrap());
+    let e = &g["edit"];
+    if let Some(k) = e["branch"].as_u64() {
+        let b = &mut case.branch[k as usize - 1];
+        for (key, col) in [("rate_a", RATE_A), ("angmin", ANGMIN), ("angmax", ANGMAX)] {
+            if let Some(v) = e[key].as_f64() {
+                b[col] = v;
+            }
+        }
+    }
+    for (key, k, col) in [("qmax3", 2, QMAX), ("qmin2", 1, QMIN)] {
+        if let Some(q) = e[key].as_f64() {
+            case.gen[k][col] = q;
+        }
+    }
+    if let Some(v) = e["vmin9"].as_f64() {
+        case.bus[8][VMIN] = v;
+    }
+    if let Some(v) = e["vmax"].as_f64() {
+        case.bus.iter_mut().for_each(|b| b[VMAX] = v);
+    }
+    if e["load_bus"].is_u64() {
+        case = with_load(case);
+    }
+    case
+}
+
+fn ac_run(case: &Case) -> Result<OpfResult, String> {
+    ac_opf(
+        case,
+        &devs(case.gen.len(), "g"),
+        &devs(case.branch.len(), "b"),
+    )
+}
+
+/// The binding list of the golden multipliers, buses named by number.
+fn ac_golden_binding(g: &Value, case: &Case) -> Vec<(String, Limit, f64)> {
+    let mut out = golden_binding(g);
+    for (key, limit) in [("mu_qmin", Limit::Qmin), ("mu_qmax", Limit::Qmax)] {
+        for (r, mu) in nums(&g["gen"][key]).into_iter().enumerate() {
+            if mu > PTOL {
+                out.push((format!("g{r}"), limit, mu));
+            }
+        }
+    }
+    for (key, limit) in [("mu_vmin", Limit::Vmin), ("mu_vmax", Limit::Vmax)] {
+        for (r, mu) in nums(&g["bus"][key]).into_iter().enumerate() {
+            if mu > PTOL {
+                out.push((format!("bus-{}", case.bus[r][BUS_I] as i64), limit, mu));
+            }
+        }
+    }
+    out.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
+    out
+}
+
+/// Iterations, cost, the binding list and every value against the golden.
+fn ac_matches(c: &str) {
+    let g = ac_golden(c);
+    let case = ac_case(c);
+    let r = ac_run(&case).unwrap();
+    assert!(r.converged);
+    assert_eq!(
+        r.iterations as u64,
+        g["iterations"].as_u64().unwrap(),
+        "{c}"
+    );
+    let f = g["f"].as_f64().unwrap();
+    assert!(
+        (r.cost - f).abs() <= 1e-9 * f.abs(),
+        "{c}: {} vs {f}",
+        r.cost
+    );
+    let (gb, gg, gr) = (&g["bus"], &g["gen"], &g["branch"]);
+    let bus = |k: fn(&OpfBus, &AcBus) -> f64, key: &str| {
+        let got: Vec<f64> = r
+            .buses
+            .iter()
+            .map(|b| k(b, b.ac.as_ref().unwrap()))
+            .collect();
+        worst(&got, &nums(&gb[key]))
+    };
+    let gens = |k: fn(&OpfGen, &AcGen) -> f64, key: &str| {
+        let got: Vec<f64> = r
+            .gens
+            .iter()
+            .map(|x| k(x, x.ac.as_ref().unwrap()))
+            .collect();
+        worst(&got, &nums(&gg[key]))
+    };
+    let brs = |k: fn(&OpfBranch, &AcBranch) -> f64, key: &str| {
+        let got: Vec<f64> = r
+            .branches
+            .iter()
+            .map(|x| k(x, x.ac.as_ref().unwrap()))
+            .collect();
+        worst(&got, &nums(&gr[key]))
+    };
+    let max = |v: &[f64]| v.iter().copied().fold(0.0, f64::max);
+    let power = max(&[
+        gens(|x, _| x.pg_mw, "pg"),
+        gens(|_, a| a.qg_mvar, "qg"),
+        brs(|x, _| x.pf_mw, "pf"),
+        brs(|_, a| a.qf_mvar, "qf"),
+        brs(|_, a| a.pt_mw, "pt"),
+        brs(|_, a| a.qt_mvar, "qt"),
+    ]);
+    let volt = max(&[bus(|_, a| a.vm_pu, "vm"), bus(|x, _| x.va_deg, "va")]);
+    let price = max(&[
+        bus(|x, _| x.lmp, "lam_p"),
+        bus(|_, a| a.lmp_q, "lam_q"),
+        gens(|x, _| x.mu_pmin, "mu_pmin"),
+        gens(|x, _| x.mu_pmax, "mu_pmax"),
+        gens(|_, a| a.mu_qmin, "mu_qmin"),
+        gens(|_, a| a.mu_qmax, "mu_qmax"),
+        brs(|x, _| x.mu_sf, "mu_sf"),
+        brs(|x, _| x.mu_st, "mu_st"),
+        brs(|x, _| x.mu_angmin, "mu_angmin"),
+        brs(|x, _| x.mu_angmax, "mu_angmax"),
+    ]);
+    let vmu = max(&[
+        bus(|_, a| a.mu_vmin, "mu_vmin"),
+        bus(|_, a| a.mu_vmax, "mu_vmax"),
+    ]);
+    let want = ac_golden_binding(&g, &case);
+    let got: Vec<(String, Limit)> = r
+        .binding
+        .iter()
+        .map(|b| (b.name.clone(), b.limit))
+        .collect();
+    let names: Vec<(String, Limit)> = want.iter().map(|w| (w.0.clone(), w.1)).collect();
+    assert_eq!(got, names, "{c}");
+    for (b, w) in r.binding.iter().zip(&want) {
+        let gate = match b.limit {
+            Limit::Vmin | Limit::Vmax => AC_VMU,
+            _ => AC_PRICE,
+        };
+        assert!((b.mu - w.2).abs() <= gate, "{c}: {}", b.name);
+    }
+    assert!(
+        power <= AC_POWER && volt <= AC_VOLT && price <= AC_PRICE && vmu <= AC_VMU,
+        "{c}: {power:e} {volt:e} {price:e} {vmu:e}"
+    );
+}
+
+#[test]
+fn ac_opf_matches_matpower_case9() {
+    ac_matches("case9");
+}
+
+#[test]
+fn ac_opf_matches_matpower_case14() {
+    ac_matches("case14");
+}
+
+#[test]
+fn ac_opf_matches_matpower_case9_congested() {
+    ac_matches("case9_congested");
+}
+
+#[test]
+fn ac_opf_matches_matpower_case9_voltage() {
+    ac_matches("case9_voltage");
+}
+
+#[test]
+fn ac_opf_matches_matpower_case9_angle() {
+    ac_matches("case9_angle");
+}
+
+#[test]
+fn ac_opf_matches_matpower_case9_load() {
+    ac_matches("case9_load");
+}
+
+#[test]
+fn ac_opf_matches_matpower_case9_qmax() {
+    ac_matches("case9_qmax");
+}
+
+/// A Qmin and a lower voltage limit that bind.
+#[test]
+fn ac_opf_matches_matpower_case9_vmin() {
+    ac_matches("case9_vmin");
+}
+
+#[test]
+fn the_ac_goldens_come_from_the_legacy_core() {
+    for c in AC_GOLDENS {
+        let g = ac_golden(c);
+        assert_eq!(g["core"], "legacy", "{c}");
+        assert_eq!(
+            g["tool"], "MATPOWER 1a828c7af590714499284e36ee9c81273388c594",
+            "{c}"
+        );
+        assert_eq!(g["success"], 1, "{c}");
+    }
+}
+
+/// The power balance through the power flow: the OPF dispatch and voltage set points give the same state in runpf.
+#[test]
+fn runpf_of_the_ac_dispatch_gives_the_same_state() {
+    for c in AC_GOLDENS {
+        let mut case = ac_case(c);
+        let r = ac_run(&case).unwrap();
+        for (x, g) in r.gens.iter().zip(case.gen.iter_mut()) {
+            let bus = r.buses.iter().find(|b| b.name == x.bus).unwrap();
+            (g[PG], g[QG]) = (x.pg_mw, x.ac.as_ref().unwrap().qg_mvar);
+            g[VG] = bus.ac.as_ref().unwrap().vm_pu;
+        }
+        // the load of case9_load sits on a PQ bus, so its Qg is an injection there
+        let solved = runpf(&case, &PfOpts::default()).unwrap();
+        assert!(solved.success, "{c}");
+        for (b, row) in r.buses.iter().zip(&solved.case.bus) {
+            let ac = b.ac.as_ref().unwrap();
+            assert!((ac.vm_pu - row[VM]).abs() < PF_VOLT, "{c} {}", b.name);
+            assert!((b.va_deg - row[VA]).abs() < PF_VOLT, "{c} {}", b.name);
+        }
+        for (x, g) in r.gens.iter().zip(&solved.case.gen) {
+            let q = x.ac.as_ref().unwrap().qg_mvar;
+            assert!((x.pg_mw - g[PG]).abs() < PF_POWER, "{c} {}", x.name);
+            assert!((q - g[QG]).abs() < PF_POWER, "{c} {}", x.name);
+        }
+        for (x, br) in r.branches.iter().zip(&solved.case.branch) {
+            let ac = x.ac.as_ref().unwrap();
+            let got = [x.pf_mw, ac.qf_mvar, ac.pt_mw, ac.qt_mvar];
+            let want = [br[PF], br[QF], br[PT], br[QT]];
+            assert!(worst(&got, &want) < PF_POWER, "{c} {}", x.name);
+        }
+    }
+}
+
+#[test]
+fn an_infeasible_ac_case_is_an_error() {
+    let mut case = case_of("case9");
+    let cap: f64 = case.gen.iter().map(|g| g[PMAX]).sum();
+    let f = 1.1 * cap / load(&case);
+    case.bus.iter_mut().for_each(|b| b[PD] *= f);
+    let e = ac_run(&case).unwrap_err();
+    assert!(e.starts_with("OPF "), "{e}");
+    assert!(e.ends_with(AC_TAIL), "{e}");
+}
+
+#[test]
+fn ac_refuses_what_it_does_not_cover() {
+    let base = case_of("case9");
+    let mut case = base.clone();
+    case.gencost[1] = vec![1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 300.0, 6000.0];
+    assert_eq!(ac_run(&case).unwrap_err(), DEGREE);
+    // a cubic cost for Qg
+    let mut case = with_load(base.clone());
+    *case.gencost.last_mut().unwrap() = vec![2.0, 0.0, 0.0, 4.0, 1.0, 0.0, 0.0, 0.0];
+    assert_eq!(ac_run(&case).unwrap_err(), DEGREE);
+    // PC1, PC2 or both: MATPOWER also refuses equal nonzero ones (`must have Pc1 < Pc2`)
+    for (pc1, pc2) in [(0.0, 300.0), (10.0, 0.0), (300.0, 300.0)] {
+        let mut case = base.clone();
+        (case.gen[1][10], case.gen[1][11]) = (pc1, pc2);
+        assert_eq!(
+            ac_run(&case).unwrap_err(),
+            "OPF does not cover PQ capability curves. g1 has one."
+        );
+    }
+    let mut case = base.clone();
+    case.gen[0][GEN_STATUS] = 0.0;
+    assert_eq!(ac_run(&case).unwrap_err(), ISLAND);
+}
+
+#[test]
+fn a_dispatchable_load_needs_one_q_limit_and_its_power_factor() {
+    let mut case = with_load(case_of("case9"));
+    case.gen[3][QMAX] = 5.0;
+    assert_eq!(
+        ac_run(&case).unwrap_err(),
+        "OPF needs QMIN or QMAX equal to 0 for a dispatchable load. g3 has neither."
+    );
+    case.gen[3][QMAX] = 0.0;
+    case.gen[3][PG] = -20.0;
+    assert_eq!(
+        ac_run(&case).unwrap_err(),
+        "OPF needs PG and QG of a dispatchable load at its power factor. g3 is not."
+    );
+    case.gen[3][QG] = -10.0;
+    let r = ac_run(&case).unwrap();
+    let held = |r: &OpfResult| {
+        let g = &r.gens[3];
+        g.ac.as_ref().unwrap().qg_mvar - g.pg_mw / 2.0
+    };
+    assert!(held(&r).abs() < 1e-6, "{}", held(&r));
+    // a leading load: the limit is QMAX
+    (case.gen[3][QMIN], case.gen[3][QMAX]) = (0.0, 20.0);
+    case.gen[3][QG] = 10.0;
+    let r = ac_run(&case).unwrap();
+    let g = &r.gens[3];
+    let q = g.ac.as_ref().unwrap().qg_mvar;
+    assert!(
+        g.pg_mw < -1.0 && (q + g.pg_mw / 2.0).abs() < 1e-6,
+        "{q} {}",
+        g.pg_mw
+    );
+    // with no Q limit, or with PMAX above 0, the unit has no power factor to keep
+    (case.gen[3][QMIN], case.gen[3][QMAX]) = (-20.0, 5.0);
+    case.gen[3][PMAX] = 1.0;
+    assert!(ac_run(&case).is_ok());
+    (case.gen[3][QMIN], case.gen[3][QMAX]) = (0.0, 0.0);
+    case.gen[3][PMAX] = 0.0;
+    (case.gen[3][PG], case.gen[3][QG]) = (-20.0, 7.0);
+    assert!(ac_run(&case).is_ok());
+}
+
+/// The AC fields go out beside the DC ones, and the DC report has none of them.
+#[test]
+fn only_the_ac_report_has_the_ac_fields() {
+    let mut case = case_of("case9");
+    case.branch[0][RATE_A] = 0.0;
+    let ac = serde_json::to_value(ac_run(&case).unwrap()).unwrap();
+    let dc = serde_json::to_value(ok(&case)).unwrap();
+    for (part, key) in [
+        ("buses", "vm_pu"),
+        ("gens", "qg_mvar"),
+        ("branches", "qt_mvar"),
+    ] {
+        assert!(ac[part][0][key].is_number(), "{part}");
+        assert!(dc[part][0].get(key).is_none(), "{part}");
+    }
+    assert!(ac["branches"][0]["rate_a_mw"].is_null());
+    assert_eq!(ac["branches"][0]["mu_sf"], 0.0);
+}
+
+#[test]
+fn a_rate_a_of_1e10_is_no_limit() {
+    let mut case = case_of("case9");
+    case.branch[0][RATE_A] = 1e10;
+    assert_eq!(ok(&case).branches[0].rate_a_mw, None);
+    assert_eq!(ac_run(&case).unwrap().branches[0].rate_a_mw, None);
+}
+
+/// The angle case with the limited branch written the other way round: the lower limit binds, with the same multiplier.
+/// A loose limit on an earlier branch moves it off the first angle row.
+#[test]
+fn a_reversed_angle_limit_binds_its_lower_side() {
+    let check = |g: Value, mut case: Case, run: fn(&Case) -> Result<OpfResult, String>| {
+        let k = g["edit"]["branch"].as_u64().unwrap() as usize - 1;
+        let want = nums(&g["branch"]["mu_angmax"])[k];
+        let br = &mut case.branch[k];
+        (br[F_BUS], br[T_BUS]) = (br[T_BUS], br[F_BUS]);
+        (case.branch[0][ANGMIN], case.branch[0][ANGMAX]) = (-90.0, 90.0);
+        assert!(k > 0);
+        let r = run(&case).unwrap();
+        let x = &r.branches[k];
+        // the loose limit changes the path of the solver, not the answer
+        assert!((x.mu_angmin - want).abs() < 1e-4 * want, "{x:?} {want}");
+        assert!(x.mu_angmax < PTOL && r.branches[0].mu_angmin < PTOL);
+    };
+    check(golden("case9_angle"), edited("case9_angle"), run);
+    check(ac_golden("case9_angle"), ac_case("case9_angle"), ac_run);
+}
+
+/// A condenser (PMIN = PMAX = 0, one Q limit 0) is no dispatchable load: no power factor row holds it.
+#[test]
+fn a_condenser_is_not_a_dispatchable_load() {
+    let mut case = with_load(case_of("case9"));
+    case.gen[3][PMIN] = 0.0;
+    let r = ac_run(&case).unwrap();
+    let q = r.gens[3].ac.as_ref().unwrap().qg_mvar;
+    assert!(q.abs() > 0.01, "{q}");
+    // a power factor off by 1e-6 p.u. is still consistent
+    case.gen[3][PMIN] = -40.0;
+    case.gen[3][QG] = 1e-6 * case.base_mva;
+    assert_eq!(case.gen[3][QG] / case.base_mva, 1e-6);
+    assert!(ac_run(&case).is_ok());
+}
+
+/// case9 with a line of buses added at bus 5, `nb` buses in all.
+fn long_case(nb: usize) -> Case {
+    let mut case = case_of("case9");
+    for i in 10..=nb {
+        let (mut bus, mut br) = (case.bus[3], case.branch[0]);
+        (bus[BUS_I], bus[PD], bus[QD]) = (i as f64, 0.0, 0.0);
+        let from = if i == 10 { 5 } else { i - 1 };
+        (br[F_BUS], br[T_BUS]) = (from as f64, i as f64);
+        case.bus.push(bus);
+        case.branch.push(br);
+    }
+    case
+}
+
+/// The size limit counts the rows of the fixed variables: 2000 buses fit only while their voltages are free. Both OPFs
+/// refuse a case before they make the matrix.
+#[test]
+fn a_case_too_large_for_the_dense_solver_is_refused() {
+    let mut case = long_case(2000);
+    for b in &mut case.bus {
+        (b[VMIN], b[VMAX]) = (1.0, 1.0);
+    }
+    let e = ac_run(&case).unwrap_err();
+    assert_eq!(
+        e,
+        "OPF of 2000 buses needs about 0.8 GB in the dense solver (limit 0.5 GB)"
+    );
+    let e = run(&long_case(5000)).unwrap_err();
+    assert_eq!(
+        e,
+        "OPF of 5000 buses needs about 0.8 GB in the dense solver (limit 0.5 GB)"
+    );
 }

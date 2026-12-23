@@ -158,8 +158,10 @@ fn rejected_items_are_resent_when_retryable_and_dropped_when_not() {
             )
         }
     }));
-    let sink = Sink::start(&conf(&es.url), None, 500, identity()).unwrap();
-    (0..3).for_each(|n| sink.push(doc(n)));
+    // one queued item that builds all three: a worker can take the queue between two pushes
+    let three: Build<u32> = Arc::new(|n, _| (0..n).map(doc).collect());
+    let sink = Sink::start(&conf(&es.url), None, 500, three).unwrap();
+    sink.push(3);
     for _ in 0..100 {
         if es.requests().len() >= 2 {
             break;

@@ -47,7 +47,8 @@ but its demo mode lives inside the Siren process and cannot be driven from outsi
 Checks (all must pass): after Siren's first poll DAC0 = 4.2 V and FIO4 = 1 (published 84 MW, line closed) and READ agrees;
 N dispatches WRITTEN to ferrofire come out on DAC0 as MW/20 volts; N changes of AIN0 become ferrofire's `generator-1_bus-243.mw`;
 `FIO6` low sets `branch-1_243-244.active` false, the solve follows (`bus-244.voltage` about 0.99 to 0.93 pu, exact values depend on the MW left by earlier randomized steps), FIO4 follows to 0;
-`FIO6` high restores the first solve; N/3 flips each way on the breaker. `SAMPLES=300 make siren-check` for the numbers below (the make default is n=30).
+`FIO6` high restores the first solve; N/3 flips each way on the breaker. `SAMPLES=300 make siren-check` for the numbers below (the make default is n=30). `POLL=0.05` sets Siren's
+`device_polling_time` (default 0.5 s).
 
 ## Measured round trip (aarch64 container on a loaded laptop, 300 samples, publish period 0.1 s, Siren polling 0.5 s)
 
@@ -61,6 +62,22 @@ N dispatches WRITTEN to ferrofire come out on DAC0 as MW/20 volts; N changes of 
 
 Provider to device is bounded by the publish period (0.1 s) plus a solve (the 300-bus case); device to provider is bounded by Siren's own
 0.5 s poll, then a WRITE that ferrofire applies on its next 0.1 s step and publishes on the next period.
+
+### Polling at 0.05 s
+
+`device_polling_time` is a setting of Siren, so this needs no code. Both runs below are from 2026-12-23, on the same machine, one
+after the other, 300 samples (100 for the breaker). All checks pass at both settings.
+
+| path | p50 at 0.5 s | p50 at 0.05 s | p99 at 0.5 s | p99 at 0.05 s (ms) |
+|---|---|---|---|---|
+| ferrofire WRITE of `mw` to the DAC0 write | 51.0 | 56.7 | 107.2 | 105.2 |
+| device AIN0 change to ferrofire's published `mw` | 338.2 | 86.1 | 537.5 | 151.0 |
+| device FIO6 flip to ferrofire's published `active` | 361.3 | 77.8 | 705.0 | 195.9 |
+| ferrofire WRITE of `active` to the FIO4 write | 51.5 | 55.8 | 154.7 | 265.2 |
+
+At 0.05 s the device to provider path is about four times faster, and the 0.1 s publish period is then the largest part. The other
+direction does not poll, so it does not change. The LabJack here is software. A real T4 adds its USB read time to each poll, and
+that is not measured.
 
 ## Verified in software only
 

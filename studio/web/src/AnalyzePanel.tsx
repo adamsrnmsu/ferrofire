@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { analyzeFixes, analyzeOpf, analyzePower, analyzePv, analyzeQv, analyzeScenario, analyzeScreen, analyzeShortCircuit, analyzeSensitivity, ApiError, loadScenarios, saveScenarios, type AnalyzeReply, type Edit, type FeederReport, type Fixes as FixReply, type NMinus1, type OpfResult, type PowerReport, type PvCurve, type QvCurve, type ScenarioReply, type Screen, type Sens, type ShortCircuit as ScReply } from "./api";
+import { analyzeFixes, analyzeOpf, analyzePower, analyzePv, analyzeQv, analyzeScenario, analyzeScreen, analyzeShortCircuit, analyzeSensitivity, ApiError, loadScenarios, saveScenarios, type AnalyzeReply, type Edit, type FeederReport, type Fixes as FixReply, type NMinus1, type OpfMode, type OpfResult, type PowerReport, type PvCurve, type QvCurve, type ScenarioReply, type Screen, type Sens, type ShortCircuit as ScReply } from "./api";
 import { busLabel, failBanner, feederNotes, FEEDER_SUBS, fmtLoading, fmtNum, fmtRating, outageBad, worstFirst } from "./analyze";
 import { Fixes } from "./Fixes";
 import { useTags } from "./live";
@@ -84,6 +84,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
   const [n1, setN1] = useState<NMinus1>();
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState<Busy>();
+  const [opfMode, setOpfMode] = useState<OpfMode>("dc");
   // the replies of the runs after the first one: all dropped when a new first run starts
   const [res, setRes] = useState<Results>({});
   const { fx, screen, sens, sc, pv, qv, opf } = res;
@@ -206,7 +207,7 @@ export function AnalyzePanel({ name, onClose }: { name: string; onClose(): void 
           {fx?.at === "base" && sub === "Violations" && <Fixes reply={fx.reply} title={fx.title} tryIt={runScenario} plot={plot} />}
           {rep?.kind === "balanced" && sub === "N-1" && <Outages n1={n1} busy={busy !== undefined} run={() => void go(true)} screen={screen} runScreen={() => void dc("screen", () => analyzeScreen(name))} sc={sc} runSc={() => void dc("sc", () => analyzeShortCircuit(name))} scen={runScenario} fix={(e) => void suggest("n1", `Fixes with ${e} out`, [{ kind: "outage", element: e }])} />}
           {rep?.kind === "balanced" && sub === "Stability" && <Stability pv={pv} qv={qv} busy={busy !== undefined} runPv={() => void dc("pv", () => analyzePv(name))} runQv={(b) => void dc("qv", () => analyzeQv(name, b))} />}
-          {rep?.kind === "balanced" && sub === "OPF" && <Opf opf={opf} busy={busy !== undefined} run={() => void dc("opf", () => analyzeOpf(name))} />}
+          {rep?.kind === "balanced" && sub === "OPF" && <Opf opf={opf} mode={opfMode} setMode={setOpfMode} busy={busy !== undefined} run={() => void dc("opf", () => analyzeOpf(name, opfMode))} />}
           {fx?.at === "n1" && sub === "N-1" && <Fixes reply={fx.reply} title={fx.title} tryIt={runScenario} plot={plot} />}
         </div>
       </div>

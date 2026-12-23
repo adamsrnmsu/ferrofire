@@ -32,7 +32,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => root.unmount());
 });
-const show = (o?: OpfResult, busy = false) => act(async () => root.render(createElement(Opf, { opf: o, busy, run() {} })));
+const show = (o?: OpfResult, busy = false) => act(async () => root.render(createElement(Opf, { opf: o, mode: "dc", setMode() {}, busy, run() {} })));
 const text = () => [...host.querySelectorAll(".sub")].map((p) => p.textContent);
 const rows = (label: string) => [...host.querySelectorAll(`table[aria-label='${label}'] tbody tr`)].map((r) => [...r.children].map((c) => c.textContent));
 
@@ -76,6 +76,20 @@ describe("Opf", () => {
     expect(text().join()).not.toContain("Not connected");
   });
 
+  it("shows the AC columns, the branch losses and the units of the AC limits", async () => {
+    const dc = opf();
+    await show(opf({
+      buses: [{ ...dc.buses[0]!, vm_pu: 1.1, lmp_q: -0.0001 }],
+      gens: [{ ...dc.gens[0]!, qg_mvar: -12.3, qmin_mvar: null, qmax_mvar: 300 }],
+      branches: [{ name: "b1", pf_mw: 10, rate_a_mw: null, mu_sf: 0, mu_st: 0, mu_angmin: 0, mu_angmax: 0, qf_mvar: 1, pt_mw: -9.5, qt_mvar: 0 }],
+      binding: [{ name: "gen_1", limit: "qmax", mu: 3 }, { name: "bus-1", limit: "vmax", mu: 2 }, { name: "b1", limit: "flow_to", mu: 1 }],
+    }));
+    expect(text()).toContain("AC OPF: losses, reactive power and voltage limits. Branch losses 0.50 MW.");
+    expect(rows("Dispatch")).toEqual([["gen_1", "bus-1", "89.8", "-12.3", "10.0", "250.0", "-", "300.0", "Qmax"]]);
+    expect(rows("Prices")).toEqual([["bus-1", "17.10", "0.00", "1.100", "0.00"]]);
+    expect(rows("Binding limits").map((r) => r[2])).toEqual(["3.00 $/MVArh", "2.00 $/h per pu", "1.00 $/MVAh"]);
+  });
+
   it("asks for a run first, and busy turns the button off", async () => {
     await show();
     expect(text()).toContain(" Run the OPF to see the cheapest dispatch.");
@@ -96,6 +110,21 @@ describe("AnalyzePanel OPF", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     h.power.mockReset().mockResolvedValue(report);
     h.opf.mockReset().mockImplementation(() => new Promise((resolve, reject) => (call = { resolve, reject })));
+  });
+
+  it("runs DC by default, and AC when chosen", async () => {
+    await panel("a");
+    await tab();
+    await runBtn();
+    expect(h.opf).toHaveBeenLastCalledWith("a", "dc");
+    await act(async () => call.resolve(opf()));
+    const [dc, ac] = host.querySelectorAll<HTMLInputElement>("[aria-label='OPF model'] input");
+    expect(dc!.checked).toBe(true);
+    await act(async () => ac!.click());
+    // the DC result stays and keeps its note until the next run
+    expect(host.textContent).toContain("DC OPF: no losses");
+    await runBtn();
+    expect(h.opf).toHaveBeenLastCalledWith("a", "ac");
   });
 
   it("a late opf reply after a new run is dropped", async () => {

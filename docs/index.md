@@ -80,7 +80,7 @@ Two words you will meet:
 - Models are plain YAML files or block diagrams. No MATLAB, Simulink or PowerWorld.
 - Built for simple processes (tanks, pipes, valves, pumps, locks) and steady-state AC power flow, checked against PYPOWER 5.1.19.
 - Not an electromagnetic-transient or transient-stability simulator, and not a full Simulink replacement.
-- No optimal power flow (OPF) and no `.mat` case files.
+- No `.mat` case files.
 
 !!! note "Status"
     ferrofire uses calendar versions (`vYYYY.M.D`). The [Releases page](https://github.com/adamsrnmsu/ferrofire/releases) has the latest, and

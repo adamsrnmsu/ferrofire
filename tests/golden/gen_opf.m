@@ -1,7 +1,8 @@
 % DC OPF and MIPS goldens for tests/verify_mips.rs and tests/verify_opf.rs from MATPOWER 8.1 (legacy core). Run by
 % tools/golden-opf.sh in the ff-octave container: MATPOWER at /mp (read-only), the committed cases at /cases, output to /out.
 % OPF: rundcopf with MIPS on case9 and case14, case9 with one meshed branch rated below its flow (congested) and case9 with
-% an angle limit on one meshed branch. MIPS: the problems of t_mips.m through mips and of t_qps_mips.m through qps_mips,
+% an angle limit on one meshed branch. AC OPF: runopf (MIPS, opf.violation default) on case9 and case14, case9 with a
+% binding branch MVA limit, voltage limit, angle limit, Q and lower voltage limits, and with a dispatchable load and reactive power costs. MIPS: the problems of t_mips.m through mips and of t_qps_mips.m through qps_mips,
 % plus problems that reach the iteration limit and the step size limit.
 1;
 
@@ -34,6 +35,47 @@ function k = meshed(m)
   ends = [m.branch(:, F_BUS); m.branch(:, T_BUS)];
   deg = @(b) sum(ends == b);
   k = find(arrayfun(deg, m.branch(:, F_BUS)) >= 2 & arrayfun(deg, m.branch(:, T_BUS)) >= 2);
+end
+
+function write_acopf(name, r, edit)
+  define_constants;
+  assert(r.success == 1);
+  f = fopen(sprintf('/out/acopf_%s.json', name), 'w');
+  fprintf(f, '%s', header(name));
+  fprintf(f, ' "edit": %s, "success": %d, "iterations": %d, "f": %.17g,\n', edit, r.success, r.raw.output.iterations, r.f);
+  cols = {'bus', r.bus, {'vm', VM, 'va', VA, 'lam_p', LAM_P, 'lam_q', LAM_Q, 'mu_vmin', MU_VMIN, 'mu_vmax', MU_VMAX}; ...
+          'gen', r.gen, {'pg', PG, 'qg', QG, 'mu_pmin', MU_PMIN, 'mu_pmax', MU_PMAX, 'mu_qmin', MU_QMIN, 'mu_qmax', MU_QMAX}; ...
+          'branch', r.branch, {'pf', PF, 'qf', QF, 'pt', PT, 'qt', QT, 'mu_sf', MU_SF, 'mu_st', MU_ST, ...
+                               'mu_angmin', MU_ANGMIN, 'mu_angmax', MU_ANGMAX}};
+  part = {};
+  for i = 1:rows(cols)
+    m = cols{i, 2};
+    k = cols{i, 3};
+    v = {};
+    for j = 1:2:numel(k)
+      v{end+1} = sprintf('"%s": %s', k{j}, jn(m(:, k{j+1})));
+    end
+    part{end+1} = sprintf(' "%s": {%s}', cols{i, 1}, strjoin(v, ',\n  '));
+  end
+  fprintf(f, '%s}\n', strjoin(part, ',\n'));
+  fclose(f);
+  printf('ac %s: f %.15g, %d iterations\n', name, r.f, r.raw.output.iterations);
+end
+
+% On arm64 Octave, Sf .* conj(Sf) keeps an imaginary part of about 1e-17 (a fused multiply-add), so the branch flow
+% constraint h comes out complex. max() in mips.m then ranks by magnitude, feascond goes negative and runopf stops on
+% "Numerically failed" on case9. A wrapper first on the path takes the real part of h, as x86 gives it. MATPOWER at /mp
+% is not changed: the wrapper calls a copy of its own opf_branch_flow_fcn.m.
+function real_flow_constraint()
+  d = tempname();
+  mkdir(d);
+  copyfile('/mp/lib/opf_branch_flow_fcn.m', fullfile(d, 'mp_branch_flow_fcn.m'));
+  f = fopen(fullfile(d, 'opf_branch_flow_fcn.m'), 'w');
+  fprintf(f, '%s\n', 'function [h, dh] = opf_branch_flow_fcn(varargin)', '  if nargout > 1', ...
+          '    [h, dh] = mp_branch_flow_fcn(varargin{:});', '  else', '    h = mp_branch_flow_fcn(varargin{:});', '  end', ...
+          '  assert(all(abs(imag(h)) < 1e-12));', '  h = real(h);', 'end');
+  fclose(f);
+  addpath(d);
 end
 
 function s = mips_json(name, x, f, eflag, out, lam)
@@ -201,6 +243,65 @@ m.gen(:, [PMIN PMAX]) = [r9.gen(:, PG) r9.gen(:, PG)];
 rf = rundcopf(m, mpopt);
 fixed = sprintf('{"success": %d, "iterations": %d, "message": "%s"}', rf.success, rf.raw.output.iterations, rf.raw.output.message);
 printf('case9_fixed: success %d, %d iterations, %s\n', rf.success, rf.raw.output.iterations, rf.raw.output.message);
+
+% AC OPF. Every edit asserts that the limit it adds binds.
+real_flow_constraint();
+for c = {'case9', 'case14'}
+  r = runopf(loadcase(sprintf('/cases/ff_%s.m', c{1})), mpopt);
+  write_acopf(c{1}, r, 'null');
+end
+a9 = runopf(m9, mpopt);
+
+s9 = max(hypot(a9.branch(km, PF), a9.branch(km, QF)), hypot(a9.branch(km, PT), a9.branch(km, QT)));
+[~, j] = max(s9 ./ m9.branch(km, RATE_A));
+k = km(j);
+m = m9;
+m.branch(k, RATE_A) = floor(0.8 * s9(j));
+r = runopf(m, mpopt);
+assert(r.success && r.branch(k, MU_SF) + r.branch(k, MU_ST) > 1e-4);
+write_acopf('case9_congested', r, sprintf('{"branch": %d, "rate_a": %.17g}', k, m.branch(k, RATE_A)));
+
+m = m9;
+m.bus(:, VMAX) = 1.05;
+r = runopf(m, mpopt);
+assert(r.success && max(r.bus(:, MU_VMAX)) > 1e-4);
+write_acopf('case9_voltage', r, '{"vmax": 1.05}');
+
+d = a9.bus(m9.branch(km, F_BUS), VA) - a9.bus(m9.branch(km, T_BUS), VA);
+[~, j] = max(abs(d));
+k = km(j);
+m = m9;
+m.branch(k, ANGMAX) = floor(8 * abs(d(j))) / 10;
+m.branch(k, ANGMIN) = -m.branch(k, ANGMAX);
+r = runopf(m, mpopt);
+assert(r.success && r.branch(k, MU_ANGMIN) + r.branch(k, MU_ANGMAX) > 1e-4);
+write_acopf('case9_angle', r, sprintf('{"branch": %d, "angmin": %.17g, "angmax": %.17g}', k, m.branch(k, ANGMIN), m.branch(k, ANGMAX)));
+
+% A generator at its Qmax; then another at its Qmin with a lower voltage limit that binds.
+m = m9;
+m.gen(3, QMAX) = -25;
+r = runopf(m, mpopt);
+assert(r.success && r.gen(3, MU_QMAX) > 1e-4);
+write_acopf('case9_qmax', r, '{"qmax3": -25}');
+
+m = m9;
+m.gen(2, QMIN) = 1;
+m.bus(9, VMIN) = 1.073;
+r = runopf(m, mpopt);
+assert(r.success && r.gen(2, MU_QMIN) > 1e-4 && r.bus(9, MU_VMIN) > 1e-4);
+write_acopf('case9_vmin', r, '{"qmin2": 1, "vmin9": 1.073}');
+
+% A dispatchable load of 40 MW at bus 5 (power factor from PMIN and QMIN, worth 27 $/MWh) and a cost for Qg.
+m = m9;
+load5 = zeros(1, columns(m.gen));
+load5([GEN_BUS PG QG QMAX QMIN VG MBASE GEN_STATUS PMAX PMIN]) = [5 0 0 0 -20 1 100 1 0 -40];
+m.gen = [m.gen; load5];
+m.gencost = [m.gencost; 2 0 0 3 0 27 0];
+m.gencost = [m.gencost; repmat([2 0 0 3 0.01 0.5 2], rows(m.gen), 1)];
+r = runopf(m, mpopt);
+assert(r.success && r.gen(4, PG) < -1 && r.gen(4, PG) > -39);
+assert(abs(r.gen(4, QG) - r.gen(4, PG) / 2) < 1e-6);
+write_acopf('case9_load', r, '{"load_bus": 5, "pmin": -40, "qmin": -20, "price": 27, "qcost": [0.01, 0.5, 2]}');
 
 p = {};
 [x, f, s, out, lam] = mips(@(x)f2(x), [-1.9; 2]);
