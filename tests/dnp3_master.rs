@@ -7,8 +7,10 @@ mod common;
 
 use common::clients::*;
 use common::unhex;
+use ferrofire::fd::config::{Config, Opts, Tags};
 use ferrofire::fd::proto::dnp3::link::{self, Parse};
 use ferrofire::fd::proto::dnp3::{app, master, transport};
+use ferrofire::fd::proto::{Module, REGISTRY};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -143,7 +145,9 @@ async fn the_startup_frames_and_the_commands_are_the_stock_masters_bytes() {
 async fn every_command_of_the_stock_transcript_gets_the_stock_reply() {
     let (port, cmdif) = (free_port(), free_port());
     let t = tap(port).await;
-    let _client = modules(&client_xml(t.port, cmdif));
+    // the replay waits for scan after scan: 1 s, the shortest <scan-rate>
+    let xml = client_xml(t.port, cmdif).replace("<scan-rate>2<", "<scan-rate>1<");
+    let _client = modules(&xml);
     let mut server = None;
     let mut n = 0;
     for line in transcript(GOLDEN) {
@@ -536,21 +540,33 @@ async fn an_outstation_that_never_answers_the_status_read_is_not_asked_again_and
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_that_waits_past_the_start_timeout_is_dropped() {
-    // an outstation that never answers: each request waits out the 5 s response timeout, so the commands' turns come about 5, 10
-    // and 15 s after the first request. Given at 0, 3 and 3 s they have waited 5, 7 and 12 s: the third is past opendnp3's 10 s
-    // start timeout and is not sent (ww-8k4)
+    // an outstation that never answers: each request waits out the response timeout, so the commands' turns come about 1, 2 and
+    // 3 response timeouts after the first request. Given at 0, 0.6 and 0.6 of one, they have waited 1, 1.4 and 2.4 of one: only
+    // the third is past a start timeout of 2, and is not sent (ww-8k4). The master's timers are a quarter of opendnp3's 5 s and
+    // 10 s, which the module's unit tests hold as the defaults
     let o = scripted(|_, _| vec![]).await;
     let cmdif = free_port();
-    let _client = modules(&client_xml(o.port, cmdif));
+    let xml = client_xml(o.port, cmdif);
+    let store = Config::parse(&xml, REGISTRY, &Opts::default())
+        .expect("config")
+        .store;
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let node = doc.descendants().find(|n| n.has_tag_name("dnp3-client"));
+    let mut client =
+        master::Client::parse(node.unwrap(), &mut Tags::default(), &Opts::default()).unwrap();
+    client.response_timeout = Duration::from_millis(1250);
+    client.start_timeout = Duration::from_millis(2500);
+    tokio::spawn(client.run(store, Default::default()));
     until("the first request", Duration::from_secs(2), || {
         !o.got().is_empty()
     })
     .await;
     command(cmdif, "WRITE=load-breaker-toggle:true").await;
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    tokio::time::sleep(Duration::from_millis(750)).await;
     command(cmdif, "WRITE=load-breaker-toggle:false").await;
     command(cmdif, "WRITE=load-breaker-toggle:true").await;
-    tokio::time::sleep(Duration::from_secs(14)).await;
+    // the third's turn comes 3 s after the second and third were given
+    tokio::time::sleep(Duration::from_millis(3500)).await;
     let funcs: Vec<u8> = o.got().iter().map(|f| f[1]).collect();
     assert_eq!(
         funcs.iter().filter(|f| **f == 5).count(),
