@@ -85,6 +85,7 @@ DELETE need `Content-Type: application/json`.
 | `GET /api/diagrams/{name}/run` | | the latest run event; 404 if not running |
 | `DELETE /api/diagrams/{name}/run` | | `{}`; 404 if not running |
 | `GET /api/runs` | | `[name]` of the diagrams that are running |
+| `GET /api/diagrams/{name}/programs/{program}` | | the program as `{"<program>": {vars, rungs}}`, a file the field device reads with `<ladder><file>`; 404 no such program. Details: [Ladder in the field device](field-device-ladder.md) |
 | `GET /api/diagrams/{name}/programs/{program}/tc6` | | the program as PLCopen TC6 XML (`application/xml`); 404 no such program. Details: [Ladder logic](ladder.md) |
 | `GET /api/events` | | server-sent events |
 | `GET /`, `GET /assets/{file}` | | the editor (or a short notice when none is embedded); no token needed, Host and Origin still checked. Any other GET outside `/api` and `/mcp` also serves the editor page |
@@ -918,7 +919,7 @@ Tools (each returns its JSON result as text; a failure is a tool error, `isError
 `lesson_check {name, step}`, `lesson_show {name, step}`, `lesson_reset {name, step}`, `lesson_score {name}`,
 `suggest {type?, port?, kind?, diagram?, block?, param?}` (see Suggestions)
 (the same shapes as the Lessons API below).
-TC6 export is HTTP only (`GET .../programs/{program}/tc6`); there is no MCP tool for it. `get_diagram` returns the same `ports` map as the HTTP route. `edit_diagram` and `arrange_diagram` return `{rev}`, plus
+TC6 export is HTTP only (`GET .../programs/{program}/tc6`); there is no MCP tool for it. The JSON program route is HTTP only too: over MCP, `get_diagram` returns the programs. `get_diagram` returns the same `ports` map as the HTTP route. `edit_diagram` and `arrange_diagram` return `{rev}`, plus
 `moved` when an arrange ran (see Arrange above); `arrange_diagram` is the `arrange` op alone, for discoverability.
 
 The server's instructions tell an agent the workflow: list the block types, create, edit with ops, validate, simulate,
