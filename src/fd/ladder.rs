@@ -45,7 +45,7 @@ fn named(err: impl std::fmt::Display, path: &Path) -> ConfigError {
 }
 
 /// The programs a file holds as `(name, program)`; a bare program has the name `None`.
-fn parse_file(text: &str) -> Result<Vec<(Option<String>, Program)>, String> {
+pub fn parse_file(text: &str) -> Result<Vec<(Option<String>, Program)>, String> {
     let text = text.trim_start_matches('\u{feff}');
     if text.trim_start().starts_with('<') {
         let all = tc6::import(text.trim_start())?;

@@ -2,6 +2,8 @@ use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use axum::Router;
 use clap::Parser;
+use ferrofire::fd::ladder::parse_file;
+use ferrofire::model::diagram::ladder::Program;
 use ferrofire::model::diagram::parse;
 use ferrofire::studio::actions::Bases;
 use ferrofire::studio::http::{router, router_with, AppState, Config};
@@ -1977,6 +1979,42 @@ async fn tc6_export_endpoint_round_trips() {
     let (s, v) = call(&app, "GET", "/api/diagrams/a/programs/zz/tc6", None).await;
     assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
     let (s, _) = call(&app, "GET", "/api/diagrams/nope/programs/p/tc6", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+/// The body of the program route is a `<ladder><file>`: the field device's own reader gives back the program studio holds.
+#[tokio::test]
+async fn program_json_export_is_a_ladder_file_the_field_device_reads() {
+    let (app, _, _) = app("programhttp");
+    make(&app, "a", LAG).await;
+    let prog = json!({
+        "vars": [{"name": "a", "address": "%IX0.0", "type": "BOOL", "desc": "start \"A\": {on}\n\u{7f}\u{85}\u{92}\u{2028}\u{fffe}é"},
+                 {"name": "q", "address": "%QX0.0", "type": "BOOL"},
+                 {"name": "w", "address": "%QW0", "type": "INT"},
+                 {"name": "n", "type": "INT", "init": -3}],
+        "rungs": [[{"contact": "a"}, {"timer": "TON", "instance": "t", "preset_ms": 1500}, {"coil": "q"}],
+                  [{"compare": "gt", "a": "n", "b": 1}, {"math": "ADD", "a": "n", "b": 1, "to": "w"}],
+                  [{"contact": "a"}, {"counter": "CTU", "instance": "c", "preset": 3}]]});
+    // the names the loader could mistake for another file form
+    for name in ["p", "programs", "vars", "rungs"] {
+        let op = json!({"ops": [{"op": "set_program", "name": name, "program": prog}]});
+        let (s, v) = call(&app, "POST", "/api/diagrams/a/ops", Some(op)).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let url = format!("/api/diagrams/a/programs/{name}");
+        let (s, h, b) = raw(&app, "GET", &url, None, &[]).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(h["content-type"], "application/json");
+        let (_, v) = call(&app, "GET", "/api/diagrams/a", None).await;
+        let held: Program = serde_json::from_value(v["diagram"]["programs"][name].clone()).unwrap();
+        let read = parse_file(&String::from_utf8(b).unwrap()).unwrap();
+        assert_eq!(read, [(Some(name.to_string()), held)]);
+    }
+    let (s, v) = call(&app, "GET", "/api/diagrams/a/programs/zz", None).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some("no program `zz`"))
+    );
+    let (s, _) = call(&app, "GET", "/api/diagrams/nope/programs/p", None).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
 

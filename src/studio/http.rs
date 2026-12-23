@@ -8,6 +8,7 @@ use super::workspace::{
     edit_shared, name_ok, Created, Edited, Event, EventKind, Op, Shared, Workspace, WsError,
 };
 use crate::bundle::Arch;
+use crate::model::diagram::ladder::Program;
 use crate::model::diagram::{layout, tc6};
 use crate::model::diagram::{registry, Diagram};
 use crate::model::{Model, Value as MValue};
@@ -28,7 +29,7 @@ use axum::{Json, Router};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::convert::Infallible;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
@@ -78,6 +79,7 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
         .route("/api/diagrams", get(list).post(create))
         .route("/api/diagrams/{name}", get(read).put(put).delete(remove))
         .route("/api/diagrams/{name}/tags", get(tags))
+        .route("/api/diagrams/{name}/programs/{program}", get(program_json))
         .route(
             "/api/diagrams/{name}/programs/{program}/tc6",
             get(tc6_export),
@@ -493,18 +495,45 @@ async fn validate(State(st): State<AppState>, Path(name): Path<String>) -> Res {
     ok(json!({ "issues": blocking(move || actions::validate(&d, &dir)).await? }))
 }
 
+/// The stored ladder program `program` of diagram `name`, or the 404 for whichever is missing.
+fn program_of(st: &AppState, name: &str, program: &str) -> Result<Program, ApiErr> {
+    let mut d = snapshot(st, name)?;
+    d.programs
+        .remove(program)
+        .ok_or_else(|| refuse(StatusCode::NOT_FOUND, &format!("no program `{program}`")))
+}
+
+/// The one-key map `{program: {..}}`: a field-device `<ladder><file>` that keeps the name for `<program>`.
+async fn program_json(
+    State(st): State<AppState>,
+    Path((name, program)): Path<(String, String)>,
+) -> Result<Response, ApiErr> {
+    let p = program_of(&st, &name, &program)?;
+    let json = json!(BTreeMap::from([(program, p)])).to_string();
+    Ok((
+        [(header::CONTENT_TYPE, "application/json")],
+        yaml_safe(&json),
+    )
+        .into_response())
+}
+
+/// The loader reads JSON as YAML, which refuses these characters unless they are escaped. JSON has them only in strings.
+fn yaml_safe(json: &str) -> String {
+    let escape = |c| match c {
+        '\u{7f}'..='\u{9f}' | '\u{fffe}' | '\u{ffff}' => format!("\\u{:04x}", c as u32),
+        _ => c.to_string(),
+    };
+    json.chars().map(escape).collect()
+}
+
 async fn tc6_export(
     State(st): State<AppState>,
     Path((name, program)): Path<(String, String)>,
 ) -> Result<Response, ApiErr> {
-    let d = snapshot(&st, &name)?;
-    let p = d
-        .programs
-        .get(&program)
-        .ok_or_else(|| refuse(StatusCode::NOT_FOUND, &format!("no program `{program}`")))?;
+    let p = program_of(&st, &name, &program)?;
     Ok((
         [(header::CONTENT_TYPE, "application/xml")],
-        tc6::export(&program, p),
+        tc6::export(&program, &p),
     )
         .into_response())
 }

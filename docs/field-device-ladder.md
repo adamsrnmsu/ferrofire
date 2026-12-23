@@ -80,6 +80,12 @@ writes; that is the config author's job.
 
 1. Build the program in studio's ladder dialog.
 2. Export (the dialog's Export button, `GET .../programs/{program}/tc6`) to a `.xml` file.
+   A second way is JSON. Put the diagram name and the program name in this address. Leave out the header when studio has
+   no token. Then name the `.json` file in step 3.
+
+   ```bash
+   curl -fsS -H "Authorization: Bearer $TOKEN" -o name.json http://127.0.0.1:7654/api/diagrams/DIAGRAM/programs/PROGRAM
+   ```
 3. Copy it next to `config.xml` and add `<ladder><file>name.xml</file></ladder>` (and a `<map>` if tag names differ).
 4. Restart `ferrofire field-device`, or let `ferrofire watch` do it: it hashes the firmware, the config and the file the
    config's `<ladder><file>` names (a relative path resolves against the config's directory), and restarts the device
