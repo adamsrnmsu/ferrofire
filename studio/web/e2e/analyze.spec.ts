@@ -332,3 +332,15 @@ test("the OPF view runs the cheapest dispatch", async ({ page }) => {
   await expect(page.getByText(/^Total cost: \d+\.\d\d \$\/h\. Solved in \d+ iterations\.$/)).toBeVisible();
   await expect(page.getByRole("table", { name: "Dispatch" }).locator("tbody tr")).toHaveCount(3);
 });
+
+test("the OPF view runs the AC OPF when AC is chosen", async ({ page }) => {
+  await analyze(page);
+  await page.getByRole("tab", { name: "OPF" }).click();
+  await expect(page.getByRole("radio", { name: "DC" })).toBeChecked();
+  await page.getByRole("radio", { name: "DC" }).press("ArrowRight");
+  await expect(page.getByRole("radio", { name: "AC" })).toBeChecked();
+  await page.getByRole("button", { name: "Run OPF" }).click();
+  await expect(page.getByText(/^AC OPF: losses, reactive power and voltage limits\. Branch losses \d+\.\d\d MW\.$/)).toBeVisible();
+  await expect(page.getByRole("table", { name: "Dispatch" }).locator("thead th")).toHaveCount(9);
+  await expect(page.getByRole("table", { name: "Prices" }).locator("tbody tr")).toHaveCount(9);
+});

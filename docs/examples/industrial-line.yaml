@@ -1,7 +1,7 @@
 # Industrial line: a setpoint (speed_sp, m/s) drives a PID through an actuator to a belt; a sensor reads the belt
 # speed back. A feed pulse puts an item on the belt every 3 s; the photo-eye (eye) and the counters (count_in,
 # count_out, on_belt) show them leave. Every device has a writable fault tag: sensor.fault (ok stuck fail_high
-# fail_low drift), valve.fault (ok stuck fail_min fail_max), belt1.fault (ok jam). Try:
+# fail_low drift), valve.fault (ok stuck fail_min fail_max), belt1.fault (ok jam slip overload). Try:
 #   ferrofire check docs/examples/industrial-line.yaml --steps 1000 --write belt1.fault=1@40
 version: 2
 dt: 0.1

@@ -99,11 +99,11 @@ Bundling needs a Linux base executable. On a Mac, start the studio with `--base-
 
 The **industrial** palette group has a `sensor`, an `actuator` and a `belt`. Each publishes a writable fault tag
 `<id>.fault` whose value is the index of a named mode (`ok` is 0): a sensor can be `stuck`, `fail_high`, `fail_low` or
-`drift`, an actuator `stuck`, `fail_min` or `fail_max`, a belt `jam`. Write the tag from the live panel, a PLC or a
-probe to see how a controller copes. `docs/examples/industrial-line.yaml` is a setpoint, PID, actuator, belt and sensor
-loop with a photo-eye and item counters; try `--write belt1.fault=jam@40` to jam the belt. The belt carries items one at
-a time, and an item can leave up to one step late. `exit` and `blocked` last one step, so a `plc` that counts items must
-scan every step (`scan` 1), or count with `count_out`, which never misses one.
+`drift`, an actuator `stuck`, `fail_min` or `fail_max`, a belt `jam`, `slip` or `overload`. Write the tag from the live
+panel, a PLC or a probe to see how a controller copes. `docs/examples/industrial-line.yaml` is a setpoint, PID,
+actuator, belt and sensor loop with a photo-eye and item counters; try `--write belt1.fault=jam@40` to jam the belt. The
+belt carries items one at a time, and an item can leave up to one step late. `exit` and `blocked` last one step, so a
+`plc` that counts items must scan every step (`scan` 1), or count with `count_out`, which never misses one.
 
 ## Range
 

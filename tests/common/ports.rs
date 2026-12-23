@@ -22,7 +22,7 @@ pub fn free_port() -> u16 {
 }
 
 /// Lock `port` for the life of this process; `false` when another live process holds it.
-fn claim(port: u16) -> bool {
+pub(super) fn claim(port: u16) -> bool {
     let dir = std::path::Path::new("/tmp/ferrofire-test-ports");
     std::fs::create_dir_all(dir).unwrap();
     let f = std::fs::File::create(dir.join(port.to_string())).unwrap();

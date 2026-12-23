@@ -380,22 +380,29 @@ fn inverter_lower(
         signal::ode(doc, &x, "0".into(), f);
         freq::out(doc, b, axis, format!("({live} ? {x} : 0)"));
     }
-    let dead_curt = if input(b, drv, "p_dc").is_some() {
-        avail.clone()
-    } else {
-        "0".into()
-    };
-    freq::out(doc, b, "p_avail", avail.clone());
-    freq::out(
-        doc,
-        b,
-        "p_curt",
-        format!("({live} ? max({avail} - {id}.p, 0) : {dead_curt})"),
-    );
+    let (curt, dead_curt) = curtailment(b, drv, &mb, &avail);
+    freq::out(doc, b, "p_avail", avail);
+    freq::out(doc, b, "p_curt", format!("({live} ? {curt} : {dead_curt})"));
     freq::out(doc, b, "status", format!("({live} ? 1 : 0)"));
     freq::out(doc, b, "v", volt);
     freq::out(doc, b, "hz", hz);
     Ok(())
+}
+
+/// `p_curt` live and dead. A DC source: what is available and not delivered. Else what `p_set` asked for (cut to the
+/// upper limit, `p_hi` or `pmax * mbase`) and was not delivered; idle and charging read 0.
+fn curtailment(b: &Block, drv: &Drivers, mb: &str, avail: &str) -> (String, String) {
+    let p = format!("{}.p", b.id);
+    if input(b, drv, "p_dc").is_some() {
+        return (format!("max({avail} - {p}, 0)"), avail.into());
+    }
+    let set = input(b, drv, "p_set").expect("check_wires: no p_dc, so p_set is wired");
+    let hi =
+        input(b, drv, "p_hi").unwrap_or_else(|| format!("{} * {mb}", freq::opt(b, "pmax", 1.0)));
+    (
+        format!("max(min({set}, {hi}) - max({p}, 0), 0)"),
+        "0".into(),
+    )
 }
 
 /// `(hz, f0)` of the inverter's island: `f0 * (1 + dw)` of its bus's island with a `system_frequency` block, else 60.

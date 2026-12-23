@@ -89,6 +89,18 @@ pub struct Solution {
     pub lambda: Lambda,
 }
 
+/// A variable or linear row with these bounds is an equality row of the KKT matrix.
+fn is_equality(l: f64, u: f64) -> bool {
+    (u - l).abs() <= EPS
+}
+
+/// The side of the dense KKT matrix of a problem with no nonlinear equalities (each is one more row).
+pub(super) fn kkt_side(lin: &Lin) -> usize {
+    let lower = lin.xmin.iter().chain(&lin.l);
+    let fixed = lower.zip(lin.xmax.iter().chain(&lin.u));
+    lin.x0.len() + fixed.filter(|(&l, &u)| is_equality(l, u)).count()
+}
+
 /// The rows of `AA = [I; a]` by bound class (`mips.m`, "set up problem"): `n` rows, equality rows `ae x = be` and
 /// inequality rows `ai x <= bi` in the order `[ilt; -igt; ibx; -ibx]`.
 struct Sets {
@@ -121,7 +133,7 @@ fn classify(lin: &Lin) -> Sets {
     let pick = |t: fn(f64, f64) -> bool| -> Vec<usize> {
         (0..nx + na).filter(|&k| t(ll[k], uu[k])).collect()
     };
-    let ieq = pick(|l, u| (u - l).abs() <= EPS);
+    let ieq = pick(is_equality);
     let igt = pick(|l, u| u >= BIG && l > -BIG);
     let ilt = pick(|l, u| l <= -BIG && u < BIG);
     let ibx = pick(|l, u| (u - l).abs() > EPS && u < BIG && l > -BIG);

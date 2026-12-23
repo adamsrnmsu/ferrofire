@@ -3,7 +3,6 @@
 # Sources of numbers: the pv `gamma` (-0.004 per degC) and `noct` (45) are typical crystalline-silicon values and are
 # unverified (no datasheet read); the wind curve (cut-in 3, rated 12, cut-out 25 m/s) is a textbook shape, not a
 # product; the battery's `eta_rt` 0.9 is the block default; the line and generator numbers are chosen, not measured.
-# Note: bess_inv.p_curt is relative to the discharge limit (2 MW), so it reads high while the battery charges.
 # Inputs: env.g (W/m2), env.t_cell (degC), env.v (m/s), bess.cmd (MW, discharge positive), pv.cap (MW cap on the
 # solar inverter, default 6 = its rating so nothing is curtailed), wind.en (1 on, 0 trips the wind inverter).
 # hz and v are not published here; add an output block on <inv>.hz or <inv>.v to read them.

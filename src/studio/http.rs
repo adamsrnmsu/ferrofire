@@ -718,11 +718,35 @@ async fn analyze_pv(State(st): State<AppState>, Path(name): Path<String>) -> Res
     dc_reply(st, name, slot, cpf::FEEDER_STAB, |s| cpf::pv_curve(&s.case)).await
 }
 
-/// The DC optimal power flow of the live power case. The body is ignored. It takes the N-1 slot.
-async fn analyze_opf(State(st): State<AppState>, Path(name): Path<String>) -> Res {
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct OpfReq {
+    mode: OpfMode,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+enum OpfMode {
+    #[default]
+    Dc,
+    Ac,
+}
+
+/// The optimal power flow of the live power case: DC, or AC with `{"mode": "ac"}`. An empty body is DC. It takes the
+/// N-1 slot.
+async fn analyze_opf(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
+    let r: OpfReq = if b.is_empty() {
+        OpfReq::default()
+    } else {
+        body(&b)?
+    };
+    let solve = match r.mode {
+        OpfMode::Dc => opf::dc_opf,
+        OpfMode::Ac => opf::ac_opf,
+    };
     let slot = n1_slot(&st.runs, true)?;
-    dc_reply(st, name, slot, opf::FEEDER_OPF, |s| {
-        opf::dc_opf(&s.case, &s.gen_dev, &s.branch_dev)
+    dc_reply(st, name, slot, opf::FEEDER_OPF, move |s| {
+        solve(&s.case, &s.gen_dev, &s.branch_dev)
     })
     .await
 }

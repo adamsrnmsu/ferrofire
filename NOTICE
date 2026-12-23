@@ -63,7 +63,7 @@ The IEC 60909 short circuit calculation (src/power/sc.rs) is ported from pandapo
   WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 The PV curve (continuation power flow, src/power/cpf.rs), the interior point solver (src/power/mips.rs) and the DC
-optimal power flow (src/power/opf.rs) are ported from MATPOWER 8.1, https://github.com/MATPOWER/matpower
+and AC optimal power flow (src/power/opf.rs, src/power/opf/ac.rs) are ported from MATPOWER 8.1, https://github.com/MATPOWER/matpower
 (commit 1a828c7af590714499284e36ee9c81273388c594), under its BSD 3-clause licence. The solver comes from MIPS
 (mips/ in the same repository, with its own LICENSE), which has the same BSD 3-clause text:
 

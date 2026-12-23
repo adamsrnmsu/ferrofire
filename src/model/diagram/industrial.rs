@@ -13,7 +13,7 @@ const SENSOR_MODES: [&str; 5] = ["ok", "stuck", "fail_high", "fail_low", "drift"
 /// Fault modes of an actuator, in wire order.
 const ACTUATOR_MODES: [&str; 4] = ["ok", "stuck", "fail_min", "fail_max"];
 /// Fault modes of a belt, in wire order.
-const BELT_MODES: [&str; 2] = ["ok", "jam"];
+const BELT_MODES: [&str; 4] = ["ok", "jam", "slip", "overload"];
 /// The `noise` words of a sensor.
 const NOISE: [&str; 3] = ["none", "jitter", "gaussian"];
 
@@ -74,6 +74,9 @@ fn check_belt(b: &Block) -> Result<(), String> {
                 b.id
             ));
         }
+    }
+    if num(b, "slip").is_some_and(|s| !(0.0..=1.0).contains(&s)) {
+        return Err(format!("block {}: param `slip` must be from 0 to 1", b.id));
     }
     match num(b, "max_items") {
         Some(n) if n.fract() != 0.0 || !(1.0..=4096.0).contains(&n) => Err(format!(
@@ -265,8 +268,9 @@ fn actuator(b: &Block, drv: &Drivers, doc: &mut Doc) {
     out_as(doc, b, "ok", Kind::Binary, format!("({f} == 0)"));
 }
 
-/// `speed` follows the clamped `run` at `max_speed / accel_s` (0 while jammed), `travel` integrates it, and the line
-/// `<id>.q` carries the items: one per rising edge of `feed`, leaving when `travel` has moved `length`.
+/// `speed` follows the clamped `run` at `max_speed / accel_s` (0 while jammed or tripped on overload, less the share
+/// `slip` while slipping), `travel` integrates it, and the line `<id>.q` carries the items: one per rising edge of
+/// `feed`, leaving when `travel` has moved `length`.
 fn belt(b: &Block, drv: &Drivers, doc: &mut Doc) {
     let id = &b.id;
     let run = driver(b, drv, "run").expect("a required input is wired");
@@ -277,11 +281,16 @@ fn belt(b: &Block, drv: &Drivers, doc: &mut Doc) {
         format!("{id}.q"),
     );
     let (vmax, accel) = (num_text(b, "max_speed"), opt(b, "accel_s", 2.0));
+    // how much of the demand reaches the belt, by mode: all (ok), all but the share `slip` (slip), none (jam, overload)
+    let pace = format!(
+        "({f} == 0 ? 1 : ({f} == 2 ? 1 - {} : 0))",
+        opt(b, "slip", 0.5)
+    );
     follow(
         doc,
         &speed,
         "0".into(),
-        format!("(clamp({run}, 0, 1) * {vmax} * ({f} == 1 ? 0 : 1))"),
+        format!("(clamp({run}, 0, 1) * {vmax} * {pace})"),
         format!("({vmax} / {accel})"),
     );
     ode(doc, &travel, "0".into(), speed.clone());
@@ -303,4 +312,6 @@ fn belt(b: &Block, drv: &Drivers, doc: &mut Doc) {
     }
     let jam = format!("({f} == 1 && clamp({run}, 0, 1) > 0)");
     out_as(doc, b, "jammed", Kind::Binary, jam);
+    // the drive stays tripped whatever `run` says, until the mode is written back to `ok`
+    out_as(doc, b, "tripped", Kind::Binary, format!("({f} == 3)"));
 }

@@ -1,11 +1,17 @@
 //! DC optimal power flow (OPF): the generator dispatch with the lowest cost that meets the load inside the generator,
 //! branch flow and branch angle limits. A port of the MATPOWER 8.1 legacy DC OPF (`opf_setup`, `dcopf_solver`,
 //! `makeAang`, `opf_execute`, https://github.com/MATPOWER/matpower, commit 1a828c7af590714499284e36ee9c81273388c594),
-//! BSD 3-clause, notice in NOTICE. It solves the island of the reference generators with `mips::qps_mips`.
+//! BSD 3-clause, notice in NOTICE. It solves the island of the reference generators with `mips::qps_mips`. The AC OPF is
+//! in `opf/ac.rs`.
+mod ac;
+
+pub use ac::ac_opf;
+
 use super::case::*;
-use super::mips::{qps_mips, Exit, Lin, Opts, Solution, MAX_IT};
+use super::mips::{kkt_side, qps_mips, Exit, Lin, Opts, Solution, MAX_IT};
 use super::pf::{make_bdc, Bdc, Net};
 use super::sc::{bus_name, island};
+use super::DENSE_LIMIT_BYTES;
 use serde::Serialize;
 use std::f64::consts::PI;
 
@@ -24,6 +30,19 @@ pub struct OpfBus {
     pub name: String,
     pub va_deg: f64,
     pub lmp: f64,
+    #[serde(flatten)]
+    pub ac: Option<AcBus>,
+}
+
+/// What only the AC OPF gives for a bus. `lmp_q` in $/MVArh, the voltage `mu` in $/h per p.u.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct AcBus {
+    pub vm_pu: f64,
+    pub vmin_pu: f64,
+    pub vmax_pu: f64,
+    pub lmp_q: f64,
+    pub mu_vmin: f64,
+    pub mu_vmax: f64,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -35,6 +54,18 @@ pub struct OpfGen {
     pub pmax_mw: f64,
     pub mu_pmin: f64,
     pub mu_pmax: f64,
+    #[serde(flatten)]
+    pub ac: Option<AcGen>,
+}
+
+/// What only the AC OPF gives for a generator. A Q limit that is infinite is no limit.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct AcGen {
+    pub qg_mvar: f64,
+    pub qmin_mvar: f64,
+    pub qmax_mvar: f64,
+    pub mu_qmin: f64,
+    pub mu_qmax: f64,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -46,6 +77,16 @@ pub struct OpfBranch {
     pub mu_st: f64,
     pub mu_angmin: f64,
     pub mu_angmax: f64,
+    #[serde(flatten)]
+    pub ac: Option<AcBranch>,
+}
+
+/// What only the AC OPF gives for a branch. `rate_a_mw` is then an MVA limit, and `mu_sf`, `mu_st` are per MVA.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct AcBranch {
+    pub qf_mvar: f64,
+    pub pt_mw: f64,
+    pub qt_mvar: f64,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,13 +94,17 @@ pub struct OpfBranch {
 pub enum Limit {
     Pmin,
     Pmax,
+    Qmin,
+    Qmax,
+    Vmin,
+    Vmax,
     FlowFrom,
     FlowTo,
     AngMin,
     AngMax,
 }
 
-/// A limit that binds. `mu` in $/MWh, or $/h per degree for an angle limit.
+/// A limit that binds. `mu` in $/MWh (MVArh, MVAh), $/h per degree for an angle limit, $/h per p.u. for a voltage limit.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Binding {
     pub name: String,
@@ -143,11 +188,16 @@ fn pmis_rows(n: &Net, d: &Bdc, lin: &mut Lin) {
     }
 }
 
+/// The branches with a flow limit: `RATE_A` not 0, below 1e10.
+fn limited(n: &Net) -> Vec<usize> {
+    (0..n.br.len())
+        .filter(|&k| n.br[k][RATE_A] != 0.0 && n.br[k][RATE_A] < BIG)
+        .collect()
+}
+
 /// `opf_setup` DC: the flow rows `Bf(il, :)` of the branches `il` with a flow limit (`RATE_A` not 0, below 1e10).
 fn flow_rows(n: &Net, d: &Bdc, lin: &mut Lin) -> Vec<usize> {
-    let il: Vec<usize> = (0..n.br.len())
-        .filter(|&k| n.br[k][RATE_A] != 0.0 && n.br[k][RATE_A] < BIG)
-        .collect();
+    let il = limited(n);
     for &k in &il {
         let r = n.br[k][RATE_A] / n.base;
         lin.a.push(vec![(n.fb[k], d.b[k]), (n.tb[k], -d.b[k])]);
@@ -175,9 +225,8 @@ fn angle_rows(n: &Net, lin: &mut Lin) -> Vec<usize> {
     iang
 }
 
-/// `dcopf_solver` bounds and start (`opf.start` 0): Va free but fixed on every REF bus, Pg in `[PMIN, PMAX]`, every Va
-/// starts at the first REF angle and every Pg in the middle of its limits.
-fn bounds(n: &Net, lin: &mut Lin) {
+/// The angle bounds of both OPFs: free, but fixed on every REF bus. Every angle starts at the first REF angle.
+fn angle_bounds(n: &Net, lin: &mut Lin) {
     let va = |b: &BusRow| b[VA] * (PI / 180.0);
     let va0 = n.bus.iter().find(|b| b[BUS_TYPE] == REF).map_or(0.0, va);
     for b in &n.bus {
@@ -186,6 +235,10 @@ fn bounds(n: &Net, lin: &mut Lin) {
         lin.xmax.push(if fixed { va(b) } else { INF });
         lin.x0.push(va0);
     }
+}
+
+/// The Pg bounds of both OPFs: `[PMIN, PMAX]`, starting in the middle.
+fn pg_bounds(n: &Net, lin: &mut Lin) {
     for g in &n.gen {
         let (lo, hi) = (g[PMIN] / n.base, g[PMAX] / n.base);
         lin.xmin.push(lo);
@@ -199,6 +252,8 @@ struct Out<'a> {
     case: &'a Case,
     n: &'a Net,
     s: &'a Solution,
+    /// The column of the first Pg in `x`.
+    pg: usize,
     binding: Vec<Binding>,
 }
 
@@ -220,12 +275,14 @@ impl Out<'_> {
                 name: bus_name(self.case, r),
                 va_deg: self.s.x[i] * 180.0 / PI,
                 lmp: (l.mu_u[i] - l.mu_l[i]) / base,
+                ac: None,
             })
             .collect()
     }
 
-    fn gens(&mut self, gen_dev: &[String]) -> Vec<OpfGen> {
-        let (n, nb) = (self.n, self.n.bus.len());
+    /// The generators in case row order, each with its number in the network.
+    fn gens(&mut self, gen_dev: &[String]) -> Vec<(usize, OpfGen)> {
+        let (n, nb) = (self.n, self.pg);
         let mut order: Vec<usize> = (0..n.gen.len()).collect();
         order.sort_by_key(|&k| n.gen_ext[k]);
         let mut out = vec![];
@@ -239,39 +296,76 @@ impl Out<'_> {
                 pmax_mw: n.gen[k][PMAX],
                 mu_pmin: l.lower[nb + k] / n.base,
                 mu_pmax: l.upper[nb + k] / n.base,
+                ac: None,
             };
             self.bind(&g.name, Limit::Pmin, g.mu_pmin);
             self.bind(&g.name, Limit::Pmax, g.mu_pmax);
-            out.push(g);
+            out.push((k, g));
         }
         out
     }
 
-    fn branch(
-        &mut self,
-        k: usize,
-        d: &Bdc,
-        flow: Option<usize>,
-        ang: Option<usize>,
-        name: String,
-    ) -> OpfBranch {
-        let (n, x, l) = (self.n, &self.s.x, &self.s.lambda);
-        let at = |i: Option<usize>, v: &[f64]| i.map_or(0.0, |i| v[i]);
-        let b = OpfBranch {
-            name,
-            pf_mw: (d.b[k] * x[n.fb[k]] - d.b[k] * x[n.tb[k]] + d.pfinj[k]) * n.base,
-            rate_a_mw: flow.map(|_| n.br[k][RATE_A]),
-            mu_sf: at(flow, &l.mu_u) / n.base,
-            mu_st: at(flow, &l.mu_l) / n.base,
-            mu_angmin: at(ang, &l.mu_l) * PI / 180.0,
-            mu_angmax: at(ang, &l.mu_u) * PI / 180.0,
-        };
+    /// The angle multipliers from row `ang` of `a` (if any), and the branch's binding limits.
+    fn branch(&mut self, mut b: OpfBranch, ang: Option<usize>) -> OpfBranch {
+        let l = &self.s.lambda;
+        b.mu_angmin = ang.map_or(0.0, |i| l.mu_l[i]) * PI / 180.0;
+        b.mu_angmax = ang.map_or(0.0, |i| l.mu_u[i]) * PI / 180.0;
         self.bind(&b.name, Limit::FlowFrom, b.mu_sf);
         self.bind(&b.name, Limit::FlowTo, b.mu_st);
         self.bind(&b.name, Limit::AngMin, b.mu_angmin);
         self.bind(&b.name, Limit::AngMax, b.mu_angmax);
         b
     }
+
+    /// The result with the binding limits largest first.
+    fn result(
+        self,
+        cost: f64,
+        buses: Vec<OpfBus>,
+        gens: Vec<OpfGen>,
+        branches: Vec<OpfBranch>,
+        unreached: Vec<String>,
+    ) -> OpfResult {
+        let mut binding = self.binding;
+        binding.sort_by(|a, b| b.mu.total_cmp(&a.mu).then_with(|| a.name.cmp(&b.name)));
+        OpfResult {
+            converged: true,
+            iterations: self.s.iterations,
+            cost,
+            buses,
+            gens,
+            branches,
+            binding,
+            unreached,
+        }
+    }
+}
+
+/// An `Err` with its reason unless MIPS converged.
+fn converged(s: &Solution, tail: &str) -> Result<(), String> {
+    match s.exit {
+        Exit::Converged => Ok(()),
+        Exit::MaxIterations => Err(format!(
+            "OPF did not converge in {MAX_IT} iterations. {tail}"
+        )),
+        Exit::NumericallyFailed => Err(format!(
+            "OPF stopped after {} iterations on a numerical failure. {tail}",
+            s.iterations
+        )),
+    }
+}
+
+/// `Err` when a dense KKT matrix of `side` rows is past [`DENSE_LIMIT_BYTES`].
+fn kkt_guard(nb: usize, side: usize) -> Result<(), String> {
+    let side = side as u64;
+    if 8 * side * side > DENSE_LIMIT_BYTES {
+        return Err(format!(
+            "OPF of {nb} buses needs about {:.1} GB in the dense solver (limit {:.1} GB)",
+            (8 * side * side) as f64 / 1e9,
+            DENSE_LIMIT_BYTES as f64 / 1e9
+        ));
+    }
+    Ok(())
 }
 
 /// The DC OPF of the island of `case`. Generator and branch names come from `gen_dev` and `branch_dev` by case row.
@@ -295,7 +389,9 @@ pub fn dc_opf(case: &Case, gen_dev: &[String], branch_dev: &[String]) -> Result<
     pmis_rows(&n, &d, &mut lin);
     let il = flow_rows(&n, &d, &mut lin);
     let iang = angle_rows(&n, &mut lin);
-    bounds(&n, &mut lin);
+    angle_bounds(&n, &mut lin);
+    pg_bounds(&n, &mut lin);
+    kkt_guard(nb, kkt_side(&lin))?;
     let nx = nb + ng;
     let (mut h, mut lc) = (vec![0.0; nx * nx], vec![0.0; nx]);
     for (k, [c2, c1, _]) in c.iter().enumerate() {
@@ -307,47 +403,38 @@ pub fn dc_opf(case: &Case, gen_dev: &[String], branch_dev: &[String]) -> Result<
         ..Default::default()
     };
     let s = qps_mips(&h, &lc, lin, &o);
-    let tail = "Make sure that the generators can meet the load inside their limits.";
-    match s.exit {
-        Exit::Converged => {}
-        Exit::MaxIterations => {
-            return Err(format!(
-                "OPF did not converge in {MAX_IT} iterations. {tail}"
-            ))
-        }
-        Exit::NumericallyFailed => {
-            return Err(format!(
-                "OPF stopped after {} iterations on a numerical failure. {tail}",
-                s.iterations
-            ))
-        }
-    }
+    converged(
+        &s,
+        "Make sure that the generators can meet the load inside their limits.",
+    )?;
     let mut out = Out {
         case,
         n: &n,
         s: &s,
+        pg: nb,
         binding: vec![],
     };
     let buses = out.buses();
-    let gens = out.gens(gen_dev);
+    let gens = out.gens(gen_dev).into_iter().map(|g| g.1).collect();
     let find =
         |v: &[usize], k: usize, off: usize| v.iter().position(|&j| j == k).map(|i| nb + off + i);
     let branches = (0..n.br.len())
         .map(|k| {
-            let name = branch_dev[n.br_ext[k]].clone();
-            out.branch(k, &d, find(&il, k, 0), find(&iang, k, il.len()), name)
+            let flow = find(&il, k, 0);
+            let at = |v: &[f64]| flow.map_or(0.0, |i| v[i]) / n.base;
+            let b = OpfBranch {
+                name: branch_dev[n.br_ext[k]].clone(),
+                pf_mw: (d.b[k] * s.x[n.fb[k]] - d.b[k] * s.x[n.tb[k]] + d.pfinj[k]) * n.base,
+                rate_a_mw: flow.map(|_| n.br[k][RATE_A]),
+                mu_sf: at(&s.lambda.mu_u),
+                mu_st: at(&s.lambda.mu_l),
+                mu_angmin: 0.0,
+                mu_angmax: 0.0,
+                ac: None,
+            };
+            out.branch(b, find(&iang, k, il.len()))
         })
         .collect();
-    let mut binding = out.binding;
-    binding.sort_by(|a, b| b.mu.total_cmp(&a.mu).then_with(|| a.name.cmp(&b.name)));
-    Ok(OpfResult {
-        converged: true,
-        iterations: s.iterations,
-        cost: s.f + c.iter().map(|x| x[2]).sum::<f64>(),
-        buses,
-        gens,
-        branches,
-        binding,
-        unreached,
-    })
+    let cost = s.f + c.iter().map(|x| x[2]).sum::<f64>();
+    Ok(out.result(cost, buses, gens, branches, unreached))
 }

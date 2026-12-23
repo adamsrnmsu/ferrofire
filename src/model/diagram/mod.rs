@@ -810,7 +810,7 @@ static REGISTRY: [BlockType; 50] = [
     block(
         "belt",
         "industrial",
-        "A motor-driven belt that carries discrete items from a feed to a discharge, with a photo-eye, item counters and a writable jam fault.",
+        "A motor-driven belt that carries discrete items from a feed to a discharge, with a photo-eye, item counters and writable jam, slip and overload faults.",
         &[
             port("run", Dir::In),
             opt_in("feed"),
@@ -823,6 +823,7 @@ static REGISTRY: [BlockType; 50] = [
             out("on_belt"),
             out("blocked"),
             out("jammed"),
+            out("tripped"),
         ],
         &[
             req_num("length"),
@@ -831,6 +832,7 @@ static REGISTRY: [BlockType; 50] = [
             opt_const("max_items"),
             opt_num("pitch"),
             opt_num("eye_window"),
+            opt_const("slip"),
         ],
     ),
     block(

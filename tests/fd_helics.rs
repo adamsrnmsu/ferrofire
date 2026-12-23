@@ -43,14 +43,15 @@ fn json(dir: &std::path::Path, file: &str, body: String) -> std::path::PathBuf {
 /// A port whose successor is free too (the zmq broker binds `port` and `port + 1`).
 /// Each call starts past the last (`NEXT`), as in tests/helics.rs: libhelics reuses an in-process core for an address it has
 /// seen, and with a start from the process id alone the second exchange of a test got the first one's port back once its broker
-/// had closed, so its device joined the old core ("Core has already moved to operating state").
+/// had closed, so its device joined the old core ("Core has already moved to operating state"). Below 12000 for the reason
+/// given there.
 fn free_port_pair() -> u16 {
     static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
     let free = |p: u16| std::net::TcpListener::bind(("127.0.0.1", p)).is_ok();
-    let start = 20000
-        + (std::process::id() % 8000) as u16
+    let start = 10000
+        + (std::process::id() % 1500) as u16
         + NEXT.fetch_add(10, std::sync::atomic::Ordering::SeqCst);
-    (start..32000)
+    (start..11900)
         .find(|&p| free(p) && free(p + 1))
         .expect("no free port pair")
 }
