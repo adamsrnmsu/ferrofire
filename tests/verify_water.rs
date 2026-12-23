@@ -83,6 +83,37 @@ fn spillway_flow_is_continuous_at_the_gate_lip() {
     );
 }
 
+/// The orifice law to the centre of the opening, as spillway flow above free flow: width 10, default cd.
+fn orifice(h: f64, x: f64) -> f64 {
+    0.61 * 10.0 * x * (2.0 * 9.81_f64).sqrt() * (h - x / 2.0).sqrt()
+}
+
+#[test]
+fn spillway_is_a_weir_while_the_water_is_clear_of_the_gate() {
+    // opening 1 m: free flow with the pool below the lip (h 0.25, 0.5, 1) and just above it (h 1.3)
+    for h in [0.25_f64, 0.5, 1.0, 1.3] {
+        let q = flow_of_spillway(5.0 + h, 0.5);
+        let want = CW * 10.0 * (5.0 + h - 5.0).powf(1.5);
+        assert!(rel(q, want) < 1e-9, "h {h}: {q} {want}");
+        assert!(rel(q, flow_of_weir_default(5.0 + h, 5.0)) < 1e-12, "h {h}");
+    }
+}
+
+#[test]
+fn spillway_is_the_orifice_law_above_the_change_over() {
+    // the change-over is at h = 1.3126 x for cd 0.61
+    for h in [1.33, 1.5, 2.0, 10.0] {
+        let q = flow_of_spillway(5.0 + h, 0.5);
+        let want = orifice(5.0 + h - 5.0, 1.0);
+        assert!(rel(q, want) < 1e-12, "h {h}: {q} {want}");
+    }
+}
+
+#[test]
+fn spillway_is_shut_when_the_gate_is() {
+    assert_eq!(flow_of_spillway(15.0, 0.0), 0.0);
+}
+
 #[test]
 fn weir_default_is_the_cited_coefficient() {
     let want = CW * 10.0 * 0.5_f64.powf(1.5);

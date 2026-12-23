@@ -679,7 +679,7 @@ static REGISTRY: [BlockType; 50] = [
     block(
         "spillway_gate",
         "water",
-        "A motorised gate in a dam that lets water pass downstream, one way, in proportion to its opening.",
+        "A motorised gate in a dam that lets water pass downstream, one way. The flow goes with the opening, or runs free over the sill when the water is low.",
         &[
             fluid("a"),
             fluid("b"),

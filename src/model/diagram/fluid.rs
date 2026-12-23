@@ -265,6 +265,16 @@ fn weir_slope(b: &Block, up: &Block) -> f64 {
     num(b, "cw").unwrap_or_else(cw_default) * n(b, "length") * s
 }
 
+/// A spillway gate's slope bound: the steeper of its orifice law, linear below `H_LIN`, and its free-flow weir at the
+/// highest head where the weir can be the smaller of the two, `max_open * max(1, cd * sqrt(2g) / cw)`.
+fn gate_slope(cd: f64, width: f64, max_open: f64) -> f64 {
+    let orifice = cd * width * max_open * (2.0 * G).sqrt() / H_LIN.sqrt();
+    let reach = max_open * (cd * (2.0 * G).sqrt() / cw_default()).max(1.0);
+    // 2 * sqrt(H_LIN) is the slope of the weir's linear segment
+    let weir = cw_default() * width * (1.5 * reach.sqrt()).max(2.0 * H_LIN.sqrt());
+    orifice.max(weir)
+}
+
 /// The bound on `d flow / d head` of link `b`, from the linear segment each flow has below `H_LIN`.
 fn slope(b: &Block, hyd: &Hyd) -> f64 {
     let n = |k| num(b, k).expect("validated");
@@ -275,7 +285,7 @@ fn slope(b: &Block, hyd: &Hyd) -> f64 {
         "turbine" => n("q_max") / (n("h_rated") * H_LIN).sqrt(),
         "spillway_gate" => {
             let cd = num(b, "cd").unwrap_or(CD_GATE);
-            cd * n("width") * n("max_open") * (2.0 * G).sqrt() / lin
+            gate_slope(cd, n("width"), n("max_open"))
         }
         _ => weir_slope(b, hyd.at(b, "a")),
     }
@@ -388,25 +398,32 @@ fn spillway(hyd: &Hyd, drv: &Drivers, s: &Block, doc: &mut Doc) {
     let x = format!("{}.opening", s.id);
     let init = format!("{:?}", num(s, "init").unwrap_or(0.0));
     signal::follow(doc, &x, init, format!("clamp({cmd}, 0, 1) * {max}"), rate);
-    let flow = format!(
-        "{} * {} * {x} * sqrt(2 * {G:?}) * {} * {}",
+    let over = over(hyd, s);
+    let width = num_text(s, "width");
+    // the orifice law to the centre of the opening, its head held at `x / 2` below the lip, where the weir is smaller for the default `cd`
+    let gate = format!(
+        "{} * {width} * {x} * sqrt(2 * {G:?}) * {}",
         opt(s, "cd", CD_GATE),
-        num_text(s, "width"),
-        sqp(&format!("({} - {x} / 2)", over(hyd, s))),
-        hyd.down_ok(s)
+        sqp(&format!("max({over} - {x} / 2, {x} / 2)"))
     );
+    // water clear of the gate runs free over the sill, as over a weir
+    let free = broad_crest(cw_default(), &width, &over);
+    let flow = format!("min({free}, {gate}) * {}", hyd.down_ok(s));
     out(doc, s, "flow", flow);
 }
 
+/// `cw * length * over * sqp(over)`, the broad-crested weir law.
+fn broad_crest(cw: impl std::fmt::Display, length: &str, over: &str) -> String {
+    format!("{cw} * {length} * max({over}, 0) * {}", sqp(over))
+}
+
 fn weir(hyd: &Hyd, w: &Block, doc: &mut Doc) {
-    let over = over(hyd, w);
-    let flow = format!(
-        "{} * {} * max({over}, 0) * {} * {}",
+    let free = broad_crest(
         opt(w, "cw", cw_default()),
-        num_text(w, "length"),
-        sqp(&over),
-        hyd.down_ok(w)
+        &num_text(w, "length"),
+        &over(hyd, w),
     );
+    let flow = format!("{free} * {}", hyd.down_ok(w));
     out(doc, w, "flow", flow);
     bin(doc, w, "overtopping", format!("{}.flow > 0", w.id));
 }

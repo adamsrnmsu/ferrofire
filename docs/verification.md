@@ -153,13 +153,16 @@ fit is not noise.
 Coefficients are the cited ones in [Water coefficients](water-coefficients.md) (assumptions register: every constant, its
 value, source, head convention and validity). That change moved published flows: the weir default `cw` went from 1.7 to
 1.6197 and the spillway from head over the crest to the centreline form, so existing water models publish different numbers.
+The spillway also has a free-flow range now: low water runs over the sill as over a weir. With the default `cd`, gates open
+more than `(ha - crest) / 1.31` publish different numbers from the centreline form alone, which gave zero below `opening / 2`.
 Closed forms run on reduced models (reservoir-fed, instant valve, no pool dynamics, heads well above `H_LIN` = 0.01 m); the
 full lock-and-dam model gets a stated deviation.
 
 | Calculation | Kind of proof | Reference and who produced it | Tolerance and reason | Test |
 |---|---|---|---|---|
 | Spillway gate flow | closed form with a cited coefficient | USBR Water Measurement Manual ch. 9, eq. 9-1b/9-2: Q = 0.61 a sqrt(2 g h), h from the upstream surface to the centre of the opening (Cd 0.61 stated in the chapter text, about +-3% there) | 1e-9 relative | `tests/verify_water.rs::spillway_uses_centreline_head_and_cited_cd` |
-| Spillway with the pool below the gate lip | invariant | flow zero at and below the crest, non-decreasing, no jump over 5% of full flow, swept in 1 mm steps | exact zero; the law is outside its range there (documented; the below-lip regime is not modelled) | `tests/verify_water.rs::spillway_flow_is_continuous_at_the_gate_lip` |
+| Spillway in free flow (water clear of the gate) | closed form, the weir block's formula and coefficient | the smaller of the weir law and the orifice law; **the weir coefficient is the broad-crested one of the weir block, not a cited gate calibration** | 1e-9 relative | `tests/verify_water.rs::spillway_is_a_weir_while_the_water_is_clear_of_the_gate`, `tests/verify_water.rs::spillway_is_the_orifice_law_above_the_change_over` |
+| Spillway continuity across the lip and the change-over | invariant | flow zero at and below the crest, non-decreasing, no jump over 5% of full flow, swept in 1 mm steps | exact zero | `tests/verify_water.rs::spillway_flow_is_continuous_at_the_gate_lip` |
 | Weir overflow | closed form with a cited coefficient | USBR WMM ch. 2 eq. 2-38/2-39 with Cd 0.95 from Bos (1985), 0.93 + 0.10 H1/L at H1/L = 0.2. **The Bos formula is quoted from a web summary; its stated range has not been checked: unverified** | 1e-9 relative (the code reproduces the formula; the coefficient is not backed by a source we have read: ILRI Pub. 20, 1976 ed., gives basic Cd 0.848 on the same form for 0.08 <= h1/L <= 0.33, 11% below 0.95; the 1985 thesis is still to be read) | `tests/verify_water.rs::weir_default_is_the_cited_coefficient`, `tests/verify_water.rs::weir_is_dry_at_and_below_the_crest` |
 | Weir steady level | closed form | level = 16 + (Q / (cw L))^(2/3) | measured 4e-14 m, gate 1e-9 m | `tests/verify_water.rs::weir_holds_the_closed_form_steady_level` |
 | Valve flow, signed orifice law; tank level ODE | closed form | Torricelli drain, l(t) = (sqrt(l0) - cv t / 2A)^2, to l = 0.1 m (10x `H_LIN`) | measured 1.7e-13 m, gate 1e-9 m | `tests/verify_water.rs::torricelli_drain_through_a_valve` |
@@ -180,7 +183,8 @@ full lock-and-dam model gets a stated deviation.
 Limits stated, not hidden: the clamp discards volume without publishing a loss tag; EPANET's gravity is its rounded constant
 (g = 9.81572 m/s2 from 0.02517 = 8 / (pi^2 g) in ft and s), 9.81 in ferrofire, and with ferrofire's own g the gap is 3.3e-4 m
 (known difference, not gated); EPANET has no weirs or gates, so only the pipe, tank and valve laws have an independent
-reference; the weir and spillway coefficients are cited, and the weir's `H1/L` range is unverified. Ogee spillways are not a
+reference; the weir and spillway coefficients are cited, and the weir's `H1/L` range is unverified. The spillway's free-flow
+range borrows the weir block's coefficient; no gate calibration for it is cited. Ogee spillways are not a
 block. A lock-filling benchmark with full geometry and printed results was not found (the USACE manuals EM 1110-2-1604 and
 1610 are the leads, not opened).
 

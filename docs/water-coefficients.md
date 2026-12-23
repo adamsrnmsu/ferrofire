@@ -10,9 +10,23 @@ Verification claim: the code computes these equations; plant fidelity is not cla
 | `H_LIN` | 0.01 | m | numerical device, no source | head difference below which flow is linear in head | assumption: keeps explicit integration from chattering at equal levels; the 1 cm segment bounds the stability check |
 | weir `cw` | `CD_BROAD * (2/3) * sqrt(2g/3)` = 1.6197 (SI) | m^0.5/s | USBR Water Measurement Manual, ch. 2, eq. 2-38/2-39: `Q = Cd (2/3) sqrt(2g/3) L H1^1.5`, so `cw = 1.705 * Cd` | total head `H1` above the crest, approach velocity neglected (ferrofire's pools have no velocity head) | broad crest. Two lengths: `L_w` is the crest width across the flow (ferrofire's `length`); `L_c` is the crest length along the flow, used only in `H1/L_c`. Assumed operating point `H1/L_c` = 0.2 |
 | `CD_BROAD` | 0.95 | - | Bos (1985), `Cd = 0.93 + 0.10 H1/L_c`, at the assumed `H1/L_c = 0.2` (quoted from a web summary; Bos's text and its stated `H1/L` range have not been read: **unverified range**). The USBR chapter gives no numeric `Cd` range | as weir | unverified; the formula's `H1/L_c` range was not found. Read in this pass and not containing it: ILRI Pub. 20 (1976 ed., edepot.wur.nl/333324; rectangular-profile weir sec. 4.4.2 p. 146 gives basic `Cd = 0.848` on the `2/3 sqrt(2g/3)` form for 0.08 <= h1/L <= 0.33) and Clemmens et al. 2001 (edepot.wur.nl/82325). Needs the 1985 thesis or the 1989 edition |
-| spillway `cd` | 0.61 | - | USBR Water Measurement Manual, ch. 9, eq. 9-1b/9-2: free flow under a gate, full contraction, about +/-2-3% (verified from the chapter text: ch. 9 sec. 5 gives `Cd = 0.61, as determined experimentally` for eq. 9-1b; sec. 8 gives eq. 9-2 `Q = 0.61 (1+0.15r) a sqrt(2gh)` for suppressed contraction, about +/-3.0 percent, and says it can be used for sluice gates; sec. 4 item 13 gives the free-flow head as upstream surface to the centre of the opening. The `+/-2-3%` earlier quoted was loose: the chapter states +/-3.0 percent) | head from the upstream water surface to the centre of the opening: `ha - crest - opening/2` | gate lip under water, `ha - crest > opening`. Below that the law is outside its range; ferrofire keeps the flow continuous and non-decreasing, but zero until `ha > crest + opening/2` (dead band: an open gate with water between the sill and its centreline publishes nothing). A below-lip regime is not modelled |
+| spillway `cd` | 0.61 | - | USBR Water Measurement Manual, ch. 9, eq. 9-1b/9-2: free flow under a gate, full contraction, about +/-2-3% (verified from the chapter text: ch. 9 sec. 5 gives `Cd = 0.61, as determined experimentally` for eq. 9-1b; sec. 8 gives eq. 9-2 `Q = 0.61 (1+0.15r) a sqrt(2gh)` for suppressed contraction, about +/-3.0 percent, and says it can be used for sluice gates; sec. 4 item 13 gives the free-flow head as upstream surface to the centre of the opening. The `+/-2-3%` earlier quoted was loose: the chapter states +/-3.0 percent) | head from the upstream water surface to the centre of the opening: `ha - crest - opening/2`, held at `opening/2` while `ha - crest <= opening` | gate lip under water, `ha - crest > opening`. At low water the flow is free over the sill: ferrofire takes the smaller of this law and the weir law (see Spillway free flow below) |
 | turbine `eta` | 0.9 | - | assumption: typical large Francis/Kaplan peak efficiency, no source cited | `dh = ha - hb` | assumption |
 | valve `cv` | user (required) | m3/s per sqrt(m) | `cv = Cd * A * sqrt(2g)`; not a US Cv or Kv | `dh = ha - hb` | no default |
 | miter gate `cv_open` | user (required) | m3/s per sqrt(m) | as valve | `dh = ha - hb` | no default |
+
+## Spillway free flow
+
+With `h = ha - crest` and `x = opening`, the spillway gate publishes the smaller of two flows:
+
+- weir: `cw * width * h^1.5`, with the default `cw` of the weir block
+- orifice: `cd * width * x * sqrt(2g * max(h - x/2, x/2))`
+
+With the default `cd`, the weir law governs up to `h` = 1.31 `x`. Above that the orifice law governs.
+The flow is continuous and never falls as the water rises.
+
+Limit: the free-flow range uses the weir coefficient of the weir block. It is not a cited gate calibration.
+A real gate leaves free flow near `h/x` of 1.25 to 1.5. This figure is not from a source read here.
+The `cw` parameter of the weir block does not apply to the spillway.
 
 Ogee spillways (C about 2.15 SI at design head, EM 1110-2-1603) are not a ferrofire block; not read.
