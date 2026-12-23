@@ -233,6 +233,9 @@ It has one screen, in two states:
   and dropped when it ends), so an edit made after Run does not change it; the toolbar slot says "Stop the run to edit".
   A page that reattaches to a run snapshots the programs it loaded, which are the run's only if the diagram has not
   changed since the run started (the live panel's "Diagram changed since start" banner covers that case).
+- **Phone.** At 700 px wide and below, the header is two rows at most. The diagram picker, the issue label, Run live or
+  Stop and Range stay in it. The other buttons are under **More** (Escape or a tap outside closes it). Hardware mode stays
+  next to Run while it is on. The palette, the canvas and the side panel stack, and the page scrolls down, not sideways.
 - **Live run.** Run live starts a run (see "Live run"). The inspector becomes a list of switches and number inputs, one
   per writable tag, plus an event log of writes and refusals. A switch is blue when on and gray when off, with its state in
   words (`closed` or `open` for a `.closed` tag); red is for faults and errors. Blocks show their output values, and rolling plots fill

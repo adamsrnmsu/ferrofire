@@ -11,6 +11,7 @@ import { Inspector } from "./Inspector";
 import { LessonsPanel } from "./LessonsPanel";
 import { TutorPanel } from "./TutorPanel";
 import { AnalyzePanel } from "./AnalyzePanel";
+import { MoreMenu, useSmallScreen } from "./MoreMenu";
 import { LivePanel, LivePlots, LiveStatus } from "./LivePanel";
 import { disarmRun, issuesOf, startRun, stopRun } from "./live";
 import { Palette } from "./Palette";
@@ -124,6 +125,137 @@ export function App() {
     }
   };
 
+  // the header's buttons, in groups: a small screen keeps run and issues in sight and puts the rest under More
+  const small = useSmallScreen();
+  const folded = small && !rangeMode;
+  const history = (
+    <>
+      {canvas && (
+        <>
+          <button className="btn" aria-label="Undo" title="Undo your last edit (Cmd or Ctrl+Z)" disabled={!snapshot(state, "undo")} onClick={() => void step("undo")}>
+            ↶
+          </button>
+          <button className="btn" aria-label="Redo" title="Redo (Shift+Cmd or Ctrl+Z)" disabled={!snapshot(state, "redo")} onClick={() => void step("redo")}>
+            ↷
+          </button>
+        </>
+      )}
+    </>
+  );
+  const pill = (
+    <>
+      {canvas && <IssuePill issues={state.open!.issues} select={setSelected} />}
+    </>
+  );
+  const tools = (
+    <>
+      {canvas && (
+        <button
+          className="btn"
+          onClick={() =>
+            void api<{ issues: Issue[] }>("POST", `/api/diagrams/${encodeURIComponent(state.open!.name)}/validate`)
+              .then((v) => dispatch({ type: "issues", name: state.open!.name, issues: v.issues }))
+              .catch((e) => dispatch({ type: "toast", text: say(e) }))
+          }
+        >
+          Validate
+        </button>
+      )}
+      {canvas && (
+        <button className="btn" aria-pressed={sim} disabled={!!state.run} onClick={() => setSim(!sim)}>
+          Simulate
+        </button>
+      )}
+      {plcs.length > 0 && (
+        <span
+          className="menu"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || !ladderMenu) return;
+            setLadderMenu(false);
+            e.currentTarget.querySelector("button")?.focus();
+          }}
+        >
+          <button
+            className="btn"
+            aria-haspopup={plcs.length > 1 ? "menu" : undefined}
+            aria-expanded={plcs.length > 1 ? ladderMenu : undefined}
+            onClick={() => (plcs.length > 1 ? setLadderMenu(!ladderMenu) : openLadder(plcs[0]!))}
+          >
+            Ladder{plcs.length > 1 ? " ▾" : ""}
+          </button>
+          {ladderMenu && plcs.length > 1 && (
+            <div ref={keepInView} className="drop" role="menu">
+              {plcs.map((id) => (
+                <button
+                  key={id}
+                  role="menuitem"
+                  className="btn"
+                  autoFocus={id === plcs[0]}
+                  onClick={() => {
+                    setLadderMenu(false);
+                    openLadder(id);
+                  }}
+                >
+                  {id}
+                </button>
+              ))}
+            </div>
+          )}
+        </span>
+      )}
+    </>
+  );
+  const hw = (
+    <>
+      {!rangeMode && state.open && !state.run && hasHardware && <HardwareToggle name={state.open.name} on={hardware} onChange={setHardware} />}
+    </>
+  );
+  const run = (
+    <>
+      {!rangeMode && state.open &&
+        (state.run ? (
+          <button className="btn red" onClick={() => void stopRun(state.open!.name).catch((e) => toast(say(e)))}>
+            ■ Stop
+          </button>
+        ) : (
+          <button className="btn pri" onClick={() => void go()}>
+            ▶ Run live
+          </button>
+        ))}
+    </>
+  );
+  const rest = (
+    <>
+      {canvas && <ArrangeMenu picked={picked} subsystems={subsystems} onSubsystems={setSubsystems} />}
+      {!rangeMode && state.open && <Bundle key={state.open.name} />}
+      {!rangeMode && (
+        <>
+          <button className="btn" onClick={() => setTemplating(true)}>
+            New from template…
+          </button>
+          <button className="btn" aria-pressed={lessons} onClick={() => setLessons(!lessons)}>
+            Lessons
+          </button>
+          <button className="btn" aria-pressed={tutor} onClick={() => setTutor(!tutor)}>
+            Tutor
+          </button>
+          {state.run && (
+            <button className="btn" aria-pressed={analyze} onClick={() => setAnalyze(!analyze)}>
+              Analyze
+            </button>
+          )}
+          <button className="btn" onClick={() => setImporting(true)}>
+            Import…
+          </button>
+        </>
+      )}
+    </>
+  );
+  const theme = (
+    <button className="theme" title="Dark / light" aria-label="Toggle theme" onClick={toggleTheme}>
+      ◐
+    </button>
+  );
   return (
     <LadderContext.Provider value={openLadder}>
       <header>
@@ -164,105 +296,35 @@ export function App() {
           </form>
         )}
         {state.open && <span className="sub">rev {state.open.rev}</span>}
-        {canvas && (
+        {folded ? (
           <>
-            <button className="btn" aria-label="Undo" title="Undo your last edit (Cmd or Ctrl+Z)" disabled={!snapshot(state, "undo")} onClick={() => void step("undo")}>
-              ↶
-            </button>
-            <button className="btn" aria-label="Redo" title="Redo (Shift+Cmd or Ctrl+Z)" disabled={!snapshot(state, "redo")} onClick={() => void step("redo")}>
-              ↷
-            </button>
+            {pill}
+            {/* an armed Hardware mode stays in sight next to Run */}
+            {hardware && hw}
+            {run}
+            <MoreMenu>
+              {history}
+              {tools}
+              {!hardware && hw}
+              {rest}
+              {theme}
+            </MoreMenu>
           </>
-        )}
-        {canvas && <IssuePill issues={state.open!.issues} select={setSelected} />}
-        {canvas && (
-          <button
-            className="btn"
-            onClick={() =>
-              void api<{ issues: Issue[] }>("POST", `/api/diagrams/${encodeURIComponent(state.open!.name)}/validate`)
-                .then((v) => dispatch({ type: "issues", name: state.open!.name, issues: v.issues }))
-                .catch((e) => dispatch({ type: "toast", text: say(e) }))
-            }
-          >
-            Validate
-          </button>
-        )}
-        {canvas && (
-          <button className="btn" aria-pressed={sim} disabled={!!state.run} onClick={() => setSim(!sim)}>
-            Simulate
-          </button>
-        )}
-        {plcs.length > 0 && (
-          <span className="menu">
-            <button
-              className="btn"
-              aria-haspopup={plcs.length > 1 ? "menu" : undefined}
-              aria-expanded={plcs.length > 1 ? ladderMenu : undefined}
-              onClick={() => (plcs.length > 1 ? setLadderMenu(!ladderMenu) : openLadder(plcs[0]!))}
-            >
-              Ladder{plcs.length > 1 ? " ▾" : ""}
-            </button>
-            {ladderMenu && plcs.length > 1 && (
-              <div ref={keepInView} className="drop" role="menu" onKeyDown={(e) => e.key === "Escape" && setLadderMenu(false)}>
-                {plcs.map((id) => (
-                  <button
-                    key={id}
-                    role="menuitem"
-                    className="btn"
-                    autoFocus={id === plcs[0]}
-                    onClick={() => {
-                      setLadderMenu(false);
-                      openLadder(id);
-                    }}
-                  >
-                    {id}
-                  </button>
-                ))}
-              </div>
-            )}
-          </span>
-        )}
-        {!rangeMode && state.open && !state.run && hasHardware && <HardwareToggle name={state.open.name} on={hardware} onChange={setHardware} />}
-        {!rangeMode && state.open &&
-          (state.run ? (
-            <button className="btn red" onClick={() => void stopRun(state.open!.name).catch((e) => toast(say(e)))}>
-              ■ Stop
-            </button>
-          ) : (
-            <button className="btn pri" onClick={() => void go()}>
-              ▶ Run live
-            </button>
-          ))}
-        {canvas && <ArrangeMenu picked={picked} subsystems={subsystems} onSubsystems={setSubsystems} />}
-        {!rangeMode && state.open && <Bundle key={state.open.name} />}
-        {!rangeMode && (
+        ) : (
           <>
-            <button className="btn" onClick={() => setTemplating(true)}>
-              New from template…
-            </button>
-            <button className="btn" aria-pressed={lessons} onClick={() => setLessons(!lessons)}>
-              Lessons
-            </button>
-            <button className="btn" aria-pressed={tutor} onClick={() => setTutor(!tutor)}>
-              Tutor
-            </button>
-            {state.run && (
-              <button className="btn" aria-pressed={analyze} onClick={() => setAnalyze(!analyze)}>
-                Analyze
-              </button>
-            )}
-            <button className="btn" onClick={() => setImporting(true)}>
-              Import…
-            </button>
+            {history}
+            {pill}
+            {tools}
+            {hw}
+            {run}
+            {rest}
           </>
         )}
         <button className="btn" aria-pressed={rangeMode} onClick={() => setRangeMode(!rangeMode)}>
           Range
         </button>
         <LiveStatus />
-        <button className="theme" title="Dark / light" aria-label="Toggle theme" onClick={toggleTheme}>
-          ◐
-        </button>
+        {!folded && theme}
       </header>
       {!rangeMode && state.run && state.run.hardware !== "off" && (
         <div className={state.run.hardware === "armed" ? "hwbar" : "hwbar off"} role="status" aria-label="Hardware">

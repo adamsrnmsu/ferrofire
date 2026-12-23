@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { json, openEditor, pick, stopRun } from "./helpers";
+import { json, openEditor, pick, smallFaults, stopRun } from "./helpers";
 
 // A fake LabJack T4 runs inside the studio's container, on its own 127.0.0.1: the studio never connects to anything else.
 const PORT = 5020;
@@ -47,6 +47,19 @@ test.afterEach(async ({ request }) => {
   await stopRun(request, "hw");
   await request.delete("/api/diagrams/hw", { headers: json });
   docker("sh", "-c", `kill $(cat ${STATE}.pid)`);
+});
+
+test("an armed Hardware mode keeps the small header at two rows", async ({ page }) => {
+  await openEditor(page);
+  await pick(page, "hw");
+  await page.getByRole("button", { name: "Hardware mode" }).click();
+  const dlg = page.getByRole("dialog", { name: "Hardware mode" });
+  for (const step of ["Next", "Next", "Next", "Confirm"]) await dlg.getByRole("button", { name: step }).click();
+  for (const width of [700, 414, 375, 320]) {
+    await page.setViewportSize({ width, height: 640 });
+    await expect(page.locator("header").getByRole("button", { name: "More" })).toBeVisible();
+    expect.soft(await smallFaults(page), `armed at ${width}px`).toEqual([]);
+  }
 });
 
 test("arm_walkthrough_and_banner", async ({ page }) => {

@@ -1,5 +1,6 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { copyDiagram, json, openEditor, pick, removeDiagram, stopRun } from "./helpers";
+import { copyDiagram, json, openEditor, pick, removeDiagram, smallFaults, stopRun } from "./helpers";
 
 // a long name, so the diagram picker is at its widest
 const NAME = "substation-protection-and-load-shedding-study-north";
@@ -64,4 +65,141 @@ test("every header control stays on screen on a narrow window", async ({ page, r
   expect((await request.post(`/api/diagrams/${NAME}/ops`, { headers: json, data: { ops } })).ok()).toBeTruthy();
   await expect(page.locator("header .pill.warn")).toContainText("1 issue");
   await fitsEveryWidth(page, "a long issue");
+});
+
+const SMALL = [700, 414, 375, 320];
+
+async function fitsSmall(page: Page, state: string, more = true) {
+  for (const width of SMALL) {
+    await page.setViewportSize({ width, height: 740 });
+    const toggle = page.locator("header").getByRole("button", { name: "More" });
+    // the header redraws after the resize: wait for the small one before measuring
+    await expect(toggle).toHaveCount(more ? 1 : 0);
+    expect.soft(await smallFaults(page), `${state} at ${width}px`).toEqual([]);
+    if (!more) continue;
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect.soft(await smallFaults(page), `${state}, More open at ${width}px`).toEqual([]);
+    for (const sub of ["Arrange ▾", "Bundle ▾"]) {
+      const button = page.locator("header").getByRole("button", { name: sub });
+      if (!(await button.count())) continue;
+      await button.click();
+      expect.soft(await smallFaults(page), `${state}, ${sub} open at ${width}px`).toEqual([]);
+      await button.click();
+    }
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  }
+}
+
+test("on a small screen the header fits: rare buttons are in the More menu", async ({ page, request }) => {
+  test.setTimeout(180_000);
+  await copyDiagram(request, "ieee9", NAME);
+  await openEditor(page);
+  await fitsSmall(page, "no diagram");
+  // picked on a wide window: below 700px the side panels leave the canvas no width, which pick waits for
+  await page.setViewportSize({ width: 1024, height: 740 });
+  await pick(page, NAME);
+  await expect(page.locator("header .pill.ok")).toBeVisible();
+  await fitsSmall(page, "editor");
+
+  const header = page.locator("header");
+  const more = header.getByRole("button", { name: "More" });
+  const lessons = header.getByRole("button", { name: "Lessons" });
+  await expect(more).toHaveAttribute("aria-haspopup", "true");
+  await expect(header.getByRole("button", { name: "▶ Run live" })).toBeVisible();
+  await expect(lessons).toBeHidden();
+  await more.click();
+  for (const name of ["Undo", "Redo", "Validate", "Simulate", "Arrange ▾", "Show subsystems", "Bundle ▾", "New from template…", "Lessons", "Tutor", "Import…", "Toggle theme"])
+    await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(lessons).toBeHidden();
+  await expect(more).toBeFocused();
+  await more.click();
+  await page.locator("main").click({ position: { x: 5, y: 5 } });
+  await expect(lessons).toBeHidden();
+  // Escape closes a menu opened with a click that did not focus the button (Safari, Firefox on macOS)
+  await more.evaluate((b: HTMLElement) => {
+    (document.activeElement as HTMLElement).blur();
+    b.click();
+  });
+  await expect(lessons).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(lessons).toBeHidden();
+  // Escape in a submenu closes the submenu only
+  await more.click();
+  const arrange = header.getByRole("button", { name: "Arrange ▾" });
+  await arrange.click();
+  await page.keyboard.press("Escape");
+  await expect(arrange).toHaveAttribute("aria-expanded", "false");
+  await expect(arrange).toBeFocused();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  const plcs = ["p1", "p2"].map((id) => ({ op: "add_block", id, type: "plc", params: { program: "" }, at: [0, 0] }));
+  expect((await request.post(`/api/diagrams/${NAME}/ops`, { headers: json, data: { ops: plcs } })).ok()).toBeTruthy();
+  const ladder = header.getByRole("button", { name: "Ladder ▾" });
+  await ladder.click();
+  await expect(header.getByRole("menuitem", { name: "p1" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(ladder).toHaveAttribute("aria-expanded", "false");
+  await expect(ladder).toBeFocused();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(lessons).toBeHidden();
+  const gone = [{ op: "remove_block", id: "p1" }, { op: "remove_block", id: "p2" }];
+  expect((await request.post(`/api/diagrams/${NAME}/ops`, { headers: json, data: { ops: gone } })).ok()).toBeTruthy();
+  await expect(ladder).toHaveCount(0);
+  // an item closes the menu and does its work; a dialog from a submenu is still drawn
+  await more.click();
+  await lessons.click();
+  await expect(lessons).toBeHidden();
+  await more.click();
+  await expect(lessons).toHaveAttribute("aria-pressed", "true");
+  await lessons.click();
+  await more.click();
+  await header.getByRole("button", { name: "Arrange ▾" }).click();
+  await header.getByRole("menuitem", { name: "Geographic..." }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  for (const name of ["Tutor", "Lessons", "Simulate"]) {
+    await more.click();
+    await header.getByRole("button", { name, exact: true }).click();
+    await fitsSmall(page, name);
+    await more.click();
+    await header.getByRole("button", { name, exact: true }).click();
+  }
+
+  await header.getByRole("button", { name: "▶ Run live" }).click();
+  await expect(page.locator(".pill.live")).toBeVisible();
+  await fitsSmall(page, "live run");
+  await more.click();
+  await header.getByRole("button", { name: "Analyze" }).click();
+  await fitsSmall(page, "Analyze");
+  await more.click();
+  await header.getByRole("button", { name: "Analyze" }).click();
+  await header.getByRole("button", { name: "■ Stop" }).click();
+  await expect(page.locator(".pill.live")).toHaveCount(0);
+
+  const ops = [{ op: "add_block", id: "an_unwired_comparison_block_with_a_very_long_identifier", type: "compare", params: { op: ">" }, at: [0, 0] }];
+  expect((await request.post(`/api/diagrams/${NAME}/ops`, { headers: json, data: { ops } })).ok()).toBeTruthy();
+  await expect(header.locator(".pill.warn")).toContainText("1 issue");
+  await fitsSmall(page, "a long issue");
+
+  await header.getByRole("button", { name: "Range", exact: true }).click();
+  await fitsSmall(page, "range", false);
+  await expect(header.getByRole("button", { name: "Toggle theme" })).toBeVisible();
+});
+
+test("axe on the small header with More open, both themes", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await openEditor(page);
+  const more = page.locator("header").getByRole("button", { name: "More" });
+  for (const theme of ["one theme", "the other"]) {
+    await more.click();
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(results.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target.join(" ")) })), theme).toEqual([]);
+    await page.getByRole("button", { name: "Toggle theme" }).click();
+  }
 });
