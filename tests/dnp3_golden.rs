@@ -4,7 +4,7 @@
 //! are masked on both sides: the 6-byte provider time inside time-bearing objects, and IIN1.4 NEED_TIME (its 30 s rule has
 //! its own unit test).
 
-mod common;
+use crate::common;
 
 use ferrofire::fd::eventlog::EventLog;
 use ferrofire::fd::proto::dnp3::outstation::{Conn, Device};

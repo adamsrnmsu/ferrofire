@@ -2,7 +2,7 @@
 //! from a file and from stdin, `--check` failing with the instrument's error text, `--json`, the timeout against a server that never
 //! answers, and the exit codes (0 fine, 1 the instrument reported errors, 2 the run failed).
 
-mod common;
+use crate::common;
 
 use common::scpi::{free_port, load};
 use ferrofire::fd::proto::Module;

@@ -1,7 +1,6 @@
 //! The safety rules of the range (spec 13): the one write Studio can send is the same-value round trip, and it needs an arm
 //! record. Fake requesters, and a real bennu provider in process for the round trip.
-#[path = "common/range_fake.rs"]
-mod fake;
+use crate::range_fake as fake;
 use fake::*;
 use ferrofire::bennu::{handle, Meta, Shared};
 use ferrofire::model::{Model, Value as Mv};

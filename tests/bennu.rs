@@ -1077,8 +1077,7 @@ fn v1_drive_unchanged() {
 
 // ---- provider health tags (`ferrofire run`) ----------------------------------------------------------------------
 
-#[path = "common/ports.rs"]
-mod ports;
+use crate::common::ports;
 
 mod health_run {
     use std::io::Read;

@@ -3,7 +3,7 @@
 //! reads its stdin (stop still bounded), and `error` under `--strict` (the device exits non-zero).
 #![cfg(feature = "external")]
 
-mod common;
+use crate::common;
 use common::ports::free_port;
 
 use common::clients::device;

@@ -2,7 +2,7 @@
 //! the exact -410 / -420 of IEEE 488.2, device clear, the lock, the status query, the fatal errors, and the status system shared with the
 //! raw socket. The framing is the crate's own `hislip::Reader` / `Frame`; the answers are checked as bytes.
 
-mod common;
+use crate::common;
 
 use common::scpi::{free_port, load};
 use ferrofire::fd::proto::scpi::hislip::{frame, t::*, Frame, Reader};

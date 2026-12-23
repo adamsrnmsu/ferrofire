@@ -2,7 +2,7 @@
 //! must really close, a bad or cut-short frame must not be answered, the listener must survive all of it), many connections, a bind
 //! failure, and stopping. The replies themselves are checked byte for byte against stock in tests/modbus_golden.rs.
 
-mod common;
+use crate::common;
 
 use common::modbus::*;
 use ferrofire::fd::proto::modbus::Server;

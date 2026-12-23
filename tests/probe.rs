@@ -1,8 +1,7 @@
 //! `ferrofire probe`: reply parsing, write requests, the audit line, the watcher on hand-made datagrams, and the real
 //! binary against a running `ferrofire run` (query, read, write, watch).
 
-#[path = "common/ports.rs"]
-mod ports;
+use crate::common::ports;
 use ferrofire::bennu::{datagrams_msg, group_for};
 use ferrofire::probe::*;
 use ports::free_port;

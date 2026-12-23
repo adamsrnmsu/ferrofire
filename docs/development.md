@@ -39,6 +39,12 @@ How each component and protocol is tested, against what, and where the gaps are:
 `make crap`, `make dry`, `make deny`, `make mutate`, `make fuzz-smoke`) are described there.
 
 A fuzz crash is written to `fuzz/artifacts/<target>/`; each one becomes a regression test in `tests/robust.rs` before the fix.
+
+Most `tests/*.rs` files are modules of a `tests/it_*/main.rs`, so that a few binaries link in place of about 100. `make test-one T=<file>`
+finds the right binary. Add a new file to one of these: `it_misc` and `it_proto` also run on macOS, `it_fd`, `it_studio` and `it_power` run on
+Linux only. Give a file its own `[[test]]` in `Cargo.toml` only when it needs its own process (see the comment there).
+A test fails when a file is in neither place.
+
 `make mutate` runs each mutant's `cargo test` under `timeout` (`MUTATE_TIMEOUT`, default 1200 s), so a stalled test binary cannot hang the run.
 For a branch, `make mutate-changed BASE=main TESTS="<tests/ file names>"` mutates only the `src/` and `third_party/*/src/` lines changed since `BASE`
 (from `git diff -U0`), with coverage off and each file's test command scoped to its module's unit tests plus the named `tests/`

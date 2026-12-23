@@ -1,7 +1,6 @@
 //! `ferrofire top --fd`: the read source against a fake control port (QUERY, then READ in chunks).
 
-#[path = "common/ports.rs"]
-mod ports;
+use crate::common::ports;
 use ports::free_port;
 
 use ferrofire::fd::config::{Config, Opts};

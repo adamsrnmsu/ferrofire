@@ -1,7 +1,6 @@
 //! `ferrofire doctor`: the diagnosis on hand-made observations, and the real binary against a running `ferrofire run`.
 
-#[path = "common/ports.rs"]
-mod ports;
+use crate::common::ports;
 use ferrofire::bennu::{datagrams_msg, group_for};
 use ferrofire::doctor::*;
 use ports::free_port;

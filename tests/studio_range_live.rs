@@ -1,6 +1,5 @@
 //! The range live link with fake requesters: no sockets, no clock.
-#[path = "common/range_fake.rs"]
-mod fake;
+use crate::range_fake as fake;
 use fake::*;
 use ferrofire::studio::range::{Endpoints, Health, RNode, Range};
 use ferrofire::studio::range_live::{
@@ -957,8 +956,7 @@ fn control_step_needs_provider_ok() {
 
 #[test]
 fn reach_fails_on_closed_port() {
-    #[path = "common/ports.rs"]
-    mod ports;
+    use crate::common::ports;
     use ferrofire::studio::range_live::Net as Real;
     let port = ports::free_port();
     let ep = format!("tcp://127.0.0.1:{port}");

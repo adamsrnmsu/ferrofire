@@ -3,7 +3,7 @@
 //! The expected bytes follow IVI-6.1 and VXI-11 as written (checked against pyvisa-py in the conformance run); docs/field-device-scpi.md
 //! lists the choices where they leave room.
 
-mod common;
+use crate::common;
 
 use ferrofire::fd::proto::scpi::device::{shared, Instrument, Scope};
 use ferrofire::fd::proto::scpi::hislip::{async_reply, frame, t, Ctx, Frame, Link, Sync};

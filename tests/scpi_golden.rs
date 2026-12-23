@@ -5,7 +5,7 @@
 //! Store write queue. `{version}` is this crate's version.
 //! The expected texts follow SCPI-99 and IEEE 488.2 as written; docs/field-device-scpi.md lists the choices where those leave room.
 
-mod common;
+use crate::common;
 
 use ferrofire::fd::proto::scpi::device::Session;
 

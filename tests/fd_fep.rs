@@ -3,7 +3,7 @@
 //! the two (`Tap`) shows what the FEP sent. The Review Focus cases of the plan are here: a peer that is down or silent, a write
 //! while it is down, NaN and out-of-range values.
 
-mod common;
+use crate::common;
 
 use common::clients::*;
 use ferrofire::model::Value::{Analog, Binary};

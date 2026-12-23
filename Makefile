@@ -90,8 +90,8 @@ golden-opf-committed:  # the DC OPF and MIPS goldens (case9, case14, the t_mips 
 	tools/golden-opf.sh
 test: golden image src-free   # unit + integration tests in the container with cargo-nextest, every test at once (no cargo needed on the host)
 	$(IN) cargo nextest run --no-fail-fast
-test-one: image src-free   # one tests/ binary in the container: make test-one T=analyze_power ARGS="name"
-	$(IN) cargo test --test $(T) $(ARGS)
+test-one: image src-free   # one tests/*.rs file in the container: make test-one T=analyze_power ARGS="name"
+	$(IN) cargo test $$(tools/test-target.sh $(T) $(firstword $(ARGS))) $(ARGS)
 perf: image src-free   # runtime bench suite (qa/bench/perf/README.md): one pass, "B name seconds" lines; run qa/bench/perf/prep.sh once first
 	$(IN) sh -c 'mkdir -p target-linux/perf-bin && cargo build --release --bin ferrofire --example perfbench && cp target-linux/release/ferrofire target-linux/release/examples/perfbench target-linux/perf-bin/'
 	$(IN) bash qa/bench/perf/suite.sh target-linux/perf-bin
@@ -136,10 +136,10 @@ mutate-changed: image src-free   # mutator on the src/ and third_party/*/src/ li
 bench: image   # historical zmq vs nng benchmark matrix (NNG dropped 2026-11-09; needs the old nng build, ~1.2 h) -> docs/bench/results/raw; then: make bench-report
 	python3 qa/bench/run.py
 lock-and-dam-bench: image src-free   # one hour of lock-and-dam at dt 0.1, p99 < 1 ms (manual, not in check)
-	$(INR) cargo test --release --test water -- --ignored one_hour_in_real_time --nocapture
+	$(INR) cargo test --release --test it_misc -- --ignored one_hour_in_real_time --nocapture
 tamu: image src-free   # ACTIVSg200 vs its stored PowerWorld state (manual, not in check; fetches into target/tamu) -> docs/bench/results/tamu-activsg200-<date>.md
 	qa/bench/tamu/fetch.sh
-	$(IN) cargo test --test verify_tamu -- --ignored --nocapture
+	$(IN) cargo test --test it_power verify_tamu:: -- --ignored --nocapture
 	(printf '# ACTIVSg200 against its stored PowerWorld state, %s\n\nCase: MATPOWER 8.1 data/case_ACTIVSg200.m (sha256 in qa/bench/tamu/fetch.sh); Birchfield et al., IEEE Trans. Power Syst. 32(4), 2017, doi 10.1109/TPWRS.2016.2616385. Test: tests/verify_tamu.rs. ferrofire solves from a flat start at tol 1e-10, taps and switched-shunt Bs as stored, area interchange not enforced.\n\n' "$$(date +%F)"; cat target/tamu/report.md) > docs/bench/results/tamu-activsg200-$$(date +%F).md
 bench-report:   # tables, charts and docs/bench/transport-comparison.md from the raw results (needs uv)
 	uv run --with matplotlib python qa/bench/report.py

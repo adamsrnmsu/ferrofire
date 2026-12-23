@@ -1,7 +1,6 @@
 //! pull-bridge: config tag extraction, argument parsing, one tick with fakes, and the real thing end to end (provider, bridge, subscriber).
 
-#[path = "common/ports.rs"]
-mod ports;
+use crate::common::ports;
 use ferrofire::pull::*;
 use ferrofire::transport::{Publisher, Requester};
 use ports::free_port;

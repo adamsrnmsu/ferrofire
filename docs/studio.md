@@ -469,7 +469,7 @@ The set (sources and licences are in [templates](templates.md) and each `data/te
 A lesson is `data/lessons/<name>/lesson.yaml`, compiled into the binary (`src/lessons.rs`, registered in its `TABLE`; a test
 fails when a directory is not registered). Unknown fields are refused. `ferrofire lesson check [name|path] [--json]`
 runs every step's checks on the lesson's reference solution and exits 1 on a red check; a path checks a draft that is
-not registered yet. `cargo test --test lessons` is the same walk plus the rules below.
+not registered yet. `make test-one T=lessons` is the same walk plus the rules below.
 
 ```yaml
 name: tank-to-quadruple            # [a-z0-9][a-z0-9_-]{0,63}, equals the directory

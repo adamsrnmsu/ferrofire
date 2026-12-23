@@ -2,7 +2,7 @@
 //! from the datastore, a report on change, a control becoming a queued write, and what a hostile or greedy peer gets.
 #![cfg(feature = "proto-iec61850")]
 
-mod common;
+use crate::common;
 use common::ports::free_port;
 
 use ferrofire::fd::proto::iec61850::Server;

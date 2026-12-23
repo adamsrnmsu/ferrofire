@@ -279,7 +279,7 @@ jobs:
       # run (--lib and --test name none).
       - name: Unit and integration tests that run on macOS
         run: >-
-          cargo nextest run --profile ci-macos --release --locked --lib --test bench --test it_misc --test it_proto --test bennu --test cli --test diagram --test dnp3_golden --test explain --test feeder --test feeder_log --test gt --test helics --test hil_diagram --test hil_fd --test iccp_net --test iec104_master --test iec61850_net --test lu --test modbus_emfile --test modbus_golden --test modbus_net --test netns --test ports --test pull --test robust --test scpi_client --test scpi_golden --test scpi_hislip --test scpi_net --test scpi_transport_golden --test simulink --test snapshots --test studio_hw --test studio_run --test studio_workspace --test trace --test water --test waterway
+          cargo nextest run --profile ci-macos --release --locked --lib --test it_misc --test it_proto --test feeder_log --test helics --test iec104_master --test modbus_emfile --test netns --test ports --test scpi_net --test snapshots --test studio_hw --test studio_run --test trace
           -E 'not (test(=fd::input::tests::serve_receives_from_a_multicast_group) | test(=fd::net::tests::a_serial_port_is_opened_again_after_its_session_ends) | test(=hw::device::tests::the_thread_polls_at_its_period_and_a_disarm_does_not_wait_for_the_next_one) | test(=hw::device::tests::a_watchdog_device_is_rewritten_every_200_ms_whatever_the_period) | test(=step_time_and_overruns_are_reported))'
       - name: Prune workspace artefacts from the cache
         id: prune

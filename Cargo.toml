@@ -1,4 +1,6 @@
 [package]
+# most tests/*.rs files are modules of a tests/it_*/main.rs; the binaries are listed at the end
+autotests = false
 name = "ferrofire"
 version = "2026.12.22"
 edition = "2021"
@@ -106,3 +108,80 @@ opt-level = 2
 iec61850-rs = { path = "third_party/iec61850-rs" }
 # async-opcua-server 0.19.0 plus three fixes (no filter notifies on a status change, a held last change is sent, no certificate warning for None-only endpoints); see third_party/async-opcua-server/PATCHES.md. Local only.
 async-opcua-server = { path = "third_party/async-opcua-server" }
+
+# The integration test binaries. A new tests/<name>.rs goes into a tests/it_*/main.rs. It gets a binary of its own only when it
+# needs one: a process limit, a global logger or signal, a count of its own open files, insta snapshot names, or a nextest rule for the binary.
+[[test]]
+name = "bundle"
+
+[[test]]
+name = "dnp3_accept"
+
+[[test]]
+name = "dnp3_net"
+
+[[test]]
+name = "fd_helics"
+
+[[test]]
+name = "feeder_log"
+
+[[test]]
+name = "helics"
+
+[[test]]
+name = "hil_model"
+
+[[test]]
+name = "iec104_master"
+
+[[test]]
+name = "iec61850_accept"
+
+[[test]]
+name = "it_fd"
+
+[[test]]
+name = "it_misc"
+
+[[test]]
+name = "it_power"
+
+[[test]]
+name = "it_proto"
+
+[[test]]
+name = "it_studio"
+
+[[test]]
+name = "log"
+
+[[test]]
+name = "modbus_emfile"
+
+[[test]]
+name = "netns"
+
+[[test]]
+name = "opc_translate"
+
+[[test]]
+name = "ports"
+
+[[test]]
+name = "scpi_net"
+
+[[test]]
+name = "snapshots"
+
+[[test]]
+name = "studio_analyze"
+
+[[test]]
+name = "studio_hw"
+
+[[test]]
+name = "studio_run"
+
+[[test]]
+name = "trace"

@@ -40,7 +40,7 @@ the checks at the end. A lesson that was not run is not finished.
    table in `docs/studio.md` (`studio_md_lists_every_lesson` enforces this). A lesson directory missing from `TABLE` fails
    `every_lesson_directory_is_registered`.
 9. **Run it.** `ferrofire lesson check <name>` replays the reference through every step and prints each check.
-   Then `cargo test --test lessons`, which also checks that the step start fails, the sources are cited or marked,
+   Then `make test-one T=lessons`, which also checks that the step start fails, the sources are cited or marked,
    and (with a `score`) that `improved` beats the reference by more than the margin.
 10. **Record the result** in the lesson's header comment: what you read, what is `unverified`, and what the model
    leaves out.

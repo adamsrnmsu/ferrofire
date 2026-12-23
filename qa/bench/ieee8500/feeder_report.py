@@ -49,7 +49,7 @@ if pm:
     x = float(pm.group(1))
     L[-2] += (f" Prediction {f(x, 1)} ms is {x / worst:.2f}x the measured worst ({f(worst, 1)} ms): "
               + ("LOW, the prediction misses the worst tick." if x < worst else "at or above the measured worst."))
-L += ["## load, solve and derive times, and the 8500 tests", "", "The `#[ignore]` 8500 tests (`cargo test --release --test feeder -- --ignored 8500`) passed; what they print:", "", "```"] + [x for x in tests.splitlines() if x.startswith(("8500", "ieee8500"))][:80] + ["```", ""]
+L += ["## load, solve and derive times, and the 8500 tests", "", "The `#[ignore]` 8500 tests (`cargo test --release --test it_misc feeder:: -- --ignored 8500`) passed; what they print:", "", "```"] + [x for x in tests.splitlines() if x.startswith(("8500", "ieee8500"))][:80] + ["```", ""]
 L += ["## bennu's baseline side by side", ""]
 rows = []
 for name, fn in (("Master.dss (1,177 loads; the baseline report's file)", "8500.json"), ("Master-unbal.dss (2,354 load pieces; ferrofire's file)", "8500-unbal.json")):
