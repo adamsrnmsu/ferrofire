@@ -46,7 +46,7 @@ but its demo mode lives inside the Siren process and cannot be driven from outsi
 
 Checks (all must pass): after Siren's first poll DAC0 = 4.2 V and FIO4 = 1 (published 84 MW, line closed) and READ agrees;
 N dispatches WRITTEN to ferrofire come out on DAC0 as MW/20 volts; N changes of AIN0 become ferrofire's `generator-1_bus-243.mw`;
-`FIO6` low sets `branch-1_243-244.active` false, the solve follows (`bus-244.voltage` about 0.99 to 0.92 pu, exact values depend on the MW left by earlier randomized steps), FIO4 follows to 0;
+`FIO6` low sets `branch-1_243-244.active` false, the solve follows (`bus-244.voltage` about 0.99 to 0.93 pu, exact values depend on the MW left by earlier randomized steps), FIO4 follows to 0;
 `FIO6` high restores the first solve; N/3 flips each way on the breaker. `SAMPLES=300 make siren-check` for the numbers below (the make default is n=30).
 
 ## Measured round trip (aarch64 container on a loaded laptop, 300 samples, publish period 0.1 s, Siren polling 0.5 s)
@@ -65,5 +65,5 @@ Provider to device is bounded by the publish period (0.1 s) plus a solve (the 30
 ## Verified in software only
 
 Everything above. Not tried: a physical T4 (real `eReadName` timing and USB), the S7 PLC, the relay, the phenix VM wiring, or
-ferrofire as a VM in that topology. The model drops 29 bus shunts and 8 transformer charging susceptances in `import-case` (the
-importer warns); whether that moves bus voltages versus PyPower on this case was not compared. The 300 samples are one run; the figures move with load.
+ferrofire as a VM in that topology. The model carries the bus shunts and transformer charging of the case. At the start it solves like PYPOWER's
+case300 (`tests/ieee9.rs`). The latency samples above come from the older model without the shunts. The 300 samples are one run; the figures move with load.
