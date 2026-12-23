@@ -40,22 +40,25 @@ test("every parameter of the block's type has a field labelled by its name", asy
   for (const p of gen.params) await expect(page.locator(".insp").getByLabel(p.name, { exact: true })).toHaveCount(1);
 });
 
-// ferrofire-1ic: the plan expected a refusal or revert; the editor saves the text and validation flags it
-test("a non-number in a number field is kept as text and flagged, and retyping a number clears it", async ({ page, request }) => {
+test("a non-number in a number field is refused: nothing is saved, the field goes back and says why", async ({ page, request }) => {
   await expect(page.locator(".pill.ok")).toBeVisible();
   await pickNode(page, "gen_1");
-  const field = page.locator(".insp").getByLabel("pmax", { exact: true });
+  const insp = page.locator(".insp");
+  const field = insp.getByLabel("pmax", { exact: true });
+  const before = await stored(request);
   await field.fill("lots");
-  await field.blur();
-  // the editor saves what was typed; validation names the problem on the block and in the pill
-  await expect.poll(async () => param(await stored(request), "gen_1", "pmax")).toBe("lots");
-  await expect(node(page, "gen_1")).toContainText("must be a number");
-  await expect(page.locator(".pill.ok")).toHaveCount(0);
-  await field.fill("250");
-  await field.blur();
-  await expect.poll(async () => param(await stored(request), "gen_1", "pmax")).toBe(250);
-  await expect(node(page, "gen_1")).not.toContainText("must be a number");
+  await field.press("Enter");
+  await expect(insp.getByRole("alert")).toHaveText('"lots" is not a number. pmax did not change.');
+  await expect(field).toHaveValue("250");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await expect(field).toHaveAccessibleDescription('"lots" is not a number. pmax did not change.');
   await expect(page.locator(".pill.ok")).toBeVisible();
+  expect((await stored(request)).rev).toBe(before.rev);
+  await field.fill("260");
+  await field.blur();
+  await expect.poll(async () => param(await stored(request), "gen_1", "pmax")).toBe(260);
+  await expect(insp.getByRole("alert")).toHaveCount(0);
+  await expect(field).not.toHaveAttribute("aria-invalid", "true");
 });
 
 test("selecting another block shows that block's parameters", async ({ page }) => {

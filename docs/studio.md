@@ -194,7 +194,9 @@ It has one screen, in two states:
   the selected block (parameters, ports, and Explain for its tags). Double-click a block (or focus it and press Enter) to select it and
   land on its parameters: the inspector scrolls the Parameters table into view and focuses the first field, closing Tutor or Lessons if
   they covered the inspector. A block with 9 or more parameters (a sensor has 11) gets a **Filter parameters** box (words must all
-  appear, any case, plain text; it also searches the read-only fault tag line); an empty filter shows every row. The canvas does not
+  appear, any case, plain text; it also searches the read-only fault tag line); an empty filter shows every row. A field that takes
+  only a number refuses other text: nothing is saved, the field goes back to the stored value and a message says why. A field that
+  also takes an expression saves the text, and validation checks it. The canvas does not
   zoom on a double-click. During a live run the inspector is the live panel, so a double-click only selects and says "Stop the run to
   edit parameters." Right-click a block (or focus it and press the ContextMenu key or Shift+F10) for a menu: Edit parameters (the same as a
   double-click), Edit ladder (a `plc` only), Duplicate (same type and parameters, a fresh id that raises a trailing number, 160 px

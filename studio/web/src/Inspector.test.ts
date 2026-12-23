@@ -138,3 +138,46 @@ describe("double-click to parameters", () => {
     expect(host.textContent).not.toContain("Fault tag b1.fault");
   });
 });
+
+describe("text in a number field", () => {
+  const kinds = { gain: "Num", base: "Const", soc_min: "Num", tag: "Text" };
+  const posted = () => h.api.mock.calls.filter(([, p]) => String(p).endsWith("/ops"));
+  const type = async (name: string, v: string) => {
+    const el = host.querySelector<HTMLInputElement>(`[aria-label="${name}"]`)!;
+    await act(async () => el.focus());
+    await act(async () => setIn(el, v));
+    await act(async () => el.blur());
+    return el;
+  };
+  const open = async () => {
+    const before = h.api.getMockImplementation()!;
+    h.api.mockImplementation(async (m: string, p: string) =>
+      p === "/api/blocks" ? [{ ...spec(1), params: Object.entries(kinds).map(([name, kind]) => ({ name, required: false, kind })) }] : before(m, p),
+    );
+    await opened();
+    await draw("b1", 0);
+  };
+
+  it.each([["base", "lots"], ["base", "Infinity"], ["soc_min", "1+1"]])("%s refuses %s", async (name, v) => {
+    await open();
+    const el = await type(name, v);
+    expect(posted()).toEqual([]);
+    expect(el.value).toBe("");
+    expect(el.getAttribute("aria-invalid")).toBe("true");
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(`"${v}" is not a number. ${name} did not change.`);
+    // focus and blur with no edit (tabbing through) keeps the message
+    await act(async () => el.focus());
+    await act(async () => el.blur());
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    await type(name, "2");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(posted()).toHaveLength(1);
+  });
+
+  it.each([["gain", "k * 2"], ["tag", "lots"], ["base", "1e3"]])("%s accepts %s", async (name, v) => {
+    await open();
+    await type(name, v);
+    expect(posted()).toHaveLength(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+});
