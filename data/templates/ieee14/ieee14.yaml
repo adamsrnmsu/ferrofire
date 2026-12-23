@@ -140,6 +140,7 @@ blocks:
 - id: bus_9
   type: bus
   params:
+    bs: 19.0
     number: 9.0
     type: pq
     va: -14.94
