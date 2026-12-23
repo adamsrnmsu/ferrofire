@@ -31,7 +31,7 @@ export function CoordsDialog({ onClose, onArrange }: { onClose(): void; onArrang
     }
   };
   return (
-    <Modal label="Geographic coordinates" onClose={onClose}>
+    <Modal label="Geographic coordinates" className="touch" onClose={onClose} back='header .more > button, header [data-opens="coords"]'>
       <h2>Geographic layout</h2>
       <p className="sub">One block or bus number per line: id, x, y (for example `bus_1, 10, 20` or `650 10 20`).</p>
       <textarea className="paste" aria-label="Coordinates" autoFocus value={text} onChange={(e) => setText(e.target.value)} />

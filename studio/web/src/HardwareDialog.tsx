@@ -33,7 +33,7 @@ export function HardwareDialog({ name, onConfirm, onCancel, check = checkHardwar
 
   const devices = result?.devices ?? [];
   return (
-    <Modal label="Hardware mode" onClose={onCancel} outside={false}>
+    <Modal label="Hardware mode" className="touch" onClose={onCancel} outside={false} back='header .more > button, header [data-opens="hardware"]'>
       <h2>Hardware mode</h2>
       <ol className="steps" aria-label="Steps">
         {STEPS.map((s, i) => (
@@ -117,25 +117,26 @@ export function HardwareDialog({ name, onConfirm, onCancel, check = checkHardwar
   );
 }
 
-/** The Hardware mode switch: off by default; turning it on goes through the dialog, and Cancel leaves it off. */
-export function HardwareToggle({ name, on, onChange, check }: { name: string; on: boolean; onChange(on: boolean): void; check?(name: string): Promise<HwCheck> }) {
-  const [asking, setAsking] = useState(false);
+/** The Hardware mode switch: off by default; turning it on asks first (`HardwareAsk`). */
+export function HardwareToggle({ on, onChange, onAsk }: { on: boolean; onChange(on: boolean): void; onAsk(): void }) {
   return (
-    <>
-      <button className={on ? "btn red" : "btn"} aria-pressed={on} onClick={() => (on ? onChange(false) : setAsking(true))}>
-        Hardware mode
-      </button>
-      {asking && (
-        <HardwareDialog
-          name={name}
-          check={check}
-          onCancel={() => setAsking(false)}
-          onConfirm={() => {
-            setAsking(false);
-            onChange(true);
-          }}
-        />
-      )}
-    </>
+    <button className={on ? "btn red" : "btn"} data-opens="hardware" aria-pressed={on} onClick={() => (on ? onChange(false) : onAsk())}>
+      Hardware mode
+    </button>
+  );
+}
+
+/** The dialog the switch asks through; Cancel leaves it off. The app holds it open: the header remounts the switch when it folds or unfolds. */
+export function HardwareAsk({ name, onChange, onClose, check }: { name: string; onChange(on: boolean): void; onClose(): void; check?(name: string): Promise<HwCheck> }) {
+  return (
+    <HardwareDialog
+      name={name}
+      check={check}
+      onCancel={onClose}
+      onConfirm={() => {
+        onClose();
+        onChange(true);
+      }}
+    />
   );
 }

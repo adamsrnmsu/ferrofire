@@ -56,3 +56,20 @@ it("a press on the dimmed page closes it, a press inside does not, and `outside:
   await press(box());
   expect(onClose).toHaveBeenCalledTimes(1);
 });
+
+it("gives the focus to `back` when the opener is gone, and leaves it alone when the opener took it", async () => {
+  const [opener, back] = [document.createElement("button"), document.createElement("button")];
+  back.id = "back";
+  document.body.append(opener, back);
+  const show = () => act(async () => root.render(createElement(Modal, { label: "Test", onClose, back: "#back", children: createElement("input") })));
+  opener.focus();
+  await show();
+  await act(async () => root.render(null));
+  expect(document.activeElement).not.toBe(back);
+  opener.focus();
+  await show();
+  opener.remove();
+  await act(async () => root.render(null));
+  expect(document.activeElement).toBe(back);
+  back.remove();
+});

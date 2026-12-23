@@ -8,18 +8,25 @@ interface Props {
   onClose(): void;
   /** false: only Escape and the box's own buttons close it */
   outside?: boolean;
+  /** where the focus goes on the way out when the opener is gone (the header folded or unfolded): the first match */
+  back?: string;
   children: ReactNode;
 }
 
 /** A box over the dimmed page. The browser's modal dialog keeps the focus inside and gives it back to the opener. */
-export function Modal({ label, className = "", onClose, outside = true, children }: Props) {
+export function Modal({ label, className = "", onClose, outside = true, back, children }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   // a layout effect: its cleanup runs while the dialog is still in the page, so close() can return the focus
   useLayoutEffect(() => {
     const d = ref.current!;
     d.showModal();
-    return () => d.close();
-  }, []);
+    return () => {
+      d.close();
+      const at = document.activeElement;
+      // the browser had nothing to return to: the focus is nowhere, or still in the closed box
+      if (back && (!at || at === document.body || d.contains(at))) document.querySelector<HTMLElement>(back)?.focus();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <dialog
       ref={ref}

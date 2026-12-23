@@ -13,8 +13,8 @@ export const useSmallScreen = () =>
     () => matchMedia(SMALL).matches,
   );
 
-/** The header buttons a small screen has no room for. The items stay mounted while the menu is shut, so a dialog or a
- * download link that one of them holds survives. */
+/** The header buttons a small screen has no room for. The items stay mounted while the menu is shut: theme.css
+ * only hides them. */
 export function MoreMenu({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
@@ -27,7 +27,7 @@ export function MoreMenu({ children }: { children: ReactNode }) {
   }, [open]);
   const shut = () => {
     setOpen(false);
-    toggle.current!.focus(); // an item that opens a dialog gets the focus back here
+    toggle.current!.focus(); // an item that opens a dialog gets the focus back here when it closes
   };
   return (
     <span
@@ -53,9 +53,9 @@ export function MoreMenu({ children }: { children: ReactNode }) {
         role="group"
         aria-label="More"
         onClick={(e) => {
-          // an item that did its work shuts the menu; a submenu, Bundle (it shows its progress here) and a dialog do not
+          // an item that did its work shuts the menu; a submenu and Bundle (it shows its progress here) do not
           const b = (e.target as Element).closest("button");
-          if (b && !b.hasAttribute("aria-haspopup") && !b.closest(".bundle, .scrim")) shut();
+          if (b && !b.hasAttribute("aria-haspopup") && !b.closest(".bundle")) shut();
         }}
       >
         {children}

@@ -19,15 +19,22 @@ export const keepInView = (drop: HTMLDivElement | null) => {
   drop.style.left = `${Math.min(0, document.documentElement.clientWidth - drop.getBoundingClientRect().right)}px`;
 };
 
-/** The Arrange menu and the Show subsystems toggle. With two or more blocks picked, only those are arranged. */
-export function ArrangeMenu({ picked, subsystems, onSubsystems }: { picked: string[]; subsystems: boolean; onSubsystems(on: boolean): void }) {
+/** With two or more blocks picked, only those are arranged. */
+const only = (picked: string[], req: ArrangeReq): ArrangeReq => (picked.length > 1 ? { ...req, ids: picked } : req);
+
+/** The dialog behind `Geographic...`. The app holds it open: the header remounts the menu when it folds or unfolds. */
+export function GeographicDialog({ picked, onClose }: { picked: string[]; onClose(): void }) {
+  const { arrange } = useStore();
+  return <CoordsDialog onClose={onClose} onArrange={(coords) => void arrange(only(picked, { layout: "geographic", coords }))} />;
+}
+
+/** The Arrange menu and the Show subsystems toggle. */
+export function ArrangeMenu({ picked, subsystems, onSubsystems, onGeographic }: { picked: string[]; subsystems: boolean; onSubsystems(on: boolean): void; onGeographic(): void }) {
   const { arrange } = useStore();
   const [menu, setMenu] = useState(false);
-  const [coords, setCoords] = useState(false);
-  const ids = picked.length > 1 ? picked : undefined;
   const go = (req: ArrangeReq) => {
     setMenu(false);
-    void arrange(ids ? { ...req, ids } : req);
+    void arrange(only(picked, req));
   };
   return (
     <>
@@ -39,8 +46,8 @@ export function ArrangeMenu({ picked, subsystems, onSubsystems }: { picked: stri
           e.currentTarget.querySelector("button")?.focus();
         }}
       >
-        <button className="btn" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
-          {ids ? "Arrange selection" : "Arrange"} ▾
+        <button className="btn" data-opens="coords" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+          {picked.length > 1 ? "Arrange selection" : "Arrange"} ▾
         </button>
         {menu && (
           <div ref={keepInView} className="drop" role="menu">
@@ -54,7 +61,7 @@ export function ArrangeMenu({ picked, subsystems, onSubsystems }: { picked: stri
               className="btn"
               onClick={() => {
                 setMenu(false);
-                setCoords(true);
+                onGeographic();
               }}
             >
               Geographic...
@@ -70,7 +77,6 @@ export function ArrangeMenu({ picked, subsystems, onSubsystems }: { picked: stri
       <button className="btn" aria-pressed={subsystems} onClick={() => onSubsystems(!subsystems)}>
         Show subsystems
       </button>
-      {coords && <CoordsDialog onClose={() => setCoords(false)} onArrange={(c) => go({ layout: "geographic", coords: c })} />}
     </>
   );
 }

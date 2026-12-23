@@ -1,7 +1,7 @@
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ArrangeMenu } from "./ArrangeMenu";
+import { ArrangeMenu, GeographicDialog } from "./ArrangeMenu";
 import { StoreProvider, useStore } from "./store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -19,9 +19,16 @@ const byText = (t: string) => [...host.querySelectorAll("button")].find((b) => b
 const posted = () => h.api.mock.calls.filter((c) => c[0] === "POST" && String(c[1]).endsWith("/ops")).map((c) => c[2].ops[0]);
 
 const Open = () => {
+  const [coords, setCoords] = useState(false); // the app holds it
   const s = useStore();
   if (!s.state.open && s.state.registry.length === 0) void s.open("a");
-  return s.state.open ? createElement(ArrangeMenu, { picked, subsystems: false, onSubsystems() {} }) : null;
+  if (!s.state.open) return null;
+  return createElement(
+    "div",
+    null,
+    createElement(ArrangeMenu, { picked, subsystems: false, onSubsystems() {}, onGeographic: () => setCoords(true) }),
+    coords && createElement(GeographicDialog, { picked, onClose: () => setCoords(false) }),
+  );
 };
 const mount = async () => {
   await act(async () => root.render(createElement(StoreProvider, null, createElement(Open))));
