@@ -451,14 +451,13 @@ fn ieee14_loads_and_runs_5_seconds() {
     assert!((analog(&m, "bus-1.voltage") - 1.06).abs() < 1e-9);
 }
 
-/// Compared with PYPOWER on case14 with the bus 9 shunt zeroed (`case14_noshunt`): the importer drops bus shunts
-/// (bead ferrofire-38t), so that is the network the template models. Bounds are the plan's, not loosened.
+/// Compared with PYPOWER on the full MATPOWER case14, the 19 MVAr shunt at bus 9 included. Bounds are the plan's, not
+/// loosened.
 #[test]
 fn ieee14_flows_match_pypower() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/golden");
     let golden: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(root.join("case14_noshunt.json")).unwrap())
-            .unwrap();
+        serde_json::from_str(&std::fs::read_to_string(root.join("case14.json")).unwrap()).unwrap();
     let case = ferrofire::power::case::load_file(&root.join("case14.py")).unwrap();
     let m = ieee14_with_flow_outputs();
     for i in 1..=14 {

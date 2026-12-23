@@ -43,12 +43,6 @@ ppc = case9()
 row = [i for i, b in enumerate(ppc["branch"]) if int(b[0]) == 4 and int(b[1]) == 5][0]
 ppc["branch"][row, BR_STATUS] = 0
 dump("case9_br45off", ppc)
-# case14 with its bus shunts (gs, bs) zeroed: the diagram importer drops them (ferrofire-38t), so the ieee14 template
-# is compared against the network it actually models. The only stock shunt is bus 9, bs = 19 MVAr.
-from pypower.case14 import case14
-ppc = case14()
-ppc["bus"][:, 4:6] = 0
-dump("case14_noshunt", ppc)
 # DC power flow (makeBdc/dcpf)
 for name in ["case9", "case30"]:
     dump(name + "_dc", getattr(importlib.import_module("pypower." + name), name)(), ppoption(VERBOSE=0, OUT_ALL=0, PF_DC=1))
