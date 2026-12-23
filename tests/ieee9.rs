@@ -463,3 +463,72 @@ fn padded_cost_rows_and_zero_pmax_are_imported() {
     assert_eq!(p("gen_1", "cost"), Some(Param::List(vec![24.0, -403.0])));
     assert_eq!(p("gen_2", "pmax"), Some(Param::Num(0.0)));
 }
+
+/// data/models/soap.yaml, as committed, against PYPOWER on case300 (the same bus, gen and branch rows as the SOAP range's
+/// case300.py), shunts and transformer charging included: every voltage, angle and from-end branch flow at the start.
+#[test]
+fn soap_model_matches_pypower_case300() {
+    use ferrofire::model::diagram::{self, Block, Wire};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/golden");
+    let c = case::load_file(&root.join("case300.py")).unwrap();
+    let golden: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("case300.json")).unwrap()).unwrap();
+    let want = |key: &str, i: usize| golden[key][i].as_f64().unwrap();
+    let mut d = diagram::parse(include_str!("../data/models/soap.yaml")).unwrap();
+    let br: Vec<String> = (d.blocks.iter())
+        .filter(|b| b.ty == "line" || b.ty == "transformer")
+        .map(|b| b.id.clone())
+        .collect();
+    for id in &br {
+        for port in ["p_from", "q_from"] {
+            let out = format!("out_{port}_{id}");
+            d.blocks.push(Block {
+                id: out.clone(),
+                ty: "output".into(),
+                params: [("tag".to_string(), Param::Text(format!("{port}.{id}")))].into(),
+                at: None,
+                disabled: false,
+            });
+            d.wires.push(Wire {
+                from: format!("{id}.{port}"),
+                to: format!("{out}.in"),
+            });
+        }
+    }
+    let m = Model::load(&to_yaml(&d)).unwrap();
+    let mut bad = vec![];
+    let mut check = |tag: String, want: f64, tol: f64| {
+        let got = analog(&m, &tag);
+        if (got - want).abs() >= tol {
+            bad.push(format!("{tag}: {got} vs {want}"));
+        }
+    };
+    assert_eq!((c.bus.len(), c.branch.len(), br.len()), (300, 411, 411));
+    for (i, b) in c.bus.iter().enumerate() {
+        let n = b[case::BUS_I] as i64;
+        check(format!("bus-{n}.voltage"), want("VM", i), 1e-4);
+        check(format!("bus-{n}.angle"), want("VA", i), 1e-3);
+    }
+    let mut seen = std::collections::HashMap::new();
+    for (r, row) in c.branch.iter().enumerate() {
+        let (f, t) = (row[case::F_BUS] as i64, row[case::T_BUS] as i64);
+        let kind = if row[case::TAP] != 0.0 || row[case::SHIFT] != 0.0 {
+            "transformer"
+        } else {
+            "line"
+        };
+        let k = seen.entry((f, t)).and_modify(|k| *k += 1).or_insert(1);
+        let id = match *k {
+            1 => format!("{kind}_{f}_{t}"),
+            k => format!("{kind}_{f}_{t}_{k}"),
+        };
+        check(format!("p_from.{id}"), want("PF", r), 1e-2);
+        check(format!("q_from.{id}"), want("QF", r), 1e-2);
+    }
+    assert!(
+        bad.is_empty(),
+        "{} off: {:?}",
+        bad.len(),
+        &bad[..bad.len().min(20)]
+    );
+}
