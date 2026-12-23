@@ -482,6 +482,36 @@ pub struct Model {
     /// (power tag, refusal reason) of each wire-driven tag and each slack unit's `mw` (version 2 only); see `write_refusal`.
     driven: Vec<(String, String)>,
     hardware: Vec<Hw>,
+    /// What the publish side last sent for each published tag. The model never reads it.
+    pub held: Held,
+}
+
+/// What publishers send in place of an analog that is not finite: the tag's last finite value, 0 before one. One entry
+/// per published tag, in `snapshot` order: (last finite value, not finite now).
+#[derive(Default)]
+pub struct Held(Vec<(f64, bool)>);
+
+impl Held {
+    /// Replace every analog of `snap` that is not finite; `say` gets one line when a tag stops being finite and one
+    /// when it is finite again. `snap` is the model's tags in `snapshot` order.
+    pub fn apply<S: AsRef<str>>(&mut self, snap: &mut [(S, Value)], mut say: impl FnMut(String)) {
+        self.0.resize(snap.len(), (0.0, false));
+        for ((last, bad), (tag, v)) in self.0.iter_mut().zip(snap) {
+            let Value::Analog(x) = v else { continue };
+            let tag = tag.as_ref();
+            if x.is_finite() {
+                *last = *x;
+                if std::mem::take(bad) {
+                    say(format!("Info: tag {tag} is finite again"));
+                }
+            } else {
+                if !std::mem::replace(bad, true) {
+                    say(format!("Warn: tag {tag} is not finite (NaN or inf); its last good value is held (0 before the first)"));
+                }
+                *x = *last;
+            }
+        }
+    }
 }
 
 /// Standoff when a body moving down is held at a closed barrier (keeps it in the zone it came from).
@@ -1348,6 +1378,7 @@ impl Model {
             island_angles,
             power_written: false,
             driven,
+            held: Held::default(),
             hardware: decl.hw,
         })
     }
@@ -1645,6 +1676,17 @@ impl Model {
     /// Any compiled symbol's current value (a published tag, a lowered `block.port`, a state), binary as 0 or 1.
     pub fn peek(&self, name: &str) -> Option<f64> {
         self.names.get(name).map(|&s| self.v[s])
+    }
+
+    /// `v`, a value of `tag`, as the publish side sends it: not finite becomes what `held` last saw.
+    pub fn held_value(&self, tag: &str, v: Value) -> Value {
+        match v {
+            Value::Analog(x) if !x.is_finite() => {
+                let last = self.by_name.get(tag).and_then(|&i| self.held.0.get(i));
+                Value::Analog(last.map_or(0.0, |h| h.0))
+            }
+            v => v,
+        }
     }
 
     /// All published tags at the current instant.

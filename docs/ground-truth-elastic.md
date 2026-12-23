@@ -149,6 +149,9 @@ The stock `groundtruth_monitor.py` and `elastic.py` are the references. Where fe
 | a point with no `:` raises `IndexError` in the handler, which nothing in the receive loop catches (from reading the code) | skipped | one malformed point should not end the monitor |
 | the stock client is the Python `elasticsearch` library, which since version 8 refuses OpenSearch | works with both | Malcolm is OpenSearch |
 
+A ferrofire provider does not publish `NaN` or `inf`: ground truth taken from it shows the last finite value of the tag
+([Datagram v1](datagram-v1.md)). The `simulinksolver` ground-truth page shows the raw value.
+
 Identical by test: the document fields and types, the tag/field split, the filter semantics, the value-or-status rule, the index
 name's shape (`bennu-YYYY.MM.DD`, apart from the zone), and for the provider the field names and mapping of `elastic.py`.
 

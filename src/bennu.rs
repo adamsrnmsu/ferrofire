@@ -921,6 +921,54 @@ pub fn stamp_lines(
         .collect()
 }
 
+/// Fill the REP copy of the snapshot (then `health`, the tags after the model's) and copy it to `out`. Both get the
+/// held value of a tag that is not finite, and the REP copy is changed under one lock hold, so a reader sees one tick.
+fn store_snapshot(
+    model: &mut Model,
+    sh: &Mutex<Shared>,
+    out: Option<&mut Vec<(String, Value)>>,
+    same_names: bool,
+    health: Option<[(&'static str, Value); 4]>,
+) {
+    let mut shared = lock(sh);
+    let health = health.into_iter().flatten();
+    let n = if same_names {
+        // Both copies already hold the model's names (and the health names after them): move values only, with no
+        // `Vec` of the whole snapshot.
+        let n = model.fill_values(&mut shared.snap);
+        for (d, h) in shared.snap[n..].iter_mut().zip(health) {
+            d.1 = h.1;
+        }
+        n
+    } else {
+        let mut now = model.snapshot();
+        let n = now.len();
+        now.extend(health);
+        refresh(&mut shared.snap, &now);
+        n
+    };
+    model
+        .held
+        .apply(&mut shared.snap[..n], |line| println!("{line}"));
+    match out {
+        Some(out) if same_names => {
+            debug_assert_eq!(out.len(), shared.snap.len());
+            for (d, s) in out.iter_mut().zip(&shared.snap) {
+                d.1 = s.1;
+            }
+        }
+        Some(out) => out.clone_from(&shared.snap),
+        None => {}
+    }
+}
+
+/// The REP copy as it is before the engine's first tick: `transport::serve` answers from it at once.
+pub fn first_shared(model: &mut Model) -> Mutex<Shared> {
+    let sh = Mutex::default();
+    store_snapshot(model, &sh, None, false, None);
+    sh
+}
+
 /// One engine tick: apply queued writes, store the snapshot for the REP side, then advance the model.
 /// With `out`, the snapshot taken before the step is also copied into it (reusing its Strings).
 /// `same_names`: both stored copies were filled from this model on an earlier tick, so their names and lengths are
@@ -940,28 +988,7 @@ fn engine_tick(
     let health = HEALTH_ON
         .load(Ordering::Relaxed)
         .then(|| lock(&HEALTH).values());
-    if same_names {
-        // Both copies already hold the model's names (and the health names after them): move values only, with no
-        // `Vec` of the whole snapshot. The REP copy is filled under one lock hold, so a reader sees one tick.
-        let mut shared = lock(sh);
-        let n = model.fill_values(&mut shared.snap);
-        for (d, h) in shared.snap[n..].iter_mut().zip(health.iter().flatten()) {
-            d.1 = h.1;
-        }
-        if let Some(out) = out {
-            debug_assert_eq!(out.len(), shared.snap.len());
-            for (d, s) in out.iter_mut().zip(&shared.snap) {
-                d.1 = s.1;
-            }
-        }
-    } else {
-        let mut now = model.snapshot();
-        now.extend(health.iter().flatten());
-        refresh(&mut lock(sh).snap, &now);
-        if let Some(out) = out {
-            refresh(out, &now);
-        }
-    }
+    store_snapshot(model, sh, out, same_names, health);
     model.step(model.dt);
     if STAMP.load(Ordering::Relaxed) {
         for l in stamp_lines(
@@ -1130,10 +1157,7 @@ fn run(a: RunArgs) -> Result<(), String> {
     let plan = plan(a.publish.as_deref(), slices, &meta.tags)?;
     let mut targets = targets_of(plan, &meta.tags, n)?;
     targets.extend(elastic_target(&a)?);
-    let sh = Arc::new(Mutex::new(Shared {
-        snap: owned_snapshot(&model),
-        queue: vec![],
-    }));
+    let sh = Arc::new(first_shared(&mut model));
     install_signals();
     crate::log::start("run");
     crate::gt::start(a.gt_addr.as_deref(), a.gt_stale_after)?;

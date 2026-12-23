@@ -18,9 +18,11 @@ DRAFT RADIO/DISH API. The request path (`QUERY`/`READ`/`WRITE`) is plain libzmq 
 - The body is `tag:value,` points back to back, then the trailer (below), then `\0`. Values are decimal (`5`, `0.25`, `-0.0000003`) or
   `true`/`false` for binaries. Tag names never contain `:` or `,`.
 - A number is Rust's `Display` of an `f64`: the shortest text that parses back to the same bits, never an exponent (`-0.0000003`, not
-  `-3e-7`; `1e300` is a 1 followed by 300 zeros), `-0` for negative zero. A NaN or infinite analog is published as Rust prints it (`NaN`, `inf`, `-inf`),
-  in the datagram and in a `READ` reply alike; ferrofire applies no finiteness policy at publish. The `Receiver`
-  skips such a point (rule table below); a stock receiver applies it; a `WRITE` of `nan` or `inf` is refused.
+  `-3e-7`; `1e300` is a 1 followed by 300 zeros), `-0` for negative zero. A NaN or infinite analog is not published. The last finite value of that tag is sent in its place
+  (0 before the first one), in the datagram and in a `READ` reply alike. So do `simulinksolver` shared memory and HELICS
+  publications. The model keeps the real value, and hardware outputs do not write it. The provider logs one warning when a tag
+  stops being finite and one line when it is finite again. This is a wanted difference from stock bennu, which publishes
+  `nan` and `inf` as text. A `Receiver` still skips such a point (rule table below), and a `WRITE` of `nan` or `inf` is refused.
 - A datagram never exceeds **1400 bytes of body**, so UDP, IP and group headers fit a 1500 B Ethernet frame without fragmentation.
 
 ## Group (the part that is easy to get wrong)

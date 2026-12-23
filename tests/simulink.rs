@@ -194,6 +194,46 @@ fn solver_publishes_points_applies_updates_and_cleans_up() {
     assert!(!points_segment_exists());
 }
 
+/// The shared memory is a wire output too: a value that is not finite never reaches it.
+#[test]
+fn solver_holds_the_last_finite_value_in_shared_memory() {
+    let _g = exclusive();
+    let dir = std::env::temp_dir().join(format!("ff-sim3-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("m.yaml"),
+        "version: 1\ndt: 0.05\ninputs:\n  u: {type: analog, default: 5}\noutputs:\n  y: {type: analog, expr: \"u > 100 ? 0/0 : u\"}\n  seen: {type: analog, expr: \"u\"}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("publishPoints.txt"), "y\nseen\n").unwrap();
+    let child = Solver(
+        Command::new(env!("CARGO_BIN_EXE_ferrofire"))
+            .args(["simulink", "--model", "m.yaml"])
+            .current_dir(&dir)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for("the FIFO", || std::path::Path::new(UPDATES_FIFO).exists());
+    wait_for("the points segment", points_segment_exists);
+    let points = attach(PUBLISH_POINTS_SHM_KEY);
+    wait_for("the first publish", || {
+        slot_text(&points, 0) == "y:DOUBLE:5.000000"
+    });
+    let path = CString::new(UPDATES_FIFO).unwrap();
+    let w = unsafe { libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_NONBLOCK) };
+    let mut rec = [0u8; MAX_MSG_LEN];
+    rec[..12].copy_from_slice(b"u:DOUBLE:200");
+    unsafe { libc::write(w, rec.as_ptr().cast(), MAX_MSG_LEN) };
+    wait_for("the update to show", || {
+        slot_text(&points, 1) == "seen:DOUBLE:200.000000"
+    });
+    assert_eq!(slot_text(&points, 0), "y:DOUBLE:5.000000");
+    unsafe { libc::close(w) };
+    let out = terminate(child);
+    assert_eq!(out.matches("Warn: tag y is not finite").count(), 1, "{out}");
+}
+
 #[test]
 fn solver_without_points_file_uses_the_model_order_and_help_exits() {
     let _g = exclusive();

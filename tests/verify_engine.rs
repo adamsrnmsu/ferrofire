@@ -1,10 +1,14 @@
 //! Engine verification (spec: docs/superpowers/specs/2026-11-28-verification-design.md, settled call 10): every shipped
-//! model stays finite under seeded random writes, a NaN output reaches the wire as `docs/datagram-v1.md` says, the
+//! model stays finite under seeded random writes, a NaN output is held on the wire as `docs/datagram-v1.md` says, the
 //! expression corners follow the rules `docs/studio.md` ("Expressions") states, and a published number survives
 //! format and parse bit for bit.
-use ferrofire::bennu::{fmt_value, handle, parse_value, snapshot_msg, Meta, Shared};
-use ferrofire::model::{Model, Value};
-use std::sync::Mutex;
+use ferrofire::bennu::{
+    first_shared, fmt_value, handle, parse_value, snapshot_msg, tick_and_publish, Meta, Shared,
+    Target,
+};
+use ferrofire::model::{Held, Model, Value};
+use ferrofire::transport::Publisher;
+use std::sync::{Arc, Mutex};
 
 /// xorshift64*: a seeded generator, so a failure repeats.
 struct Rng(u64);
@@ -85,43 +89,112 @@ fn y(expr: &str) -> f64 {
 
 /// What datagram-v1.md says about a value that is not finite; the test and the doc must agree word for word.
 const NOT_FINITE_RULE: &str =
-    "A NaN or infinite analog is published as Rust prints it (`NaN`, `inf`, `-inf`)";
+    "A NaN or infinite analog is not published. The last finite value of that tag is sent in its place";
+
+#[derive(Clone, Default)]
+struct Sent(Arc<Mutex<Vec<String>>>);
+impl Publisher for Sent {
+    fn publish(&self, msg: &str) {
+        self.0.lock().unwrap().push(msg.into());
+    }
+    fn describe(&self) -> String {
+        String::new()
+    }
+}
+
+/// `y` follows the input `u`, and is `bad` while `u` is over 100.
+fn holding_model(bad: &str) -> Model {
+    Model::load(&format!(
+        "version: 1\ndt: 0.1\ninputs:\n  u: {{type: analog, default: 0}}\noutputs:\n  y: {{type: analog, expr: \"u > 100 ? {bad} : u\"}}\n"
+    ))
+    .unwrap()
+}
 
 #[test]
-fn a_nan_output_is_published_as_the_datagram_doc_says() {
+fn a_value_that_is_not_finite_publishes_the_last_finite_one() {
     let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/datagram-v1.md"))
         .unwrap();
     assert!(
         doc.contains(NOT_FINITE_RULE),
         "docs/datagram-v1.md lost its NaN/inf sentence"
     );
-    for (expr, text) in [("0/0", "NaN"), ("1/0", "inf"), ("-1/0", "-inf")] {
-        let m = one_output(expr);
-        let snap: Vec<(String, Value)> = m
-            .snapshot()
-            .into_iter()
-            .map(|(t, v)| (t.into(), v))
-            .collect();
-        assert_eq!(fmt_value(snap[0].1), text, "{expr}");
-        assert_eq!(snapshot_msg(&snap), format!("y:{text},"), "{expr}");
+    for bad in ["0/0", "1/0", "-1/0"] {
+        let mut m = holding_model(bad);
         let meta = Meta::of(&m);
-        let sh = Mutex::new(Shared {
-            snap,
-            queue: vec![],
-        });
-        assert_eq!(
-            handle(b"READ=y\0", &meta, &sh),
-            format!("ACK={text}\0").into_bytes(),
-            "{expr}"
-        );
-        assert_eq!(
-            handle(b"READ=y,\0", &meta, &sh),
-            format!("ACK=y:{text},\0").into_bytes(),
-            "{expr}"
-        );
-        // and the same text is not accepted back as a write: the REP side takes finite numbers only
+        let sent = Sent::default();
+        let targets = [Target::all(Box::new(sent.clone()))];
+        let (sh, mut snap) = (Mutex::new(Shared::default()), vec![]);
+        // (write, what goes out): bad before any good value, good, bad, bad, good again
+        for (k, (u, want)) in [(200, 0), (7, 7), (200, 7), (300, 7), (3, 3), (200, 3)]
+            .into_iter()
+            .enumerate()
+        {
+            // `u` is an input only, so it goes to the engine's queue as a HELICS subscription would
+            let write = ("u".to_string(), Value::Analog(f64::from(u)));
+            sh.lock().unwrap().queue.push(write);
+            tick_and_publish(&mut m, &sh, &targets, &mut snap, k as u64, 1);
+            assert_eq!(
+                sent.0.lock().unwrap().last().unwrap(),
+                &format!("y:{want},"),
+                "{bad}, step {k}"
+            );
+            assert_eq!(
+                handle(b"READ=y\0", &meta, &sh),
+                format!("ACK={want}\0").into_bytes(),
+                "{bad}, step {k}"
+            );
+            // the model itself keeps the truth, and `held_value` gives a direct publisher the same answer
+            let Some(Value::Analog(x)) = m.get("y") else {
+                panic!("y")
+            };
+            assert_eq!(x.is_finite(), u < 100, "{bad}, step {k}");
+            assert_eq!(
+                m.held_value("y", m.get("y").unwrap()),
+                Value::Analog(f64::from(want)),
+                "{bad}, step {k}"
+            );
+        }
+    }
+    // the text a stock provider sends for these is not accepted as a write: the REP side takes finite numbers only
+    for text in ["NaN", "inf", "-inf"] {
         assert_eq!(parse_value(text), None, "{text}");
     }
+    let m = holding_model("0/0");
+    assert_eq!(
+        m.held_value("y", Value::Analog(f64::NAN)),
+        Value::Analog(0.0)
+    );
+    assert_eq!(
+        m.held_value("none", Value::Analog(f64::NAN)),
+        Value::Analog(0.0)
+    );
+    assert_eq!(m.held_value("y", Value::Binary(true)), Value::Binary(true));
+}
+
+/// `run` answers READ before the engine's first tick (while a federate waits for its broker): held there too.
+#[test]
+fn a_read_before_the_first_tick_is_held_too() {
+    let mut m = holding_model("0/0");
+    let meta = Meta::of(&m);
+    m.apply_writes(&[("u".to_string(), Value::Analog(200.0))]);
+    let sh = first_shared(&mut m);
+    assert_eq!(handle(b"READ=y\0", &meta, &sh), b"ACK=0\0");
+}
+
+/// One line when a tag stops being finite and one when it is finite again, none in between.
+#[test]
+fn a_held_tag_is_reported_once_each_way() {
+    let mut held = Held::default();
+    let mut lines = vec![];
+    for x in [1.0, f64::NAN, f64::INFINITY, f64::NAN, 2.0, 2.5, f64::NAN] {
+        let mut snap = [("y", Value::Analog(x)), ("b", Value::Binary(true))];
+        held.apply(&mut snap, |l| lines.push(l));
+        assert!(matches!(snap[0].1, Value::Analog(v) if v.is_finite()));
+        assert_eq!(snap[1].1, Value::Binary(true));
+    }
+    let bad =
+        "Warn: tag y is not finite (NaN or inf); its last good value is held (0 before the first)";
+    assert_eq!(lines, [bad, "Info: tag y is finite again", bad]);
 }
 
 #[test]
