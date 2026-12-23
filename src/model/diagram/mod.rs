@@ -4,6 +4,7 @@
 use super::{comp, Doc, Ordered, Syms};
 use crate::hint::did_you_mean;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 mod fluid;
@@ -50,6 +51,9 @@ pub struct Block {
     pub params: BTreeMap<String, Param>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<[f64; 2]>,
+    /// Kept in the file, left out of the compiled model together with every wire that touches it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1235,7 +1239,6 @@ fn inputs(
 
 /// Every block id, type and parameter checked.
 fn check_blocks(d: &Diagram) -> Result<(), String> {
-    check_ids(d)?;
     let names: Vec<String> = d.params.iter().map(|p| p.0.clone()).collect();
     d.blocks.iter().try_for_each(|b| {
         check_params(b, find_type(b)?, &names)?;
@@ -1259,8 +1262,43 @@ fn is_signal(ty: &str) -> bool {
         || hw::is_hw(ty))
 }
 
+/// `d` as it compiles: without its disabled blocks, the wires that touch them and the `publish` entries that only a
+/// disabled output block had.
+fn enabled(d: &Diagram) -> Cow<'_, Diagram> {
+    let (off, on): (Vec<&Block>, Vec<&Block>) = d.blocks.iter().partition(|b| b.disabled);
+    if off.is_empty() {
+        return Cow::Borrowed(d);
+    }
+    let on_end = |end: &str| {
+        let id = end.split_once('.').map_or(end, |e| e.0);
+        !off.iter().any(|b| b.id == id)
+    };
+    let has_tag =
+        |bs: &[&Block], t: &str| (bs.iter()).any(|b| b.ty == "output" && text(b, "tag") == Some(t));
+    let kept = |t: &&String| has_tag(&on, t) || !has_tag(&off, t);
+    Cow::Owned(Diagram {
+        blocks: on.iter().map(|&b| b.clone()).collect(),
+        wires: (d.wires.iter())
+            .filter(|w| on_end(&w.from) && on_end(&w.to))
+            .cloned()
+            .collect(),
+        publish: (d.publish.as_ref()).map(|p| p.iter().filter(kept).cloned().collect()),
+        ..d.clone()
+    })
+}
+
+/// `enabled(d)`, its blocks checked. The ids come first: a disabled block that shares an id must not take the other one's
+/// wires.
+fn checked(d: &Diagram) -> Result<Cow<'_, Diagram>, String> {
+    check_ids(d)?;
+    let on = enabled(d);
+    check_blocks(&on)?;
+    Ok(on)
+}
+
 pub(super) fn lower(d: &Diagram, run: bool) -> Result<Doc, String> {
-    check_blocks(d)?;
+    // every compile of a diagram comes through here, so this is the one place disabled blocks are dropped
+    let d = &*checked(d)?;
     let drv = drivers(d)?;
     let mut doc = empty_doc(d);
     for b in d.blocks.iter().filter(|b| is_signal(&b.ty)) {

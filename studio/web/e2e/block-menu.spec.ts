@@ -31,7 +31,7 @@ test("right-click opens the menu, Delete removes the block and its wires", async
   await node(page, "s1").click({ button: "right" });
   const menu = page.getByRole("menu", { name: "Block s1" });
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveText([/Edit parameters/, /Duplicate/, /Copy id/, /Delete/]);
+  await expect(menu.getByRole("menuitem")).toHaveText([/Edit parameters/, /Duplicate/, /Rename/, /Copy/, /Copy id/, /Disable/, /Delete/]);
   await menu.getByRole("menuitem", { name: /Delete/ }).click();
   await expect(menu).toBeHidden();
   await expect(node(page, "s1")).toHaveCount(0);

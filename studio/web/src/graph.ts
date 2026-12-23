@@ -12,6 +12,8 @@ export interface BlockData extends Record<string, unknown> {
   badPorts: string[];
   /** green or red from a lesson check, beside the issue outline */
   mark?: "ok" | "fail";
+  /** left out of the compiled model */
+  disabled?: boolean;
   /** the width of a bus drawn as a bar; absent for a box */
   bar?: number;
 }
@@ -50,10 +52,12 @@ export function toFlow(d: Diagram, ports: Ports, issues: Issue[], selected?: str
         messages: mine.map((x) => x.message),
         badPorts: mine.flatMap((x) => (x.port ? [x.port] : [])),
         ...(marks[b.id] ? { mark: marks[b.id] } : {}),
+        ...(b.disabled ? { disabled: true } : {}),
         ...(bar(b.id) ? { bar: box.get(b.id)![0] } : {}),
       },
     };
   });
+  const off = new Set(d.blocks.filter((b) => b.disabled).map((b) => b.id));
   const edges = d.wires.map((w): Edge => {
     const [source = "", sourceHandle = ""] = split(w.from);
     const [target = "", targetHandle = ""] = split(w.to);
@@ -73,7 +77,7 @@ export function toFlow(d: Diagram, ports: Ports, issues: Issue[], selected?: str
       target,
       targetHandle: side(target, source, targetHandle),
       type: { Signal: "default", Electrical: "smoothstep", Fluid: "straight" }[kind],
-      className: { Signal: "sig", Electrical: "elec", Fluid: "fluid" }[kind],
+      className: { Signal: "sig", Electrical: "elec", Fluid: "fluid" }[kind] + (off.has(source) || off.has(target) ? " off" : ""),
     };
   });
   return { nodes, edges };

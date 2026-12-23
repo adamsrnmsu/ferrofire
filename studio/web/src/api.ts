@@ -2,7 +2,7 @@
 // about types, ports, tags and issues comes from these replies.
 
 export type Param = number | string | number[];
-export interface Block { id: string; type: string; params?: Record<string, Param>; at?: [number, number] }
+export interface Block { id: string; type: string; params?: Record<string, Param>; at?: [number, number]; disabled?: boolean }
 export interface Wire { from: string; to: string }
 export interface Diagram {
   version: number;
@@ -40,6 +40,8 @@ export interface Moved { id: string; from: [number, number] | null; to: [number,
 export type Op =
   | { op: "add_block"; id: string; type: string; params?: Record<string, Param>; at?: [number, number] }
   | { op: "remove_block"; id: string }
+  | { op: "set_disabled"; id: string; disabled: boolean }
+  | { op: "rename_block"; id: string; to: string }
   | { op: "set_params"; id: string; params: Record<string, Param | null> }
   | { op: "move"; id: string; at: [number, number] }
   | { op: "connect"; from: string; to: string }

@@ -434,6 +434,7 @@ fn ieee14_with_flow_outputs() -> Model {
             ty: "output".into(),
             params: [("tag".to_string(), Param::Text(format!("flow.{id}")))].into(),
             at: None,
+            disabled: false,
         });
         d.wires.push(diagram::Wire {
             from: format!("{id}.p_from"),

@@ -163,10 +163,10 @@ fn assert_check(a: &Assert, runs: &mut Runs) -> (bool, String) {
     }
 }
 
-/// `block.port` -> (the block's type, the port).
+/// `block.port` -> (the block's type, the port). None for a disabled block, which the model does not have.
 pub(super) fn block_type<'a>(d: &'a Diagram, end: &'a str) -> Option<(&'a str, &'a str)> {
     let (id, port) = end.split_once('.')?;
-    let b = d.blocks.iter().find(|b| b.id == id)?;
+    let b = d.blocks.iter().find(|b| b.id == id && !b.disabled)?;
     Some((b.ty.as_str(), port))
 }
 
@@ -190,7 +190,7 @@ fn eval(src: &Source, dir: &Path, c: &Check, runs: &mut Runs) -> (bool, String) 
             Some(i) => (false, i.message.clone()),
         },
         (CheckKind::HasBlock { ty, min }, Source::Diagram(d)) => {
-            let n = d.blocks.iter().filter(|b| &b.ty == ty).count();
+            let n = (d.blocks.iter().filter(|b| &b.ty == ty && !b.disabled)).count();
             (n >= *min, format!("{n} {ty} block(s), need {min}"))
         }
         (CheckKind::Wired { from, to }, Source::Diagram(d)) => {

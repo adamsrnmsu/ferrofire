@@ -409,6 +409,7 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), v.clone()))
                 .collect::<BTreeMap<_, _>>(),
             at: None,
+            disabled: false,
         }
     }
     fn ep() -> (&'static str, Param) {

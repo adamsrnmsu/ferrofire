@@ -208,3 +208,12 @@ describe("fits", () => {
     expect(fitFirst([1, 2], () => false)).toEqual([1, 2]);
   });
 });
+
+describe("toFlow with a disabled block", () => {
+  it("marks the block and every wire that touches it", () => {
+    const off: Diagram = { ...d, blocks: [{ ...d.blocks[0]!, disabled: true }, ...d.blocks.slice(1)] };
+    const f = toFlow(off, ports, []);
+    expect(f.nodes.map((n) => n.data.disabled)).toEqual([true, undefined, undefined]);
+    expect(f.edges.map((e) => e.className)).toEqual(["sig off", "elec"]);
+  });
+});

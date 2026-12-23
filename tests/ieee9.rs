@@ -412,6 +412,7 @@ fn branch_flow_ports_match_the_solver_with_taps_shifts_and_charging() {
                 ty: "output".into(),
                 params: [("tag".to_string(), Param::Text(format!("{port}.{id}")))].into(),
                 at: None,
+                disabled: false,
             });
             d.wires.push(Wire {
                 from: format!("{id}.{port}"),

@@ -16,11 +16,12 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BlockMenu, duplicateOps } from "./BlockMenu";
+import { BlockMenu, clipboard, copyClip, duplicateOps, pasteOps, RenameDialog, shortcut } from "./BlockMenu";
 import { BlockNode } from "./BlockNode";
 import { addOp, canConnect, connectOp, groupColor, moveOp, portName, removeOps, size, toFlow, type BlockNode as BlockNodeT } from "./graph";
+import type { Op } from "./api";
 import { DRAG_TYPE } from "./Palette";
-import { useStore, type Open } from "./store";
+import { say, useStore, type Open } from "./store";
 
 const nodeTypes = { block: BlockNode };
 const DELETE = ["Backspace", "Delete"];
@@ -127,15 +128,56 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
       return undefined;
     });
   }, []);
-  const duplicate = (ids: string[]) => {
-    const at = (id: string): [number, number] => {
-      const p = nodes.find((n) => n.id === id)?.position;
-      return p ? [Math.round(p.x), Math.round(p.y)] : [0, 0];
-    };
-    const ops = duplicateOps(open.diagram.blocks, ids, at, DUP, open.diagram.programs);
+  const at = (id: string): [number, number] => {
+    const p = nodes.find((n) => n.id === id)?.position;
+    return p ? [Math.round(p.x), Math.round(p.y)] : [0, 0];
+  };
+  // one request, so one undo step
+  const add = (ops: Op[]) => {
     const copy = ops.flatMap((o) => (o.op === "add_block" ? [o.id] : [])).pop();
     // the new block is the one to work on next
     void edit(ops, { done: () => copy && (onSelect(copy), onPick([copy])) });
+  };
+  const duplicate = (ids: string[]) => add(duplicateOps(open.diagram.blocks, ids, at, DUP, open.diagram.programs));
+  const copy = (ids: string[]) => {
+    if (ids.length) clipboard.current = copyClip(open.diagram, ids, at);
+  };
+  /** `point` is on the screen; without one the paste lands where the pointer is, or in the middle of the canvas */
+  const paste = (point = pointer.current) => {
+    if (!clipboard.current) return;
+    const r = document.querySelector(".react-flow")!.getBoundingClientRect();
+    const p = rf.screenToFlowPosition(point ?? { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    add(pasteOps(clipboard.current, open.diagram, [Math.round(p.x), Math.round(p.y)]));
+  };
+  const pointer = useRef<{ x: number; y: number }>(undefined);
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {});
+  keys.current = (e) => {
+    const what = shortcut(e);
+    const ids = nodes.filter((n) => n.selected).map((n) => n.id);
+    if (!what || (what === "copy" ? !ids.length : !clipboard.current)) return;
+    e.preventDefault();
+    if (what === "copy") copy(ids);
+    else paste();
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keys.current(e);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+  const [renaming, setRenaming] = useState<string>();
+  const rename = (id: string, to: string, refuse: (why: string) => void) =>
+    void edit([{ op: "rename_block", id, to }], {
+      done: () => {
+        setRenaming(undefined);
+        onSelect(to);
+        onPick([to]);
+      },
+      onError: (e) => refuse(say(e)),
+    });
+  const disabled = (ids: string[]) => ids.every((id) => open.diagram.blocks.find((b) => b.id === id)?.disabled);
+  const toggle = (ids: string[]) => {
+    const to = !disabled(ids);
+    void edit(ids.map((id) => ({ op: "set_disabled", id, disabled: to })));
   };
   const remove = (ids: string[]) => void edit(removeOps(ids.map((id) => ({ id })), edges.filter((e) => e.selected)));
 
@@ -184,7 +226,12 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
         openMenu(e.clientX, e.clientY, n.id);
       }}
       onPaneClick={() => setMenu(undefined)}
-      onPaneContextMenu={(e) => e.preventDefault()}
+      onPaneContextMenu={(e) => {
+        e.preventDefault();
+        setMenu(clipboard.current && { x: e.clientX, y: e.clientY, ids: [] });
+      }}
+      onMouseMove={(e) => (pointer.current = { x: e.clientX, y: e.clientY })}
+      onMouseLeave={() => (pointer.current = undefined)}
       onMoveStart={() => setMenu(undefined)}
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
@@ -245,8 +292,14 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
         onLadder={() => onLadder(menu.ids[0]!)}
         onDuplicate={() => duplicate(menu.ids)}
         onDelete={() => remove(menu.ids)}
+        onRename={() => setRenaming(menu.ids[0])}
+        onCopy={() => copy(menu.ids)}
+        onPaste={() => paste({ x: menu.x, y: menu.y })}
+        off={disabled(menu.ids)}
+        onDisable={() => toggle(menu.ids)}
       />
     )}
+    {renaming && <RenameDialog id={renaming} onClose={() => setRenaming(undefined)} onRename={(to, refuse) => rename(renaming, to, refuse)} />}
     </>
   );
 }

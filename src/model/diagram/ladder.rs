@@ -420,6 +420,7 @@ fn blk(id: &str, ty: &str, ps: &[(&str, Param)]) -> Block {
         ty: ty.into(),
         params: ps.iter().map(|(k, v)| ((*k).into(), v.clone())).collect(),
         at: None,
+        disabled: false,
     }
 }
 

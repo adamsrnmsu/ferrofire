@@ -97,7 +97,7 @@ Status codes: 400 bad name, body or op; 401 missing or wrong token; 403 foreign 
 `ops` is a list of objects with an `op` field, applied in order and atomically (all or none):
 
 `add_block {id, type, params?, at?}`, `remove_block {id}` (also drops its wires), `set_params {id, params}` (`null`
-removes a param), `move {id, at: [x, y]}`, `connect {from: "block.port", to: "block.port"}`,
+removes a param), `set_disabled {id, disabled}` and `rename_block {id, to}` (both below), `move {id, at: [x, y]}`, `connect {from: "block.port", to: "block.port"}`,
 `disconnect {from, to}`, `set_model {dt?, substeps?, params?: [[name, value]], publish?: [tag]}`,
 `arrange {layout, ids?, direction?, coords?}` (below), `set_program {name, program: {vars, rungs}}` (creates or
 replaces the ladder program `name`, which must be a valid id: lowercase letters, digits and `_`, so a TC6 `pou` named
@@ -181,6 +181,19 @@ the others still apply and the run goes on.
 Disk is polled once a second. A file changed by hand, or by another studio process, is reloaded and broadcast. A file
 that no longer parses keeps the last good diagram in memory and sends an `error` event; it is never overwritten.
 
+### Disabled and renamed blocks
+
+`set_disabled {id, disabled}` writes `disabled: true` on the block in the YAML. The field is left out when the block is
+enabled. The file keeps a disabled block and its wires, but every compile (validate, run, simulate, tags, explain,
+bundle) leaves them out, and drops a `publish` entry that only a disabled `output` block had. A block that loses a
+required input this way gets the usual "not connected" error. The wire still holds that input, so delete the wire before
+you connect another block there. Lesson checks do not count a disabled block.
+
+`rename_block {id, to}` changes the block id, its wire ends, a breaker's `on` that names it, and each `tag` or
+`publish` entry that is `id.port` (a port of that block) or `id.fault`. Other tags keep their text. Files outside the
+diagram (lesson checks, saved scenarios, a bennu subscriber) still use the old names. A taken or invalid `to` is
+refused and nothing changes.
+
 ## Editor
 
 Open `http://127.0.0.1:7654/` (with a token: `http://host:7654/?token=TOKEN`). The page reads `?token=` once, keeps it in
@@ -199,9 +212,12 @@ It has one screen, in two states:
   also takes an expression saves the text, and validation checks it. The canvas does not
   zoom on a double-click. During a live run the inspector is the live panel, so a double-click only selects and says "Stop the run to
   edit parameters." Right-click a block (or focus it and press the ContextMenu key or Shift+F10) for a menu: Edit parameters (the same as a
-  double-click), Edit ladder (a `plc` only), Duplicate (same type and parameters, a fresh id that raises a trailing number, 160 px
-  down and right, no wires; a duplicated `plc` names the same ladder program as the original, so editing the ladder of either edits both), Copy id and Delete (the same ops as the Delete key). With several blocks selected the menu shows only Duplicate and
-  Delete, and acts on all. It closes on Escape (focus returns to the block), an outside or pane click, or a pan or scroll, and
+  double-click), Edit ladder (a `plc` only),
+  Duplicate (same type and parameters, a fresh id that raises a trailing number, 160 px down and right, no wires; a
+  duplicated `plc` gets its own copy of the ladder program), Rename (a box for the new id: Enter applies, Escape
+  cancels, a refused id shows why), Copy, Copy id, Disable or Enable, and Delete (the same ops
+  as the Delete key). With several blocks selected the menu shows Duplicate, Copy, Disable or Enable and Delete, and
+  acts on all. A disabled block is drawn dashed and faded with the word "disabled", and its wires are faded. It closes on Escape (focus returns to the block), an outside or pane click, or a pan or scroll, and
   is moved to stay inside the window. During a live run it behaves as the keyboard does: Delete and Duplicate still edit the saved
   diagram (the run uses the model compiled at its start). When the diagram has a `plc` with a program, the header has a **Ladder**
   button after Simulate (one plc opens its ladder directly, several open a list), and every `plc` block has a small ladder button of its own
@@ -240,6 +256,11 @@ It has one screen, in two states:
   per writable tag, plus an event log of writes and refusals. A switch is blue when on and gray when off, with its state in
   words (`closed` or `open` for a `.closed` tag); red is for faults and errors. Blocks show their output values, and rolling plots fill
   the drawer. After Stop the plots stay as **Last run** until you close them, open Simulate, start a run or open another diagram. Reloading the page, or opening it from another browser, finds the run still going, with Stop.
+
+  **Copy** (or Cmd or Ctrl+C) keeps the picked blocks, where they sit, the wires between them, their `disabled` flag and
+  the ladder program of a `plc`. **Paste** (Cmd or Ctrl+V, or right-click the empty canvas) adds them with fresh ids at
+  the pointer, or in the middle of the canvas, as one undo step. The copy stays while the page is open, also after you
+  open another diagram. These keys do nothing in a text field, in a dialog or while text is selected.
 
 The ◐ button switches between light and dark. The page follows `prefers-color-scheme` until you press it; after that the
 choice is kept in `localStorage` (`ff-theme`).

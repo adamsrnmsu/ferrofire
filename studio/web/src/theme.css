@@ -314,6 +314,12 @@ aside.insp > input.in { text-align: left; width: 100%; box-sizing: border-box; m
 .blockmenu .btn { display: flex; justify-content: space-between; gap: 16px; text-align: left; }
 .blockmenu kbd { color: var(--sub); font: 11px ui-monospace, Menlo, monospace; }
 .blockmenu .danger { color: var(--errtx); }
+/* a disabled block: dashed and faded, with the word on it */
+.node.off { background: var(--panel); border-style: dashed; }
+.node.off .id { color: var(--sub); }
+.node.off::before, .node.off .react-flow__handle { opacity: 0.4; }
+.node.bar.off { background: var(--panel); color: var(--sub); }
+.react-flow__edge.off .react-flow__edge-path { opacity: 0.3; }
 .nodeladder { position: absolute; right: 6px; bottom: 4px; font-size: 11px; padding: 1px 6px; }
 
 /* Range view */

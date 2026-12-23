@@ -20,6 +20,7 @@ fn block(id: &str, ty: &str, at: [f64; 2], params: &[(&str, Param)]) -> Block {
             .map(|(k, v)| (k.to_string(), v.clone()))
             .collect::<BTreeMap<_, _>>(),
         at: Some(at),
+        disabled: false,
     }
 }
 

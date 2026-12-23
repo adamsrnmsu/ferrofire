@@ -325,6 +325,17 @@ fn has_block_and_wired_ignore_ids() {
 }
 
 #[test]
+fn a_disabled_block_does_not_pass_a_structural_check() {
+    let mut d = diagram::parse(LAG).unwrap();
+    let checks =
+        "[{text: a, has_block: {type: lag}}, {text: b, wired: {from: input.out, to: lag.in}}]";
+    let pass = |d: &_| results(checks, d).iter().map(|x| x.0).collect::<Vec<_>>();
+    assert_eq!(pass(&d), [true, true]);
+    d.blocks.iter_mut().find(|b| b.id == "l").unwrap().disabled = true;
+    assert_eq!(pass(&d), [false, false]);
+}
+
+#[test]
 fn a_source_marked_unverified_reaches_the_check_result() {
     let mut l = one_step(&format!(
         "[{{text: a, source: s, assert: {{{FINAL}, op: approx, value: 2.0, tol: 1%}}}}]"

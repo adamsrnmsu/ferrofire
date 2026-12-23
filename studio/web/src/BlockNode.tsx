@@ -18,14 +18,19 @@ export function BlockNode({ id, data, selected }: NodeProps<BlockNodeT>) {
   const label = useBlockLabel(id);
   const fault = useFaultBadge(id);
   const openLadder = useContext(LadderContext);
+  const off = data.disabled ? " off" : "";
+  const offTitle = data.disabled ? " · disabled" : "";
   if (data.bar !== undefined) {
     // a bus: a bar with its one terminal on both faces, so a wire leaves toward whichever side the other end is on
     const handle = (suffix: string, position: Position) => (
       <Handle key={suffix} id={"t" + suffix} type="source" position={position} title="t · terminal" className={`h-terminal${data.badPorts.includes("t") ? " bad" : ""}`} />
     );
     return (
-      <div className={`node bar${selected ? " picked" : ""}${data.messages.length ? " bad" : ""}${data.mark ? ` mark-${data.mark}` : ""}`} style={{ "--c": groupColor(group), width: data.bar } as React.CSSProperties} title={`${id} · ${data.type}`}>
-        <span className="id">{id}</span>
+      <div className={`node bar${off}${selected ? " picked" : ""}${data.messages.length ? " bad" : ""}${data.mark ? ` mark-${data.mark}` : ""}`} style={{ "--c": groupColor(group), width: data.bar } as React.CSSProperties} title={`${id} · ${data.type}${offTitle}`}>
+        <span className="id">
+          {id}
+          {data.disabled && " (disabled)"}
+        </span>
         {handle("", Position.Top)}
         {handle("#b", Position.Bottom)}
         {/* the bus's other ports (voltage, angle) leave by the ends of the bar */}
@@ -44,11 +49,15 @@ export function BlockNode({ id, data, selected }: NodeProps<BlockNodeT>) {
   }
   return (
     <div
-      className={`node${selected ? " picked" : ""}${data.messages.length ? " bad" : ""}${data.mark ? ` mark-${data.mark}` : ""}`}
+      className={`node${off}${selected ? " picked" : ""}${data.messages.length ? " bad" : ""}${data.mark ? ` mark-${data.mark}` : ""}`}
       style={{ "--c": groupColor(group), height: 64 } as React.CSSProperties}
+      title={data.disabled ? `${id} · disabled` : undefined}
     >
       <div className="id">{id}</div>
-      <div className="ty">{data.type.replaceAll("_", " ")}</div>
+      <div className="ty">
+        {data.type.replaceAll("_", " ")}
+        {offTitle}
+      </div>
       {fault && (
         <div className="fault" title={`${id}.fault`}>
           ⚠ {fault}
