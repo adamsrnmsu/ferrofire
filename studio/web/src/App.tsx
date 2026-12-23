@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Issue } from "./api";
 import { ArrangeMenu, keepInView } from "./ArrangeMenu";
-import { LadderContext, plcWithProgram } from "./BlockMenu";
+import { inField, LadderContext, plcWithProgram } from "./BlockMenu";
 import { Ladder } from "./LadderDialog";
 import { Bundle } from "./Bundle";
 import { Canvas } from "./Canvas";
@@ -31,9 +31,7 @@ const canvasOf = (o: { model?: string } | undefined) => o !== undefined && o.mod
 /** Undo or redo for a key press: Cmd or Ctrl with Z, with Shift+Z or with Y. None in a text field, which has its own, or in a dialog. */
 export function stepKey(e: KeyboardEvent): Step | undefined {
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented) return undefined;
-  const t = e.target;
-  if (t instanceof Element && t.closest("input, textarea, select, [contenteditable]")) return undefined;
-  if (document.querySelector('[role="dialog"]')) return undefined;
+  if (inField(e)) return undefined;
   const k = e.key.toLowerCase();
   if (k === "z") return e.shiftKey ? "redo" : "undo";
   return k === "y" && !e.shiftKey ? "redo" : undefined;

@@ -1,4 +1,5 @@
-use ferrofire::model::diagram::{parse, Param};
+use ferrofire::model::diagram::{parse, to_yaml, Param};
+use ferrofire::model::Model;
 use ferrofire::studio::workspace::{EventKind, Kind, Op, Workspace, WsError};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -1035,4 +1036,157 @@ fn a_model_event_carries_its_text_and_dt_and_a_model_read_has_dt() {
     assert_eq!((e.text.as_deref(), e.dt), (Some(v2.as_str()), Some(0.25)));
     assert_eq!(ws.model_dt("m"), Some(0.25));
     assert_eq!(ws.model_dt("nope"), None);
+}
+
+fn disable(id: &str, disabled: bool) -> Op {
+    Op::SetDisabled {
+        id: id.into(),
+        disabled,
+    }
+}
+
+fn rename(id: &str, to: &str) -> Op {
+    Op::RenameBlock {
+        id: id.into(),
+        to: to.into(),
+    }
+}
+
+fn tag(t: &str) -> [(&'static str, Param); 1] {
+    [("tag", Param::Text(t.into()))]
+}
+
+#[test]
+fn set_disabled_is_written_only_when_true() {
+    let mut ws = ws_with_a("disabled");
+    ws.edit("a", None, &const_out()).unwrap();
+    let file = ws.dir().join("a.yaml");
+    let before = fs::read_to_string(&file).unwrap();
+    assert!(!before.contains("disabled"), "{before}");
+    ws.edit("a", None, &[disable("c", true)]).unwrap();
+    let off = fs::read_to_string(&file).unwrap();
+    assert!(off.contains("disabled: true"), "{off}");
+    assert!(parse(&off).unwrap().blocks[0].disabled);
+    // the file keeps the block and its wire
+    assert_eq!(ws.get("a").unwrap().0.wires.len(), 1);
+    ws.edit("a", None, &[disable("c", false)]).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+    assert!(ws.edit("a", None, &[disable("zz", true)]).is_err());
+}
+
+#[test]
+fn disabled_blocks_and_their_wires_are_not_compiled() {
+    let mut ws = ws_with_a("compile");
+    let mut ops = const_out();
+    ops[1] = add("o", "output", &tag("kept"));
+    ops.extend([
+        add("g", "gain", &[("gain", Param::Num(2.0))]),
+        add("p", "output", &tag("gone")),
+        wire("c.out", "g.in"),
+        wire("g.out", "p.in"),
+        Op::SetModel {
+            dt: None,
+            substeps: None,
+            params: None,
+            publish: Some(vec!["gone".into(), "kept".into()]),
+        },
+    ]);
+    ws.edit("a", None, &ops).unwrap();
+    // a block that loses its driver gets the normal error
+    ws.edit("a", None, &[disable("g", true)]).unwrap();
+    let e = Model::load(&to_yaml(&ws.get("a").unwrap().0))
+        .err()
+        .unwrap();
+    assert!(e.contains("block p: input `in` is not connected"), "{e}");
+    ws.edit("a", None, &[disable("p", true)]).unwrap();
+    let off = Model::load(&to_yaml(&ws.get("a").unwrap().0)).unwrap();
+    ws.edit(
+        "a",
+        None,
+        &[
+            Op::RemoveBlock { id: "g".into() },
+            Op::RemoveBlock { id: "p".into() },
+            Op::SetModel {
+                dt: None,
+                substeps: None,
+                params: None,
+                publish: Some(vec!["kept".into()]),
+            },
+        ],
+    )
+    .unwrap();
+    let without = Model::load(&to_yaml(&ws.get("a").unwrap().0)).unwrap();
+    let tags = |m: &Model| {
+        m.tags()
+            .map(|(t, k)| (t.to_string(), k, m.get(t)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(tags(&off), tags(&without));
+}
+
+/// Only a file written by hand can hold this: the error names the id, not a wire that went with the disabled twin.
+#[test]
+fn a_disabled_block_with_a_taken_id_is_a_duplicate() {
+    let y = "version: 2\ndt: 0.1\nblocks:\n  - {id: c, type: constant, params: {value: 1}}\n  - {id: c, type: constant, params: {value: 2}, disabled: true}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: c.out, to: o.in}\n";
+    let e = Model::load(y).err().unwrap();
+    assert!(e.contains("block c: duplicate id"), "{e}");
+}
+
+#[test]
+fn rename_block_follows_wires_tags_publish_and_breaker() {
+    let mut ws = ws_with_a("rename");
+    ws.edit(
+        "a",
+        None,
+        &[
+            add("c", "constant", &[("value", Param::Num(1.0))]),
+            add("g", "gain", &[("gain", Param::Num(2.0))]),
+            add("o", "output", &tag("g.out")),
+            add("o2", "output", &tag("g.mine")),
+            add("br", "breaker", &[("on", Param::Text("g".into()))]),
+            wire("c.out", "g.in"),
+            wire("g.out", "o.in"),
+            wire("c.out", "o2.in"),
+            Op::SetModel {
+                dt: None,
+                substeps: None,
+                params: None,
+                publish: Some(vec!["g.out".into(), "g.mine".into()]),
+            },
+        ],
+    )
+    .unwrap();
+    ws.edit("a", None, &[rename("g", "boost")]).unwrap();
+    let d = ws.get("a").unwrap().0;
+    assert_eq!(d.blocks[1].id, "boost");
+    let ends: Vec<String> = d
+        .wires
+        .iter()
+        .map(|w| format!("{} {}", w.from, w.to))
+        .collect();
+    assert_eq!(ends, ["c.out boost.in", "boost.out o.in", "c.out o2.in"]);
+    assert_eq!(d.blocks[2].params["tag"], Param::Text("boost.out".into()));
+    // not a port of the block: a name of the user's own
+    assert_eq!(d.blocks[3].params["tag"], Param::Text("g.mine".into()));
+    assert_eq!(d.blocks[4].params["on"], Param::Text("boost".into()));
+    assert_eq!(d.publish, Some(vec!["boost.out".into(), "g.mine".into()]));
+}
+
+#[test]
+fn rename_block_refuses_a_bad_or_taken_id_and_is_atomic() {
+    let mut ws = ws_with_a("rename-bad");
+    ws.edit("a", None, &const_out()).unwrap();
+    let before = ws.get("a").unwrap();
+    let say = |ws: &mut Workspace, ops: &[Op]| ws.edit("a", None, ops).unwrap_err().to_string();
+    assert_eq!(say(&mut ws, &[rename("c", "o")]), "block o: duplicate id");
+    assert_eq!(
+        say(&mut ws, &[rename("c", "A b")]),
+        "block `A b`: id must match [a-z][a-z0-9_]*"
+    );
+    assert_eq!(say(&mut ws, &[rename("zz", "k")]), "no block `zz`");
+    say(&mut ws, &[rename("c", "k"), rename("o", "k")]);
+    assert_eq!(ws.get("a").unwrap(), before);
+    // to its own id: nothing to do
+    ws.edit("a", None, &[rename("c", "c")]).unwrap();
+    assert_eq!(ws.get("a").unwrap().0, before.0);
 }

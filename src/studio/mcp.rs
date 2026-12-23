@@ -84,7 +84,9 @@ struct EditArgs {
     /// Diagram name
     name: String,
     /// Edit operations, applied in order and atomically. Each is an object with an `op` field: \
-    /// add_block {id, type, params?, at?}, remove_block {id}, set_params {id, params} (null removes a param), \
+    /// add_block {id, type, params?, at?}, remove_block {id}, set_disabled {id, disabled} (a disabled block and its wires stay in the file but are not compiled), \
+    /// rename_block {id, to} (the id, its wire ends, `id.port` tags and a breaker's `on`), \
+    /// set_params {id, params} (null removes a param), \
     /// move {id, at: [x, y]}, connect {from: "block.port", to: "block.port"}, disconnect {from, to}, \
     /// set_model {dt?, substeps?, params?: [[name, value]], publish?: [tag]}, \
     /// arrange {layout, ids?, direction?, coords?} (as arrange_diagram), \

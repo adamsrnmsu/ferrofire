@@ -33,6 +33,16 @@ pub enum Op {
     RemoveBlock {
         id: String,
     },
+    /// Leave the block and its wires out of the compiled model; the file keeps them.
+    SetDisabled {
+        id: String,
+        disabled: bool,
+    },
+    /// Change a block's id everywhere the diagram names it.
+    RenameBlock {
+        id: String,
+        to: String,
+    },
     /// `None` removes the param.
     SetParams {
         id: String,
@@ -312,16 +322,19 @@ fn connect(d: &mut Diagram, from: &str, to: &str) -> Result<(), WsError> {
     Ok(())
 }
 
+/// `id` can be given to a new block of `d`.
+fn free_id(d: &Diagram, id: &str) -> Result<(), WsError> {
+    if !is_id(id) {
+        return Err(bad(format!("block `{id}`: id must match [a-z][a-z0-9_]*")));
+    }
+    if d.blocks.iter().any(|x| x.id == id) {
+        return Err(bad(format!("block {id}: duplicate id")));
+    }
+    Ok(())
+}
+
 fn add_block(d: &mut Diagram, b: Block) -> Result<(), WsError> {
-    if !is_id(&b.id) {
-        return Err(bad(format!(
-            "block `{}`: id must match [a-z][a-z0-9_]*",
-            b.id
-        )));
-    }
-    if d.blocks.iter().any(|x| x.id == b.id) {
-        return Err(bad(format!("block {}: duplicate id", b.id)));
-    }
+    free_id(d, &b.id)?;
     if b.at.is_some_and(|a| !finite(&a)) {
         return Err(bad(format!("block {}: position must be finite", b.id)));
     }
@@ -336,6 +349,68 @@ fn remove_block(d: &mut Diagram, id: &str) -> Result<(), WsError> {
     let p = format!("{id}.");
     d.wires
         .retain(|w| !w.from.starts_with(&p) && !w.to.starts_with(&p));
+    Ok(())
+}
+
+/// `name` with its `<id>.` prefix changed to `to.`, when what follows is one of `ids`' `ports`.
+fn retag(name: &str, id: &str, to: &str, ports: &[String]) -> Option<String> {
+    let port = name.strip_prefix(id)?.strip_prefix('.')?;
+    ports
+        .iter()
+        .any(|p| p == port)
+        .then(|| format!("{to}.{port}"))
+}
+
+/// The params of `b` that name block `id`: a `tag` made of it (`id.port`) and a breaker's `on`.
+fn rename_params(b: &mut Block, id: &str, to: &str, ports: &[String]) {
+    if let Some(Param::Text(t)) = b.params.get_mut("tag") {
+        if let Some(new) = retag(t, id, to, ports) {
+            *t = new;
+        }
+    }
+    if b.ty == "breaker" {
+        if let Some(Param::Text(on)) = b.params.get_mut("on") {
+            if on == id {
+                *on = to.into();
+            }
+        }
+    }
+}
+
+/// The wire ends `id.port` become `to.port`.
+fn rename_ends(d: &mut Diagram, id: &str, to: &str) {
+    for w in &mut d.wires {
+        for end in [&mut w.from, &mut w.to] {
+            if let Some((_, port)) = end.split_once('.').filter(|e| e.0 == id) {
+                *end = format!("{to}.{port}");
+            }
+        }
+    }
+}
+
+fn rename_block(d: &mut Diagram, id: &str, to: &str) -> Result<(), WsError> {
+    let b = block(d, id)?.clone();
+    if id == to {
+        return Ok(());
+    }
+    free_id(d, to)?;
+    // the names a tag can be made of: the block's ports, and the fault tag of an industrial device
+    let mut ports: Vec<String> = block_ports(d, &b)
+        .map_err(bad)?
+        .into_iter()
+        .map(|p| p.0)
+        .collect();
+    ports.push("fault".into());
+    block(d, id)?.id = to.into();
+    d.blocks
+        .iter_mut()
+        .for_each(|b| rename_params(b, id, to, &ports));
+    rename_ends(d, id, to);
+    for t in d.publish.iter_mut().flatten() {
+        if let Some(new) = retag(t, id, to, &ports) {
+            *t = new;
+        }
+    }
     Ok(())
 }
 
@@ -423,7 +498,17 @@ fn apply(d: &mut Diagram, op: &Op) -> Result<Option<Vec<Moved>>, WsError> {
     match op {
         Op::Arrange(req) => arrange(d, req).map(Some),
         Op::SetProgram { .. } | Op::ImportTc6 { .. } => program_op(d, op).map(|()| None),
+        Op::SetDisabled { .. } | Op::RenameBlock { .. } => id_op(d, op).map(|()| None),
         _ => block_op(d, op).map(|()| None),
+    }
+}
+
+/// The ops on a block that is already there, by its id alone.
+fn id_op(d: &mut Diagram, op: &Op) -> Result<(), WsError> {
+    match op {
+        Op::SetDisabled { id, disabled } => block(d, id).map(|b| b.disabled = *disabled),
+        Op::RenameBlock { id, to } => rename_block(d, id, to),
+        _ => unreachable!("id_op: {op:?}"),
     }
 }
 
@@ -447,6 +532,7 @@ fn block_op(d: &mut Diagram, op: &Op) -> Result<(), WsError> {
                 ty: ty.clone(),
                 params: params.clone(),
                 at: *at,
+                disabled: false,
             },
         ),
         Op::RemoveBlock { id } => remove_block(d, id),

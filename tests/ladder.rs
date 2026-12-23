@@ -162,6 +162,7 @@ programs:
         )]
         .into(),
         at: None,
+        disabled: false,
     };
     let names: Vec<_> = block_ports(&d, &b)
         .unwrap()

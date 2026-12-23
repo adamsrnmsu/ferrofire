@@ -18,6 +18,7 @@ fn diag(blocks: &[(&str, &str)], wires: &[(&str, &str)]) -> Diagram {
                 ty: ty.to_string(),
                 params: BTreeMap::new(),
                 at: None,
+                disabled: false,
             })
             .collect(),
         wires: (wires.iter())
