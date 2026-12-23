@@ -302,6 +302,23 @@ impl Store {
         lock(&self.0).queue.get(tag).copied()
     }
 
+    /// The value of `tag` and the one queued for it, under one lock: no write lands in between. `None`: no such tag.
+    pub fn value_and_queued(&self, tag: &str) -> Option<(Value, Option<Value>)> {
+        let s = lock(&self.0);
+        Some((s.get(tag)?, s.queue.get(tag).copied()))
+    }
+
+    /// Show `f` the value of `tag` and the one queued for it, and queue what it returns, all under one lock: no other write is
+    /// queued and none lands in between. `f` must not call the store. An unknown tag or a value of the wrong kind queues nothing.
+    pub fn update(&self, tag: &str, f: impl FnOnce(Value, Option<Value>) -> Option<Value>) {
+        let mut s = lock(&self.0);
+        let Some(now) = s.get(tag) else { return };
+        let queued = s.queue.get(tag).copied();
+        if let Some(v) = f(now, queued).filter(|v| kind_of(*v) == kind_of(now)) {
+            s.enqueue(tag, v);
+        }
+    }
+
     /// A number the provider published for `point` (`true`/`false` arrive as 1/0). A number that is not 0 or 1 for a binary
     /// point, or any value for an unknown point, is dropped and counted.
     /// ponytail: the datagram receiver hands over f64, so `true` for an analog point lands as 1.0 instead of being dropped.
@@ -872,6 +889,28 @@ mod tests {
         s.write("to", Value::Analog(1.0)).unwrap();
         let tags: Vec<_> = s.pending(0).into_iter().map(|(t, _, _)| t).collect();
         assert_eq!(tags, ["tb", "ta", "to"]);
+    }
+
+    #[test]
+    fn update_shows_both_values_and_queues_the_answer_of_the_right_kind() {
+        let s = store();
+        s.write("n", Value::Analog(5.0)).unwrap();
+        let was = s.get("n").unwrap();
+        let seen = Some((was, Some(Value::Analog(5.0))));
+        assert_eq!(s.value_and_queued("n"), seen);
+        let mut shown = None;
+        s.update("n", |now, queued| {
+            shown = Some((now, queued));
+            Some(Value::Analog(8.0))
+        });
+        assert_eq!(shown, seen);
+        assert_eq!(s.queued("n"), Some(Value::Analog(8.0)));
+        s.update("n", |_, _| None);
+        s.update("n", |_, _| Some(Value::Binary(true)));
+        assert_eq!(s.queued("n"), Some(Value::Analog(8.0)));
+        assert_eq!(s.value_and_queued("nope"), None);
+        s.update("nope", |_, _| panic!("no such tag"));
+        assert!(!s.is_queued("nope"));
     }
 
     #[test]

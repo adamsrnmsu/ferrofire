@@ -193,13 +193,23 @@ impl Out {
     /// every poll. A write still queued for the tag has not landed, so the tag is judged once it has. The caller ends the
     /// write with `echo.sent_ok` (given what `due` returned) or `echo.sent_failed`.
     pub fn due(&mut self, store: &Store, tag: &str, key: impl Fn(Value) -> Value) -> Option<Value> {
-        match (store.get(tag), store.queued(tag)) {
-            (Some(now), None) => {
-                self.wrote = None; // what this session queued has landed: a queued value from now on is somebody else's
-                self.echo.due(key(now))
-            }
-            _ => None,
+        let (now, queued) = store.value_and_queued(tag)?;
+        self.judge(now, queued, key)
+    }
+
+    /// `due` for a tag that holds `now` with `queued` waiting. Both must come from one look at the store: a polled value that
+    /// lands between two looks leaves the old value with nothing queued, which reads as a local change.
+    fn judge(
+        &mut self,
+        now: Value,
+        queued: Option<Value>,
+        key: impl Fn(Value) -> Value,
+    ) -> Option<Value> {
+        if queued.is_some() {
+            return None;
         }
+        self.wrote = None; // what this session queued has landed: a queued value from now on is somebody else's
+        self.echo.due(key(now))
     }
 
     /// A poll read `v` for this output; `wire` is that value as the wire carried it. A local change wins: one that has
@@ -213,23 +223,20 @@ impl Out {
         wire: Value,
         key: impl Fn(Value) -> Value,
     ) -> Option<Value> {
-        if let Some(local) = self.due(store, tag, &key) {
-            return Some(local);
-        }
-        let queued = store.queued(tag);
-        let ours = |q: &Value| self.wrote.as_ref().is_some_and(|w| same(w, q));
-        let theirs = queued.as_ref().is_some_and(|q| !ours(q));
-        if theirs || !self.echo.polled(wire) {
-            return None;
-        }
-        let held = queued.or_else(|| store.get(tag));
-        if !held.is_some_and(|now| same(&key(now), &wire)) {
-            // a protocol write that landed since `queued` was read stays
-            if store.write_if_queued(tag, v, queued) == Ok(true) {
-                self.wrote = Some(v);
+        let mut local = None;
+        store.update(tag, |now, queued| {
+            local = self.judge(now, queued, &key);
+            let theirs = queued.is_some_and(|q| !self.wrote.is_some_and(|w| same(&w, &q)));
+            if local.is_some() || theirs || !self.echo.polled(wire) {
+                return None;
             }
-        }
-        None
+            if same(&key(queued.unwrap_or(now)), &wire) {
+                return None;
+            }
+            self.wrote = Some(v);
+            self.wrote
+        });
+        local
     }
 }
 
@@ -664,6 +671,55 @@ mod tests {
             poll.join().unwrap();
             assert_eq!(s.queued("t"), Some(Analog(9.0)));
         }
+    }
+
+    /// Run `f` on a store with one tag `t` while another thread ends one scan cycle after the other.
+    fn while_scanning<T>(f: impl FnOnce(&Store) -> T) -> T {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        let (s, stop) = (store(&[("t", Analog(0.0))]), AtomicBool::new(false));
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !stop.load(Relaxed) {
+                    s.apply_internal();
+                }
+            });
+            let out = f(&s);
+            stop.store(true, Relaxed);
+            out
+        })
+    }
+
+    #[test]
+    fn a_polled_value_is_never_due_whenever_it_lands() {
+        let sent = while_scanning(|s| {
+            let mut o = Out::new(Analog(0.0));
+            (1..100_000).find_map(|i| {
+                let v = Analog(f64::from(i));
+                o.polled(s, "t", v, v, |v| v)
+                    .or_else(|| o.due(s, "t", |v| v))
+                    .map(|old| (i, old))
+            })
+        });
+        assert_eq!(sent, None, "(poll, the old value sent back to the device)");
+    }
+
+    #[test]
+    fn a_local_write_that_lands_during_a_poll_is_sent() {
+        let lost = while_scanning(|s| {
+            let mut o = Out::new(Analog(0.0));
+            (1..100_000).find(|&i| {
+                let (local, polled) = (Analog(f64::from(i)), Analog(-f64::from(i)));
+                s.write("t", local).unwrap();
+                let at_poll = o.polled(s, "t", polled, polled, |v| v);
+                while s.is_queued("t") {
+                    std::hint::spin_loop();
+                }
+                let sent = at_poll.or_else(|| o.due(s, "t", |v| v));
+                o.echo.put_ok(local);
+                sent != Some(local)
+            })
+        });
+        assert_eq!(lost, None, "the write a poll replaced");
     }
 
     #[test]
