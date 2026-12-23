@@ -276,11 +276,10 @@ jobs:
           printf '[profile.release.package.ferrofire]\nopt-level = 1\n' > .cargo/config.toml
       # Unit and integration tests in one call, so the crate compiles once (the studio binary is built along with them).
       # Threads and timing limits: profile ci-macos in .config/nextest.toml. Each test is its own process. Doc tests do not
-      # run (--lib and --test name none). tests/ports.rs is not in the list: it hung under RUST_TEST_THREADS=1, which this
-      # job no longer sets; it has not been tried on macOS since.
+      # run (--lib and --test name none).
       - name: Unit and integration tests that run on macOS
         run: >-
-          cargo nextest run --profile ci-macos --release --locked --lib --test bench --test it_misc --test it_proto --test bennu --test cli --test diagram --test dnp3_golden --test explain --test feeder --test feeder_log --test gt --test helics --test hil_diagram --test hil_fd --test iccp_net --test iec104_master --test iec61850_net --test lu --test modbus_emfile --test modbus_golden --test modbus_net --test netns --test pull --test robust --test scpi_client --test scpi_golden --test scpi_hislip --test scpi_net --test scpi_transport_golden --test simulink --test snapshots --test studio_hw --test studio_run --test studio_workspace --test trace --test water --test waterway
+          cargo nextest run --profile ci-macos --release --locked --lib --test bench --test it_misc --test it_proto --test bennu --test cli --test diagram --test dnp3_golden --test explain --test feeder --test feeder_log --test gt --test helics --test hil_diagram --test hil_fd --test iccp_net --test iec104_master --test iec61850_net --test lu --test modbus_emfile --test modbus_golden --test modbus_net --test netns --test ports --test pull --test robust --test scpi_client --test scpi_golden --test scpi_hislip --test scpi_net --test scpi_transport_golden --test simulink --test snapshots --test studio_hw --test studio_run --test studio_workspace --test trace --test water --test waterway
           -E 'not (test(=fd::input::tests::serve_receives_from_a_multicast_group) | test(=fd::net::tests::a_serial_port_is_opened_again_after_its_session_ends) | test(=hw::device::tests::the_thread_polls_at_its_period_and_a_disarm_does_not_wait_for_the_next_one) | test(=hw::device::tests::a_watchdog_device_is_rewritten_every_200_ms_whatever_the_period) | test(=step_time_and_overruns_are_reported))'
       - name: Prune workspace artefacts from the cache
         id: prune

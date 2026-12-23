@@ -12,6 +12,8 @@ fn child_takes_ports() {
     if std::env::var_os("FF_PORTS_CHILD").is_none() {
         return;
     }
+    // on one test thread libtest leaves "test child_takes_ports ... " on the line, and the parent waits for the lost port
+    println!();
     for _ in 0..20 {
         println!("PORT {}", common::ports::free_port());
     }
