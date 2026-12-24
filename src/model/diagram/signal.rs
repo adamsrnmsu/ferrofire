@@ -73,7 +73,7 @@ pub(super) fn positive(b: &Block) -> Result<(), String> {
         "pid" => &["tf"],
         "zoh" => &["period"],
         // a block only has its own
-        "sensor" | "actuator" | "belt" => &[
+        "sensor" | "actuator" | "belt" | "motor" => &[
             "t",
             "step",
             "drift_rate",
@@ -83,6 +83,8 @@ pub(super) fn positive(b: &Block) -> Result<(), String> {
             "accel_s",
             "pitch",
             "eye_window",
+            "start_s",
+            "stop_s",
         ],
         _ => &[],
     };

@@ -1,5 +1,6 @@
 //! Lowering of the water blocks: every tank is a state whose ODE sums the flows touching it, every link (a valve
 //! for now) is an expression over the heads at its two ends, and a wiring pass first checks that links join nodes.
+//! With a `dosing` block in the diagram every tank also holds a chlorine mass (g), well mixed, that moves with the flows.
 
 use super::freq::{opt, out, out_as};
 use super::{
@@ -29,11 +30,13 @@ pub(super) fn is_fluid(ty: &str) -> bool {
         "tank"
             | "reservoir"
             | "valve"
+            | "pump"
             | "spillway_gate"
             | "weir"
             | "turbine"
             | "miter_gate"
             | "vessel"
+            | "dosing"
     )
 }
 
@@ -42,23 +45,27 @@ fn is_node(ty: &str) -> bool {
     matches!(ty, "tank" | "reservoir")
 }
 
-/// Links join two nodes; a vessel has no fluid terminals and is none.
+/// Links join two nodes; a vessel has no fluid terminals and a dosing block only one, so neither is a link.
 fn is_link(ty: &str) -> bool {
-    is_fluid(ty) && !is_node(ty) && ty != "vessel"
+    is_fluid(ty) && !is_node(ty) && !matches!(ty, "vessel" | "dosing")
 }
+
+/// The params of each block type that must be positive.
+const POSITIVE: [(&str, &[&str]); 9] = [
+    ("dosing", &["max_rate"]),
+    ("tank", &["area", "depth"]),
+    ("valve", &["cv", "stroke_s"]),
+    ("pump", &["shutoff_head", "rated_head", "rated_flow"]),
+    ("spillway_gate", &["width", "max_open", "stroke_s", "cd"]),
+    ("weir", &["length", "cw"]),
+    ("vessel", &["length", "speed"]),
+    ("turbine", &["q_max", "h_rated"]),
+    ("miter_gate", &["cv_open", "stroke_s"]),
+];
 
 /// The first param of `b` that must be positive and is not.
 fn non_positive(b: &Block) -> Option<&'static str> {
-    let positive: &[&str] = match b.ty.as_str() {
-        "tank" => &["area", "depth"],
-        "valve" => &["cv", "stroke_s"],
-        "spillway_gate" => &["width", "max_open", "stroke_s", "cd"],
-        "weir" => &["length", "cw"],
-        "vessel" => &["length", "speed"],
-        "turbine" => &["q_max", "h_rated"],
-        "miter_gate" => &["cv_open", "stroke_s"],
-        _ => &[],
-    };
+    let (_, positive) = POSITIVE.iter().find(|p| p.0 == b.ty)?;
     (positive.iter().copied()).find(|p| num(b, p).is_some_and(|v| v <= 0.0))
 }
 
@@ -99,12 +106,19 @@ pub(super) fn check(b: &Block) -> Result<(), String> {
     }
 }
 
-/// The first of `eta` and `max_head` that is out of range, with its message.
+/// The first of `eta` and the params that must not be negative that is out of range, with its message.
 fn out_of_range(b: &Block) -> Option<(&'static str, &'static str)> {
-    if num(b, "max_head").is_some_and(|h| h < 0.0) {
-        return Some(("max_head", "must be at least 0"));
+    let negative = |p: &&str| num(b, p).is_some_and(|v| v < 0.0);
+    if let Some(p) = ["max_head", "chlorine", "decay"].into_iter().find(negative) {
+        return Some((p, "must be at least 0"));
     }
     (num(b, "eta").is_some_and(|e| e <= 0.0 || e > 1.0)).then_some(("eta", "must be within (0, 1]"))
+}
+
+/// A pump's head must fall as its flow rises.
+fn rising_curve(b: &Block) -> Option<(&'static str, &'static str)> {
+    let rated = num(b, "rated_head")?;
+    (rated >= num(b, "shutoff_head")?).then_some(("rated_head", "must be below shutoff_head"))
 }
 
 fn check_params(b: &Block) -> Result<(), String> {
@@ -112,7 +126,7 @@ fn check_params(b: &Block) -> Result<(), String> {
     if let Some(p) = non_positive(b) {
         return bad(p, "must be greater than 0");
     }
-    if let Some((p, m)) = out_of_range(b) {
+    if let Some((p, m)) = out_of_range(b).or_else(|| rising_curve(b)) {
         return bad(p, m);
     }
     let (top, label) = match b.ty.as_str() {
@@ -183,6 +197,15 @@ impl<'a> Hyd<'a> {
             };
             if a.id == b.id {
                 return Err(format!("block {}: `a` and `b` both reach {}", l.id, a.id));
+            }
+        }
+        for b in d.blocks.iter().filter(|b| b.ty == "dosing") {
+            let at = hyd.node.get(&format!("{}.w", b.id));
+            if !at.is_some_and(|n| n.ty == "tank") {
+                return Err(format!(
+                    "block {}: fluid terminal `w` must be wired to a tank",
+                    b.id
+                ));
             }
         }
         Ok(hyd)
@@ -275,12 +298,19 @@ fn gate_slope(cd: f64, width: f64, max_open: f64) -> f64 {
     orifice.max(weir)
 }
 
+/// `k` of a pump's curve `H = shutoff_head * n^2 - k * Q^2`, through its rated point at `n = 1`.
+fn pump_k(b: &Block) -> f64 {
+    let n = |k| num(b, k).expect("validated");
+    (n("shutoff_head") - n("rated_head")) / (n("rated_flow") * n("rated_flow"))
+}
+
 /// The bound on `d flow / d head` of link `b`, from the linear segment each flow has below `H_LIN`.
 fn slope(b: &Block, hyd: &Hyd) -> f64 {
     let n = |k| num(b, k).expect("validated");
     let lin = H_LIN.sqrt();
     match b.ty.as_str() {
         "valve" => n("cv") / lin,
+        "pump" => 1.0 / (pump_k(b).sqrt() * lin),
         "miter_gate" => n("cv_open") / lin,
         "turbine" => n("q_max") / (n("h_rated") * H_LIN).sqrt(),
         "spillway_gate" => {
@@ -291,7 +321,8 @@ fn slope(b: &Block, hyd: &Hyd) -> f64 {
     }
 }
 
-/// Forward Euler on `level' = sum(flow) / area` is stable while `h * sum(k) / area < 1`.
+/// Forward Euler on `level' = sum(flow) / area` is stable while `h * sum(k) / area < 1`; a tank's chlorine `decay`
+/// (per hour) is held to `h * decay / 3600 < 1` in the same way.
 fn check_stability(d: &Diagram, hyd: &Hyd) -> Result<(), String> {
     let substeps = d.substeps.unwrap_or(1);
     let h = d.dt / substeps as f64;
@@ -304,6 +335,7 @@ fn check_stability(d: &Diagram, hyd: &Hyd) -> Result<(), String> {
             .map(|(l, _)| slope(l, hyd))
             .sum();
         let area = num(t, "area").expect("validated");
+        let k = k.max(area * num(t, "decay").unwrap_or(0.0) / 3600.0);
         if h * k / area >= 1.0 {
             let n = (d.dt * k / area).floor() as usize + 1;
             return Err(format!(
@@ -332,20 +364,20 @@ fn powered(drv: &Drivers, b: &Block, rate: String) -> String {
     }
 }
 
-fn tank(d: &Diagram, hyd: &Hyd, drv: &Drivers, t: &Block, doc: &mut Doc) {
-    let x = format!("{}.level", t.id);
+/// The net flow (m³/s) into tank `t`, the numerator of its level ODE.
+fn net(d: &Diagram, hyd: &Hyd, drv: &Drivers, t: &Block) -> String {
     let flow = |port, sign| {
         hyd.links(d, t, port)
             .map(|l| format!(" {sign} {}.flow", l.id))
             .collect::<String>()
     };
     let inflow = driver(t, drv, "inflow").unwrap_or_else(|| "0".into());
-    let f = format!(
-        "(({inflow}){}{}) / {}",
-        flow("b", '+'),
-        flow("a", '-'),
-        num_text(t, "area")
-    );
+    format!("(({inflow}){}{})", flow("b", '+'), flow("a", '-'))
+}
+
+fn tank(d: &Diagram, hyd: &Hyd, drv: &Drivers, t: &Block, dosed: Option<f64>, doc: &mut Doc) {
+    let x = format!("{}.level", t.id);
+    let f = format!("{} / {}", net(d, hyd, drv, t), num_text(t, "area"));
     let init = format!("{:?}", num(t, "init").expect("validated"));
     signal::ode(doc, &x, init, f);
     let depth = num(t, "depth").expect("validated");
@@ -353,6 +385,98 @@ fn tank(d: &Diagram, hyd: &Hyd, drv: &Drivers, t: &Block, doc: &mut Doc) {
     (s.1.min, s.1.max) = (Some(0.0), Some(depth));
     out(doc, t, "head", format!("({} + {x})", opt(t, "elev", 0.0)));
     bin(doc, t, "full", format!("{x} >= {depth:?} - 0.01"));
+    if let Some(h) = dosed {
+        chlorine(d, hyd, drv, t, h, doc);
+    }
+}
+
+/// The water (m³) a tank's chlorine is mixed in: what it holds, but no less than 1 cm of depth. `min` keeps the
+/// unclamped level of an integrator stage from counting water a full tank spills.
+fn mixed(t: &Block) -> String {
+    let (area, depth) = (num_text(t, "area"), num_text(t, "depth"));
+    format!("{area} * max(min({}.level, {depth}), {H_LIN:?})", t.id)
+}
+
+/// The water (m³/s) a full tank spills: its net inflow, and nothing below `depth`.
+fn spill(d: &Diagram, hyd: &Hyd, drv: &Drivers, t: &Block) -> String {
+    format!(
+        "({}.level >= {} ? max({}, 0) : 0)",
+        t.id,
+        num_text(t, "depth"),
+        net(d, hyd, drv, t)
+    )
+}
+
+/// The concentration (mg/L) of the water leaving node `n`. A tank never loses more chlorine in one step `h` than it
+/// holds: its mixing volume is at least what flows out in that step.
+fn carried(d: &Diagram, hyd: &Hyd, drv: &Drivers, n: &Block, h: f64) -> String {
+    if n.ty == "reservoir" {
+        return format!("({})", opt(n, "chlorine", 0.0));
+    }
+    let out = |port, sign| {
+        hyd.links(d, n, port)
+            .map(|l| format!(" + max({sign}{}.flow, 0)", l.id))
+            .collect::<String>()
+    };
+    let drawn = driver(n, drv, "inflow").map_or("0".into(), |w| format!("max(-({w}), 0)"));
+    let spilled = spill(d, hyd, drv, n);
+    let leaving = format!("({drawn} + {spilled}{}{})", out("a", ""), out("b", "-"));
+    format!(
+        "({}.chlorine_mass / max({}, {h:?} * {leaving}))",
+        n.id,
+        mixed(n)
+    )
+}
+
+/// The chlorine (g/s) the links bring into tank `t`: each carries its flow at the concentration of its upstream node.
+fn transported(d: &Diagram, hyd: &Hyd, drv: &Drivers, t: &Block, h: f64) -> String {
+    let c = |l, port| carried(d, hyd, drv, hyd.at(l, port), h);
+    let term = |port, sign| {
+        hyd.links(d, t, port)
+            .map(|l| {
+                let (a, b) = (c(l, "a"), c(l, "b"));
+                format!(" {sign} {0}.flow * ({0}.flow > 0 ? {a} : {b})", l.id)
+            })
+            .collect::<String>()
+    };
+    format!("{}{}", term("b", '+'), term("a", '-'))
+}
+
+/// The chlorine state of tank `t`: dose in, links in and out, first-order decay, and what leaves with water drawn by a
+/// negative `inflow` or spilled by a full tank. A positive `inflow` brings none.
+fn chlorine(d: &Diagram, hyd: &Hyd, drv: &Drivers, t: &Block, h: f64, doc: &mut Doc) {
+    let mass = format!("{}.chlorine_mass", t.id);
+    let dose: String = (d.blocks.iter())
+        .filter(|b| b.ty == "dosing" && hyd.at(b, "w").id == t.id)
+        .map(|b| format!(" + {}.rate", b.id))
+        .collect();
+    let c = carried(d, hyd, drv, t, h);
+    let drawn = driver(t, drv, "inflow").map_or(String::new(), |w| format!(" + min({w}, 0) * {c}"));
+    let f = format!(
+        "0{dose}{}{drawn} - {} * {c} - {:?} * {mass}",
+        transported(d, hyd, drv, t, h),
+        spill(d, hyd, drv, t),
+        num(t, "decay").unwrap_or(0.0) / 3600.0
+    );
+    signal::ode(doc, &mass, "0".into(), f);
+    out(doc, t, "chlorine", format!("{mass} / ({})", mixed(t)));
+}
+
+/// A dosing pump feeding a tank: `dose` (g/s) within `[0, max_rate]` while `enable`, and the grams it has fed.
+fn dosing(drv: &Drivers, b: &Block, doc: &mut Doc) {
+    let dose = driver(b, drv, "dose").expect("a required input is wired");
+    let rate = format!("clamp({dose}, 0, {})", num_text(b, "max_rate"));
+    let rate = match driver(b, drv, "enable") {
+        Some(e) => format!("(({e}) != 0 ? {rate} : 0)"),
+        None => rate,
+    };
+    out(doc, b, "rate", rate);
+    signal::ode(
+        doc,
+        &format!("{}.total", b.id),
+        "0".into(),
+        format!("{}.rate", b.id),
+    );
 }
 
 fn reservoir(drv: &Drivers, r: &Block, doc: &mut Doc) -> Result<(), String> {
@@ -384,6 +508,41 @@ fn valve(hyd: &Hyd, drv: &Drivers, v: &Block, doc: &mut Doc) {
         hyd.out_ok(v)
     );
     out(doc, v, "flow", flow);
+}
+
+/// The efficiency of the `motor` block wired straight into pump `p`'s `speed`, else 1.
+fn motor_eta(d: &Diagram, drv: &Drivers, p: &Block) -> f64 {
+    let from = drv.get(&format!("{}.speed", p.id));
+    let id = from.and_then(|(w, _)| w.split_once('.')).map(|w| w.0);
+    (d.blocks.iter())
+        .find(|b| Some(b.id.as_str()) == id && b.ty == "motor")
+        .and_then(|m| num(m, "eta"))
+        .unwrap_or(1.0)
+}
+
+/// A pump lifts `a` to `b` on the curve `H = shutoff_head * n^2 - k * Q^2`, `H = hb - ha`, `n` its speed; the check
+/// valve passes nothing from `b` to `a`.
+fn pump(d: &Diagram, hyd: &Hyd, drv: &Drivers, p: &Block, doc: &mut Doc) {
+    let speed = driver(p, drv, "speed").expect("a required input is wired");
+    let (n, dh) = (format!("max({speed}, 0)"), hyd.dh(p));
+    let head = format!("({} * {n} * {n} + {dh})", num_text(p, "shutoff_head"));
+    let flow = format!(
+        "{} / sqrt({:?}) * {}",
+        sqp(&head),
+        pump_k(p),
+        has(hyd.at(p, "a"))
+    );
+    out(doc, p, "flow", flow);
+    let power = format!(
+        "{RHO:?} * {G:?} * {}.flow * max(-{dh}, 0) / ({} * {:?}) / 1e6",
+        p.id,
+        opt(p, "eta", 0.8),
+        motor_eta(d, drv, p)
+    );
+    out(doc, p, "p_mw", power);
+    bin(doc, p, "running", format!("{n} > 0"));
+    let status = format!("({n} > 0 ? ({}.flow > 0 ? 1 : 2) : 0)", p.id);
+    out(doc, p, "status", status);
 }
 
 /// `ha - crest`, the head over a one-way link's sill.
@@ -508,9 +667,10 @@ fn vessel(drv: &Drivers, v: &Block, doc: &mut Doc) {
 }
 
 /// Lower one link or vessel.
-fn link(hyd: &Hyd, drv: &Drivers, b: &Block, doc: &mut Doc) {
+fn link(d: &Diagram, hyd: &Hyd, drv: &Drivers, b: &Block, doc: &mut Doc) {
     match b.ty.as_str() {
         "valve" => valve(hyd, drv, b, doc),
+        "pump" => pump(d, hyd, drv, b, doc),
         "spillway_gate" => spillway(hyd, drv, b, doc),
         "weir" => weir(hyd, b, doc),
         "turbine" => turbine(hyd, drv, b, doc),
@@ -522,11 +682,15 @@ fn link(hyd: &Hyd, drv: &Drivers, b: &Block, doc: &mut Doc) {
 pub(super) fn lower(d: &Diagram, drv: &Drivers, doc: &mut Doc) -> Result<(), String> {
     let hyd = Hyd::new(d)?;
     check_stability(d, &hyd)?;
+    // chlorine is tracked only with a dosing block, so every other diagram lowers as before
+    let dosed =
+        (d.blocks.iter().any(|b| b.ty == "dosing")).then(|| d.dt / d.substeps.unwrap_or(1) as f64);
     for b in d.blocks.iter().filter(|b| is_fluid(&b.ty)) {
         match b.ty.as_str() {
-            "tank" => tank(d, &hyd, drv, b, doc),
+            "tank" => tank(d, &hyd, drv, b, dosed, doc),
+            "dosing" => dosing(drv, b, doc),
             "reservoir" => reservoir(drv, b, doc)?,
-            _ => link(&hyd, drv, b, doc),
+            _ => link(d, &hyd, drv, b, doc),
         }
     }
     Ok(())
