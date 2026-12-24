@@ -192,6 +192,8 @@ function moveTab(e: React.KeyboardEvent<HTMLElement>, tab: Tab, set: (t: Tab) =>
 export function RangePanel({ state, host, sync = {}, arm }: { state: RangeState; host: string | undefined; sync?: SyncState; arm?: ArmCtl }) {
   const [tab, setTab] = useState<Tab>("Node");
   const [runs, setRuns] = useState<Record<string, Run>>({});
+  // the host whose IEC 104 box is ticked: the choice never carries over to another host
+  const [iecHost, setIecHost] = useState<string>();
   const n = state.range?.nodes.find((x) => x.host === host);
   if (!n) {
     return (
@@ -203,7 +205,7 @@ export function RangePanel({ state, host, sync = {}, arm }: { state: RangeState;
   const run = () => {
     const h = n.host;
     setRuns((r) => ({ ...r, [h]: "running" }));
-    rangeApi.test(h).then(
+    rangeApi.test(h, true, iecHost === h).then(
       (result) => setRuns((r) => ({ ...r, [h]: { result } })),
       (e: unknown) => setRuns((r) => ({ ...r, [h]: { error: errText(e) } })),
     );
@@ -218,7 +220,7 @@ export function RangePanel({ state, host, sync = {}, arm }: { state: RangeState;
         ))}
       </div>
       <div role="tabpanel" id="rpanel" aria-labelledby={`rtab-${tab}`} aria-label={tab}>
-        {tab === "Node" ? <NodeTab n={n} state={state} /> : tab === "Sync" ? <SyncTab host={n.host} sync={sync} /> : tab === "Arm" ? <ArmTab key={n.host} n={n} state={state} arm={arm} /> : <TestTab host={n.host} connected={state.connected} runs={runs} run={run} onSync={() => setTab("Sync")} />}
+        {tab === "Node" ? <NodeTab n={n} state={state} /> : tab === "Sync" ? <SyncTab host={n.host} sync={sync} /> : tab === "Arm" ? <ArmTab key={n.host} n={n} state={state} arm={arm} /> : <TestTab host={n.host} connected={state.connected} runs={runs} run={run} onSync={() => setTab("Sync")} iec={n.endpoints.protocols.some(([p]) => p === "iec104" || p === "iec60870-5-104") ? { on: iecHost === n.host, set: (on) => setIecHost(on ? n.host : undefined) } : undefined} />}
       </div>
     </RangeFrame>
   );

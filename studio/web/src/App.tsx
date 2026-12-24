@@ -3,6 +3,7 @@ import { api, type Issue } from "./api";
 import { ArrangeMenu, GeographicDialog, keepInView } from "./ArrangeMenu";
 import { inField, LadderContext, plcWithProgram } from "./BlockMenu";
 import { Ladder } from "./LadderDialog";
+import { DevicesDialog } from "./DevicesDialog";
 import { Bundle, useBundle } from "./Bundle";
 import { Canvas } from "./Canvas";
 import { HardwareAsk, HardwareToggle } from "./HardwareDialog";
@@ -128,6 +129,8 @@ export function App() {
   const hwShown = !rangeMode && !!state.open && !state.run && hasHardware;
   const [asking, setAsking] = useState(false);
   const [coords, setCoords] = useState(false);
+  const [devices, setDevices] = useState(false);
+  useEffect(() => setDevices(false), [canvas, running]);
   // a dialog goes when its button does, and does not come back with it
   useEffect(() => setAsking(false), [hwShown, running]);
   useEffect(() => setCoords(false), [canvas, running]);
@@ -235,6 +238,11 @@ export function App() {
     <>
       {canvas && <ArrangeMenu picked={picked} subsystems={subsystems} onSubsystems={setSubsystems} onGeographic={() => setCoords(true)} />}
       {!rangeMode && state.open && <Bundle key={state.open.name} {...bundle} />}
+      {canvas && (
+        <button className="btn" onClick={() => setDevices(true)}>
+          Devices…
+        </button>
+      )}
       {!rangeMode && (
         <>
           <button className="btn" onClick={() => setTemplating(true)}>
@@ -386,6 +394,7 @@ export function App() {
       </main>
       {asking && hwShown && <HardwareAsk name={state.open!.name} onChange={setHardware} onClose={() => setAsking(false)} />}
       {coords && canvas && <GeographicDialog picked={picked} onClose={() => setCoords(false)} />}
+      {devices && canvas && <DevicesDialog onClose={() => setDevices(false)} />}
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
       {templating && <TemplateDialog onClose={() => setTemplating(false)} />}
       {ladder && <Ladder key={ladder.block} name={ladder.program} block={ladder.block} onClose={() => setLadder(undefined)} />}

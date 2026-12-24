@@ -453,6 +453,7 @@ fn empty() -> Diagram {
         wires: vec![],
         publish: None,
         programs: Default::default(),
+        devices: vec![],
     }
 }
 

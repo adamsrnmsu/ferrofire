@@ -379,6 +379,7 @@ pub fn solo_model(p: &Program, dt: f64) -> Result<crate::model::Model, String> {
         wires: vec![],
         publish: None,
         programs: BTreeMap::from([("main".into(), p.clone())]),
+        devices: vec![],
     };
     for (name, port) in ext_ports(p) {
         let kind = match p.vars.iter().find(|v| v.name == name).map(|v| v.ty) {

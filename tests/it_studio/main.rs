@@ -7,6 +7,7 @@ mod common;
 mod range_fake;
 
 mod analyze_ptdf;
+mod studio_devices;
 mod studio_suggest;
 mod verification_doc;
 
@@ -34,6 +35,8 @@ mod studio_mcp;
 mod studio_range;
 #[path = "../studio_range_live.rs"]
 mod studio_range_live;
+#[path = "../studio_range_poll.rs"]
+mod studio_range_poll;
 #[path = "../studio_range_safety.rs"]
 mod studio_range_safety;
 #[path = "../studio_tutor.rs"]

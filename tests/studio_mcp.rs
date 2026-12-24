@@ -18,7 +18,7 @@ use std::time::Duration;
 use tokio_stream::StreamExt;
 use tower::ServiceExt as _;
 
-const TOOLS: [&str; 33] = [
+const TOOLS: [&str; 34] = [
     "range_events",
     "range_get",
     "range_test",
@@ -35,6 +35,7 @@ const TOOLS: [&str; 33] = [
     "arrange_diagram",
     "replace_diagram",
     "delete_diagram",
+    "device_configs",
     "validate",
     "simulate",
     "explain",
@@ -1095,4 +1096,42 @@ async fn simulate_and_run_write_tools_take_a_mode_name_and_list_the_modes_when_t
         "{v}"
     );
     ok(&c, "run_stop", json!({"name": "a"})).await;
+}
+
+#[tokio::test]
+async fn device_configs_tool_matches_http() {
+    let st = state(&dir("devices"), None);
+    let a = app(st.clone());
+    let c = client(st).await;
+    let y = "version: 2\ndt: 0.05\nblocks:\n  - {id: i, type: input, params: {tag: i, min: 0, max: 10}}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: i.out, to: o.in}\n";
+    let d = ferrofire::model::diagram::parse(y).unwrap();
+    ok(&c, "create_diagram", json!({"name": "a", "diagram": d})).await;
+    let tags = http_json(&a, "GET", "/api/diagrams/a/devices/tags").await.1;
+    assert_eq!(tags["tags"].as_array().unwrap().len(), 1, "{tags}");
+    assert_eq!(tags["tags"][0]["tag"], "o", "the provider takes no `i`");
+
+    let set = |tag: &str| {
+        let rtu =
+            json!({"name": "r", "kind": "rtu", "protocol": "modbus", "points": [{"tag": tag}]});
+        json!({"name": "a", "ops": [{"op": "set_devices", "devices": [rtu]}]})
+    };
+    let url = "/api/diagrams/a/devices/configs";
+    ok(&c, "edit_diagram", set("o")).await;
+    let v = ok(&c, "device_configs", json!({"name": "a"})).await;
+    let xml = v["configs"]["r"].as_str().unwrap();
+    assert!(xml.contains("<tag>o</tag>"), "{xml}");
+    assert_eq!((StatusCode::OK, v), http_json(&a, "POST", url).await);
+
+    ok(&c, "edit_diagram", set("gone")).await;
+    let (err, text) = tool(&c, "device_configs", json!({"name": "a"})).await;
+    assert!(err && text.contains("gone"), "{text}");
+    let (code, v) = http_json(&a, "POST", url).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{v}");
+
+    // a diagram that does not load has no tags to offer
+    let bad = json!([{"op": "add_block", "id": "g", "type": "gain", "params": {"gain": 2}}]);
+    ok(&c, "edit_diagram", json!({"name": "a", "ops": bad})).await;
+    let (code, v) = http_json(&a, "GET", "/api/diagrams/a/devices/tags").await;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(v["issues"][0]["block"], "g");
 }

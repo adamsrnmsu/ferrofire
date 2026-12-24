@@ -47,14 +47,14 @@ export function HelpText({ kind }: { kind: string }) {
 
 export interface Row { tag: string; note?: string }
 
-/** Rows grouped by element, one line for each tag: the first `shown` (20), then Show all. */
-export function TagRows({ rows, shown = 20 }: { rows: Row[]; shown?: number }) {
+/** Rows grouped by element (not when `flat`), one line for each tag: the first `shown` (20), then Show all. */
+export function TagRows({ rows, shown = 20, flat }: { rows: Row[]; shown?: number; flat?: boolean }) {
   const [all, setAll] = useState(false);
   const list = all ? rows : rows.slice(0, shown);
   return (
     <>
       <ul className="elems">
-        {byElement(list).map(([el, rs]) => (
+        {(flat ? [["", list] as const] : byElement(list)).map(([el, rs]) => (
           <li key={el}>
             {el && (
               <span className="elem">

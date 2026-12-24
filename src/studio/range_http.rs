@@ -5,7 +5,7 @@ use super::http::{blocking, body, refuse, ApiErr, AppState, Res};
 use super::range::{self, Issue, Item, Query, Range, Reach};
 use super::range_arm::{round_trip, same, ArmGate, Claim, Outcome};
 use super::range_live::{provider_of, RangeHub};
-use super::range_test::ladder;
+use super::range_test::{ladder, Poll};
 use axum::body::Bytes;
 use axum::extract::{Path as UrlPath, Query as Params, State};
 use axum::http::StatusCode;
@@ -343,6 +343,7 @@ pub fn test_host(
     hub: &RangeHub,
     r: &Range,
     host: &str,
+    poll: Poll,
 ) -> Result<Value, (StatusCode, &'static str)> {
     if !r.nodes.iter().any(|n| n.host == host) {
         return Err((StatusCode::NOT_FOUND, "the range has no such host"));
@@ -353,15 +354,34 @@ pub fn test_host(
             "Studio opens no socket before Connect: press Connect first",
         ));
     }
-    let steps = ladder(hub, r, host).unwrap_or_default();
+    let steps = ladder(hub, r, host, poll).unwrap_or_default();
     let ok = steps.iter().all(|s| s.ok);
     Ok(json!({ "host": host, "ok": ok, "steps": steps }))
 }
 
-async fn test_node(State(st): State<AppState>, UrlPath(host): UrlPath<String>) -> Res {
+#[derive(Deserialize)]
+struct TestReq {
+    /// Also poll the protocol ports as a master
+    #[serde(default)]
+    poll: bool,
+    /// With `poll`: the IEC 104 ports too
+    #[serde(default)]
+    iec104: bool,
+}
+
+async fn test_node(
+    State(st): State<AppState>,
+    UrlPath(host): UrlPath<String>,
+    Params(q): Params<TestReq>,
+) -> Res {
     let r = st.range.get().ok_or_else(no_range)?;
     let hub = st.range.hub.clone();
-    let v = blocking(move || test_host(&hub, &r, &host)).await?;
+    let poll = match (q.poll, q.iec104) {
+        (false, _) => Poll::Off,
+        (true, false) => Poll::On,
+        (true, true) => Poll::Iec104,
+    };
+    let v = blocking(move || test_host(&hub, &r, &host, poll)).await?;
     v.map(Json).map_err(|(s, e)| refuse(s, e))
 }
 

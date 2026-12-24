@@ -65,7 +65,7 @@ function StepCard({ s, onSync }: { s: TestStep; onSync(): void }) {
           <HelpText kind={s.kind} />
         </>
       )}
-      {s.items.length > 0 && <TagRows rows={s.items.map((i) => ({ tag: i.tag, note: i.error }))} />}
+      {s.items.length > 0 && <TagRows flat={s.step === "poll"} rows={s.items.map((i) => ({ tag: i.tag, note: i.error }))} />}
       {s.kind === "missing_on_provider" && (
         <button className="btn" onClick={onSync}>
           Open the Sync tab
@@ -76,13 +76,22 @@ function StepCard({ s, onSync }: { s: TestStep; onSync(): void }) {
 }
 
 /** One result for each host. Every step shows, in run order, also after a failure. */
-export function TestTab({ host, connected, runs, run, onSync }: { host: string; connected: boolean; runs: Record<string, Run>; run(): void; onSync(): void }) {
+export function TestTab({ host, connected, runs, run, onSync, iec }: { host: string; connected: boolean; runs: Record<string, Run>; run(): void; onSync(): void; iec?: { on: boolean; set(on: boolean): void } }) {
   const r = runs[host];
   const steps = r && r !== "running" && "result" in r ? r.result.steps : [];
   return (
     <>
       <h2>Test</h2>
       <p className="sub">Read-only: connect, query, read every tag and ask the device for its status. Nothing is written.</p>
+      <p className="sub">The test also reads each DNP3 and BACnet port as a master. A device with room for one master may refuse this session or drop its other master.</p>
+      {iec && (
+        <>
+          <label>
+            <input type="checkbox" checked={iec.on} onChange={(e) => iec.set(e.target.checked)} /> Also poll IEC 104
+          </label>
+          <p className="sub">The other IEC 104 master stays connected, but can stop getting periodic reports until it connects again.</p>
+        </>
+      )}
       {!connected && <p className="sub">Connect first: Studio opens no socket before that.</p>}
       <p>
         <button className="btn pri" disabled={!connected || r === "running"} onClick={run}>
@@ -101,7 +110,7 @@ export function TestTab({ host, connected, runs, run, onSync }: { host: string; 
             </p>
           </div>
           {steps.map((s) => (
-            <StepCard key={s.step} s={s} onSync={onSync} />
+            <StepCard key={`${s.step} ${s.endpoint}`} s={s} onSync={onSync} />
           ))}
         </>
       )}

@@ -2,6 +2,21 @@
 export interface Help { title: string; means: string; check: string }
 
 export const HELP: Record<string, Help> = {
+  poll_missing: {
+    title: "Points the master did not get",
+    means: "The device answered the poll, but some configured points were not in the answer. A DNP3 point with no value from the provider yet counts as offline.",
+    check: "Check that the device reaches its provider, and that the point map of the config.xml is the one the device runs.",
+  },
+  poll_bad: {
+    title: "The protocol port serves another value",
+    means: "The value a master reads is not the value the device reports on its control port.",
+    check: "Run the test again: a value that changes fast can differ between the two reads. If it stays, check the point addresses in the config.xml.",
+  },
+  poll_error: {
+    title: "The poll as a master failed",
+    means: "The device did not complete the exchange. A device with room for one master may close a second session.",
+    check: "Check whether another master holds the port, and the event log of the device. Then run the test again.",
+  },
   missing_on_provider: {
     title: "Tags the provider does not serve",
     means: "The device config names tags that the provider does not serve. On real bennu these tags read 0 with no error, so the fault stays hidden.",

@@ -91,7 +91,9 @@ struct EditArgs {
     /// set_model {dt?, substeps?, params?: [[name, value]], publish?: [tag]}, \
     /// arrange {layout, ids?, direction?, coords?} (as arrange_diagram), \
     /// set_program {name, program: {vars, rungs}} (create or replace a ladder program), \
-    /// import_tc6 {xml, into?} (set each LD pou of a PLCopen TC6 file as a program, names lowercased; into: the program name to use, for a file with exactly one LD pou)
+    /// import_tc6 {xml, into?} (set each LD pou of a PLCopen TC6 file as a program, names lowercased; into: the program name to use, for a file with exactly one LD pou), \
+    /// set_devices {devices: [{name, kind: rtu|fep, protocol: dnp3|modbus, points?: [{tag, at?, min?, max?}], polls?: [rtu name], \
+    /// listen?, address?, host?, server?, publish?}]} (replaces the RTUs and FEPs; see device_configs)
     ops: Vec<Value>,
     /// Refuse the edit when the diagram is no longer at this revision
     base_rev: Option<u64>,
@@ -509,6 +511,17 @@ impl StudioMcp {
     }
 
     #[tool(
+        annotations(read_only_hint = true),
+        description = "The field-device config.xml of every RTU and FEP of a diagram (set them with edit_diagram set_devices), as {configs: {device: xml}}. Each is checked as `ferrofire field-device --strict` loads it; an error names the device and tag."
+    )]
+    async fn device_configs(&self, Parameters(a): Parameters<Name>) -> Out {
+        let d = self.snapshot(&a.name)?;
+        let dir = self.state.cfg.dir.clone();
+        let configs = blocking(move || actions::device_configs(&d, &dir)).await??;
+        text(json!({ "configs": configs }))
+    }
+
+    #[tool(
         description = "Simulate a diagram for some seconds and return the time axis and one series per tag. A write to a tag with `modes` also takes a mode name. Refused writes are listed in `refused`."
     )]
     async fn simulate(&self, Parameters(a): Parameters<SimArgs>) -> Out {
@@ -594,12 +607,15 @@ impl StudioMcp {
     async fn range_test(&self, Parameters(a): Parameters<RangeTestArgs>) -> Out {
         let r = self.state.range.get().ok_or(NO_RANGE)?;
         let hub = self.state.range.hub.clone();
-        let v = blocking(move || super::range_http::test_host(&hub, &r, &a.host)).await?;
+        let v = blocking(move || {
+            super::range_http::test_host(&hub, &r, &a.host, super::range_test::Poll::Off)
+        })
+        .await?;
         text(v.map_err(|(_, e)| e.to_string())?)
     }
 
     #[tool(
-        description = "Bundle a diagram or run-only model into a standalone executable for x86_64 or aarch64. Returns the file's path and its download url."
+        description = "Bundle a diagram or run-only model into a standalone executable for x86_64 or aarch64, with the config.xml of each of its devices beside it (bundles/<name>.<device>.xml). Returns the file's path and its download url."
     )]
     async fn bundle(&self, Parameters(a): Parameters<BundleArgs>) -> Out {
         let arch = match a.arch.as_str() {

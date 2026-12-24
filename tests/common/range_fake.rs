@@ -79,6 +79,7 @@ pub fn node(host: &str, role: &str, e: Endpoints, tags: &[&str]) -> RNode {
         provider: None,
         endpoints: e,
         config: (!tags.is_empty()).then(|| NodeConfig {
+            servers: vec![],
             tags: tags.iter().map(|t| t.to_string()).collect(),
             ..Default::default()
         }),

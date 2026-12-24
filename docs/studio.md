@@ -63,6 +63,8 @@ DELETE need `Content-Type: application/json`.
 | `GET /api/diagrams/{name}/tags` | | `{tags: [{tag, kind, writable, min, max, refused}]}` in publish order, then the model's `input` tags (`kind` is `analog` or `binary`, infinite limits are `null`, `refused` says why a tag is not writable); 422 `{issues}` if the diagram does not load |
 | `GET /api/diagrams/{name}/explain?tag=` | | `{text}` |
 | `POST /api/diagrams/{name}/bundle` | `{arch}` (`x86_64` or `aarch64`) | `{path, url}` |
+| `GET /api/diagrams/{name}/devices/tags` | | `{tags}` as `.../tags`, only the tags an RTU can serve, see [Devices](#devices) |
+| `POST /api/diagrams/{name}/devices/configs` | | `{configs: {device: config.xml}}`; 400 `{error}` naming the device and tag |
 | `GET /api/templates` | | `[{name, title, category, form, description, source, try_first, needs_data}]` |
 | `POST /api/templates/{template}/new` | `{name}` | `{rev, kind, notice}`; 404 no such template, 400 bad name, 409 name taken |
 | `POST /api/import` | `{name, format, text}` (`py` or `m`) | `{rev, warnings}` |
@@ -100,7 +102,7 @@ Status codes: 400 bad name, body or op; 401 missing or wrong token; 403 foreign 
 `add_block {id, type, params?, at?}`, `remove_block {id}` (also drops its wires), `set_params {id, params}` (`null`
 removes a param), `set_disabled {id, disabled}` and `rename_block {id, to}` (both below), `move {id, at: [x, y]}`, `connect {from: "block.port", to: "block.port"}`,
 `disconnect {from, to}`, `set_model {dt?, substeps?, params?: [[name, value]], publish?: [tag]}`,
-`arrange {layout, ids?, direction?, coords?}` (below), `set_program {name, program: {vars, rungs}}` (creates or
+`arrange {layout, ids?, direction?, coords?}` (below), `set_devices {devices}` (replaces the RTUs and FEPs, see [Devices](#devices)), `set_program {name, program: {vars, rungs}}` (creates or
 replaces the ladder program `name`, which must be a valid id: lowercase letters, digits and `_`, so a TC6 `pou` named
 `Main`, or a variable or instance named `TON0`, fails `set_program` (`set_program` never renames); `import_tc6` folds TC6 names to lowercase first, so those load as `main` and `ton0`; never deletes one: to drop an abandoned program, `replace_diagram` without it). Program contents are not checked at edit time, only by `validate` and `import_tc6 {xml, into?}` (each `pou` with an LD body
 becomes a program, as `set_program` would, its name and every name in it folded to lowercase because IEC identifiers ignore case; two names that differ only in case are refused; `into` names the program to set when the file has exactly one LD pou, and fails otherwise; with `into` the pou name is not checked, because the program takes the `into` name; a bad file fails the whole edit). `GET /api/diagrams/{name}` carries
@@ -794,6 +796,67 @@ Addresses: `%IX`/`%QX` 0.0 to 127.7, `%IW`/`%QW` 0 to 1023; `%MD`, `%ML` and any
 `contact`, `coil` (`mode` normal, set or reset), `timer`, `counter`, `compare`, `move`, `math` and `parallel`. Errors
 read `block.program.rung N: ...`. Every element runs; see [Ladder logic](ladder.md).
 
+## Devices
+
+A diagram can name the RTUs and FEPs in front of its provider. Studio writes one `config.xml` for each, for
+`ferrofire field-device --file` (see [Field device](field-device-config.md)). The list is the optional top-level
+`devices` key of the diagram. A diagram without it is written as before.
+
+```yaml
+devices:
+  - name: rtu1
+    kind: rtu
+    protocol: modbus
+    points:
+      - {tag: tank.level, at: 0, min: 0, max: 5}
+      - {tag: motor, at: 1}
+  - name: fep1
+    kind: fep
+    protocol: dnp3
+    polls: [rtu1]
+```
+
+Set the list with the `set_devices` op, which replaces it: `{op: "set_devices", devices: [...]}`. Undo works as for any
+edit. The **Devices…** button of the editor does the same.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | | Letters, digits, `_` and `-`. It is also the file name, so two names cannot differ only in case |
+| `kind` | | `rtu` or `fep` |
+| `protocol` | | What the device serves: `dnp3` or `modbus` (TCP). Others are refused |
+| `listen` | `tcp://0.0.0.0:502`, or `:20000` for DNP3 | Where its server listens. The dialog gives a new device a port no other has |
+| `address` | 10 | DNP3 link address |
+| `host` | the `listen` address, or `127.0.0.1` for `0.0.0.0` | RTU: the address a FEP uses to reach it |
+| `server` | `tcp://127.0.0.1:5555` | RTU: the provider's request port |
+| `publish` | `udp://*;239.0.0.1:40000` | RTU: the provider's publish endpoint, the same text as `--publish` |
+| `points` | | RTU: its tags. FEP: filled by Studio from the RTUs it polls |
+| `polls` | | FEP: the RTUs it polls |
+
+**Which tags.** A device serves published tags, and mode selectors such as `<id>.fault`. The provider takes no write to
+an input that no `output` block publishes. To control such an input, add an `output` block with its tag. A published tag
+is an input point (binary input, discrete input, input register). A writable one is an output point (binary output,
+coil, holding register).
+
+**Point numbers.** `at` is the DNP3 index or the Modbus address. Studio gives a new point the next free number of its
+device and stores it in the file. A tag added later renumbers none. The next free number is the one after the highest
+the device has, so if you remove the tag with the highest number, the next new tag gets that number. The numbers are unique in the device, not in each
+table, so one table can have gaps.
+
+**Ranges.** A Modbus analog register is scaled over `min` and `max`. Without them it uses the write limits of the tag,
+and without those -1000 to 2000. A value outside the range is clamped. No file is written for a Modbus range whose `min` is not below its `max`. DNP3 analog points are sent as floating point,
+with no range.
+
+**FEP.** The FEP polls its RTUs once a second in `fep` mode (see [Field device clients](field-device-clients.md)) and
+serves their points again. Two RTUs of one FEP cannot share a tag. A FEP cannot poll a FEP.
+
+No file is written if a polled RTU has the same `host` and port as another RTU, or if a FEP listens on the port it uses
+to reach an RTU on `127.0.0.1` or on its own `listen` address.
+
+**Check.** Every file is loaded as `field-device --strict` loads it before it is returned. A tag that no longer exists
+is a warning of `validate` and of the dialog, and no file is written until it is fixed. `bundle` writes each file as
+`bundles/<diagram>.<device>.xml` beside the provider, and fails if a device does not generate. It first removes every
+`bundles/<diagram>.*.xml`, also a file that you put there.
+
 ## Range
 
 The Range view shows a SCEPTRE range: the hosts, the networks and the ferrofire field devices. It checks that the field
@@ -838,6 +901,7 @@ tags. This is the only part of the command that opens a socket.
   lists tag names only. So Sync cannot tell whether an output tag is writable, and it has no `read_only_output` or
   `unowned_output_tag` item.
 - The Test tab runs a ladder of read-only steps on one host: connect, query, read every tag, ask the device for its status.
+  Then it polls each DNP3 and BACnet port as a master, and IEC 104 ports when you tick the box (see "The master poll").
   It writes nothing.
 - The Arm tab arms the same-value test (below) and shows the audit lines.
 - The write feed lists each write that a field device received, newest first, with the person (`BY=`), the way it came in
@@ -849,6 +913,37 @@ tags. This is the only part of the command that opens a socket.
   The default is "Since page open". The plot uses the clock of the server, so a browser with a wrong clock still lines up
   the markers. It moves on by itself while nothing changes. The 3 tags are the ones with the biggest change against their
   span. Studio clears the server history when it connects again.
+
+### The master poll
+
+The Run test button also reads each DNP3 and BACnet port of a field device as a real master. It reads IEC 104 ports
+only when you tick `Also poll IEC 104`, which is off at first. The arm check and the MCP tool `range_test` poll nothing.
+The route polls only with `?poll=true`, and polls IEC 104 only with `?poll=true&iec104=true`.
+
+A device with room for one master may refuse this session or drop its other master. The ferrofire DNP3 server closes the
+new connection.
+
+IEC 104 is worse. The ferrofire server sends its periodic report only to the connection that opened last, and to none
+after a connection closes. A STARTDT also stops the other masters. So after a poll the other master stays connected, but
+gets no periodic reports until it connects again. It has no error that tells it to do so, and a client that connects only
+once (see [field-device-clients.md](field-device-clients.md)) stays without data. For this reason the first step of the
+ladder never connects to an IEC 104 port. Do not tick the box while another master matters. Other IEC 104 stations were
+not tested.
+
+| Protocol | What Studio sends |
+|---|---|
+| DNP3 | one READ of class 0, with the analog inputs and outputs as 32-bit floats (g30v5, g40v3). It never reads an event class, never writes the time or clears the restart bit, and never confirms an unsolicited response. It confirms a fragment only when more follow. The master link address is 1 |
+| IEC 104 | STARTDT and one station interrogation (common address 1), and the acknowledgements that the link needs. No clock sync, no command. A device with queued events can send them to this session, and Studio drops them |
+| BACnet/IP | `ReadProperty` of `present-value` over UDP for each point. No segmentation, BBMD or router support |
+
+The points come from the `<comms>` server element of the device `config.xml` (`binary-input`, `binary-output`,
+`analog-input`, `analog-output`). Studio compares each value with the value the device reports on its control port, read
+before and after the poll. A point is `bad` when the master value is outside those two, and `missing` when the master did
+not get it. A value that changes fast can read as `bad`: run the test again. With no control port, a point that was read
+is `ok` and the step says that it had nothing to compare. IEC 104 reads single points, double points and short floats only.
+
+Studio does not poll Modbus, IEC 61850, OPC UA or serial ports. The BACnet codec was tested with frames captured from the
+stock bennu server, not with a running BACnet device.
 
 ### Reading a write
 
@@ -867,7 +962,7 @@ seconds before. The move still shows, and `dt_ms` is 10 seconds. A clock that is
 ### Safety rules
 
 1. Studio opens no socket before you press Connect (or start with `--range-connect`). It polls only while a browser page listens to `/api/events`. A test that you or an agent asks for also opens sockets.
-2. Studio opens sockets only to addresses of the range and only to ports that the host serves. At most 16 requests run at once, for the poll and for every route together. Each request times out after 1 second.
+2. Studio opens sockets only to addresses of the range and only to ports that the host serves. At most 16 requests run at once, for the poll and for every route together. Each request times out after 1 second. A master poll is longer: it waits 1 second for each reply and stops after about 5 seconds (a DNP3 poll that the device closed runs once more). It holds one of the 16 places for that time.
 3. Every range route only reads, except the same-value test. The test needs an arm record. Arming lasts at most 15 minutes.
    It ends at Disarm, at expiry, and when Studio stops. A write outside the arm scope gets 403.
 4. The same-value test reads a tag and writes the same value back. The process should not change. It still goes to the real
@@ -895,7 +990,7 @@ All routes use the same guard as the other routes (token, Origin check, JSON con
 | `POST /api/range/reload` | read the files of `--range` again |
 | `POST /api/range/connect`, `POST /api/range/disconnect` | start and stop polling |
 | `GET /api/range/sync` | the drift items, grouped by severity. With Connect it asks the provider. Without it, `live` is false and only the endpoints are checked |
-| `POST /api/range/{host}/test` | the read-only ladder for one host: `{host, ok, steps}`. Every step that has its inputs runs. A step has `status` (`pass`, `fail` or `not_run`), `title`, `endpoint`, `ms`, `summary`, `kind` (why it failed), `items` (`{tag, error}` of the failing tags) and `endpoints` (`{endpoint, status, ms, error}`, for `reach`). `ok` and `detail` stay as before. 409 before Connect |
+| `POST /api/range/{host}/test` | the read-only ladder for one host: `{host, ok, steps}`. With `?poll=true` it adds a `poll` step for each DNP3 and BACnet port, and with `&iec104=true` also for each IEC 104 port (see "The master poll"). `reach` does not connect to IEC 104 or BACnet ports. Every step that has its inputs runs. A step has `status` (`pass`, `fail` or `not_run`), `title`, `endpoint`, `ms`, `summary`, `kind` (why it failed), `items` (`{tag, error}` of the failing tags) and `endpoints` (`{endpoint, status, ms, error}`, for `reach`). `ok` and `detail` stay as before. 409 before Connect |
 | `GET /api/range/arm` | `{armed, hosts, expires_ms, now_ms}`: the arm record and the Studio clock (`expires_ms` and `now_ms` are on the same clock, `expires_ms` is `null` when not armed) |
 | `POST /api/range/arm`, `DELETE /api/range/arm` | arm `{minutes: 1..15, ack: "<range name>", hosts: [..]}`, and disarm |
 | `POST /api/range/{host}/test/write` | armed only: the same-value test for `{tag}` |
@@ -907,7 +1002,7 @@ logs the `status`, `write` and `moved` events (the last 500). A `status` event c
 
 MCP has four range tools, `range_get`, `range_events`, `range_sync` and `range_test`. All read only.
 `range_events {since?}` returns the same answer as `GET /api/range/events`. For the next call, pass `last` as `since`.
-`range_test {host}` returns the same steps as the test route, and needs Connect in the Range view or `--range-connect` first. It opens a TCP connection to the host, as the Test tab does.
+`range_test {host}` returns the same steps as the test route without `poll`, and needs Connect in the Range view or `--range-connect` first. It opens a TCP connection to the host, as the Test tab does.
 
 ## MCP
 
@@ -917,7 +1012,7 @@ Tools (each returns its JSON result as text; a failure is a tool error, `isError
 `edit_diagram {name, ops, base_rev?}`, `arrange_diagram {name, layout, ids?, direction?, coords?, base_rev?}`,
 `replace_diagram {name, diagram, base_rev?}`, `delete_diagram {name}`,
 `validate {name}`, `simulate {name, seconds, writes?, tags?}`, `explain {name, tag}`,
-`import_case {name, format, text}`, `list_templates`, `create_from_template {template, name}`, `bundle {name, arch}`, `run_start {name, publish_ms?}`,
+`import_case {name, format, text}`, `list_templates`, `create_from_template {template, name}`, `bundle {name, arch}`, `device_configs {name}` (see [Devices](#devices)), `run_start {name, publish_ms?}`,
 `run_write {name, writes: [{tag, value}]}`, `run_stop {name}`, `run_status {name}`,
 `lessons_list`, `lesson_get {name}`, `lesson_start {name}`, `lesson_hint {name, step, level}`,
 `lesson_check {name, step}`, `lesson_show {name, step}`, `lesson_reset {name, step}`, `lesson_score {name}`,

@@ -89,6 +89,8 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
         .route("/api/diagrams/{name}/simulate", post(simulate))
         .route("/api/diagrams/{name}/explain", get(explain))
         .route("/api/diagrams/{name}/bundle", post(bundle))
+        .route("/api/diagrams/{name}/devices/configs", post(device_configs))
+        .route("/api/diagrams/{name}/devices/tags", get(device_tags))
         .route(
             "/api/diagrams/{name}/run",
             get(run_status).post(run_start).delete(run_stop),
@@ -493,6 +495,27 @@ async fn validate(State(st): State<AppState>, Path(name): Path<String>) -> Res {
     let d = snapshot(&st, &name)?;
     let dir = st.cfg.dir.clone();
     ok(json!({ "issues": blocking(move || actions::validate(&d, &dir)).await? }))
+}
+
+async fn device_tags(State(st): State<AppState>, Path(name): Path<String>) -> Res {
+    let d = snapshot(&st, &name)?;
+    let dir = st.cfg.dir.clone();
+    match blocking(move || actions::device_tags(&d, &dir)).await? {
+        Ok(tags) => ok(json!({ "tags": tags })),
+        Err(i) => Err(ApiErr(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({ "issues": [i] }),
+        )),
+    }
+}
+
+async fn device_configs(State(st): State<AppState>, Path(name): Path<String>) -> Res {
+    let d = snapshot(&st, &name)?;
+    let dir = st.cfg.dir.clone();
+    let configs = blocking(move || actions::device_configs(&d, &dir))
+        .await?
+        .map_err(|e| refuse(StatusCode::BAD_REQUEST, &e))?;
+    ok(json!({ "configs": configs }))
 }
 
 /// The stored ladder program `program` of diagram `name`, or the 404 for whichever is missing.

@@ -589,6 +589,18 @@ impl RangeHub {
         )))
     }
 
+    /// The address a master of this process dials for `ep`, if the range lists it, and one of the request slots.
+    pub(super) fn master_slot(
+        &self,
+        r: &Range,
+        ep: &str,
+    ) -> Result<(std::net::SocketAddr, impl Drop + '_), String> {
+        if !allowed(r, ep) {
+            return Err(format!("{ep} is not an address of the range"));
+        }
+        Ok((tcp_ip(&r.dial(ep))?, self.sem.take()))
+    }
+
     /// A TCP connect to `ep`, if the range lists it.
     pub fn reach(&self, r: &Range, ep: &str) -> Result<(), String> {
         if !allowed(r, ep) {
