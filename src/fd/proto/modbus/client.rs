@@ -2004,13 +2004,10 @@ mod tests {
             ..Default::default()
         });
         // nothing listens here
-        let dead = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
+        let port = crate::test_ports::free_port();
         let live = Arc::new(Live {
             links: vec![Mutex::new(Link::new(
-                format!("tcp://{dead}"),
+                format!("tcp://127.0.0.1:{port}"),
                 1,
                 Line::default(),
             ))],

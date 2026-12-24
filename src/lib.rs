@@ -37,6 +37,9 @@ pub mod simulink;
 pub mod studio;
 pub mod sys;
 pub mod templates;
+#[cfg(test)]
+#[path = "../tests/common/ports.rs"]
+mod test_ports;
 pub mod top;
 pub mod trace;
 pub mod transport;

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""fdcheck.py plain|delay|latest: judge the field-device bench (rtu.xml on Modbus 5021/5022, physics tank-fed.yaml; run.sh starts them).
+"""fdcheck.py plain|delay|latest|stall|kill: judge the field-device bench (rtu.xml on Modbus 5021/5022, physics tank-fed.yaml; run.sh starts them).
 
 Raw Modbus/TCP (function 3 read, 6 write). Registers: 0 level (0..10 m), 1 command (0..1), 2 valve.open read back, 3 drain.open read
 back, 4 the physics clock (0..600 s). rtu1 commands valve.open, rtu2 drain.open; each reads the other's tag back through the physics.
 Latency = wall time from a Modbus write on one RTU to the changed read back on the other (write, grant, message, grant, publish, grant)."""
 import socket
 import struct
+import subprocess
 import sys
 import time
 
@@ -57,6 +58,38 @@ if bad:
     sys.exit(1)
 lvl = lambda r: r.read(0) / 65535 * 10
 clk = lambda r: r.read(4) / 65535 * 600
+
+if mode in ("stall", "kill"):  # rtu1 stops answering HELICS; the physics is real time (physics-rt.json) and must carry on
+    time.sleep(1)
+    subprocess.run(["pkill", "-STOP" if mode == "stall" else "-KILL", "-f", "rtu1.xml"], check=True)  # no shell: -f would match it
+    time.sleep(10)
+    if mode == "stall":
+        now = lambda: clk(r2)
+    else:  # after a kill rtu2 stops getting values (docs/helics.md), so ask the physics itself over its REP socket
+        import zmq
+
+        q = zmq.Context().socket(zmq.REQ)
+        q.connect("tcp://127.0.0.1:5555")
+        q.RCVTIMEO = 3000
+
+        def now():
+            q.send_string("READ=clock.t")
+            return float(q.recv_string()[4:].rstrip("\x00 "))
+
+    s1, c1, w1 = clk(r2), now(), time.time()
+    time.sleep(5)
+    s2, c2, w2 = clk(r2), now(), time.time()
+    rate = (c2 - c1) / (w2 - w1)
+    chk(0.85 <= rate <= 1.15, "rtu1 is gone and the physics clock still follows the wall clock: %.2f simulated s per wall s (clock %.2f to %.2f)" % (rate, c1, c2))
+    if mode == "kill":
+        print("data: kill clock served by rtu2 over the same 5 s: %.2f to %.2f" % (s1, s2), flush=True)
+    else:  # drain.open starts at 0; register 3 is the physics's read back, not rtu2's own command
+        r2.write(1, 65535)
+        time.sleep(2)
+        v = r2.read(3) / 65535
+        chk(v > 0.9, "rtu1 is stalled and an rtu2 command still reaches the physics: drain.open read back %.2f" % v)
+    sys.exit(1 if bad else 0)
+
 l0 = lvl(r1)
 if mode == "latest":  # the physics is far ahead by now and moving fast: the level is anywhere in range, the two RTUs close together
     chk(0 <= l0 <= 10 and abs(l0 - lvl(r2)) < 1.0, "the physics level is served over Modbus by both RTUs: %.3f and %.3f" % (l0, lvl(r2)))

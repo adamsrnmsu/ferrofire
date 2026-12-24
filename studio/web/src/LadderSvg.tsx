@@ -6,7 +6,7 @@ const LINE = 12;
 const MAX_CHARS = 16;
 const cut = (t: string) => (t.length > MAX_CHARS ? `${t.slice(0, MAX_CHARS - 1)}…` : t);
 
-/** Forcing a contact while a run goes: which tags may be forced, which are, and the two gestures. */
+/** Forcing a contact or coil while a run goes: which tags may be forced, which are, and the two gestures. */
 export interface Force {
   forced: Record<string, { on: boolean; value: number }>;
   can: Set<string>;
@@ -45,8 +45,8 @@ function Symbol({ c, view, forced }: { c: Cell; view?: LiveView; forced?: boolea
         <ellipse cx={cx} cy={cy} rx={9} ry={11} className={cls("coilbody", view?.coilLit.has(c.path))} />
         {lead(c.x, cx - 14, inOn)}
         {lead(cx + 14, c.x + c.w, outOn)}
-        <path d={`M ${cx - 8} ${cy - 11} Q ${cx - 18} ${cy} ${cx - 8} ${cy + 11}`} className="sym" fill="none" />
-        <path d={`M ${cx + 8} ${cy - 11} Q ${cx + 18} ${cy} ${cx + 8} ${cy + 11}`} className="sym" fill="none" />
+        <path d={`M ${cx - 8} ${cy - 11} Q ${cx - 18} ${cy} ${cx - 8} ${cy + 11}`} className={sym(false)} fill="none" />
+        <path d={`M ${cx + 8} ${cy - 11} Q ${cx + 18} ${cy} ${cx + 8} ${cy + 11}`} className={sym(false)} fill="none" />
         {c.mode && (
           <text x={cx} y={cy + 4} textAnchor="middle" className="pin">
             {c.mode === "set" ? "S" : "R"}
@@ -89,6 +89,7 @@ function Symbol({ c, view, forced }: { c: Cell; view?: LiveView; forced?: boolea
 export function LadderSvg({ program, view, selected, slots, onSelect, force }: { program: Program; view?: LiveView; force?: Force; selected?: Set<string>; slots?: Set<string>; onSelect?(path: string): void }) {
   const l = layout(program);
   const bottom = l.height - 8;
+  const isInput = (tag: string) => !!program.vars.find((v) => v.name === tag)?.address?.startsWith("%I");
   return (
     <svg className="rungs" role="img" aria-label="Ladder diagram" width={l.width} height={l.height} viewBox={`0 0 ${l.width} ${l.height}`}>
       <line x1={l.left} y1={8} x2={l.left} y2={bottom} className="rail" />
@@ -118,8 +119,8 @@ export function LadderSvg({ program, view, selected, slots, onSelect, force }: {
                 {view.values[c.path]}
               </text>
             )}
-            <Symbol c={c} view={view} forced={c.kind === "contact" && force?.forced[c.tag ?? ""]?.on} />
-            {c.kind === "contact" && force && <ForceMark c={c} force={force} />}
+            <Symbol c={c} view={view} forced={forcible(c) && force?.forced[c.tag]?.on} />
+            {forcible(c) && force?.can.has(c.tag) && <ForceMark c={c} force={force} keeps={!isInput(c.tag)} />}
           </g>
         ))}
       {onSelect &&
@@ -134,24 +135,21 @@ export function LadderSvg({ program, view, selected, slots, onSelect, force }: {
   );
 }
 
-/** The click target over a contact during a run: toggles a force, and the `F` that releases it. */
-function ForceMark({ c, force }: { c: Cell; force: Force }) {
-  const tag = c.tag ?? "";
+const forcible = (c: Cell) => c.kind === "contact" || c.kind === "coil";
+
+/** The click target over a contact or coil during a run: toggles a force, and the `F` that releases it. `keeps`: not an input, so a release may leave the forced value. */
+function ForceMark({ c, force, keeps }: { c: Cell; force: Force; keeps: boolean }) {
+  const tag = c.tag;
   const f = force.forced[tag];
   const cy = c.y + TEXT_H + PIN_H / 2;
-  if (!force.can.has(tag))
-    return (
-      <rect x={c.x} y={c.y + TEXT_H} width={c.w} height={PIN_H} className="hit">
-        <title>Only inputs (%I) can be forced</title>
-      </rect>
-    );
   return (
     <>
       <rect x={c.x} y={c.y + TEXT_H} width={c.w} height={PIN_H} className="hit forcehit" onClick={(e) => (e.stopPropagation(), force.onClick(tag))}>
-        <title>{f?.on ? `Forced to ${f.value}: click to flip it` : "Click to force this input"}</title>
+        <title>{f?.on ? `Forced to ${f.value}: click to flip it` : `Click to force ${tag}`}</title>
       </rect>
       {f?.on && (
         <g className="fmark" role="button" aria-label={`Release force on ${tag}`} onClick={(e) => (e.stopPropagation(), force.onClear(tag))}>
+          <title>{keeps ? "Release the force. A set or reset bit, or a bit that no rung writes, keeps this value." : "Release the force"}</title>
           <rect x={c.x + c.w / 2 + 10} y={cy - 24} width={14} height={16} rx={2} className="fbox" />
           <text x={c.x + c.w / 2 + 17} y={cy - 12} textAnchor="middle">
             F

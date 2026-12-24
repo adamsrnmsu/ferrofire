@@ -274,6 +274,7 @@ mod tests {
     use crate::fd::proto::Module;
     use crate::fd::store::Layout;
     use crate::model::Kind;
+    use crate::test_ports::free_port;
     use std::time::Duration;
     use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, Lines};
     use tokio::net::{TcpStream, UnixStream};
@@ -306,9 +307,29 @@ mod tests {
         (stop.clone(), tokio::spawn(m.run(store, stop)))
     }
 
-    fn free_port() -> u16 {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
+    /// A child started while `free_port` looks has a copy of every socket open at that moment until it execs: a look that opened
+    /// a listener left the port taken for that long, and a test's connection was answered, then reset, by nobody (ferrofire-wacq).
+    #[test]
+    fn a_free_port_can_be_bound_while_other_tests_start_commands() {
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let taken = std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                        std::process::Command::new("true").status().unwrap();
+                    }
+                });
+            }
+            let taken = (0..500)
+                .filter(|_| std::net::TcpListener::bind(("127.0.0.1", free_port())).is_err())
+                .count();
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            taken
+        });
+        assert_eq!(
+            taken, 0,
+            "ports still taken right after free_port gave them"
+        );
     }
 
     /// Connect once the device is listening.
@@ -367,8 +388,8 @@ mod tests {
     #[tokio::test]
     async fn unix_socket_round_trip() {
         let path = std::env::temp_dir().join(format!("ff-ext-{}.sock", std::process::id()));
-        // a socket file left over from an earlier run does not stop the bind
-        drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+        // a socket file left over from an earlier run does not stop the bind (a datagram one: no connection can reach it)
+        drop(std::os::unix::net::UnixDatagram::bind(&path).unwrap());
         assert!(path.exists());
         let (stop, task) = run(&format!("unix://{}", path.display()));
         let (r, mut w) = retry(|| UnixStream::connect(&path)).await.into_split();

@@ -612,13 +612,13 @@ fn tank() -> (Diagram, PathBuf) {
 }
 
 #[test]
-fn tags_list_gains_two_per_input() {
+fn tags_list_gains_two_per_variable() {
     let (d, m) = tank();
     let (r, _rx) = runs();
     let tags = r.start("t", &d, 1, &m, pub100(), false, || true).unwrap();
     let f: Vec<_> = tags.iter().filter(|t| t.tag.contains(".force")).collect();
-    // start, stop and high are the plc inputs
-    assert_eq!(f.len(), 6, "{f:?}");
+    // start, stop, high, motor and alarm
+    assert_eq!(f.len(), 10, "{f:?}");
     assert!(f.iter().all(|t| t.writable && t.refused.is_none()));
     assert!(f
         .iter()
@@ -646,12 +646,12 @@ fn run_writes_accept_force_tags() {
             &[
                 w("plc1.force.start", json!(1)),
                 w("plc1.forceval.start", json!(1)),
-                w("plc1.force.motor", json!(1)),
+                w("plc1.force.t1", json!(1)),
             ],
         )
         .unwrap();
     assert_eq!(refused.len(), 1, "{refused:?}");
-    assert_eq!(refused[0].tag, "plc1.force.motor");
+    assert_eq!(refused[0].tag, "plc1.force.t1");
     assert!(!refused[0].reason.is_empty());
     r.stop("t", "stopped").unwrap();
 }

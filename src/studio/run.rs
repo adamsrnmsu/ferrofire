@@ -269,6 +269,22 @@ fn judge(t: &TagInfo, v: &serde_json::Value) -> Result<Value, String> {
     actions::check_write(spec, &t.tag, val, modes).map(|()| val)
 }
 
+/// A run that drives hardware takes no new force (a plc force flag set to anything but 0). A release always passes. No
+/// force is on in such a run, so a write to a forced value changes nothing and passes too.
+fn arm_gate(run: &Run, tag: &str, val: Value) -> Result<Value, String> {
+    let armed = matches!(run.hw.load(Ordering::Acquire), HW_ARMED | HW_DISARM);
+    let release = matches!(val, Value::Binary(false) | Value::Analog(0.0));
+    // a flag has a value twin; a user's own tag with `.force.` in its name has none
+    let twin = tag.replacen(".force.", ".forceval.", 1);
+    let flag = twin != tag && run.tags.iter().any(|t| t.tag == twin);
+    match armed && flag && !release {
+        true => Err(format!(
+            "`{tag}`: the run drives hardware, disarm it before you force a variable"
+        )),
+        false => Ok(val),
+    }
+}
+
 impl Runs {
     pub fn new(tx: broadcast::Sender<RunEvent>) -> Runs {
         Runs {
@@ -400,7 +416,7 @@ impl Runs {
                 }) => Err(r.clone()),
                 _ => Err(format!("`{tag}` is unknown or read-only")),
             };
-            match judged {
+            match judged.and_then(|val| arm_gate(&run, tag, val)) {
                 Ok(val) => accepted.push((tag.clone(), val)),
                 Err(reason) => refused.push(Refusal {
                     tag: tag.clone(),

@@ -712,6 +712,8 @@ struct Scan<'a> {
     ms: f64,
     /// The type of each variable, for fitting a written value.
     tys: HashMap<String, VarType>,
+    /// In a run, per non-input variable: its force flag tag and its fitted forced value.
+    force: HashMap<String, (String, String)>,
     /// Every timer and counter member (`t1.acc`, `c1.cv`) kept from scan to scan as a held state.
     held: Vec<String>,
     writes: usize,
@@ -731,8 +733,29 @@ impl<'a> Scan<'a> {
     /// `name` takes the value `e` from here on; one output symbol per write keeps every expression linear in size.
     // ponytail: one output per coil write per block; a program with thousands of rungs wants a smarter pass.
     fn write(&mut self, name: &str, e: String) {
+        let e = self.forced(name, e);
         let sym = self.emit(name, e);
         self.cur.insert(name.into(), sym);
+    }
+
+    /// `e`, or `name`'s forced value while its force is on.
+    fn forced(&self, name: &str, e: String) -> String {
+        match self.force.get(name) {
+            Some((on, val)) => either(on, val, &e),
+            None => e,
+        }
+    }
+
+    /// The symbol holding the non-input `v` when a scan starts: its held state, or in a run the forced value.
+    fn start_value(&mut self, v: &Var, run: bool) -> String {
+        let held = format!("{}.v.{}", self.id, v.name);
+        if !run {
+            return held;
+        }
+        let (on, val) = force_tags(self.doc, self.id, &v.name);
+        self.force.insert(v.name.clone(), (on, latch(v.ty, &val)));
+        let e = self.forced(&v.name, held);
+        self.emit(&v.name, e)
     }
 
     /// A new output symbol `P.w.<tag>.<n>` holding `e`, so later elements name it instead of inlining `e`.
@@ -1005,9 +1028,13 @@ pub(super) fn lower(d: &Diagram, drv: &Drivers, doc: &mut Doc, run: bool) -> Res
     Ok(())
 }
 
-/// Declares `<id>.force.<var>` (0 or 1) and `<id>.forceval.<var>`, both defaulting to 0, and returns the wire as the
-/// latch should read it: the forced value while `force` is set.
-fn force_tags(doc: &mut Doc, id: &str, var: &str, wire: &str) -> String {
+/// `val` while the flag `on` is set, else `other`.
+fn either(on: &str, val: &str, other: &str) -> String {
+    format!("({on} != 0 ? {val} : {other})")
+}
+
+/// Declares `<id>.force.<var>` (0 or 1) and `<id>.forceval.<var>`, both defaulting to 0, and returns their names.
+fn force_tags(doc: &mut Doc, id: &str, var: &str) -> (String, String) {
     let (on, val) = (format!("{id}.force.{var}"), format!("{id}.forceval.{var}"));
     for (tag, ty) in [(&on, Kind::Binary), (&val, Kind::Analog)] {
         let def = InputDef {
@@ -1021,14 +1048,17 @@ fn force_tags(doc: &mut Doc, id: &str, var: &str, wire: &str) -> String {
         };
         doc.inputs.0.push((tag.clone(), def));
     }
-    format!("({on} != 0 ? {val} : {wire})")
+    (on, val)
 }
 
 /// Declares the latched input symbol of `v` and returns it; a run reads the wire through the force tags.
 fn latch_input(doc: &mut Doc, drv: &Drivers, id: &str, v: &Var, run: bool) -> String {
     let wire = &drv[&format!("{id}.{}", v.name)].1;
     let wire = match run {
-        true => force_tags(doc, id, &v.name, wire),
+        true => {
+            let (on, val) = force_tags(doc, id, &v.name);
+            either(&on, &val, wire)
+        }
         false => wire.clone(),
     };
     let sym = format!("{id}.i.{}", v.name);
@@ -1062,6 +1092,7 @@ fn plc(
         cur: HashMap::new(),
         ms: (every * s_dt * 1e12).round() / 1e9,
         tys: p.vars.iter().map(|v| (v.name.clone(), v.ty)).collect(),
+        force: HashMap::new(),
         held: vec![],
         writes: 0,
         scan: scan.clone(),
@@ -1070,7 +1101,7 @@ fn plc(
     for v in &p.vars {
         let sym = match v.address.as_deref().and_then(place) {
             Some(Place::In) => latch_input(s.doc, drv, id, v, run),
-            _ => format!("{id}.v.{}", v.name),
+            _ => s.start_value(v, run),
         };
         s.cur.insert(v.name.clone(), sym);
     }

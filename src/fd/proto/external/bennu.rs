@@ -179,14 +179,19 @@ mod tests {
             stop.clone(),
         ));
         tokio::time::sleep(Duration::from_millis(100)).await;
+        let next = || loop {
+            let mut buf = [0u8; 2000];
+            match rx.recv(&mut buf) {
+                Ok(n) => return Some(buf[..n].to_vec()),
+                // a child of another test ended: its signal cuts a read with a timeout short
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return None,
+            }
+        };
         // the first cycle sent everything; what comes now is the change
-        while rx.recv(&mut [0; 2000]).is_ok() {}
+        while next().is_some() {}
         change(s);
-        let mut got = vec![];
-        let mut buf = [0u8; 2000];
-        while let Ok(n) = rx.recv(&mut buf) {
-            got.push(buf[..n].to_vec());
-        }
+        let got = std::iter::from_fn(next).collect();
         stop.cancel();
         task.await.unwrap();
         (group, got)

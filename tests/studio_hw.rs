@@ -273,6 +273,50 @@ async fn stopping_a_run_sets_safe_values() {
 }
 
 #[tokio::test]
+async fn an_armed_run_takes_no_new_force_and_always_a_release() {
+    let fake = FakeT4::start();
+    // a plc with one bit no rung writes, and a user's own tag that only looks like a force flag
+    let y = t4(fake.port()).replace(
+        "blocks:\n",
+        "programs:\n  p:\n    vars: [{name: m, type: BOOL}]\n    rungs: []\nblocks:\n  - {id: plc1, type: plc, params: {program: p}}\n  - {id: u, type: input, params: {tag: a.force.b, kind: binary, default: 0}}\n",
+    );
+    let st = state("force", &y);
+    let app = router(st.clone());
+    let writes = "/api/diagrams/a/run/writes";
+    let w = |t: &str, v: u8| json!({"tag": t, "value": v});
+    let force =
+        json!({"writes": [w("plc1.force.m", 1), w("plc1.forceval.m", 1), w("a.force.b", 1)]});
+    let m = |st: &AppState| st.runs.status("a").map(|e| e.ladder["plc1.m"]);
+    let (s, v) = call(
+        &app,
+        "POST",
+        "/api/diagrams/a/run",
+        json!({"hardware": true}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let refusal = "`plc1.force.m`: the run drives hardware, disarm it before you force a variable";
+    let want = json!({"refused": [{"tag": "plc1.force.m", "reason": refusal}]});
+    let (s, v) = call(&app, "POST", writes, force.clone()).await;
+    assert_eq!((s, &v), (StatusCode::OK, &want));
+    // the MCP write goes the same way
+    let c = mcp(st.clone()).await;
+    let args = json!({"name": "a", "writes": [w("plc1.force.m", 1)]});
+    assert_eq!(tool(&c, "run_write", args).await, want);
+    tokio::time::sleep(MS(300)).await;
+    assert_eq!(m(&st), Some(0.0));
+    let release = json!({"writes": [w("plc1.force.m", 0)]});
+    let (_, v) = call(&app, "POST", writes, release.clone()).await;
+    assert_eq!(v, json!({"refused": []}));
+    // disarmed, the force is taken
+    call(&app, "POST", "/api/diagrams/a/run/disarm", json!({})).await;
+    let (_, v) = call(&app, "POST", writes, force).await;
+    assert_eq!(v, json!({"refused": []}));
+    wait("m forced", || m(&st) == Some(1.0));
+    call(&app, "DELETE", "/api/diagrams/a/run", json!({})).await;
+}
+
+#[tokio::test]
 async fn disarm_leaves_a_run_without_hardware_alone() {
     let st = state("nohw", "version: 2\ndt: 0.1\nblocks:\n  - {id: c, type: constant, params: {value: 1}}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: c.out, to: o.in}\n");
     let app = router(st.clone());

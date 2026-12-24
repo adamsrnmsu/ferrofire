@@ -1342,15 +1342,23 @@ fn power_outputs_cost() {
         vars.collect::<Vec<_>>().join(", "),
         rungs.collect::<Vec<_>>().join(", ")
     );
-    for (name, yaml) in [("tank", tank), ("200 rungs", big)] {
+    let cases = [("tank", tank), ("200 rungs", big)];
+    // with `run`, the model carries the force tags of every variable
+    for ((name, yaml), run) in cases.iter().flat_map(|c| [(c, false), (c, true)]) {
         let t = Instant::now();
-        let mut m = Model::load(&yaml).unwrap();
+        let mut m = match run {
+            true => Model::load_for_run(yaml, None).unwrap(),
+            false => Model::load(yaml).unwrap(),
+        };
         let load = t.elapsed();
         let t = Instant::now();
         for _ in 0..1000 {
             step(&mut m);
         }
-        println!("{name}: compile {load:?}, 1000 steps {:?}", t.elapsed());
+        println!(
+            "{name} run={run}: compile {load:?}, 1000 steps {:?}",
+            t.elapsed()
+        );
     }
 }
 
@@ -1404,19 +1412,15 @@ fn force_tags_only_for_a_run() {
     let has = |m: &Model| m.input_tags().any(|t| t.contains(".force"));
     assert!(!has(&Model::load(&good()).unwrap()));
     assert!(has(&forced(&good())));
-    // two tags per input variable (start, stop), none for the coil or the internal
+    // two tags per variable
     let m = forced(&good());
     let mut t: Vec<_> = m.input_tags().filter(|t| t.contains(".force")).collect();
     t.sort();
-    assert_eq!(
-        t,
-        [
-            "plc1.force.start",
-            "plc1.force.stop",
-            "plc1.forceval.start",
-            "plc1.forceval.stop"
-        ]
-    );
+    let want: Vec<String> = ["force", "forceval"]
+        .iter()
+        .flat_map(|k| ["motor", "seal", "start", "stop"].map(|v| format!("plc1.{k}.{v}")))
+        .collect();
+    assert_eq!(t, want);
     // published bytes of the shipped plc model are unchanged by check/bundle compile
     let y = std::fs::read_to_string("data/models/tank-start-stop.yaml").unwrap();
     assert!(!Model::load(&y)
@@ -1468,12 +1472,97 @@ fn force_an_int_input_fits_like_the_wire() {
     assert_eq!(m.peek("plc1.i.n"), Some(7.0));
 }
 
+/// Internals and outputs: `m` has a reader above and below its coil, `s` is a set bit, `u` no rung writes, `n` a move.
+fn held_bits() -> Model {
+    forced(
+        "version: 2\ndt: 0.1\nprograms:
+  p:
+    vars:
+      - {name: a, address: '%IX0.0', type: BOOL}
+      - {name: q, address: '%QX0.0', type: BOOL}
+      - {name: m, type: BOOL}
+      - {name: above, type: BOOL}
+      - {name: below, type: BOOL}
+      - {name: s, type: BOOL}
+      - {name: u, type: BOOL}
+      - {name: n, type: INT}
+    rungs:
+      - - {contact: m}
+        - {coil: above}
+      - - {contact: a}
+        - {coil: m}
+      - - {contact: m}
+        - {coil: below}
+      - - {contact: a}
+        - {coil: q}
+      - - {contact: a}
+        - {coil: s, mode: set}
+      - - {move: 5, to: n}
+blocks:
+  - {id: plc1, type: plc, params: {program: p}}
+  - {id: i, type: input, params: {tag: a, kind: binary, default: 0}}
+  - {id: o, type: output, params: {tag: out, kind: binary}}
+wires:
+  - {from: i.out, to: plc1.a}
+  - {from: plc1.q, to: o.in}
+",
+    )
+}
+
+/// Writes `force` and `forceval` of each pair's variable, runs one scan.
+fn force(m: &mut Model, vars: &[(&str, bool, f64)]) {
+    for (v, on, val) in vars {
+        let w = [
+            (format!("plc1.force.{v}"), Value::Binary(*on)),
+            (format!("plc1.forceval.{v}"), Value::Analog(*val)),
+        ];
+        assert!(m.apply_writes(&w).is_empty(), "{v}");
+    }
+    let dt = m.dt;
+    m.step(dt);
+}
+
 #[test]
-fn non_input_force_is_not_declared() {
-    use ferrofire::model::Value;
-    let mut m = forced(&good());
-    let r = m.apply_writes(&[("plc1.force.motor".to_string(), Value::Binary(true))]);
-    assert_eq!(r, ["plc1.force.motor"]);
+fn forced_output_and_internal_beat_the_coil() {
+    let mut m = held_bits();
+    let v = |m: &Model, v: &str| m.peek(&format!("plc1.v.{v}"));
+    force(&mut m, &[("m", true, 1.0), ("q", true, 1.0)]);
+    for n in ["m", "q", "above", "below"] {
+        assert_eq!(v(&m, n), Some(1.0), "{n}");
+    }
+    assert_eq!(m.peek("out"), Some(1.0));
+    // a normal coil recomputes after the release; `above` reads it a scan later, as ever
+    force(&mut m, &[("m", false, 1.0), ("q", false, 1.0)]);
+    assert_eq!(v(&m, "above"), Some(1.0));
+    force(&mut m, &[]);
+    for n in ["m", "q", "above", "below"] {
+        assert_eq!(v(&m, n), Some(0.0), "{n}");
+    }
+}
+
+#[test]
+fn a_set_bit_and_an_unwritten_bit_keep_the_forced_value() {
+    let mut m = held_bits();
+    let v = |m: &Model, v: &str| m.peek(&format!("plc1.v.{v}"));
+    force(&mut m, &[("s", true, 1.0), ("u", true, 1.0)]);
+    force(&mut m, &[("s", false, 0.0), ("u", false, 0.0)]);
+    assert_eq!((v(&m, "s"), v(&m, "u")), (Some(1.0), Some(1.0)));
+    // forced off beats the set coil while its power is on
+    m.apply_writes(&[("a".to_string(), Value::Binary(true))]);
+    force(&mut m, &[("s", true, 0.0)]);
+    assert_eq!(v(&m, "s"), Some(0.0));
+}
+
+#[test]
+fn a_forced_int_is_clamped_and_truncated() {
+    let mut m = held_bits();
+    let n = |m: &Model| m.peek("plc1.v.n");
+    force(&mut m, &[("n", true, -40000.7)]);
+    assert_eq!(n(&m), Some(-32768.0));
+    force(&mut m, &[("n", true, 7.9)]);
+    assert_eq!(n(&m), Some(7.0));
+    force(&mut m, &[("n", false, 7.9)]);
+    assert_eq!(n(&m), Some(5.0));
 }
 
 #[test]

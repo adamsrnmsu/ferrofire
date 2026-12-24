@@ -205,7 +205,8 @@ fn kv_of(case: &Case, n: f64) -> Option<f64> {
     case.bus.iter().find(|b| b[BUS_I] == n).map(|b| b[BASE_KV])
 }
 
-/// As pandapower `from_ppc`: TAP not 0 and not 1, or a phase shift, or two base voltages.
+/// TAP not 0 and not 1, a phase shift, or two base voltages (pandapower `from_ppc` makes the last kind an impedance
+/// when it has no tap or shift).
 pub fn is_transformer(case: &Case, row: usize) -> bool {
     let b = &case.branch[row];
     (b[TAP] != 0.0 && b[TAP] != 1.0)

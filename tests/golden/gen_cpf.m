@@ -46,9 +46,10 @@ install_matpower(1, 0, 0);
 define_constants;
 mpopt = mpoption('verbose', 0, 'out.all', 0, 'cpf.stop_at', 'NOSE', 'exp.use_legacy_core', 1);
 assert(mpopt.exp.use_legacy_core == 1);
-cases = {'case9', 'case14'};
-qbus = [5, 14];
-for c = 1:2
+% QV bus: a row of the case, or 0 for the PQ bus with load that has the lowest voltage magnitude in the base case.
+cases = {'case9', 'case14', 'case30', 'case57', 'case118', 'case300'};
+qbus = [5, 14, 0, 0, 0, 0];
+for c = 1:numel(cases)
   mb = loadcase(sprintf('/cases/ff_%s.m', cases{c}));
   rb = runpf(mb, mpopt);
   assert(rb.success == 1);
@@ -56,19 +57,35 @@ for c = 1:2
   mt.bus(:, [PD QD]) = 2 * mb.bus(:, [PD QD]);
   mt.gen(:, PG) = 2 * mb.gen(:, PG);
   r = runcpf(mb, mt, mpopt);
-  [v0, v, q] = qv(mb, rb, qbus(c), mpopt);
+  k = qbus(c);
+  if k == 0
+    pq = find(mb.bus(:, BUS_TYPE) == PQ & mb.bus(:, PD) > 0);
+    [~, i] = min(rb.bus(pq, VM));
+    k = pq(i);
+  end
+  [v0, v, q] = qv(mb, rb, k, mpopt);
   vm = abs(r.cpf.V)';
-  rows = cell(1, size(vm, 1));
-  for i = 1:size(vm, 1)
-    rows{i} = jn(vm(i, :));
+  % The larger cases keep every 25th point of Vm and the last (the nose), to keep the file small; lam has every point.
+  n = size(vm, 1);
+  at = 1:n;
+  if c > 2
+    at = unique([1:25:n, n]);
+  end
+  rows = cell(1, numel(at));
+  for i = 1:numel(at)
+    rows{i} = jn(vm(at(i), :));
   end
   f = fopen(sprintf('/out/cpf_%s.json', cases{c}), 'w');
   fprintf(f, '{"case": "%s", "tool": "MATPOWER %s", "octave": "%s", "image": "%s", "core": "legacy",\n', ...
           cases{c}, getenv('COMMIT'), version(), getenv('IMAGE_FROM'));
   fprintf(f, ' "base_vm": %s, "base_load_mw": %.17g,\n', jn(rb.bus(:, VM)), sum(mb.bus(:, PD)));
-  fprintf(f, ' "pv": {"done": "%s", "max_lam": %.17g, "lam": %s,\n  "vm": [%s]},\n', ...
-          r.cpf.done_msg, r.cpf.max_lam, jn(r.cpf.lam), strjoin(rows, ',\n   '));
-  fprintf(f, ' "qv": {"bus": %d, "v0": %.17g, "v": %s,\n  "q_mvar": %s}}\n', qbus(c), v0, jn(v), jn(q));
+  points = '';
+  if c > 2
+    points = sprintf(' "vm_points": %s,\n', jn(at - 1));
+  end
+  fprintf(f, ' "pv": {"done": "%s", "max_lam": %.17g, "lam": %s,\n %s "vm": [%s]},\n', ...
+          r.cpf.done_msg, r.cpf.max_lam, jn(r.cpf.lam), points, strjoin(rows, ',\n   '));
+  fprintf(f, ' "qv": {"bus": %d, "v0": %.17g, "v": %s,\n  "q_mvar": %s}}\n', mb.bus(k, BUS_I), v0, jn(v), jn(q));
   fclose(f);
   printf('%s: max_lam %.15g, %d points, qv %d points\n', cases{c}, r.cpf.max_lam, numel(r.cpf.lam), numel(v));
 end

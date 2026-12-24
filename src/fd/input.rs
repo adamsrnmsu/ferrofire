@@ -128,6 +128,7 @@ mod tests {
     use crate::bennu::frame;
     use crate::fd::store::Layout;
     use crate::model::Kind;
+    use crate::test_ports::free_port;
     use std::time::Instant;
 
     fn store() -> Store {
@@ -143,14 +144,6 @@ mod tests {
 
     fn rx() -> Receiver {
         Receiver::new("g", ["a", "b"])
-    }
-
-    fn free_port() -> u16 {
-        UdpSocket::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
     }
 
     #[test]

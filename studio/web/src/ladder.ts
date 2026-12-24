@@ -303,7 +303,11 @@ export function forceOf(m: Record<string, number>, tags: string[], block: string
   );
 }
 
-/** A click on a contact: force `v` to the opposite of what it reads now (on a forced contact this flips the forced value). */
+/** The force flag tags of `values` that are on. A flag has a `.forceval.` twin, so a user's own tag with `.force.` in its name is not one. */
+export const forcedTags = (values: Record<string, number>): string[] =>
+  Object.keys(values).filter((t) => t.includes(".force.") && values[t] === 1 && t.replace(".force.", ".forceval.") in values);
+
+/** A click on a contact or coil: force `v` to the opposite of what it reads now (on a forced contact this flips the forced value). */
 export const forceWrites = (block: string, v: string, current: number): Record<string, number> => ({
   [`${block}.force.${v}`]: 1,
   [`${block}.forceval.${v}`]: current ? 0 : 1,

@@ -6,16 +6,16 @@ use ferrofire::power::sc::*;
 use serde_json::Value;
 use std::path::PathBuf;
 
-/// The cases gen_sc.py accepts (case118 and case300 have a second generator on a bus or a generator on a PQ bus).
-const CASES: [&str; 4] = ["case9", "case14", "case30", "case57"];
+const CASES: [&str; 6] = ["case9", "case14", "case30", "case57", "case118", "case300"];
 const COMMITTED: [&str; 2] = ["case9", "case14"];
 const VARIANTS: [&str; 4] = ["default", "dyn", "ynd", "custom"];
-/// Gates, relative: 10x the largest difference measured over every case and variant, floor 1e-9.
+/// Gates, relative: set at 10x the largest difference measured up to case57, floor 1e-9. case300 stays under them
+/// with less margin: 2.7x on IK1 and 2.5x on Z0.
 const IK3_GATE: f64 = 1e-9; // measured 3.1e-15 (case57), 10x is under the floor
-const IK1_GATE: f64 = 1e-9; // measured 5.2e-11 (case14 ynd), 10x is under the floor
+const IK1_GATE: f64 = 1e-9; // measured 3.7e-10 (case300 ynd)
 const Z1_GATE: f64 = 1e-9; // measured 3.3e-15 (case57), 10x is under the floor
 /// case14 ynd: the LV side has no ground but the generator shunt of 7e-6 pu, so |Z0| is 7e4 pu and the matrix ill conditioned.
-const Z0_GATE: f64 = 1.3e-9; // measured 1.28e-10 (case14 ynd)
+const Z0_GATE: f64 = 1.3e-9; // measured 5.1e-10 (case300 ynd), 1.28e-10 on case14 ynd
 const MBASE: usize = 6;
 
 fn dir(committed: bool) -> PathBuf {

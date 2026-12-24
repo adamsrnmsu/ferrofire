@@ -3,7 +3,7 @@ import type { Program } from "./api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LadderSvg } from "./LadderSvg";
-import { CELL_W, clearAllWrites, forceOf, forceWrites, importError, layout, live, type Layout, parsePath, parseProgram, pathOf, PIN_H, setProgramOp, TEXT_H } from "./ladder";
+import { CELL_W, clearAllWrites, forcedTags, forceOf, forceWrites, importError, layout, live, type Layout, parsePath, parseProgram, pathOf, PIN_H, setProgramOp, TEXT_H } from "./ladder";
 
 const prog = (rungs: Program["rungs"]): Program => ({ vars: [], rungs });
 
@@ -334,7 +334,11 @@ describe("forcing", () => {
     expect(forceWrites("P", "start", 0)).toEqual({ "P.force.start": 1, "P.forceval.start": 1 });
     expect(forceWrites("P", "start", 1)).toEqual({ "P.force.start": 1, "P.forceval.start": 0 });
   });
-  it("forceOf_reads_marker_and_value_for_inputs_only", () => {
+  it("forcedTags_counts_flags_that_are_on", () => {
+    const m = { "P.force.start": 1, "P.forceval.start": 0, "P.force.stop": 0, "P.forceval.stop": 1, "a.force.b": 1, "P.motor": 1 };
+    expect(forcedTags(m)).toEqual(["P.force.start"]);
+  });
+  it("forceOf_reads_marker_and_value_of_tagged_variables", () => {
     const m = { "P.force.start": 1, "P.forceval.start": 1, "P.force.stop": 0, "P.forceval.stop": 1, "Q.force.start": 1 };
     expect(forceOf(m, tags, "P")).toEqual({ start: { on: true, value: 1 }, stop: { on: false, value: 1 } });
     expect(forceOf({}, tags, "P")).toEqual({ start: { on: false, value: 0 }, stop: { on: false, value: 0 } });
@@ -352,7 +356,7 @@ describe("forcing", () => {
     const h = renderToStaticMarkup(createElement(LadderSvg, { program: seal, force }));
     expect(h.match(/>F<\/text>/g)).toHaveLength(1);
     expect(h).toContain("sym forced");
-    expect(h).toContain("Only inputs (%I) can be forced");
+    expect(h).not.toContain("Only inputs");
     expect(renderToStaticMarkup(createElement(LadderSvg, { program: seal }))).not.toContain(">F<");
     expect(l.cells.length).toBeGreaterThan(0);
   });

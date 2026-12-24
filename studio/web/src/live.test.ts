@@ -167,6 +167,29 @@ describe("live view", () => {
     expect(h.api).toHaveBeenCalledWith("POST", "/api/diagrams/a/run/writes", { writes: [{ tag: "s1.fault", value: 2 }] });
   });
 
+  it("counts the forces that are on and clears them all", async () => {
+    running = ["a"];
+    const base = h.api.getMockImplementation()!;
+    const values = { "p.force.x": 1, "p.forceval.x": 1, "p.force.y": 1, "p.forceval.y": 0, "p.force.z": 0, "p.forceval.z": 1 };
+    h.api.mockImplementation(async (m: string, p: string, b?: unknown) => {
+      if (p.endsWith("/run") && m === "GET") return ev({ rev: 3, t: 5, values });
+      if (p.endsWith("/run/writes")) return { refused: [] };
+      return base(m, p, b);
+    });
+    await act(() => store.open("a"));
+    expect(host.querySelector(".pill.forced")!.textContent).toBe("2 forced");
+    const clear = [...host.querySelectorAll("button")].find((b) => b.textContent === "Clear all forces")!;
+    await act(async () => void clear.click());
+    expect(h.api).toHaveBeenCalledWith("POST", "/api/diagrams/a/run/writes", { writes: [{ tag: "p.force.x", value: 0 }, { tag: "p.force.y", value: 0 }] });
+  });
+
+  it("no badge and no clear button with nothing forced", async () => {
+    running = ["a"];
+    await act(() => store.open("a"));
+    expect(host.querySelector(".pill.forced")).toBeNull();
+    expect(host.textContent).not.toContain("Clear all forces");
+  });
+
   it("attaches to a running run on load", async () => {
     running = ["a"];
     await act(() => store.open("a"));
