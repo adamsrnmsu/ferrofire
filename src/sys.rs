@@ -120,16 +120,29 @@ pub fn first_up_ipv4() -> Option<std::net::Ipv4Addr> {
     }
 }
 
-/// Wait up to `d` for `s` to accept a send (poll POLLOUT); false on timeout or error.
+/// Wait up to `d` for `s` to accept a send (poll POLLOUT); false on timeout or error. A signal does not end the wait.
 pub fn wait_writable(s: &std::net::UdpSocket, d: std::time::Duration) -> bool {
+    wait_for(s, libc::POLLOUT, d)
+}
+
+/// Poll `s` for `event` up to `d`, again for the time left after a signal (poll gives EINTR, `SA_RESTART` or not).
+fn wait_for(s: &impl AsRawFd, event: libc::c_short, d: std::time::Duration) -> bool {
+    let end = std::time::Instant::now() + d;
     let mut p = libc::pollfd {
         fd: s.as_raw_fd(),
-        events: libc::POLLOUT,
+        events: event,
         revents: 0,
     };
-    let ms = d.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32;
-    // SAFETY: one live pollfd and nfds = 1.
-    unsafe { libc::poll(&mut p, 1, ms) == 1 && p.revents & libc::POLLOUT != 0 }
+    loop {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        let ms = left.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32;
+        // SAFETY: one live pollfd and nfds = 1.
+        let n = unsafe { libc::poll(&mut p, 1, ms) };
+        // with no time left poll does not block, so signals without end cannot hold the loop
+        if n >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return n == 1 && p.revents & event != 0;
+        }
+    }
 }
 
 /// Seconds east of UTC the local clock is at `unix`.
@@ -220,6 +233,36 @@ mod tests {
             || there.write_all(b"ok").unwrap(),
         );
         assert_eq!(got.unwrap(), b"ok");
+    }
+
+    #[test]
+    fn a_wait_cut_short_by_a_signal_goes_on_until_the_socket_is_ready() {
+        use std::io::Write as _;
+        let (here, mut there) = std::os::unix::net::UnixStream::pair().unwrap();
+        let got = under_signals(
+            move || wait_for(&here, libc::POLLIN, std::time::Duration::from_secs(5)),
+            || there.write_all(b"ok").unwrap(),
+        );
+        assert!(got, "a signal ended the wait");
+    }
+
+    #[test]
+    fn signals_without_end_do_not_hold_a_wait_past_its_time() {
+        let (here, _there) = std::os::unix::net::UnixStream::pair().unwrap();
+        let t = std::time::Instant::now();
+        let wait = std::time::Duration::from_millis(100);
+        let got = under_signals(
+            move || (wait_for(&here, libc::POLLIN, wait), t.elapsed()),
+            || {},
+        );
+        assert!(!got.0);
+        assert!(got.1 >= wait && got.1 < wait * 5, "{:?}", got.1);
+    }
+
+    #[test]
+    fn an_idle_udp_socket_is_writable_at_once() {
+        let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        assert!(wait_writable(&s, std::time::Duration::ZERO));
     }
 
     // Linux only: elsewhere SA_RESTART restarts the read and no `Interrupted` reaches the caller.

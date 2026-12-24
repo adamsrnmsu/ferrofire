@@ -253,9 +253,7 @@ fn gen_rows(net: &Net, dev: &mut Devices) -> Result<Vec<IGen>, String> {
     for g in net.blocks(&["generator"]) {
         units.push((g, net.number(g, "t")?));
     }
-    let formers = formers(net)?;
-    dev.blackout = !formers.is_empty();
-    units.extend(formers);
+    units.extend(formers(net)?);
     let mut count: HashMap<i64, usize> = HashMap::new();
     let row = |(b, n): (&Block, i64)| {
         let c = count.entry(n).and_modify(|c| *c += 1).or_insert(1);
@@ -275,19 +273,6 @@ struct Devices {
     branch: HashMap<String, (i64, i64, String)>,
     gen: HashMap<String, (i64, String)>,
     load: HashMap<i64, String>,
-    /// The diagram has a forming inverter.
-    blackout: bool,
-}
-
-impl Devices {
-    /// `power.islands`: only a diagram with a forming inverter goes dead with its last unit; others keep the last
-    /// solution, as before.
-    fn islands(&self) -> &'static str {
-        match self.blackout {
-            true => "blackout",
-            false => "deenergize",
-        }
-    }
 }
 
 /// One load per bus, as bennu has one `load-1_bus-N` device there.
@@ -758,7 +743,8 @@ fn lower_case(d: &Diagram, drv: &Drivers, doc: &mut Doc) -> Result<Vec<String>, 
         max_interval: None,
         dc_fallback: false,
         enforce_q_lims: false,
-        islands: Some(dev.islands().into()),
+        // with no unit left the grid is dead; it does not keep its last voltages
+        islands: Some("blackout".into()),
         ramp: None,
         noise: None,
         drive: Ordered(drive.0),

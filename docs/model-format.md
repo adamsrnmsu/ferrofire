@@ -78,7 +78,7 @@ The default is off, because SCEPTRE's PyPower simulator runs without it.
 
 ### Islands
 
-`islands: blackout` is `deenergize`, and when no unit is left every bus reads dead. A diagram with a forming inverter uses it.
+`islands: blackout` is `deenergize`, and when no unit is left every bus reads dead. Every diagram uses it.
 
 With `islands: deenergize`, every island with an in-service generator stays energized with its own reference, frequency and drifting phase
 angle, and an open branch between two live islands reads a sync-check angle and slip; islands without a unit read 0 V. With `fail`, the

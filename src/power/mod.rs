@@ -26,7 +26,7 @@ use std::collections::HashMap;
 pub enum Islands {
     Fail,
     Deenergize,
-    /// `Deenergize`, and the whole grid reads dead when no unit is left (a diagram with a forming inverter).
+    /// `Deenergize`, and the whole grid reads dead when no unit is left (every diagram).
     Blackout,
 }
 
@@ -107,6 +107,8 @@ pub struct Snapshot {
     pub gen_dev: Vec<String>,
     pub branch_dev: Vec<String>,
     pub deenergize: bool,
+    /// With no unit left every bus is dead, not a failed solve.
+    pub blackout: bool,
     /// The grid has split at some point (`runpf_retry` then tries a flat start).
     pub split: bool,
     /// Bus row of the live reference island, kept as island 1 while it is energized.
@@ -1056,6 +1058,7 @@ impl Power {
             gen_dev: self.gen_dev.clone(),
             branch_dev: self.br_dev.clone(),
             deenergize: self.deenergize(),
+            blackout: self.islands == Islands::Blackout,
             split: self.split,
             prefer: self.prefer(),
             sc: self.sc.clone(),

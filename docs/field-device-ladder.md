@@ -111,9 +111,10 @@ program runs on, and the device logs one line, `ladder: new program refused, the
 watcher does not ask again until the file changes. If the device restarts later for another reason, it loads the file
 that is on disk, so a bad file then fails the start.
 
-A half-written file is not always refused. A YAML file that is cut at the end of a line can be a valid shorter program,
-and the device loads it. A timer or counter that is missing from that program loses its state. Write the new program to
-another file in the same directory, then rename it over the old one.
+The last line of a YAML program must be `...`, the YAML end marker, for a swap. A YAML file that is cut at the end of a
+line can be a valid shorter program, and the marker shows that the file is whole. Without it the device refuses the file and
+keeps the old program. JSON (which studio exports) and PLCopen XML need no marker, because a cut file does not parse. A
+start does not need the marker. Do not start a device while its program file is written.
 
 The tags and point addresses come from the config only, so a ladder file cannot change them. To use a new tag, add it to
 the config, which restarts the device.

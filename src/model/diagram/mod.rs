@@ -652,6 +652,7 @@ static REGISTRY: [BlockType; 54] = [
             opt_num("rrpwr"),
             opt_num("rrpwr_dn"),
             spec("priority", false, ParamKind::Text),
+            spec("dc_limit", false, ParamKind::Text),
             spec("vv_v", false, ParamKind::List),
             spec("vv_q", false, ParamKind::List),
             opt_num("fw_db_hz"),

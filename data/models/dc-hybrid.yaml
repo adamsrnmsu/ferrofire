@@ -4,8 +4,8 @@
 # Inputs: env.g (W/m2), env.v (m/s), plant.demand (MW the plant should deliver).
 # Outputs (MW): plant.p (inverter AC power), dc.p_batt (discharge positive), dc.p_curt (source power not used), dc.soc.
 # Each step: solar + wind + dc.p_batt = plant.p + dc.p_curt. The battery never charges from the grid.
-# Limit: after a source drop the lagged inverter.p takes the battery above its rating for a moment, and at soc_min that
-# energy has no supply. See docs/studio.md, "Hybrid DC bus".
+# `dc_limit: instant` keeps inverter.p at or below what the DC bus has in the same step, so a source drop never takes the
+# battery above its rating.
 version: 2
 dt: 0.1
 blocks:
@@ -22,7 +22,7 @@ blocks:
   - {id: pv, type: pv, params: {kwp: 5000}, at: [150, 250]}
   - {id: wind, type: wind_turbine, params: {cut_in: 3, rated_speed: 12, p_rated_mw: 3, cut_out: 25}, at: [150, 350]}
   - {id: bess, type: battery, params: {e_mwh: 10, p_dis_max_mw: 2, p_chg_max_mw: 2, eta_rt: 0.9, soc_init: 0.5}, at: [450, 500]}
-  - {id: inv, type: inverter, params: {mbase: 6}, at: [750, 200]}
+  - {id: inv, type: inverter, params: {mbase: 6, dc_limit: instant}, at: [750, 200]}
   # ---- the DC bus -------------------------------------------------------------------------------------------------
   - {id: dc_src, type: sum, params: {signs: "++"}, at: [300, 300]}
   - {id: dc_avail, type: sum, params: {signs: "++"}, at: [600, 250]}
