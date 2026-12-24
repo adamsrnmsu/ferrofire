@@ -129,7 +129,20 @@ defines (field-device-spec.md, 3.1.1):
   device's federate starts, not when the map is parsed: with no delay the physics and the device
   wait on each other and never start (spec, "Spike result"). `qa/bench/helics` (`make helics`, scenario
   `latest`) measures the speed against the physics federate. One federate and one JSON per device, so the broker count is
-  unchanged. Not run against it: a delay under 0.1 s, or a physics period other than 0.1 (unverified).
+  unchanged. Smaller delays and other physics periods work too. The table gives the simulated seconds per wall second (one run
+  each on a quiet host, two RTUs, HELICS 3.6.1, `zmq`). In all 20 runs every Modbus write reached the physics and came back in
+  about 0.01 s:
+
+  | physics period | default delay (0.1 s) | 0.05 s | 0.01 s | 0.001 s |
+  |---|---|---|---|---|
+  | 0.02 s | 32 | 35 | 16 | 16 |
+  | 0.05 s | 91 | 61 | 38 | 38 |
+  | 0.1 s | 123 | 76 | 76 | 75 |
+  | 0.5 s | 376 | 380 | 378 | 377 |
+  | 1 s | 754 | 754 | 718 | 745 |
+
+  At a physics period of 0.1 s or less, a small delay costs up to 60 percent of the speed. Not tried: a delay above 0.1 s, other cores, and more
+  than two RTUs.
 - **Broker count.** `helics_broker -f N` counts every federate: the physics plus each device (`-f 3` for the bench's two RTUs).
 - **One grant of latency each way.** A write on an RTU leaves at its next grant, the physics sees it at its next, and a subscriber
   sees the changed value at the grant after that: about 0.4 s on the bench (period 0.1, polling included).
