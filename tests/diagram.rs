@@ -688,6 +688,30 @@ fn three_bus_matches_pump_station_case() {
     assert!(p > 0.4 && p < 0.41, "{p}");
 }
 
+/// The only generator trips: the grid is dead, with no old voltages, and it comes back with the generator.
+#[test]
+fn a_grid_with_no_unit_left_is_dead_until_one_is_back() {
+    let mut m = Model::load(FEEDER).unwrap();
+    let live = analog(&m, "v3");
+    assert!(live > 0.9, "{live}");
+    let gen = "generator-1_bus-1.active";
+    m.apply_writes(&[(gen.into(), Value::Binary(false))]);
+    m.step(0.1);
+    for t in [
+        "v3",
+        "p23",
+        "bus-1.voltage",
+        "bus-3.angle",
+        "generator-1_bus-1.mw",
+    ] {
+        assert_eq!(analog(&m, t), 0.0, "{t}");
+    }
+    assert_eq!(m.get("bus-alert.active"), Some(Value::Binary(false)));
+    m.apply_writes(&[(gen.into(), Value::Binary(true))]);
+    m.step(0.1);
+    near(analog(&m, "v3"), live, 1e-9);
+}
+
 #[test]
 fn power_tags_published_like_pypower() {
     let (a, b) = (

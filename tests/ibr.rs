@@ -1330,8 +1330,16 @@ fn ibr_plant_curtailment_inputs() {
 fn hybrid(soc: &str, g: f64, v: f64, demand: f64) -> Model {
     let y = std::fs::read_to_string("data/models/dc-hybrid.yaml").expect("the example model");
     assert!(y.contains("soc_init: 0.5"));
-    let y = y.replace("soc_init: 0.5", &format!("soc_init: {soc}"));
-    let mut m = Model::load(&y).unwrap_or_else(|e| panic!("{e}"));
+    settle(
+        &y.replace("soc_init: 0.5", &format!("soc_init: {soc}")),
+        g,
+        v,
+        demand,
+    )
+}
+
+fn settle(y: &str, g: f64, v: f64, demand: f64) -> Model {
+    let mut m = Model::load(y).unwrap_or_else(|e| panic!("{e}"));
     write(&mut m, "env.g", g);
     write(&mut m, "env.v", v);
     write(&mut m, "plant.demand", demand);
@@ -1391,10 +1399,9 @@ fn dc_hybrid_night_runs_on_the_battery() {
     flows(&hybrid("0.0", 0.0, 0.0, 4.0), [0.0, 0.0, 0.0]);
 }
 
-#[test]
-fn dc_hybrid_soc_follows_the_battery_power_over_a_source_drop() {
-    // sunny (charging), then the sources drop to nothing at 6 MW demand (discharging)
-    let mut m = hybrid("0.5", 1000.0, 12.0, 6.0);
+/// `m` after its sources drop to nothing at step 50 of 100: the drained soc, the soc the published battery power accounts
+/// for, and the highest battery power.
+fn source_drop(mut m: Model) -> (f64, f64, f64) {
     let eta = 0.9_f64.sqrt();
     let start = peek(&m, "dc.soc");
     let (mut used, mut peak) = (0.0, 0.0_f64);
@@ -1408,16 +1415,11 @@ fn dc_hybrid_soc_follows_the_battery_power_over_a_source_drop() {
         used += if p > 0.0 { p / eta } else { p * eta } * 0.1 / 3600.0 / 10.0;
         peak = peak.max(p);
     }
-    // within a few steps of 2 MW (the integrator is not the plain sum of the published power)
-    near(start - peek(&m, "dc.soc"), used, 1e-5);
-    // the known limit (docs/studio.md): the lagged inverter.p takes the 2 MW battery above its rating
-    near(peak, 4.427, 1e-3);
+    (start - peek(&m, "dc.soc"), used, peak)
 }
 
-#[test]
-fn dc_hybrid_empty_battery_still_covers_the_inverter_lag() {
-    // the known limit: at soc_min each source drop delivers energy that nothing supplied
-    let mut m = hybrid("0.0", 1000.0, 0.0, 6.0);
+/// AC energy minus source energy (MJ) of an empty battery whose 5 MW of solar goes on and off every second for 60 s.
+fn energy_from_nothing(mut m: Model) -> f64 {
     let (mut ac, mut src) = (0.0, 0.0);
     for k in 0..600 {
         let g = if (k / 10) % 2 == 0 { 1000.0 } else { 0.0 };
@@ -1426,8 +1428,54 @@ fn dc_hybrid_empty_battery_still_covers_the_inverter_lag() {
         ac += peek(&m, "plant.p") * 0.1;
         src += peek(&m, "pv.p_dc") * 0.1;
     }
-    near(peek(&m, "dc.soc"), 0.0, 1e-9);
-    near(ac - src, 26.8, 0.05);
+    ac - src
+}
+
+#[test]
+fn dc_hybrid_source_drop_keeps_the_battery_at_its_rating() {
+    // sunny (charging), then the sources drop to nothing at 6 MW demand (discharging)
+    let (drained, used, peak) = source_drop(hybrid("0.5", 1000.0, 12.0, 6.0));
+    // within a few steps of 2 MW (the integrator is not the plain sum of the published power)
+    near(drained, used, 1e-5);
+    near(peak, 2.0, 1e-9);
+}
+
+#[test]
+fn dc_hybrid_empty_battery_gives_no_energy_from_nothing() {
+    let e = energy_from_nothing(hybrid("0.0", 1000.0, 0.0, 6.0));
+    assert!(e <= 1e-9, "{e} MJ more than the sources gave");
+}
+
+/// The default, `dc_limit: lagged`: only the lag brings `p` down, so the inverter gives what the DC side does not have.
+#[test]
+fn a_lagged_inverter_overdraws_its_dc_side_for_a_moment() {
+    let lagged = |soc: &str, v: f64| {
+        let y = std::fs::read_to_string("data/models/dc-hybrid.yaml").expect("the example model");
+        assert!(y.contains("dc_limit: instant") && y.contains("soc_init: 0.5"));
+        let y = y
+            .replace("dc_limit: instant", "dc_limit: lagged")
+            .replace("soc_init: 0.5", &format!("soc_init: {soc}"));
+        settle(&y, 1000.0, v, 6.0)
+    };
+    let (_, _, peak) = source_drop(lagged("0.5", 12.0));
+    near(peak, 4.427, 1e-3);
+    near(energy_from_nothing(lagged("0.0", 0.0)), 26.8, 0.05);
+}
+
+#[test]
+fn a_bad_dc_limit_is_refused() {
+    let y = std::fs::read_to_string("data/models/dc-hybrid.yaml").expect("the example model");
+    let e = Model::load(&y.replace("dc_limit: instant", "dc_limit: fast"))
+        .err()
+        .unwrap();
+    assert!(e.contains("`fast` (expected lagged | instant)"), "{e}");
+    let e = Model::load(&y.replace("  - {from: dc_avail.out, to: inv.p_dc}\n", ""))
+        .err()
+        .unwrap();
+    assert!(
+        e.contains("block inv: `dc_limit` needs `p_dc` wired"),
+        "{e}"
+    );
 }
 
 // ---- grid-forming mode (ferrofire-e1m) ------------------------------------------------------------------------------

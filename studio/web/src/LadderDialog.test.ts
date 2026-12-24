@@ -120,11 +120,11 @@ describe("ladder dialog", () => {
     await click(at("r0.s1"));
     await act(async () => answer());
     expect(h.sent).toHaveLength(1);
-    expect(at("r0.s1").getAttribute("aria-selected")).toBe("true");
+    expect(at("r0.s1").getAttribute("aria-current")).toBe("true");
     // with no click in between, the new leg is picked
     await click(at("r0.1"));
     await key("b");
-    expect(at("r0.1.1.s0").getAttribute("aria-selected")).toBe("true");
+    expect(at("r0.1.1.s0").getAttribute("aria-current")).toBe("true");
   });
 
   it("arrows move between elements and slots, Escape clears", async () => {
@@ -140,11 +140,11 @@ describe("ladder dialog", () => {
     expect(status()).toContain("Rung 1, coil motor");
     await key("ArrowLeft");
     expect(status()).toContain("position 1");
-    expect(at("r0.s1").getAttribute("aria-selected")).toBe("true");
+    expect(at("r0.s1").getAttribute("aria-current")).toBe("true");
     expect(app().getAttribute("aria-activedescendant")).toBe(at("r0.s1").id);
     await key("Escape");
     expect(status()).not.toContain("position 1");
-    expect(host.querySelector("[aria-selected=true]")).toBeNull();
+    expect(host.querySelector("[aria-current=true]")).toBeNull();
   });
 
   it("arrows up and down move between legs", async () => {
@@ -224,10 +224,10 @@ describe("ladder dialog", () => {
     await key("b");
     expect(program().rungs[0]![0]).toEqual({ parallel: [[{ contact: "start" }], []] });
     expect(status()).toContain("start of series"); // the empty leg's slot is selected
-    expect(host.querySelector("[aria-selected=true]")!.getAttribute("data-path")).toBe("r0.0.1.s0");
+    expect(host.querySelector("[aria-current=true]")!.getAttribute("data-path")).toBe("r0.0.1.s0");
     await key("l");
     expect(program().rungs[0]![0]).toEqual({ parallel: [[{ contact: "start" }], [], []] });
-    expect(host.querySelector("[aria-selected=true]")!.getAttribute("data-path")).toBe("r0.0.2.s0");
+    expect(host.querySelector("[aria-current=true]")!.getAttribute("data-path")).toBe("r0.0.2.s0");
     await key("Delete"); // the empty leg goes
     expect(program().rungs[0]![0]).toEqual({ parallel: [[{ contact: "start" }], []] });
     await click(at("r0.0.0.0"));
@@ -241,7 +241,7 @@ describe("ladder dialog", () => {
     await click(at("r0.0"));
     await key("ArrowRight", { shiftKey: true }); // slot
     await key("ArrowRight", { shiftKey: true }); // stop
-    expect(host.querySelectorAll("[aria-selected=true]").length).toBeGreaterThanOrEqual(2);
+    expect(host.querySelectorAll("[aria-current=true]").length).toBeGreaterThanOrEqual(2);
     await key("b");
     expect(program().rungs[0]).toEqual([{ parallel: [[{ contact: "start" }, { contact: "stop" }], []] }, { coil: "motor" }]);
   });

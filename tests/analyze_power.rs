@@ -350,6 +350,21 @@ fn out_of_service_elements_get_no_row() {
 }
 
 #[test]
+fn the_loss_of_the_last_unit_is_a_dead_grid_only_with_blackout() {
+    let run = |mode| {
+        let mut p = grid(&THREE.replace("BR2", "1"), mode);
+        p.set(p.tag_index("generator-1_bus-1.active").unwrap(), 0.0);
+        p.solve();
+        analyze::report(&p.snapshot())
+    };
+    let r = run(Islands::Blackout);
+    assert!(r.converged && r.error.is_none(), "{:?}", r.error);
+    assert!(r.buses.iter().all(|b| b.status == BusStatus::Dead));
+    assert!(r.violations.is_empty() && r.totals.load_mw == 0.0);
+    assert!(!run(Islands::Deenergize).converged);
+}
+
+#[test]
 fn a_radial_branch_outage_shows_dead_buses() {
     // the grid is solved with islands refused; N-1 still de-energizes
     let p = grid(&THREE.replace("BR2", "1"), Islands::Fail);

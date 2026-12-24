@@ -359,8 +359,8 @@ export function App() {
           )}
         </div>
       )}
-      {/* these panels take the place of the live panel, which counts the forces */}
-      {!rangeMode && state.run && (analyze || tutor || lessons) && (
+      {/* these panels and the Range view take the place of the live panel, which counts the forces */}
+      {state.run && (rangeMode || analyze || tutor || lessons) && (
         <div className="forcebar">
           <Forces />
         </div>

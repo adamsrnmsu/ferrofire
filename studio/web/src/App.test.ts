@@ -169,7 +169,7 @@ describe("App", () => {
     expect(h.api).toHaveBeenCalledWith("POST", "/api/diagrams/a/run", {});
   });
 
-  it("the force count stays in sight while Lessons or Tutor takes the live panel's place, once", async () => {
+  it("the force count stays in sight while Lessons, Tutor or Range takes the live panel's place, once", async () => {
     const base = h.api.getMockImplementation()!;
     const run = { name: "a", rev: 1, t: 1, step_ms: 0.1, overruns: 0, values: { "p.force.x": 1, "p.forceval.x": 1 }, ports: {}, hardware: "off", stopped: null };
     h.api.mockImplementation(async (m: string, p: string, b?: unknown) => {
@@ -184,7 +184,7 @@ describe("App", () => {
     const badges = () => host.querySelectorAll(".pill.forced").length;
     expect(badges()).toBe(1);
     expect(host.querySelector(".forcebar")).toBeNull();
-    for (const panel of ["Lessons", "Tutor"]) {
+    for (const panel of ["Lessons", "Tutor", "Range"]) {
       await press(panel);
       expect(host.querySelector(".forcebar .pill.forced")!.textContent).toBe("1 forced");
       expect(badges()).toBe(1);

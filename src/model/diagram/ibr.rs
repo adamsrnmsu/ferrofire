@@ -108,9 +108,9 @@ fn watt_checks(b: &Block) -> Result<(), String> {
 
 /// `mode` and the params that belong to one mode only.
 fn mode(b: &Block) -> Result<(), String> {
-    const FOLLOWING: [&str; 11] = [
+    const FOLLOWING: [&str; 12] = [
         "priority", "rrpwr", "rrpwr_dn", "vv_v", "vv_q", "fw_db_hz", "fw_k", "uf_db_hz", "uf_k",
-        "qmax", "qmin",
+        "qmax", "qmin", "dc_limit",
     ];
     let (refused, why): (&[&str], _) = match text(b, "mode") {
         None | Some("following") => (&["h_v", "droop", "v_set"], "needs `mode: forming`"),
@@ -149,11 +149,18 @@ fn inverter(b: &Block) -> Result<(), String> {
     watt_checks(b)?;
     limits(b)?;
     ramp_rates(b)?;
-    match text(b, "priority") {
-        Some(p) if !matches!(p, "p" | "q") => {
-            bad(b, "priority", &format!("is `{p}` (expected p | q)"))
+    either(b, "dc_limit", ["lagged", "instant"])?;
+    either(b, "priority", ["p", "q"])?;
+    curve(b)
+}
+
+/// The text param `k`, when given, is one of two words.
+fn either(b: &Block, k: &str, words: [&str; 2]) -> Result<(), String> {
+    match text(b, k) {
+        Some(w) if !words.contains(&w) => {
+            bad(b, k, &format!("is `{w}` (expected {})", words.join(" | ")))
         }
-        _ => curve(b),
+        _ => Ok(()),
     }
 }
 
@@ -221,6 +228,17 @@ fn wind_table(b: &Block, v: &[f64], p: &[f64]) -> Result<(), String> {
     }
 }
 
+/// `dc_limit` is about the DC power, so `p_dc` must be wired.
+fn dc_limit_wired(b: &Block, p_dc: bool) -> Result<(), String> {
+    match text(b, "dc_limit").is_some() && !p_dc {
+        true => Err(format!(
+            "block {}: `dc_limit` needs `p_dc` wired; it is the DC power that limits `p`",
+            b.id
+        )),
+        false => Ok(()),
+    }
+}
+
 /// Wiring checks that need the diagram: an inverter has a power source, and one DC source or storage limits, not both.
 pub(super) fn check_wires(d: &Diagram) -> Result<(), String> {
     for b in d.blocks.iter().filter(|b| b.ty == "inverter") {
@@ -231,6 +249,7 @@ pub(super) fn check_wires(d: &Diagram) -> Result<(), String> {
                 b.id
             ));
         }
+        dc_limit_wired(b, wired("p_dc"))?;
         if power::is_forming(b) && wired("q_set") {
             return Err(format!(
                 "block {}: `q_set` is wired; a forming inverter holds its voltage, so its Q is the solver's",
@@ -409,7 +428,8 @@ fn room(mb: &str, used: &str) -> String {
 /// Grid response: volt-var adds `mbase * pwl(v)` to the Q demand before its clamp (`vv_v`/`vv_q`, 4 points, end values
 /// held; IEEE 1547-2018 Cat B points 0.92/+0.44, 0.98/0, 1.02/0, 1.08/-0.44 are from memory and unverified); frequency-
 /// watt (see `freq_watt`) acts on the P target before the MVA limit; `rrpwr` / `rrpwr_dn` (pu of `mbase` per s, WECC
-/// REGC_A Rrpwr name, semantics unverified) clamp the P state's derivative. `hz` is the bus's island frequency.
+/// REGC_A Rrpwr name, semantics unverified) clamp the P state's derivative. `dc_limit: instant` cuts the lagged P to
+/// `p_avail`, so no step gives more than the DC side has; by default the lag alone brings it down. `hz` is the bus's island frequency.
 fn inverter_lower(
     d: &Diagram,
     b: &Block,
@@ -443,8 +463,9 @@ fn inverter_lower(
             "p" => ramp(b, &mb, lag),
             _ => lag,
         };
+        let y = within_dc(b, axis, &x, &avail);
         signal::ode(doc, &x, "0".into(), f);
-        freq::out(doc, b, axis, format!("({live} ? {x} : 0)"));
+        freq::out(doc, b, axis, format!("({live} ? {y} : 0)"));
     }
     let (curt, dead_curt) = curtailment(b, drv, &mb, &avail);
     freq::out(doc, b, "p_avail", avail);
@@ -453,6 +474,14 @@ fn inverter_lower(
     freq::out(doc, b, "v", volt);
     freq::out(doc, b, "hz", hz);
     Ok(())
+}
+
+/// The state `x` of an axis as delivered: with `dc_limit: instant`, P is no more than the DC side has now.
+fn within_dc(b: &Block, axis: &str, x: &str, avail: &str) -> String {
+    match axis == "p" && text(b, "dc_limit") == Some("instant") {
+        true => format!("min({x}, {avail})"),
+        false => x.into(),
+    }
 }
 
 /// Grid-forming inverter (virtual synchronous machine at phasor level): a unit of its island, so its gen row and its

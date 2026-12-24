@@ -106,7 +106,7 @@ export function LadderSvg({ program, view, selected, slots, onSelect, force }: {
       {l.cells
         .filter((c) => c.kind !== "slot")
         .map((c) => (
-          <g key={c.path} id={`ld-${c.path}`} role={force ? "group" : "img"} aria-label={c.label} data-path={c.path} aria-selected={selected?.has(c.path) || undefined} onClick={onSelect && (() => onSelect(c.path))}>
+          <g key={c.path} id={`ld-${c.path}`} role={force ? "group" : "img"} aria-label={c.label} data-path={c.path} aria-current={selected?.has(c.path) || undefined} onClick={onSelect && (() => onSelect(c.path))}>
             {onSelect && <rect x={c.x} y={c.y} width={c.w} height={c.h} className="hit" />}
             {selected?.has(c.path) && <rect x={c.x + 4} y={c.y + 2} width={c.w - 8} height={c.h - 4} className="selbox" />}
             {c.lines.map((t, i) => (
@@ -128,7 +128,7 @@ export function LadderSvg({ program, view, selected, slots, onSelect, force }: {
         l.cells
           .filter((c) => c.kind === "slot" && slots?.has(c.path))
           .map((c) => (
-            <g key={c.path} id={`ld-${c.path}`} role="img" aria-label={c.label} data-path={c.path} aria-selected={selected?.has(c.path) || undefined} onClick={() => onSelect(c.path)}>
+            <g key={c.path} id={`ld-${c.path}`} role="img" aria-label={c.label} data-path={c.path} aria-current={selected?.has(c.path) || undefined} onClick={() => onSelect(c.path)}>
               <rect x={c.x} y={c.y + TEXT_H + 2} width={c.w} height={PIN_H - 4} className={selected?.has(c.path) ? "slotbox selbox" : "slotbox"} />
             </g>
           ))}

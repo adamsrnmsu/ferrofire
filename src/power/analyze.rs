@@ -89,6 +89,7 @@ pub(crate) fn opts(s: &Snapshot) -> pf::Opts {
     pf::Opts {
         enforce_q_lims: true,
         deenergize: s.deenergize,
+        blackout: s.blackout,
         prefer: s.prefer,
         ..Default::default()
     }

@@ -75,6 +75,20 @@ pub fn parse_file(text: &str) -> Result<Vec<(Option<String>, Program)>, String> 
     Ok(map.into_iter().map(|(n, p)| (Some(n), p)).collect())
 }
 
+/// A file read while its writer still works on it can lack its end. XML and JSON (`{`) then do not parse; block YAML cut
+/// at the end of a line does, as a shorter program, so its last line must be the YAML end marker `...`.
+fn whole(text: &str) -> Result<(), String> {
+    let text = text.trim_start_matches('\u{feff}').trim();
+    match text.starts_with(['<', '{']) || text.lines().last() == Some("...") {
+        true => Ok(()),
+        false => Err(
+            "the last line of a YAML program must be `...` to load it into a running device, \
+             so that a half-written file is not taken for a shorter program"
+                .into(),
+        ),
+    }
+}
+
 /// The program `want` names, or the only one.
 fn pick(mut all: Vec<(Option<String>, Program)>, want: Option<&str>) -> Result<Program, String> {
     let names = || {
@@ -121,13 +135,17 @@ impl Ladder {
             logic_targets: logic_targets.iter().map(|t| t.to_string()).collect(),
             cycle_ms,
         }
-        .build()
+        .build(|_| Ok(()))
     }
 
     /// Read the program file again, check it as `load` does, and go on with it: variables, timers and counters keep their
-    /// state (`Model::adopt`). Call it between two scans. On an error the old program stays.
+    /// state (`Model::adopt`). Call it between two scans. On an error the old program stays. A YAML file must be `whole`.
     pub fn reload(&mut self) -> Result<(), String> {
-        let mut new = self.source.clone().build().map_err(|e| e.to_string())?;
+        let mut new = self
+            .source
+            .clone()
+            .build(whole)
+            .map_err(|e| e.to_string())?;
         new.model.adopt(&mut self.model)?;
         new.first = self.first;
         *self = new;
@@ -164,9 +182,11 @@ impl Ladder {
 }
 
 impl Source {
-    fn build(self) -> Result<Ladder, ConfigError> {
+    /// `check` sees the text of the file before it is parsed.
+    fn build(self, check: fn(&str) -> Result<(), String>) -> Result<Ladder, ConfigError> {
         let path = self.base.join(&self.spec.file);
         let text = std::fs::read_to_string(&path).map_err(|e| named(e, &path))?;
+        check(&text).map_err(|e| named(e, &path))?;
         let all = parse_file(&text).map_err(|e| named(e, &path))?;
         if all.is_empty() {
             return Err(named("the file holds no programs", &path));
@@ -941,10 +961,32 @@ wires:
         assert_eq!(s.get("motor"), None);
     }
 
+    #[test]
+    fn json_and_xml_need_no_end_marker() {
+        for t in [
+            "{\"rungs\": []}",
+            " <project/>\n",
+            "\u{feff}{}",
+            "a: 1\n...",
+            "a: 1\n...\n\n",
+        ] {
+            assert_eq!(whole(t), Ok(()), "{t:?}");
+        }
+        for t in ["", "a: 1", "a: 1\n..", "a: 1\n  ...", "...\na: 1"] {
+            assert!(whole(t).is_err(), "{t:?}");
+        }
+    }
+
     /// PT 3000 ms at 500 ms fires on the 7th true scan: 4 before the swap and 3 after.
     #[test]
     fn reload_keeps_the_timer_and_a_refused_file_keeps_the_old_program() {
         let (mut l, s) = tank_ladder(3000, 500, "reload");
+        let file = l.source.base.join("p.yaml");
+        // block YAML without its end marker may be a part of the file
+        let e = l.reload().unwrap_err();
+        assert!(e.contains("p.yaml") && e.contains("`...`"), "{e}");
+        let v2 = format!("{}...\n", TANK.replace("PT", "3000"));
+        std::fs::write(&file, &v2).unwrap();
         l.reload().unwrap();
         assert!(l.first, "a reload before the first scan is not a scan");
         put(&s, "start", b(true));
@@ -953,12 +995,16 @@ wires:
             scan(&mut l, &s);
         }
         put(&s, "start", b(false));
-        let file = l.source.base.join("p.yaml");
-        std::fs::write(&file, "nonsense: [").unwrap();
+        // every cut of the new file is refused
+        for (end, _) in v2.char_indices().filter(|&(i, _)| i <= v2.len() - 2) {
+            std::fs::write(&file, &v2[..end]).unwrap();
+            assert!(l.reload().is_err(), "cut at {end} was loaded");
+        }
+        std::fs::write(&file, "nonsense: [\n...").unwrap();
         let e = l.reload().unwrap_err();
         assert!(e.contains("p.yaml"), "{e}");
         scan(&mut l, &s);
-        std::fs::write(&file, TANK.replace("PT", "3000")).unwrap();
+        std::fs::write(&file, &v2).unwrap();
         l.reload().unwrap();
         assert!(!l.first, "no second sync of every %Q");
         scan(&mut l, &s);

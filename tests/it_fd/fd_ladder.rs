@@ -374,7 +374,7 @@ async fn watch_swaps_a_new_ladder_without_a_restart() {
     std::fs::create_dir_all(&dir).unwrap();
     let v1 = TANK.replace("PT", "8000");
     // v2 drops the seal-in's stop contact for an alarm interlock: with alarm on, the motor drops
-    let v2 = v1.replace("{contact: stop, nc: true}", "{contact: alarm, nc: true}");
+    let v2 = v1.replace("{contact: stop, nc: true}", "{contact: alarm, nc: true}") + "...\n";
     std::fs::write(dir.join("tank.yaml"), &v1).unwrap();
     let (modbus, udp, prov) = (free_port(), free_port(), free_port());
     let (stop, seen) = (CancellationToken::new(), Arc::new(Mutex::new(vec![])));
@@ -429,7 +429,9 @@ async fn watch_swaps_a_new_ladder_without_a_restart() {
     assert!(!bit(&mut s, 3).await, "alarm before the swap");
 
     // a half-written file: refused, the old program keeps running, and the watcher does not ask again
-    std::fs::write(dir.join("tank.yaml"), "vars:\n  - {name: start, addr").unwrap();
+    // (cut at the end of a line, where the rest is a valid shorter program)
+    let half = v2.find("  - - {contact: high}").unwrap();
+    std::fs::write(dir.join("tank.yaml"), &v2[..half]).unwrap();
     w.wait("new program refused, the old one runs on", 1).await;
     assert!(w.log().contains("tank.yaml"), "{}", w.log());
     assert!(bit(&mut s, 2).await, "motor kept by the old program");

@@ -306,8 +306,8 @@ While a run is live the same dialog forces variables: click a contact or coil to
 click a forced one to flip the forced value, click the `F` beside it to release it, or press "Clear all forces". A set or
 reset bit, a MOVE or MATH target while its box does not write, or a variable that no rung writes keeps the forced value
 after the release. With the keyboard, Tab reaches each contact, coil and `F`, and Enter or
-Space does what a click does. The live panel counts the forces that are on and clears them all. While Analyze, Tutor or
-Lessons takes its place, the count and the button show above the page. A run that drives hardware takes no new force (see [Ladder logic](ladder.md)). The toolbar also has Import (a TC6 `.xml` file, one `import_tc6` op; on a
+Space does what a click does. The live panel counts the forces that are on and clears them all. While Analyze, Tutor,
+Lessons or the Range view takes its place, the count and the button show above the page. A run that drives hardware takes no new force (see [Ladder logic](ladder.md)). The toolbar also has Import (a TC6 `.xml` file, one `import_tc6` op; on a
 refusal the dialog shows `<file> is outside the supported ladder subset: <importer message>` and nothing changes; a file
 with one LD pou replaces the program the dialog shows, which the block runs, and Undo restores it; a file with several
 opens the first and the status line says which program the block runs and how to switch) and Export (downloads `<program>.xml`).
@@ -389,7 +389,7 @@ The `ibr` palette group (inverter-based resources). `pv` and `wind_turbine` are 
 | `pv` | in `g` (W/m2), `t_cell` or `t_amb` (degC, optional); out `p_dc`, `p_avail` (same number), `status` | `kwp` (kW), `gamma` (-0.004 per degC), `noct` (45) |
 | `wind_turbine` | in `v` (m/s); out `p_dc`, `p_avail` (same number), `status` | `cut_in`, `rated_speed`, `p_rated_mw`, `cut_out`; or `curve_v` and `curve_p` with `cut_out` |
 | `battery` | in `p` (MW, discharge positive); out `soc` (0 to 1), `p_dis_avail`, `p_chg_avail` (MW), `status` | `e_mwh`, `p_dis_max_mw`, `p_chg_max_mw`, `eta_rt` (0.9), `soc_min` (0), `soc_max` (1), `soc_init` (0.5) |
-| `inverter` | terminal `t` (a `pq` bus; `pv` or `slack` when forming); in `p_dc`, `p_set`, `p_hi`, `p_lo`, `q_set`, `enable` (all optional); out `p`, `q`, `p_avail`, `p_curt`, `status`, `hz`, `v` | `mbase` (MVA), `pmax` (1), `pmin` (-1), `qmax` (1), `qmin` (-1) in pu of `mbase`, `tg` (0.02 s), `priority` (`p`), `rrpwr`, `rrpwr_dn` (pu of `mbase` per s; numbers, not expressions), `vv_v`, `vv_q`, `fw_db_hz`, `fw_k`, `uf_db_hz`, `uf_k`, `mode` (`following`), and for `mode: forming` `h_v` (s), `droop` (0.05), `v_set` (1.0) |
+| `inverter` | terminal `t` (a `pq` bus; `pv` or `slack` when forming); in `p_dc`, `p_set`, `p_hi`, `p_lo`, `q_set`, `enable` (all optional); out `p`, `q`, `p_avail`, `p_curt`, `status`, `hz`, `v` | `mbase` (MVA), `pmax` (1), `pmin` (-1), `qmax` (1), `qmin` (-1) in pu of `mbase`, `tg` (0.02 s), `priority` (`p`), `dc_limit` (`lagged`), `rrpwr`, `rrpwr_dn` (pu of `mbase` per s; numbers, not expressions), `vv_v`, `vv_q`, `fw_db_hz`, `fw_k`, `uf_db_hz`, `uf_k`, `mode` (`following`), and for `mode: forming` `h_v` (s), `droop` (0.05), `v_set` (1.0) |
 
 `pv`: `p_dc = kwp/1000 * (G/1000) * (1 + gamma * (Tcell - 25))`, with `G` and the temperature factor each floored at
 0. `Tcell` is `t_cell` if wired, else `t_amb + (noct - 20) / 800 * G`, else 25. `status` is 1 while `G > 0`. `gamma`
@@ -416,7 +416,8 @@ floored at 0 (a curtailment command); `p_set` alone is clamped to `[p_lo, p_hi]`
 the MVA limit: `priority: p` keeps P (cut to `mbase`) and limits `|q|` to `sqrt(mbase^2 - p^2)`; `priority: q` the
 mirror. Example: `mbase` 10, `p_set` 9, `q_set` 6 gives p 9, q 4.359 with P priority and q 6, p 8 with Q priority. P and
 Q are each a first-order lag of their target with time constant `tg` (at least twice the diagram step); one constant
-for both keeps the pair inside the MVA circle. `p_avail` is `max(p_dc, 0)`, else `p_hi`, else 0. With `p_dc` wired,
+for both keeps the pair inside the MVA circle. When `p_dc` falls, the lagged P stays above it for a moment. `dc_limit: instant`
+(needs `p_dc`; the default is `lagged`) cuts `p` to `p_avail` in the same step. `p_avail` is `max(p_dc, 0)`, else `p_hi`, else 0. With `p_dc` wired,
 `p_curt = max(p_avail - p, 0)`. Without it, `p_curt` is the discharge that `p_set` asked for and the inverter did not
 deliver: `max(min(p_set, limit) - max(p, 0), 0)`, where `limit` is `p_hi`, else `pmax * mbase`. An idle or charging
 battery reads 0, and a command cut by the MVA limit, the ramp or frequency-watt reads the MW held back. It also reads
@@ -503,8 +504,8 @@ so energy is not conserved.
 
 The unit is out of service, with `status` 0, when `enable` is 0, or when it has nothing to give (`p_dc`, `p_hi` or `pmax`
 at 0 or less) and `p_set` does not ask it to charge. Its island is then dead if it holds no other unit. This is also
-true when the whole diagram has no unit left: every bus reads dead. A diagram with no forming inverter is different. When
-its only generator trips, it keeps the last voltages and raises `bus-alert`.
+true when the whole diagram has no unit left, with or without a forming inverter: every bus reads dead, and `bus-alert`
+stays off because the grid is solved. It comes back when a unit does.
 
 For a black start, set `enable` to 0, open the breaker, then set `enable` to 1. The island takes its load in one step.
 
@@ -525,6 +526,7 @@ is the power the plant should deliver. Wire it like this, with `S` the `sum` of 
 |---|---|
 | `inverter.p_dc` | `sum` of `S` and `battery.p_dis_avail` |
 | `inverter.p_set` | the demand |
+| `inverter` param `dc_limit` | `instant` |
 | `battery.p` | `expression` `max(in1 - in2, -in3)` of `inverter.p`, `S`, `battery.p_chg_avail` |
 | curtailed power (an output) | `expression` `max(in1 - in2 - in3, 0)` of `S`, `inverter.p`, `battery.p_chg_avail` |
 
@@ -535,15 +537,13 @@ curtailed`.
 Limits:
 
 - The battery never charges from the grid. The inverter has a DC source, so its power never goes below 0.
-- **Energy is not conserved in transients.** `inverter.p` follows its target with the lag `tg` (here 0.2 s, twice the
-  step). When the sources drop, the inverter still delivers, and the battery is commanded to cover the difference.
-  - `battery.p` can then exceed `p_dis_max_mw`, by up to the size of the drop. Example: 8 MW of sources drop to 0 at
-    6 MW demand, and the 2 MW battery reads 4.4 MW.
-  - At `soc_min` the `soc` cannot fall, so nothing supplies that energy. It is about the size of the drop times `tg`,
-    on every drop, and it adds up. Example: an empty battery and 5 MW of solar switched on and off every second for
-    60 s deliver 26.8 MJ more than the sources gave.
-  - The balance above still holds as published, because `battery.p` is the command and not what the `soc` can give. Do
-    not use this model where energy totals matter and the sources change fast.
+- Keep `dc_limit: instant`. With the default, `lagged`, `inverter.p` follows its target only with the lag `tg` (here 0.2 s,
+  twice the step), so after a source drop the inverter gives power that the DC bus does not have:
+  - `battery.p` exceeds `p_dis_max_mw`, by up to the size of the drop. Example: 8 MW of sources drop to 0 at 6 MW demand,
+    and the 2 MW battery reads 4.4 MW. With `instant` it reads 2 MW.
+  - At `soc_min` nothing supplies that energy. Example: an empty battery and 5 MW of solar switched on and off every
+    second for 60 s deliver 26.8 MJ more than the sources gave. With `instant` they never deliver more.
+- With `instant`, `p` can also step up at once when the sources come back before the lag has run out, whatever `rrpwr` is.
 - Read curtailment from the expression, not from `inverter.p_curt`. The inverter's `p_avail` and `p_curt` include what
   the battery could give.
 - One battery only. Two batteries need a rule that shares the power between them, and none is given here.
