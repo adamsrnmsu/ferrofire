@@ -3,7 +3,7 @@
 //! from the generator buses. Everything that is not part of the network sits to the right, laid out `layered`.
 
 use super::{edges, layered, size, snap, sweep, Direction, BAR_H, BLOCK_H, BLOCK_W, COL_GAP, GRID};
-use crate::model::diagram::{num, text, Diagram};
+use crate::model::diagram::{num, power, text, Diagram};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// Generator band plus the gap above the bar: the bar's offset in its row.
@@ -21,7 +21,7 @@ type Placed = Vec<(usize, [f64; 2])>;
 /// Which devices hang on which bus, and which buses a line or transformer joins.
 #[derive(Default)]
 struct Net {
-    /// A generator or load block to its bus.
+    /// A unit (generator or forming inverter) or load block to its bus.
     dev: BTreeMap<usize, usize>,
     /// A line or transformer to the (first two) buses it is wired to, in wire order.
     ends: BTreeMap<usize, Vec<usize>>,
@@ -36,6 +36,9 @@ fn net(d: &Diagram, nodes: &[usize]) -> Net {
             }
             match d.blocks[other].ty.as_str() {
                 "generator" | "load" => {
+                    n.dev.entry(other).or_insert(bus);
+                }
+                "inverter" if power::is_forming(&d.blocks[other]) => {
                     n.dev.entry(other).or_insert(bus);
                 }
                 "line" | "transformer" => {
@@ -80,11 +83,11 @@ fn bfs(adj: &Adj, roots: &[usize], dist: &mut HashMap<usize, usize>) {
     }
 }
 
-/// Steps from the nearest root over lines and transformers. The roots are the buses with a generator; an island
+/// Steps from the nearest root over lines and transformers. The roots are the buses with a unit; an island
 /// without one gets its slack bus, or else its lowest `number`.
 fn distances(d: &Diagram, buses: &[usize], n: &Net, adj: &Adj) -> HashMap<usize, usize> {
     let gen_bus: HashSet<usize> = (n.dev.iter())
-        .filter(|(&dv, _)| d.blocks[dv].ty == "generator")
+        .filter(|(&dv, _)| power::is_unit(&d.blocks[dv]))
         .map(|(_, &b)| b)
         .collect();
     let mut roots: Vec<usize> = (buses.iter().copied())

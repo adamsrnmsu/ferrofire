@@ -456,6 +456,20 @@ fn one_line(d: &Diagram) -> HashMap<String, [f64; 2]> {
 }
 
 #[test]
+fn one_line_roots_at_a_forming_inverter() {
+    let mut d = grid(
+        &[("a", 1.0, 13.8, "pq"), ("b", 2.0, 13.8, "pv")],
+        &[("ln", "line"), ("x", "inverter")],
+        &[("a.t", "ln.a"), ("ln.b", "b.t"), ("b.t", "x.t")],
+    );
+    set(&mut d, "x", "mode", Param::Text("forming".into()));
+    let at = one_line(&d);
+    // its bus is the top row, though `a` has the lower number, and the inverter is above that bar
+    assert!(at["b"][1] < at["a"][1], "{at:?}");
+    assert!(at["x"][1] < at["b"][1], "{at:?}");
+}
+
+#[test]
 fn one_line_ieee9() {
     let text = std::fs::read_to_string("target/golden/case9.py").unwrap();
     let (mut d, _) = import(&text, CaseFormat::Py).unwrap();

@@ -142,8 +142,8 @@ wired to, and the rest go in a column to the right; a non-finite coordinate or n
 (`power`, `frequency`, `ibr`), plant (`water`) and controls (everything else) out as `one_line`, `flow` and `layered`, left to
 right, 200 apart. `force` is Fruchterman-Reingold from the current positions and refuses more than 2000 blocks.
 
-`one_line` draws power diagrams: one row per voltage level (`base_kv`, high first) and distance from the generator
-buses (the slack, else the lowest `number`, when an island has none). Generators sit above their bar, loads below,
+`one_line` draws power diagrams: one row per voltage level (`base_kv`, high first) and distance from the unit
+buses, where a unit is a generator or a forming inverter (the slack, else the lowest `number`, when an island has none). Generators and forming inverters sit above their bar, loads below,
 lines and transformers at the midpoint of their buses in the band under the upper one, a breaker 20 to the right of
 the line its `on` names. Rows are 396 apart and, unlike the other layouts, their y values are not snapped to the grid.
 Blocks that are not part of the network go to the right, laid out as `layered` (`direction` does not apply).
@@ -329,7 +329,7 @@ A breaker's ports are those of the branch it names.
 The island rules (tested against a brute-force reimplementation and PYPOWER per island in `tests/verify_islands.rs`):
 
 1. An island is a set of in-service buses joined by closed (in-service) branches; type-4 buses are out of the network.
-2. An island holds a unit when it has an in-service generator on a reference or PV bus. Every island with a unit stays
+2. An island holds a unit when it has an in-service generator or grid-forming inverter on a reference or PV bus. Every island with a unit stays
    energized and is solved on its own; the rest are dead.
 3. Dead-bus convention: a bus in a dead island, or out of the network, reads `VM = VA = 0`; every branch with a dead end,
    or open, reads zero flow; a generator on a dead bus reads zero `PG` and `QG`.
@@ -373,7 +373,7 @@ The `ibr` palette group (inverter-based resources). `pv` and `wind_turbine` are 
 | `pv` | in `g` (W/m2), `t_cell` or `t_amb` (degC, optional); out `p_dc`, `p_avail` (same number), `status` | `kwp` (kW), `gamma` (-0.004 per degC), `noct` (45) |
 | `wind_turbine` | in `v` (m/s); out `p_dc`, `p_avail` (same number), `status` | `cut_in`, `rated_speed`, `p_rated_mw`, `cut_out`; or `curve_v` and `curve_p` with `cut_out` |
 | `battery` | in `p` (MW, discharge positive); out `soc` (0 to 1), `p_dis_avail`, `p_chg_avail` (MW), `status` | `e_mwh`, `p_dis_max_mw`, `p_chg_max_mw`, `eta_rt` (0.9), `soc_min` (0), `soc_max` (1), `soc_init` (0.5) |
-| `inverter` | terminal `t` (a `pq` bus); in `p_dc`, `p_set`, `p_hi`, `p_lo`, `q_set`, `enable` (all optional); out `p`, `q`, `p_avail`, `p_curt`, `status`, `hz`, `v` | `mbase` (MVA), `pmax` (1), `pmin` (-1), `qmax` (1), `qmin` (-1) in pu of `mbase`, `tg` (0.02 s), `priority` (`p`), `rrpwr`, `rrpwr_dn` (pu of `mbase` per s; numbers, not expressions), `vv_v`, `vv_q`, `fw_db_hz`, `fw_k` |
+| `inverter` | terminal `t` (a `pq` bus; `pv` or `slack` when forming); in `p_dc`, `p_set`, `p_hi`, `p_lo`, `q_set`, `enable` (all optional); out `p`, `q`, `p_avail`, `p_curt`, `status`, `hz`, `v` | `mbase` (MVA), `pmax` (1), `pmin` (-1), `qmax` (1), `qmin` (-1) in pu of `mbase`, `tg` (0.02 s), `priority` (`p`), `rrpwr`, `rrpwr_dn` (pu of `mbase` per s; numbers, not expressions), `vv_v`, `vv_q`, `fw_db_hz`, `fw_k`, `uf_db_hz`, `uf_k`, `mode` (`following`), and for `mode: forming` `h_v` (s), `droop` (0.05), `v_set` (1.0) |
 
 `pv`: `p_dc = kwp/1000 * (G/1000) * (1 + gamma * (Tcell - 25))`, with `G` and the temperature factor each floored at
 0. `Tcell` is `t_cell` if wired, else `t_amb + (noct - 20) / 800 * G`, else 25. `status` is 1 while `G > 0`. `gamma`
@@ -393,7 +393,7 @@ limit. `status` is 1 while either is above 0. A default `soc_init` of 0.5 is pul
 the limits exclude it. Pairing with an inverter: `p_dis_avail` to `p_hi`, `-p_chg_avail` to `p_lo`, the inverter's `p`
 back to the battery's `p`. Example: 100 MWh, `eta_rt` 0.81, 10 MW charged for an hour from 0.5 reads 0.59.
 
-`inverter`: grid-following, no inertia. It needs `p_dc` (from a `pv` or `wind_turbine`) or `p_set` (MW, discharge
+`inverter`: grid-following and with no inertia, unless `mode: forming` (see [Grid-forming inverter](#grid-forming-inverter)). This section is about `following`. It needs `p_dc` (from a `pv` or `wind_turbine`) or `p_set` (MW, discharge
 positive); `p_dc` with `p_hi` or `p_lo` is refused. P target: with `p_dc`, `p_dc` floored at 0, or `min(p_set, p_dc)`
 floored at 0 (a curtailment command); `p_set` alone is clamped to `[p_lo, p_hi]` (wired from a battery) or, unwired,
 `[pmin, pmax] * mbase`. Q target: `q_set` (0 unwired, Mvar injecting positive) clamped to `[qmin, qmax] * mbase`. Then
@@ -414,8 +414,16 @@ nominal) and `vv_q` (Q as a fraction of `mbase`, injecting positive) give `q = m
 the end values held outside them; it is added to `q_set` before the `[qmin, qmax]` clamp and is off when the curves are
 absent. Frequency-watt is on when `fw_db_hz` (0.036) or `fw_k` (0.05) is given: for `hz > f0 + fw_db_hz` a positive P
 target falls to `P_pre * (1 - (hz - f0 - fw_db_hz) / (f0 * fw_k))`, floored at 0 for a DC source and at `p_lo` for a
-set-point-only one; at or below the edge, for under-frequency and for a charging (negative) target nothing changes (v1 has
-no under-frequency response). WECC `ddn` is about 1/`fw_k` pu.
+set-point-only one; at or below the edge and for a charging (negative) target nothing changes. WECC `ddn` is about
+1/`fw_k` pu.
+
+Under-frequency response is off unless `uf_db_hz` (0.036) or `uf_k` (0.05) is given. For `hz < f0 - uf_db_hz` the P
+target rises to `P_pre + |P_pre| * (f0 - uf_db_hz - hz) / (f0 * uf_k)`. It rises no higher than what is available. With
+`p_dc` wired that is `p_avail`, so only a curtailed plant (`p_set` below `p_dc`) can rise. With no `p_dc` it is `p_hi`,
+else `pmax * mbase`. Wire `p_hi` from the battery `p_dis_avail` so that the state of charge limits the rise. A charging
+battery first charges less, then discharges. A target of 0 stays 0, so an idle battery does not respond. The ramp and the
+MVA limit act after it. The base is `P_pre`, the same as for over-frequency. This form is not verified against IEEE
+1547-2018.
 
 Ramp: `rrpwr` limits dP/dt up to that many pu of `mbase` per second, `rrpwr_dn` (default `rrpwr`) down; P only, inside
 the `tg` lag. Both must be literal numbers. Order: volt-var Q, frequency-watt P, ramp, MVA limit.
@@ -448,8 +456,81 @@ positive) each behind an inverter, two more inputs to try curtailment (`pv.cap`,
 `p_set`, default 6 so nothing is held back; `wind.en`, 1 on and 0 trips the wind inverter), a 4 MW town load and a `system_frequency` block, with `output` blocks republishing
 every inverter's P, Q, `p_avail`, `p_curt` and `status` and the battery's SOC. At `env.g` 1000, `env.t_cell` 25 and `env.v` 12 the
 solar inverter reads 5 MW and the wind inverter 3 MW. Not modelled: the WECC generic models (no REGC/REEC/REPC claim is
-made; names only align), grid-forming control or inertia, a hybrid DC bus, weather or wake models, battery ageing or
-thermal behaviour, converter losses beyond `eta_rt`, unbalanced detail. Under-frequency response is not in v1.
+made; names only align), a DC bus voltage or DC-side losses, weather or wake models, battery ageing or
+thermal behaviour, converter losses beyond `eta_rt`, unbalanced detail.
+
+### Grid-forming inverter
+
+`mode: forming` makes the inverter a virtual synchronous machine at phasor level. The default, `following`, changes nothing.
+
+The inverter is then a unit of its island, as a generator is. It holds its bus at `v_set` pu. It can be the reference of an
+island with no generator, so it can run that island alone. Its terminal must be on a `pv` or `slack` bus. In the power case
+it is a generator named `generator-N_bus-M`, numbered after the real generators. The last unit on a bus sets its voltage.
+So on a bus that it shares with a generator, `v_set` wins over the `vg` of the generator, also when `v_set` is the default.
+
+- Inertia: `h_v` seconds on `mbase`. The `system_frequency` block counts it as `h_v * mbase / base_mva`. With one
+  unit and no droop response, a step of `dP` MW gives `-dP * f0 / (2 * h_v * mbase)` Hz/s.
+- Droop: `droop` pu on `mbase`. The mechanical power `pm` follows `P_set - (mbase / droop) * dw` with the lag `tg`.
+  These are the equations of a `governor` with `r = droop` on a generator with the same inertia. At steady state,
+  units share a load change in `pm` in proportion to `mbase / droop`. With `d` above 0 the `p` of the island's
+  reference unit also carries all of the damping term `d * dw * base_mva`.
+- `P_set` is the same target as in `following`: `p_set`, or `p_dc`, or both. `pm` stays between the limits (`p_dc`,
+  `p_hi` and `p_lo`, or `pmax` and `pmin`) and within `mbase`.
+- With no `system_frequency` block it only holds the voltage and energizes the island. It has no droop.
+
+`p` and `q` are what the power flow needs from the unit. **The limits bound `pm`, not `p`.** When an island asks for
+more than the inverter has, the load stays served at full voltage, `p` reads more than the limit, and the frequency falls
+because `pm - p` stays below 0. With `d` of 0 it falls without end. Nothing sheds load and no limit trips the unit.
+A battery that reaches `soc_min` has `p_dis_avail` of 0, so through `p_hi` it takes the unit out of service (`status` 0)
+unless `p_set` is below 0. With such a charge command the unit stays in and supplies `p` that the battery does not have,
+so energy is not conserved.
+
+The unit is out of service, with `status` 0, when `enable` is 0, or when it has nothing to give (`p_dc`, `p_hi` or `pmax`
+at 0 or less) and `p_set` does not ask it to charge. Its island is then dead if it holds no other unit. This is also
+true when the whole diagram has no unit left: every bus reads dead. A diagram with no forming inverter is different. When
+its only generator trips, it keeps the last voltages and raises `bus-alert`.
+
+For a black start, set `enable` to 0, open the breaker, then set `enable` to 1. The island takes its load in one step.
+
+Refused with `mode: forming`: `q_set`, `qmax`, `qmin`, `priority`, `rrpwr`, `rrpwr_dn`, `vv_v`, `vv_q`, `fw_db_hz`, `fw_k`,
+`uf_db_hz` and `uf_k`. `h_v` is required, and `mbase` must be a number.
+
+What it is not: there are no current or MVA limit dynamics (Q and `p` have no limit), no PLL, no EMT and no fault current.
+The Analyze tools see a generator row. Do not read the short circuit result for it as the fault current of an inverter.
+The island's reference unit takes a load step first, and there is no swing between units, as for generators.
+
+### Hybrid DC bus
+
+Several sources and one battery can share one inverter. No special block is needed. `data/models/dc-hybrid.yaml` is the
+worked example: 5 MW of solar, 3 MW of wind and a 2 MW / 10 MWh battery behind one 6 MVA inverter. `plant.demand` (MW)
+is the power the plant should deliver. Wire it like this, with `S` the `sum` of the sources' `p_dc`:
+
+| To | From |
+|---|---|
+| `inverter.p_dc` | `sum` of `S` and `battery.p_dis_avail` |
+| `inverter.p_set` | the demand |
+| `battery.p` | `expression` `max(in1 - in2, -in3)` of `inverter.p`, `S`, `battery.p_chg_avail` |
+| curtailed power (an output) | `expression` `max(in1 - in2 - in3, 0)` of `S`, `inverter.p`, `battery.p_chg_avail` |
+
+The sources serve the demand first. The battery covers a shortfall, up to `p_dis_avail`. A surplus that the inverter does
+not take charges the battery, up to `p_chg_avail`. The rest is curtailed. In every step `S + battery.p = inverter.p +
+curtailed`.
+
+Limits:
+
+- The battery never charges from the grid. The inverter has a DC source, so its power never goes below 0.
+- **Energy is not conserved in transients.** `inverter.p` follows its target with the lag `tg` (here 0.2 s, twice the
+  step). When the sources drop, the inverter still delivers, and the battery is commanded to cover the difference.
+  - `battery.p` can then exceed `p_dis_max_mw`, by up to the size of the drop. Example: 8 MW of sources drop to 0 at
+    6 MW demand, and the 2 MW battery reads 4.4 MW.
+  - At `soc_min` the `soc` cannot fall, so nothing supplies that energy. It is about the size of the drop times `tg`,
+    on every drop, and it adds up. Example: an empty battery and 5 MW of solar switched on and off every second for
+    60 s deliver 26.8 MJ more than the sources gave.
+  - The balance above still holds as published, because `battery.p` is the command and not what the `soc` can give. Do
+    not use this model where energy totals matter and the sources change fast.
+- Read curtailment from the expression, not from `inverter.p_curt`. The inverter's `p_avail` and `p_curt` include what
+  the battery could give.
+- One battery only. Two batteries need a rule that shares the power between them, and none is given here.
 
 ## Templates
 

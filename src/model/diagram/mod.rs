@@ -613,7 +613,7 @@ static REGISTRY: [BlockType; 50] = [
     block(
         "inverter",
         "ibr",
-        "An inverter that injects P and Q on a bus from a DC source or a set point, within its MVA limit.",
+        "An inverter that injects P and Q on a bus from a DC source or a set point, within its MVA limit (`mode: forming` has no MVA limit).",
         &[
             T,
             opt_in("p_dc"),
@@ -644,6 +644,12 @@ static REGISTRY: [BlockType; 50] = [
             spec("vv_q", false, ParamKind::List),
             opt_num("fw_db_hz"),
             opt_num("fw_k"),
+            opt_num("uf_db_hz"),
+            opt_num("uf_k"),
+            spec("mode", false, ParamKind::Text),
+            opt_const("h_v"),
+            opt_const("droop"),
+            opt_const("v_set"),
         ],
     ),
     block(

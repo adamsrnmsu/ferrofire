@@ -18,6 +18,8 @@ pub struct Opts {
     pub dc: bool,
     /// Drop buses the reference buses cannot reach (and type-4 buses) and publish VM = VA = 0 for them.
     pub deenergize: bool,
+    /// With `deenergize`: no unit left is not an error, every bus reads dead.
+    pub blackout: bool,
     /// PYPOWER's ENFORCE_Q_LIMS = 1: a PV/slack gen whose Qg leaves [Qmin, Qmax] is held at the limit as a PQ injection and the flow re-run.
     pub enforce_q_lims: bool,
     /// A case bus row of the previous solve's reference island: while that island is still energized it stays island 1
@@ -31,6 +33,7 @@ impl Default for Opts {
             max_it: 10,
             dc: false,
             deenergize: false,
+            blackout: false,
             enforce_q_lims: false,
             prefer: None,
         }
@@ -975,7 +978,11 @@ fn solve_islands(case: &Case, net: &Net, isls: &[Vec<bool>], o: &Opts) -> Result
 pub fn runpf(case: &Case, o: &Opts) -> Result<Solved, String> {
     let mut off = vec![false; case.bus.len()];
     let mut net = ext2int(case, &off)?;
-    let mut sets = bustypes(&net)?;
+    let sets = bustypes(&net);
+    if o.blackout && sets.is_err() {
+        return solve_islands(case, &net, &[], o);
+    }
+    let mut sets = sets?;
     if o.deenergize {
         let isls = energized_islands(&net, &sets, o.prefer);
         if isls.len() > 1 {
@@ -996,6 +1003,22 @@ pub fn runpf(case: &Case, o: &Opts) -> Result<Solved, String> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[test]
+    fn no_unit_left_is_an_error_unless_blackout() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut case = load_file(&dir.join("tests/golden/committed/case9.py")).unwrap();
+        case.gen.iter_mut().for_each(|g| g[GEN_STATUS] = 0.0);
+        let mut o = Opts {
+            deenergize: true,
+            ..Default::default()
+        };
+        assert!(runpf(&case, &o).is_err());
+        o.blackout = true;
+        let s = runpf(&case, &o).unwrap();
+        assert!(s.success && s.island.iter().all(|&k| k == 0));
+        assert!(s.case.bus.iter().all(|b| b[VM] == 0.0));
+    }
 
     /// case9 with its generators and bus types: the network, branch admittances, bus sets and a start that is not flat.
     fn setup() -> (Net, Vec<[C; 4]>, BusSets, Vec<C>) {

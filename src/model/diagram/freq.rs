@@ -1,5 +1,5 @@
 //! Lowering of the system frequency, governor and AGC blocks. Each is a state with an ODE on the v1 engine; the
-//! frequency block reads every generator of the diagram (its `online`, set point and solved `p`).
+//! frequency block reads every unit of the diagram (its `online`, set point and solved `p`).
 
 use super::{num, num_text, power, signal, Block, Diagram, Doc, Drivers};
 use crate::expr;
@@ -61,7 +61,7 @@ fn input(b: &Block, drv: &Drivers, port: &str) -> Option<String> {
 pub(super) fn island_dw(d: &Diagram, sf: &Block, island: &str) -> String {
     d.blocks
         .iter()
-        .filter(|g| g.ty == "generator")
+        .filter(|g| power::is_unit(g))
         .rev()
         .fold("0".to_string(), |rest, g| {
             let (id, dw) = (&g.id, dw_state(sf, g));
@@ -69,7 +69,7 @@ pub(super) fn island_dw(d: &Diagram, sf: &Block, island: &str) -> String {
         })
 }
 
-fn dw_state(sf: &Block, g: &Block) -> String {
+pub(super) fn dw_state(sf: &Block, g: &Block) -> String {
     format!("{}.dw.{}", sf.id, g.id)
 }
 
@@ -77,7 +77,29 @@ fn th_state(sf: &Block, g: &Block) -> String {
     format!("{}.th.{}", sf.id, g.id)
 }
 
-/// One speed `dw` and one angle `th` per generator. Units in one island (`same`) share `dw' = (P / base - d * dw) /
+/// The inertia of a unit in seconds on the system base: a generator's `h_s`, or a forming inverter's `h_v` (which is
+/// on its own `mbase`) times `mbase / base_mva`.
+fn inertia(sf: &Block, g: &Block) -> f64 {
+    match power::is_forming(g) {
+        true => {
+            let base = num(sf, "base_mva").unwrap_or(100.0);
+            num(g, "h_v").unwrap_or(0.0) * num(g, "mbase").unwrap_or(0.0) / base
+        }
+        false => num(g, "h_s").unwrap_or(0.0),
+    }
+}
+
+/// A unit's mechanical power: a generator's `p_set` (else `pg`), a forming inverter's droop state.
+fn mechanical(g: &Block, drv: &Drivers) -> String {
+    match power::is_forming(g) {
+        true => format!("{}.pst", g.id),
+        false => {
+            input(g, drv, "p_set").unwrap_or_else(|| format!("({:?})", num(g, "pg").unwrap_or(0.0)))
+        }
+    }
+}
+
+/// One speed `dw` and one angle `th` per unit (generator or forming inverter). Units in one island (`same`) share `dw' = (P / base - d * dw) /
 /// (2 H) + C / (H * TAU)`, `H`, `P` summed over the island's online units and `C = sum h_k * (dw_k - dw)` the
 /// coupling that pulls units together after a close (0 while they agree); `th' = 360 * f0 * dw + A / (H * TAU)`.
 /// A unit that is off follows the island its bus is in. With no inertia in the island both states decay to 0 with time constant `TAU`. The system block reports island 1.
@@ -89,15 +111,17 @@ fn frequency(d: &Diagram, b: &Block, drv: &Drivers, doc: &mut Doc) -> Result<(),
         opt(b, "base_mva", 100.0),
         opt(b, "d", 1.0),
     );
-    let gens: Vec<&Block> = d.blocks.iter().filter(|g| g.ty == "generator").collect();
-    let h_of = |g: &Block| num(g, "h_s").unwrap_or(0.0);
-    let pm_of = |g: &Block| {
-        input(g, drv, "p_set").unwrap_or_else(|| format!("({:?})", num(g, "pg").unwrap_or(0.0)))
-    };
+    let gens: Vec<&Block> = d.blocks.iter().filter(|g| power::is_unit(g)).collect();
+    let h_of = |g: &Block| inertia(b, g);
     for g in &gens {
         let (id, dw, th) = (&g.id, dw_state(b, g), th_state(b, g));
         out(doc, g, "isl_e", format!("({id}.online ? {id}.island : 0)"));
-        out(doc, g, "isl_dp", format!("({}) - {id}.p", pm_of(g)));
+        out(
+            doc,
+            g,
+            "isl_dp",
+            format!("({}) - {id}.p", mechanical(g, drv)),
+        );
         // the units in g's island: `isl_e` is a unit's island when it is online, else 0 (never equal to g's). A unit that
         // is off follows the island its bus is in (the one it would rejoin), so its return is continuous.
         let home = devices.get(&g.id).map_or(format!("{id}.island"), |(n, _)| {
@@ -135,8 +159,11 @@ fn frequency(d: &Diagram, b: &Block, drv: &Drivers, doc: &mut Doc) -> Result<(),
         signal::ode(doc, &dw, "0".into(), f);
         let f = format!("({hh} == 0 ? -{th} / {tau} : 360 * {f0} * {dw} + {aa} / ({hh} * {tau}))");
         signal::ode(doc, &th, "0".into(), f);
-        out(doc, g, "dw", dw.clone());
-        out(doc, g, "hz", format!("{f0} * (1 + {dw})"));
+        // an inverter has its own `hz` (see `ibr`) and no `dw` port
+        if g.ty == "generator" {
+            out(doc, g, "dw", dw.clone());
+            out(doc, g, "hz", format!("{f0} * (1 + {dw})"));
+        }
     }
     let dw = island_dw(d, b, "1");
     let h = gens.iter().fold("0".to_string(), |h, g| {
@@ -227,15 +254,16 @@ pub(super) fn the_frequency(d: &Diagram) -> Result<Option<&Block>, String> {
 /// Each unit's angle state goes back to the power case; with no frequency block a unit's `dw` and `hz` are 0.
 fn unit_angles(d: &Diagram, sf: Option<&Block>, doc: &mut Doc) -> Result<(), String> {
     let devices = power::gen_devices(d)?;
-    for g in d.blocks.iter().filter(|g| g.ty == "generator") {
+    for g in d.blocks.iter().filter(|g| power::is_unit(g)) {
         match sf {
             Some(sf) => doc
                 .island_angles
                 .push((devices[&g.id].1.clone(), th_state(sf, g))),
-            None => {
+            None if g.ty == "generator" => {
                 out(doc, g, "dw", "0".into());
                 out(doc, g, "hz", "0".into());
             }
+            None => {}
         }
     }
     Ok(())

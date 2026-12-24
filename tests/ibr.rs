@@ -272,6 +272,10 @@ fn inverter_checks() {
     passes(&inv(", fw_k: 0.05, fw_db_hz: 0.036", &["p_set"]));
     fails(&inv(", fw_db_hz: -0.01", &["p_set"]), &["fw_db_hz"]);
     passes(&inv(", fw_db_hz: 0", &["p_set"]));
+    fails(&inv(", uf_k: 0", &["p_set"]), &["uf_k"]);
+    passes(&inv(", uf_k: 0.05, uf_db_hz: 0.036", &["p_set"]));
+    fails(&inv(", uf_db_hz: -0.01", &["p_set"]), &["uf_db_hz"]);
+    passes(&inv(", uf_db_hz: 0", &["p_set"]));
     // limits and lag
     fails(&inv(", pmin: 2", &["p_set"]), &["pmin", "pmax"]);
     fails(&inv(", pmax: -2", &["p_set"]), &["pmin", "pmax"]);
@@ -1089,6 +1093,107 @@ fn frequency_watt_edge_and_beyond() {
     near(peek(&m, "x.p"), 8.0, 1e-3);
 }
 
+const UF: &str = "mbase: 20, uf_db_hz: 0.036, uf_k: 0.05";
+
+/// The closed form of the under-frequency target from the pre-event `p`.
+fn raised(p: f64, hz: f64, db: f64, k: f64) -> f64 {
+    p + p.abs() * (60.0 - db - hz) / (60.0 * k)
+}
+
+#[test]
+fn under_frequency_closed_form() {
+    // the unit short of its share by more or less: three frequencies below the edge
+    for unit in [14.0, 13.0, 11.0] {
+        let m = over(UF, &[("p_set", 5.0)], unit);
+        let hz = peek(&m, "x.hz");
+        assert!(hz < 59.964, "{hz}");
+        near(peek(&m, "x.p"), raised(5.0, hz, 0.036, 0.05), 1e-3);
+    }
+    // the defaults: either param alone turns it on with the other at 0.036 Hz or 0.05
+    for params in ["mbase: 20, uf_db_hz: 0.036", "mbase: 20, uf_k: 0.05"] {
+        let m = over(params, &[("p_set", 5.0)], 13.0);
+        near(
+            peek(&m, "x.p"),
+            raised(5.0, peek(&m, "x.hz"), 0.036, 0.05),
+            1e-3,
+        );
+    }
+    // inside the deadband nothing changes
+    let m = over("mbase: 20, uf_db_hz: 5", &[("p_set", 5.0)], 13.0);
+    near(peek(&m, "x.p"), 5.0, 1e-3);
+    // the over-frequency response is not turned on by the under-frequency params
+    let m = over(UF, &[("p_set", 8.0)], 13.0);
+    assert!(peek(&m, "x.hz") > 60.2);
+    near(peek(&m, "x.p"), 8.0, 1e-3);
+    // both on: each acts on its own side
+    let both = "mbase: 20, fw_k: 0.05, uf_k: 0.05";
+    let m = over(both, &[("p_set", 5.0)], 13.0);
+    near(
+        peek(&m, "x.p"),
+        raised(5.0, peek(&m, "x.hz"), 0.036, 0.05),
+        1e-3,
+    );
+}
+
+#[test]
+fn under_frequency_needs_headroom() {
+    // a DC source at its whole p_dc cannot rise; a curtailed one rises, no higher than p_dc
+    let m = over(UF, &[("p_dc", 5.0)], 13.0);
+    assert!(peek(&m, "x.hz") < 59.9);
+    near(peek(&m, "x.p"), 5.0, 1e-3);
+    let m = over(UF, &[("p_dc", 9.0), ("p_set", 5.0)], 13.0);
+    near(
+        peek(&m, "x.p"),
+        raised(5.0, peek(&m, "x.hz"), 0.036, 0.05),
+        1e-3,
+    );
+    // the unit far short of its share, so the island stays slow with the inverter at its cap
+    let steep = "mbase: 20, uf_k: 0.001";
+    let m = over(steep, &[("p_dc", 6.0), ("p_set", 5.0)], 5.0);
+    near(peek(&m, "x.p"), 6.0, 1e-3);
+    // a set point alone stops at p_hi, else at pmax * mbase, and at the MVA limit
+    let m = over(steep, &[("p_set", 5.0), ("p_hi", 7.0)], 5.0);
+    near(peek(&m, "x.p"), 7.0, 1e-3);
+    let m = over("mbase: 20, pmax: 0.4, uf_k: 0.001", &[("p_set", 5.0)], 5.0);
+    near(peek(&m, "x.p"), 8.0, 1e-3);
+    let m = over("mbase: 6, pmax: 2, uf_k: 0.001", &[("p_set", 5.0)], 5.0);
+    near(peek(&m, "x.p"), 6.0, 1e-3);
+    // nothing to scale from: a target of 0 stays 0
+    let m = over(UF, &[("p_set", 0.0)], 13.0);
+    near(peek(&m, "x.p"), 0.0, 1e-9);
+}
+
+#[test]
+fn under_frequency_turns_a_charging_battery_around() {
+    let run = |k: f64, p_hi: f64| {
+        let params = format!("mbase: 20, uf_k: {k}");
+        let ins = [("p_set", -3.0), ("p_hi", p_hi), ("p_lo", -5.0)];
+        let m = over(&params, &ins, 13.0 - 8.0);
+        (peek(&m, "x.p"), peek(&m, "x.hz"))
+    };
+    // a shallow droop: it still charges, but less
+    let (p, hz) = run(0.2, 4.0);
+    near(p, raised(-3.0, hz, 0.036, 0.2), 1e-3);
+    assert!(p > -3.0 && p < 0.0, "{p}");
+    // a steep one: it discharges
+    let (p, hz) = run(0.005, 40.0);
+    near(p, raised(-3.0, hz, 0.036, 0.005), 1e-3);
+    assert!(p > 0.0, "{p}");
+    // empty (p_hi 0): it only stops charging
+    let (p, _) = run(0.005, 0.0);
+    near(p, 0.0, 1e-3);
+}
+
+#[test]
+fn under_frequency_off_publishes_the_same_tags_and_values() {
+    let snap = |params: &str| {
+        let m = over(params, &[("p_set", 5.0)], 13.0);
+        format!("{:?}", m.snapshot())
+    };
+    // absent, against present but never reached
+    assert_eq!(snap("mbase: 20"), snap("mbase: 20, uf_db_hz: 60"));
+}
+
 #[test]
 fn ramp_limits_p_not_just_lags_it() {
     let p = |params: &str, from: f64, to: f64, secs: f64| {
@@ -1216,4 +1321,529 @@ fn ibr_plant_curtailment_inputs() {
     write(&mut m, "wind.en", 0.0);
     run(&mut m, 10.0);
     near(peek(&m, "wind_inv.p"), 0.0, 1e-2);
+}
+
+// ---- hybrid DC bus: data/models/dc-hybrid.yaml ----
+
+/// The shipped hybrid plant at `soc`, `g` W/m2 and `v` m/s with `demand` MW, stepped 20 s. Every step balances:
+/// solar + wind + battery = inverter + curtailed, and the battery never takes more than the sources give.
+fn hybrid(soc: &str, g: f64, v: f64, demand: f64) -> Model {
+    let y = std::fs::read_to_string("data/models/dc-hybrid.yaml").expect("the example model");
+    assert!(y.contains("soc_init: 0.5"));
+    let y = y.replace("soc_init: 0.5", &format!("soc_init: {soc}"));
+    let mut m = Model::load(&y).unwrap_or_else(|e| panic!("{e}"));
+    write(&mut m, "env.g", g);
+    write(&mut m, "env.v", v);
+    write(&mut m, "plant.demand", demand);
+    for _ in 0..200 {
+        m.step(0.1);
+        let src = peek(&m, "pv.p_dc") + peek(&m, "wind.p_dc");
+        let batt = peek(&m, "dc.p_batt");
+        near(
+            src + batt,
+            peek(&m, "plant.p") + peek(&m, "dc.p_curt"),
+            1e-9,
+        );
+        assert!(batt >= -src - 1e-9, "charged from the grid: {batt} {src}");
+    }
+    m
+}
+
+/// `plant.p`, `dc.p_batt` and `dc.p_curt` after the run.
+fn flows(m: &Model, want: [f64; 3]) {
+    for (tag, w) in ["plant.p", "dc.p_batt", "dc.p_curt"].iter().zip(want) {
+        near(peek(m, tag), w, 1e-6);
+    }
+}
+
+#[test]
+fn dc_hybrid_sunny_charges_and_curtails_the_rest() {
+    // 8 MW of sources, 4 MW demand: 2 MW into the battery (its rating), 2 MW curtailed
+    let m = hybrid("0.5", 1000.0, 12.0, 4.0);
+    flows(&m, [4.0, -2.0, 2.0]);
+    assert!(peek(&m, "dc.soc") > 0.5);
+    // demand above the inverter: it delivers its 6 MVA and the surplus charges
+    flows(&hybrid("0.5", 1000.0, 12.0, 20.0), [6.0, -2.0, 0.0]);
+}
+
+#[test]
+fn dc_hybrid_cloud_discharges_the_shortfall() {
+    // 3 MW wind, 0.5 MW solar, 5 MW demand
+    let m = hybrid("0.5", 100.0, 12.0, 5.0);
+    flows(&m, [5.0, 1.5, 0.0]);
+    assert!(peek(&m, "dc.soc") < 0.5);
+}
+
+#[test]
+fn dc_hybrid_full_battery_curtails_all_surplus() {
+    flows(&hybrid("1.0", 1000.0, 12.0, 4.0), [4.0, 0.0, 4.0]);
+}
+
+#[test]
+fn dc_hybrid_empty_battery_gives_only_the_sources() {
+    flows(&hybrid("0.0", 100.0, 12.0, 5.0), [3.5, 0.0, 0.0]);
+}
+
+#[test]
+fn dc_hybrid_night_runs_on_the_battery() {
+    flows(&hybrid("0.5", 0.0, 0.0, 4.0), [2.0, 2.0, 0.0]);
+    // and with an empty one nothing flows either way
+    flows(&hybrid("0.0", 0.0, 0.0, 4.0), [0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn dc_hybrid_soc_follows_the_battery_power_over_a_source_drop() {
+    // sunny (charging), then the sources drop to nothing at 6 MW demand (discharging)
+    let mut m = hybrid("0.5", 1000.0, 12.0, 6.0);
+    let eta = 0.9_f64.sqrt();
+    let start = peek(&m, "dc.soc");
+    let (mut used, mut peak) = (0.0, 0.0_f64);
+    for k in 0..100 {
+        if k == 50 {
+            write(&mut m, "env.g", 0.0);
+            write(&mut m, "env.v", 0.0);
+        }
+        m.step(0.1);
+        let p = peek(&m, "dc.p_batt");
+        used += if p > 0.0 { p / eta } else { p * eta } * 0.1 / 3600.0 / 10.0;
+        peak = peak.max(p);
+    }
+    // within a few steps of 2 MW (the integrator is not the plain sum of the published power)
+    near(start - peek(&m, "dc.soc"), used, 1e-5);
+    // the known limit (docs/studio.md): the lagged inverter.p takes the 2 MW battery above its rating
+    near(peak, 4.427, 1e-3);
+}
+
+#[test]
+fn dc_hybrid_empty_battery_still_covers_the_inverter_lag() {
+    // the known limit: at soc_min each source drop delivers energy that nothing supplied
+    let mut m = hybrid("0.0", 1000.0, 0.0, 6.0);
+    let (mut ac, mut src) = (0.0, 0.0);
+    for k in 0..600 {
+        let g = if (k / 10) % 2 == 0 { 1000.0 } else { 0.0 };
+        write(&mut m, "env.g", g);
+        m.step(0.1);
+        ac += peek(&m, "plant.p") * 0.1;
+        src += peek(&m, "pv.p_dc") * 0.1;
+    }
+    near(peek(&m, "dc.soc"), 0.0, 1e-9);
+    near(ac - src, 26.8, 0.05);
+}
+
+// ---- grid-forming mode (ferrofire-e1m) ------------------------------------------------------------------------------
+
+/// `sf` (a `system_frequency` with no damping) or not, a pv bus 1 and a pq bus 2 over a lossless line, a load of
+/// `load` MW on bus 2, plus `extra` blocks and `wires`.
+fn micro(sf: bool, load: f64, extra: &str, wires: &str) -> Model {
+    let y = micro_yaml(sf, load, extra, wires);
+    Model::load(&y).unwrap_or_else(|e| panic!("{e}\n{y}"))
+}
+
+fn micro_yaml(sf: bool, load: f64, extra: &str, wires: &str) -> String {
+    let sf = match sf {
+        true => "{id: sf, type: system_frequency, params: {f0: 60, base_mva: 100, d: 0}},",
+        false => "",
+    };
+    format!(
+        "version: 2\ndt: 0.01\nblocks: [{sf}\
+         {{id: b1, type: bus, params: {{number: 1, type: pv}}}}, \
+         {{id: b2, type: bus, params: {{number: 2, type: pq}}}}, \
+         {{id: ln, type: line, params: {{r: 0, x: 0.05}}}}, \
+         {{id: ld, type: load, params: {{p_mw: {load}}}}}, {extra}]\n\
+         wires: [{{from: b1.t, to: ln.a}}, {{from: ln.b, to: b2.t}}, {{from: b2.t, to: ld.t}}, {wires}]\n"
+    )
+}
+
+/// A forming inverter `id` on `bus` with a constant `p_set`.
+fn former(id: &str, bus: &str, params: &str, p_set: f64) -> (String, String) {
+    (
+        format!(
+            "{{id: {id}, type: inverter, params: {{mode: forming, {params}}}}}, \
+             {{id: s_{id}, type: constant, params: {{value: {p_set}}}}}"
+        ),
+        format!("{{from: {bus}.t, to: {id}.t}}, {{from: s_{id}.out, to: {id}.p_set}}"),
+    )
+}
+
+fn steps(m: &mut Model, secs: f64) {
+    for _ in 0..(secs / m.dt).round() as usize {
+        m.step(m.dt);
+    }
+}
+
+#[test]
+fn virtual_inertia_sets_the_rocof() {
+    // droop 1e9: the set point stays 5 MW, so dP = 5 MW on S = 20 MVA with H = 5 s: -5 * 60 / (2 * 5 * 20) Hz/s
+    let (b, w) = former("x", "b1", "mbase: 20, h_v: 5, droop: 1.0e9", 5.0);
+    let mut m = micro(true, 10.0, &b, &w);
+    steps(&mut m, 1.0);
+    let f1 = peek(&m, "x.hz");
+    steps(&mut m, 1.0);
+    near(peek(&m, "x.hz") - f1, -1.5, 1e-6);
+    near(f1, 58.5, 0.02);
+    near(peek(&m, "x.p"), 10.0, 1e-6);
+    near(peek(&m, "sf.hz"), peek(&m, "x.hz"), 1e-12);
+}
+
+/// Formers `x` (10 MVA, bus 1) and `y` (20 MVA, bus 3) with set points 2 and 4 MW and a 12 MW load on bus 2.
+fn two_formers(d: f64) -> Model {
+    let (a, wa) = former("x", "b1", "mbase: 10, h_v: 5, droop: 0.05", 2.0);
+    let (b, wb) = former("y", "b3", "mbase: 20, h_v: 5, droop: 0.05", 4.0);
+    let extra = format!(
+        "{a}, {b}, {{id: b3, type: bus, params: {{number: 3, type: pv}}}}, \
+         {{id: l2, type: line, params: {{r: 0, x: 0.05}}}}"
+    );
+    let w = format!("{wa}, {wb}, {{from: b2.t, to: l2.a}}, {{from: l2.b, to: b3.t}}");
+    let y = micro_yaml(true, 12.0, &extra, &w).replace("d: 0}", &format!("d: {d}}}"));
+    let mut m = Model::load(&y).unwrap_or_else(|e| panic!("{e}\n{y}"));
+    steps(&mut m, 30.0);
+    m
+}
+
+#[test]
+fn two_formers_share_a_load_by_rating() {
+    let m = two_formers(0.0);
+    // 6 MW short of the set points: dw = -6 * 0.05 / (10 + 20), and each gives (mbase / 0.05) * -dw more
+    near(peek(&m, "x.hz"), 60.0 * (1.0 - 0.01), 1e-4);
+    near(peek(&m, "y.hz"), peek(&m, "x.hz"), 1e-6);
+    near(peek(&m, "x.p"), 4.0, 1e-3);
+    near(peek(&m, "y.p"), 8.0, 1e-3);
+}
+
+#[test]
+fn with_damping_pm_shares_by_rating_and_the_reference_unit_carries_it() {
+    let m = two_formers(1.0);
+    // 6 - 600 dw - 12 = 100 dw, so dw = -6 / 700
+    let dw = -6.0 / 700.0;
+    near(peek(&m, "x.pst"), 2.0 - 200.0 * dw, 1e-3);
+    near(peek(&m, "y.pst"), 4.0 - 400.0 * dw, 1e-3);
+    near(peek(&m, "y.p"), peek(&m, "y.pst"), 1e-3);
+    near(peek(&m, "x.p"), peek(&m, "x.pst") - 100.0 * dw, 1e-3);
+}
+
+#[test]
+fn short_of_power_the_frequency_falls_without_end() {
+    let (b, w) = former("x", "b1", "mbase: 20, h_v: 5", 10.0);
+    let mut m = micro(true, 30.0, &b, &w);
+    steps(&mut m, 4.0);
+    let f = peek(&m, "x.hz");
+    steps(&mut m, 1.0);
+    // pm stops at mbase = 20 MW, the load stays 30 MW: -10 * 60 / (2 * 5 * 20) Hz/s, and `p` reads the 30 MW
+    near(peek(&m, "x.hz") - f, -3.0, 1e-3);
+    near(peek(&m, "x.p"), 30.0, 1e-6);
+}
+
+#[test]
+fn a_forming_inverter_matches_a_generator_with_a_governor() {
+    let (b, w) = former("x", "b1", "mbase: 20, h_v: 5, droop: 0.04, tg: 0.5", 8.0);
+    let mut inv = micro(true, 10.0, &b, &w);
+    // the same H on the 100 MVA base: 5 * 20 / 100
+    let gen = "{id: g, type: generator, params: {pg: 8, pmax: 20, h_s: 1.0}}, \
+               {id: gov, type: governor, params: {rating_mw: 20, r: 0.04, tg: 0.5, p_min: -20, p_max: 20}}, \
+               {id: s, type: constant, params: {value: 8}}";
+    let w = "{from: b1.t, to: g.t}, {from: s.out, to: gov.p_set}, {from: sf.dw, to: gov.dw}, {from: gov.pm, to: g.p_set}";
+    let mut gen = micro(true, 10.0, gen, w);
+    for _ in 0..500 {
+        inv.step(inv.dt);
+        gen.step(gen.dt);
+        near(peek(&inv, "x.hz"), peek(&gen, "g.hz"), 1e-9);
+    }
+    near(peek(&inv, "x.hz"), 60.0 * (1.0 - 2.0 * 0.04 / 20.0), 1e-3);
+}
+
+#[test]
+fn with_no_system_frequency_it_only_holds_the_voltage() {
+    let (b, w) = former("x", "b1", "mbase: 20, h_v: 5, v_set: 1.02", 5.0);
+    let mut m = micro(false, 10.0, &b, &w);
+    steps(&mut m, 1.0);
+    near(peek(&m, "b1.voltage"), 1.02, 1e-9);
+    near(peek(&m, "x.v"), 1.02, 1e-9);
+    near(peek(&m, "x.p"), 10.0, 1e-6);
+    near(peek(&m, "x.hz"), 60.0, 0.0);
+    assert!(peek(&m, "x.q") > 0.0);
+}
+
+/// Grid (slack generator on bus 1), a breaker `br` over the tie to bus 2 (pv), where a battery sits behind a forming
+/// inverter, a load, and a line to bus 3 with a following inverter.
+fn black_start() -> Model {
+    let y = "version: 2\ndt: 0.1\nblocks: [\
+        {id: sf, type: system_frequency, params: {f0: 60, base_mva: 100, d: 1}}, \
+        {id: b1, type: bus, params: {number: 1, type: slack}}, \
+        {id: b2, type: bus, params: {number: 2, type: pv}}, \
+        {id: b3, type: bus, params: {number: 3, type: pq}}, \
+        {id: tie, type: line, params: {r: 0, x: 0.05}}, \
+        {id: ln, type: line, params: {r: 0, x: 0.05}}, \
+        {id: br, type: breaker, params: {on: tie}}, \
+        {id: g1, type: generator, params: {pg: 8, pmax: 100, h_s: 5}}, \
+        {id: ld, type: load, params: {p_mw: 8}}, \
+        {id: bat, type: battery, params: {e_mwh: 10, p_dis_max_mw: 15, p_chg_max_mw: 15}}, \
+        {id: neg, type: gain, params: {gain: -1}}, \
+        {id: x, type: inverter, params: {mode: forming, mbase: 20, h_v: 5}}, \
+        {id: f, type: inverter, params: {mbase: 5, fw_db_hz: 0, uf_db_hz: 0}}, \
+        {id: cmd, type: constant, params: {value: 0}}, \
+        {id: fs, type: constant, params: {value: 2}}, \
+        {id: cl, type: input, params: {tag: br.cmd, kind: binary, default: 1}}, \
+        {id: en, type: input, params: {tag: bess.en, kind: binary, default: 0}}]\n\
+        wires: [{from: b1.t, to: g1.t}, {from: b1.t, to: tie.a}, {from: tie.b, to: b2.t}, \
+        {from: b2.t, to: ld.t}, {from: b2.t, to: x.t}, {from: b2.t, to: ln.a}, {from: ln.b, to: b3.t}, \
+        {from: b3.t, to: f.t}, {from: fs.out, to: f.p_set}, {from: cl.out, to: br.closed}, \
+        {from: cmd.out, to: x.p_set}, {from: en.out, to: x.enable}, {from: bat.p_dis_avail, to: x.p_hi}, \
+        {from: bat.p_chg_avail, to: neg.in}, {from: neg.out, to: x.p_lo}, {from: x.p, to: bat.p}]\n";
+    Model::load(y).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn black_start_an_island_then_reclose() {
+    let mut m = black_start();
+    steps(&mut m, 1.0);
+    near(peek(&m, "x.status"), 0.0, 0.0);
+    near(peek(&m, "x.p"), 0.0, 0.0);
+    write(&mut m, "br.cmd", 0.0);
+    steps(&mut m, 1.0);
+    near(peek(&m, "b2.voltage"), 0.0, 0.0);
+    near(peek(&m, "f.p"), 0.0, 0.0);
+    write(&mut m, "bess.en", 1.0);
+    let soc = peek(&m, "bat.soc");
+    steps(&mut m, 20.0);
+    near(peek(&m, "x.status"), 1.0, 0.0);
+    near(peek(&m, "b2.voltage"), 1.0, 1e-9);
+    // the island's one unit: `pm = -(20 / 0.05) * dw`, and with `d` 1 it settles at `pm - p = d * dw * 100`
+    let (hz, p) = (peek(&m, "x.hz"), peek(&m, "x.p"));
+    near(peek(&m, "f.hz"), hz, 1e-9);
+    assert!(hz < 59.9, "{hz}");
+    near(p + peek(&m, "f.p"), 8.0, 1e-3);
+    near(hz, 60.0 * (1.0 - p / (20.0 / 0.05 + 100.0)), 1e-3);
+    assert!(
+        peek(&m, "f.p") > 2.0,
+        "the follower's under-frequency response"
+    );
+    assert!(peek(&m, "bat.soc") < soc);
+    assert!(peek(&m, "g1.hz") > 60.0, "the grid side lost its load");
+    assert!(peek(&m, "br.sync_slip_hz") > 0.1);
+    write(&mut m, "br.cmd", 1.0);
+    steps(&mut m, 20.0);
+    near(peek(&m, "br.sync_slip_hz"), 0.0, 0.0);
+    assert!(peek(&m, "br.close_angle") != 0.0);
+    near(peek(&m, "x.hz"), peek(&m, "g1.hz"), 1e-6);
+    near(peek(&m, "x.hz"), peek(&m, "sf.hz"), 1e-6);
+    // joined: the grid unit holds 8 MW, so the follower's infeed is what lifts the frequency over 60
+    let want = 60.0 * (1.0 + peek(&m, "f.p") / 500.0);
+    near(peek(&m, "x.hz"), want, 1e-3);
+}
+
+#[test]
+fn with_no_unit_left_a_forming_diagram_goes_dark() {
+    for default in [0, 1] {
+        let extra = format!(
+            "{{id: x, type: inverter, params: {{mode: forming, mbase: 20, h_v: 5}}}}, \
+             {{id: f, type: inverter, params: {{mbase: 5}}}}, \
+             {{id: fs, type: constant, params: {{value: 2}}}}, \
+             {{id: xs, type: constant, params: {{value: 0}}}}, \
+             {{id: en, type: input, params: {{tag: x.en, kind: binary, default: {default}}}}}"
+        );
+        let w = "{from: b1.t, to: x.t}, {from: b2.t, to: f.t}, {from: fs.out, to: f.p_set}, \
+                 {from: en.out, to: x.enable}, \
+                 {from: xs.out, to: x.p_set}";
+        let mut m = micro(true, 10.0, &extra, w);
+        let dark = |m: &Model| {
+            for tag in [
+                "b1.voltage",
+                "b2.voltage",
+                "x.p",
+                "x.status",
+                "f.p",
+                "f.status",
+            ] {
+                near(peek(m, tag), 0.0, 0.0);
+            }
+        };
+        let lit = |m: &Model| {
+            near(peek(m, "b2.voltage"), 1.0, 1e-3);
+            near(peek(m, "f.p"), 2.0, 1e-6);
+            near(peek(m, "x.p"), 8.0, 1e-6);
+        };
+        steps(&mut m, 1.0);
+        match default {
+            0 => dark(&m),
+            _ => lit(&m),
+        }
+        write(&mut m, "x.en", 0.0);
+        steps(&mut m, 1.0);
+        dark(&m);
+        write(&mut m, "x.en", 1.0);
+        steps(&mut m, 2.0);
+        lit(&m);
+    }
+}
+
+#[test]
+fn no_source_takes_a_forming_inverter_out() {
+    let dc = |g: f64| {
+        let extra = format!(
+            "{{id: pv, type: pv, params: {{kwp: 20000}}}}, {{id: g, type: constant, params: {{value: {g}}}}}, \
+             {{id: x, type: inverter, params: {{mode: forming, mbase: 20, h_v: 5}}}}, \
+             {{id: k, type: generator, params: {{pg: 0, h_s: 5}}}}, \
+             {{id: b9, type: bus, params: {{number: 9, type: slack}}}}"
+        );
+        let w = "{from: g.out, to: pv.g}, {from: pv.p_dc, to: x.p_dc}, {from: b1.t, to: x.t}, {from: b9.t, to: k.t}";
+        let mut m = micro(true, 10.0, &extra, w);
+        steps(&mut m, 1.0);
+        m
+    };
+    let night = dc(0.0);
+    for tag in ["x.status", "x.p", "b1.voltage", "b2.voltage"] {
+        near(peek(&night, tag), 0.0, 0.0);
+    }
+    let day = dc(1000.0);
+    near(peek(&day, "x.status"), 1.0, 0.0);
+    near(peek(&day, "x.p"), 10.0, 1e-6);
+    near(peek(&day, "x.p_avail"), 20.0, 1e-9);
+    near(peek(&day, "x.p_curt"), 10.0, 1e-6);
+    // the droop moves off the whole of what is available, so the surplus lifts the frequency
+    assert!(peek(&day, "x.hz") > 60.0);
+}
+
+#[test]
+fn an_empty_battery_is_a_source_only_to_charge() {
+    let st = |cmd: f64| {
+        let (b, w) = former("x", "b1", "mbase: 20, h_v: 5", cmd);
+        let extra = format!(
+            "{b}, {{id: hi, type: constant, params: {{value: 0}}}}, {{id: lo, type: constant, params: {{value: -5}}}}"
+        );
+        let w = format!("{w}, {{from: hi.out, to: x.p_hi}}, {{from: lo.out, to: x.p_lo}}");
+        let mut m = micro(true, 1.0, &extra, &w);
+        steps(&mut m, 0.1);
+        peek(&m, "x.status")
+    };
+    assert_eq!((st(0.0), st(1.0), st(-1.0)), (0.0, 0.0, 1.0));
+}
+
+#[test]
+fn a_drained_battery_trips_the_former_unless_told_to_charge() {
+    let drained = |cmd: f64| {
+        let (b, w) = former("x", "b1", "mbase: 20, h_v: 5", cmd);
+        let extra = format!(
+            "{b}, {{id: bat, type: battery, params: {{e_mwh: 0.01, p_dis_max_mw: 15, p_chg_max_mw: 15}}}}, \
+             {{id: neg, type: gain, params: {{gain: -1}}}}, {{id: f, type: inverter, params: {{mbase: 5}}}}, \
+             {{id: fs, type: constant, params: {{value: 2}}}}"
+        );
+        let w = format!(
+            "{w}, {{from: b2.t, to: f.t}}, {{from: fs.out, to: f.p_set}}, {{from: bat.p_dis_avail, to: x.p_hi}}, \
+             {{from: bat.p_chg_avail, to: neg.in}}, {{from: neg.out, to: x.p_lo}}, {{from: x.p, to: bat.p}}"
+        );
+        let mut m = micro(true, 8.0, &extra, &w);
+        steps(&mut m, 10.0);
+        near(peek(&m, "bat.soc"), 0.0, 1e-9);
+        m
+    };
+    let out = drained(0.0);
+    near(peek(&out, "x.status"), 0.0, 0.0);
+    near(peek(&out, "x.p"), 0.0, 0.0);
+    // no unit left in the diagram: the grid is dead, also for the follower
+    near(peek(&out, "b1.voltage"), 0.0, 0.0);
+    near(peek(&out, "f.p"), 0.0, 0.0);
+    let charging = drained(-5.0);
+    near(peek(&charging, "x.status"), 1.0, 0.0);
+    near(peek(&charging, "x.p"), 6.0, 1e-3);
+    assert!(peek(&charging, "x.hz") < 59.0);
+}
+
+#[test]
+fn a_former_on_the_slack_bus_is_the_balance() {
+    let y = feeder(
+        "{id: x, type: inverter, params: {mode: forming, mbase: 50, h_v: 5}}, {id: s, type: constant, params: {value: 3}}",
+        "{from: b1.t, to: x.t}, {from: s.out, to: x.p_set}",
+        true,
+    )
+    // the forming inverter alone holds the slack bus
+    .replace("{id: g1, type: generator", "{id: g1, disabled: true, type: generator");
+    let mut m = Model::load(&y).unwrap_or_else(|e| panic!("{e}"));
+    run(&mut m, 2.0);
+    assert!(peek(&m, "x.p") > 20.0, "{}", peek(&m, "x.p"));
+}
+
+#[test]
+fn mode_following_is_the_default() {
+    let plant = include_str!("../data/models/ibr-plant.yaml");
+    let other = plant.replace("params: {mbase:", "params: {mode: following, mbase:");
+    assert_ne!(other, plant);
+    let (mut a, mut b) = (Model::load(plant).unwrap(), Model::load(&other).unwrap());
+    for _ in 0..50 {
+        a.step(0.1);
+        b.step(0.1);
+    }
+    assert_eq!(format!("{:?}", a.snapshot()), format!("{:?}", b.snapshot()));
+}
+
+#[test]
+fn forming_checks() {
+    let x = |p: &str| one("inverter", p, &["p_set"]);
+    let f = "mbase: 1, mode: forming, h_v: 4";
+    passes(&x(f));
+    fails(&x("mbase: 1, mode: grid"), &["mode", "following | forming"]);
+    fails(&x("mbase: 1, mode: forming"), &["h_v", "required"]);
+    for p in ["h_v", "droop", "v_set"] {
+        fails(&x(&format!("mbase: 1, {p}: 1")), &[p, "mode: forming"]);
+        let zero = f.replace("h_v: 4", "h_v: 0");
+        match p {
+            "h_v" => fails(&x(&zero), &[p, "greater than 0"]),
+            _ => fails(&x(&format!("{f}, {p}: 0")), &[p, "greater than 0"]),
+        }
+    }
+    for p in [
+        "priority: p",
+        "rrpwr: 1",
+        "rrpwr_dn: 1",
+        "vv_v: [1, 2, 3, 4]",
+        "vv_q: [1, 2, 3, 4]",
+        "fw_db_hz: 1",
+        "fw_k: 1",
+        "uf_db_hz: 1",
+        "uf_k: 1",
+        "qmax: 1",
+        "qmin: -1",
+    ] {
+        let name = p.split(':').next().unwrap();
+        fails(&x(&format!("{f}, {p}")), &[name, "mode: following"]);
+    }
+    fails(
+        &one(
+            "inverter",
+            &f.replace("mbase: 1", "mbase: \"1 + 1\""),
+            &["p_set"],
+        ),
+        &["mbase", "number"],
+    );
+    fails(&one("inverter", f, &["p_set", "q_set"]), &["q_set"]);
+    fails(&one("inverter", f, &[]), &["p_dc", "p_set"]);
+    let pq = feeder(
+        "{id: x, type: inverter, params: {mode: forming, mbase: 5, h_v: 5}}, {id: s, type: constant, params: {value: 3}}",
+        "{from: b2.t, to: x.t}, {from: s.out, to: x.p_set}",
+        true,
+    );
+    fails(&pq, &["pq bus b2", "pv or slack"]);
+}
+
+#[test]
+fn two_units_on_one_bus_keep_their_names_and_share_q_by_rating() {
+    let (a, wa) = former("x", "b1", "mbase: 10, h_v: 5", 2.0);
+    let (b, wb) = former("y", "b1", "mbase: 30, h_v: 5", 2.0);
+    let mut m = micro(false, 10.0, &format!("{a}, {b}"), &format!("{wa}, {wb}"));
+    steps(&mut m, 1.0);
+    let q = peek(&m, "generator-1_bus-1.mvar") + peek(&m, "generator-2_bus-1.mvar");
+    assert!(q > 0.0);
+    near(peek(&m, "x.q"), q * 0.25, 1e-9);
+    near(peek(&m, "y.q"), q * 0.75, 1e-9);
+}
+
+#[test]
+fn a_former_beside_the_slack_generator_holds_its_set_point() {
+    let y = feeder(
+        "{id: x, type: inverter, params: {mode: forming, mbase: 50, h_v: 5}}, {id: s, type: constant, params: {value: 3}}",
+        "{from: b1.t, to: x.t}, {from: s.out, to: x.p_set}",
+        true,
+    );
+    let mut m = Model::load(&y).unwrap_or_else(|e| panic!("{e}"));
+    run(&mut m, 2.0);
+    near(peek(&m, "x.p"), 3.0, 1e-9);
 }
