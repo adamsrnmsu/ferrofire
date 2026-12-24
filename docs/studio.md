@@ -707,9 +707,11 @@ link never draws from a dry tank (`level > 0` on its source end), so a tank stop
 
 | Block | Ports | Params (default) | Behaviour |
 |---|---|---|---|
-| `tank` | fluid `w`; in `inflow` (optional); out `level`, `head`, `full` | `area`, `depth`, `init` (required), `elev` (0) | `level' = (inflow + flows in - flows out) / area`, kept in `[0, depth]`; `full = level >= depth - 0.01` |
-| `reservoir` | fluid `w`; in `head` (optional); out `head` | `head` (required unless the input is wired) | fixed head, never changed by flows |
+| `tank` | fluid `w`; in `inflow` (optional); out `level`, `head`, `full`, `chlorine` (with dosing only) | `area`, `depth`, `init` (required), `elev` (0), `decay` (0, 1/h) | `level' = (inflow + flows in - flows out) / area`, kept in `[0, depth]`; `full = level >= depth - 0.01` |
+| `reservoir` | fluid `w`; in `head` (optional); out `head` | `head` (required unless the input is wired), `chlorine` (0, mg/L) | fixed head and concentration, never changed by flows |
+| `dosing` | fluid `w` (a tank); in `dose` (g/s), `enable` (optional); out `rate` (g/s), `total` (g) | `max_rate` (required, g/s) | `rate = clamp(dose, 0, max_rate)` while `enable` is true or unwired, else 0; see Chlorine below |
 | `valve` | fluid `a`, `b`; in `cmd` (0-1), `powered` (optional); out `position`, `flow` | `cv` (required), `stroke_s` (60), `init` (0) | `position` follows `clamp(cmd, 0, 1)` at `1/stroke_s` while powered; `flow = cv * position * sq(dh)` |
+| `pump` | fluid `a` (suction), `b` (discharge); in `speed` (per unit); out `flow`, `p_mw`, `running`, `status` | `shutoff_head`, `rated_head`, `rated_flow` (required, `rated_head < shutoff_head`), `eta` (0.8) | see Pump and motor below |
 | `spillway_gate` | fluid `a`, `b`; in `cmd` (0-1), `powered`; out `opening`, `flow` | `width`, `max_open`, `crest` (required), `cd` (0.61), `stroke_s` (300), `init` (0, metres) | `opening` follows `cmd * max_open` at `max_open/stroke_s`; `flow = min(weir, orifice)` with `h = ha - crest`, `x = opening`: `weir` is the weir block law at its default `cw`, `orifice = cd * width * x * sqrt(2g) * sqp(max(h - x / 2, x / 2))`. Low water runs free over the sill; see [water-coefficients](water-coefficients.md) |
 | `weir` | fluid `a`, `b`; out `flow`, `overtopping` | `length`, `crest` (required), `cw` (1.6197 = 0.95 * (2/3) * sqrt(2g/3)) | `flow = cw * length * (ha - crest) * sqp(ha - crest)` ([sources](water-coefficients.md)); `overtopping = flow > 0` |
 | `turbine` | fluid `a`, `b`; in `gate` (0-1); out `flow`, `p_mw`, `head` | `q_max`, `h_rated` (required), `eta` (0.9) | `flow = q_max * clamp(gate, 0, 1) * sqp(dh) / sqrt(h_rated)`; `head = max(dh, 0)`; `p_mw = 1000 * 9.81 * flow * head * eta / 1e6` |
@@ -719,8 +721,41 @@ link never draws from a dry tank (`level > 0` on its source end), so a tank stop
 An unwired `powered` means always powered; a false one freezes the actuator where it stands. The state ports (`level`,
 `position`, `opening`, `x`) can be published with an `output` block of the same tag.
 
+**Pump and motor.** A pump lifts water from `a` to `b`. With `n` the `speed` input (a negative speed counts as 0),
+`H = hb - ha` the head it lifts against and `k = (shutoff_head - rated_head) / rated_flow^2`, its curve is
+`H = shutoff_head * n^2 - k * Q^2`, so `flow = sqp(shutoff_head * n^2 - H) / sqrt(k)`. `rated_head` and `rated_flow`
+are one point of the curve at `n = 1`. The check valve passes nothing from `b` to `a`. A stopped pump still passes a
+gravity flow from `a` to `b` when `ha > hb`. A dry source tank gives no flow. The step that empties a tank can take up
+to one step of flow more than the tank held, as with every link.
+`p_mw = 1000 * 9.81 * flow * max(H, 0) / (eta * motor eta) / 1e6`. The motor efficiency counts when a `motor` block is
+wired straight into `speed`, else it is 1. Both are constants. The model has no power draw at zero flow, so a real
+pump at shutoff draws more than this one. `running` is `n > 0`. `status` is 0 stopped, 1 pumping, 2 running with no
+flow. Wire `p_mw` to the `p` input of a `load` to put the pump on the grid. The default `eta` of 0.8 is the assumption
+of the `pump-station` template, not a sourced figure.
+
+**Chlorine.** A `dosing` block turns on chlorine in the whole diagram. Without one, no tank has a `chlorine` value
+and a model compiles as before. Each tank is well mixed and holds a mass in g (`<tank>.chlorine_mass`).
+`<tank>.chlorine` is that mass over the water volume, in mg/L. Each link carries its flow at the concentration of the
+node the water leaves. A reservoir keeps its `chlorine` param. A positive `inflow` brings no chlorine. A negative
+`inflow` and the spill of a full tank take chlorine out at the concentration of the tank. `decay` removes `decay / 3600`
+of the mass each second. For a dose in mg/L of a flow, multiply the set point by the flow with a `product` block: mg/L
+times m3/s is g/s.
+
+Limits of the model:
+
+- There are no pipes, so there is no transport delay. Mixing inside a tank is instant.
+- There are no by-products, no chlorine demand of the water and no effect of temperature or pH. `decay` is one constant.
+- The mixing volume is never less than 1 cm of depth. A tank that is almost dry reads low, and chlorine dosed into a dry
+  tank reads as if it were in 1 cm of water.
+- In one substep a tank never gives away more chlorine than it holds. If the flow out in one substep is more than the
+  tank volume, the water that leaves reads lower than the tank.
+- In the step that fills a tank, the chlorine that leaves with the spilled water is only approximate.
+- A tank with `decay * h / 3600` of 1 or more is refused, where `h` is the step or substep in seconds. The compiler
+  then asks for more substeps.
+- The model is for training and testing of controls. Do not use it for health, dosing or compliance decisions.
+
 **Stability check.** Each link has a bounded slope `k` of flow against head (valve `cv / 0.1`, miter gate `cv_open /
-0.1`, turbine `q_max / sqrt(h_rated * 0.01)`, spillway the larger of `cd * width * max_open * sqrt(2g) / 0.1` and its free-flow weir
+0.1`, turbine `q_max / sqrt(h_rated * 0.01)`, pump `1 / (sqrt(k) * 0.1)`, spillway the larger of `cd * width * max_open * sqrt(2g) / 0.1` and its free-flow weir
 `1.6197 * width * max(1.5 * sqrt(r), 0.2)` with `r = max_open * max(1, cd * sqrt(2g) / 1.6197)`, weir
 `cw * length * max(1.5 * sqrt(max(over, 0.01)), 2 * sqrt(0.01))` with `over = elev + depth - crest` of its upstream tank). A tank needs `dt / substeps * sum(k) / area < 1`
 over the links touching it (a weir or spillway only counts on its upstream tank; reservoirs are never checked). A model
@@ -738,13 +773,24 @@ it in a release build and checks the p99 step time stays under 1 ms (a manual ga
 
 The `industrial` palette group is the field-device layer between a controller and the process. Its blocks lower onto
 the same engine as the signal blocks (`ode` and `follow` states), plus the seeded `gauss(seed, n)` expression function
-and the `modes:` list on input tags. Each device publishes a writable **fault tag** `<id>.fault` (see Faults below).
+and the `modes:` list on input tags. A sensor, actuator and belt each publish a writable **fault tag** `<id>.fault` (see Faults below).
 
 | Block | Ports | Params (default) | Behaviour |
 |---|---|---|---|
 | `sensor` | in `in`; out `out`, `ok` | `min`, `max` (required, `min < max`), `gain` (1), `offset` (0), `t` (no lag), `step` (no quantising), `noise` (`none`; `jitter` or `gaussian`), `amplitude` (0, only with noise), `seed` (0), `drift_rate` ((max - min) / 100 per s), `init` (`min`, the lag start) | per step, in this order: `c = gain * in + offset`; a first-order lag of time constant `t` from `init`; plus noise; rounded to the nearest `step`; clamped to `[min, max]`; then the fault mode. `ok` is 1 while the mode is `ok` |
 | `actuator` | in `cmd`, `powered` (optional); out `position`, `error`, `at_limit`, `ok` | `min` (0), `max` (1), `stroke_s` (10, time to travel the full span), `deadband` (0), `init` (`min`) | `position` moves toward `clamp(cmd, min, max)` at `(max - min) / stroke_s` per second, and ignores a command within `deadband` of the position (except one at an end of travel, which is always reached); `powered` low stops it mid-travel (as for `valve`). `error` is the clamped command minus the position, `at_limit` is 1 at either end, `ok` is 1 while the mode is `ok`. Modes `ok stuck fail_min fail_max`: `stuck` stays put, the others drive to an end at the normal rate |
 | `belt` | in `run`, `feed` (optional); out `speed`, `travel`, `eye`, `exit`, `count_in`, `count_out`, `on_belt`, `blocked`, `jammed`, `tripped` | `length` (m), `max_speed` (m/s) required; `accel_s` (2), `max_items` (64, 1 to 4096), `pitch` (`length / max_items`), `eye_window` (`pitch`), `slip` (0.5, 0 to 1) | `speed` follows `clamp(run, 0, 1) * max_speed` at `max_speed / accel_s` per second; `travel` is its integral. Each rising edge of `feed` through 0.5 puts one item on (a `feed` held high is one item); it leaves when `travel` has moved `length` since then. `eye` is 1 while an item is within `eye_window` of the end, `exit` 1 on a step in which one left, `blocked` 1 on a step in which a put was refused (belt full or items closer than `pitch`). `jammed` is 1 while the mode is `jam` and `run` is above 0, `tripped` 1 while the mode is `overload`. Modes `ok jam slip overload`: `jam` ramps the speed to 0 while `run` stays on; `slip` ramps it to `1 - slip` times the demand (`speed`, `travel` and the items move at that speed); `overload` is a drive trip: the speed ramps to 0 and `tripped` stays 1, whatever `run` does, until the mode is written back to `ok`. With `jam` and `overload`, items stay where they are and resume in order |
+| `motor` | in `run`, `speed_set` (optional, 1), `voltage` (optional, per unit), `trip` (optional); out `speed`, `running`, `tripped` | `start_s` (10), `stop_s` (10), `min_speed` (0), `max_speed` (1), `v_min` (0.9), `eta` (1) | a motor or a variable speed drive, see below |
+
+The **motor** is also the variable speed drive: wire `speed_set` for a drive, leave it open for a fixed speed motor.
+While `run` is true `speed` ramps toward `clamp(speed_set, min_speed, max_speed)`. Else it ramps to 0. A ramp from 0 to
+1 per unit takes `start_s` up and `stop_s` down. While `run` is true, `voltage < v_min` or a true `trip` latches
+`tripped` and the speed ramps to 0. A trip or a dead bus is not an instant stop: the speed takes `stop_s` to come down,
+and a wired pump keeps turning in that time. For a motor that must stop when it loses its supply, set a small `stop_s`.
+The restart rule: the latch holds, also after the voltage comes back, until `run`
+is false. Then `run` true starts the motor again. The ramp times, `v_min` and `eta` are assumptions, not sourced
+figures. Set them for your machine. A motor has no fault tag: drive its `trip` input instead. There is no conveyor
+timer block: the `TON` and `TOF` timers of a `plc` do that job ([ladder](ladder.md)).
 
 The belt moves **discrete items**, not a flow, in a `lines:` transport line (`<id>.q`, see the model format): items
 store the distance travelled when they were put on, so a stop holds them and a ramp moves them by the integral of

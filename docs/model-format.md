@@ -22,7 +22,7 @@ Full examples: `data/models/waterway.yaml` and `data/models/pump-station.yaml` i
 
 - **States**: integrated with RK4 (`ode:`) or a rate-limited approach (`toward:`); `min`/`max` clamps.
 - **Bodies**: 1-D movers with gate `barriers` and end `bounce` (the waterway boat).
-- **Water blocks**: tank, valve, gates, weir, turbine and vessel on a fluid port kind, as in `data/models/lock-and-dam.yaml`. The default
+- **Water blocks**: tank, valve, gates, weir, turbine, pump, chlorine dosing and vessel on a fluid port kind, as in `data/models/lock-and-dam.yaml`. The default
   coefficients are cited in [Water coefficients](water-coefficients.md). Models run on a release before v2026.12.1 publish different spillway and weir flows. Up to v2026.12.22 a spillway gate also has another flow at low water, where it now runs free over the sill (see the [changelog](https://github.com/adamsrnmsu/ferrofire/blob/main/CHANGELOG.md)).
 - **Expressions**: `+ - * / % ^`, comparisons (1/0), `&& ||`, `c ? a : b`, `if()`, and the functions `min max abs sqrt exp ln pow clamp sign step floor sin cos gauss`. `gauss(seed, n)` is an approximately standard normal number (sum of 12 uniforms minus 6, so never beyond 6 sigma), a pure function of the floored integers `seed` and `n`: the same pair gives the same bits on every platform.
 - **Power**: AC Newton-Raphson and DC power flow, ported from PYPOWER 5.1.19 (see [verification](verification.md)).

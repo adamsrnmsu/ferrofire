@@ -18,13 +18,14 @@ const BELT_MODES: [&str; 4] = ["ok", "jam", "slip", "overload"];
 const NOISE: [&str; 3] = ["none", "jitter", "gaussian"];
 
 pub(super) fn is_industrial(ty: &str) -> bool {
-    matches!(ty, "sensor" | "actuator" | "belt")
+    matches!(ty, "sensor" | "actuator" | "belt" | "motor")
 }
 
 /// Block-specific parameter checks, after the generic ones.
 pub(super) fn check(b: &Block) -> Result<(), String> {
     match b.ty.as_str() {
         "belt" => check_belt(b),
+        "motor" => check_motor(b),
         "actuator" => check_range(b, (0.0, 1.0)),
         _ => check_range(b, (f64::NAN, f64::NAN)),
     }
@@ -60,6 +61,25 @@ fn check_sensor(b: &Block) -> Result<(), String> {
     }
     if noise == "none" && b.params.contains_key("amplitude") {
         return bad("param `amplitude` has no effect with noise `none`; set `noise` to jitter or gaussian, or remove it");
+    }
+    signal::positive(b)
+}
+
+/// A motor's speed limits, trip voltage and efficiency; its ramp times are positive.
+fn check_motor(b: &Block) -> Result<(), String> {
+    let bad = |m: &str| Err(format!("block {}: {m}", b.id));
+    let (lo, hi) = (
+        num(b, "min_speed").unwrap_or(0.0),
+        num(b, "max_speed").unwrap_or(1.0),
+    );
+    if lo < 0.0 || lo > hi {
+        return bad("params `min_speed` and `max_speed` need 0 <= min_speed <= max_speed");
+    }
+    if num(b, "v_min").is_some_and(|v| v < 0.0) {
+        return bad("param `v_min` must not be negative");
+    }
+    if num(b, "eta").is_some_and(|e| e <= 0.0 || e > 1.0) {
+        return bad("param `eta` must be within (0, 1]");
     }
     signal::positive(b)
 }
@@ -122,6 +142,11 @@ fn mode_of(id: &str) -> String {
 
 pub(super) fn lower(d: &super::Diagram, drv: &Drivers, doc: &mut Doc) -> Result<(), String> {
     for b in d.blocks.iter().filter(|b| is_industrial(&b.ty)) {
+        // a motor has no fault tag: its `trip` input is how a fault reaches it
+        if b.ty == "motor" {
+            motor(b, drv, doc);
+            continue;
+        }
         let tag = format!("{}.fault", b.id);
         if let Some(i) = (d.blocks.iter()).find(|i| i.ty == "input" && text(i, "tag") == Some(&tag))
         {
@@ -266,6 +291,43 @@ fn actuator(b: &Block, drv: &Drivers, doc: &mut Doc) {
         format!("({pos} <= {min} || {pos} >= {max})"),
     );
     out_as(doc, b, "ok", Kind::Binary, format!("({f} == 0)"));
+}
+
+/// `speed` (per unit) ramps to the clamped `speed_set` while `run`; undervoltage or `trip` while `run` latches
+/// `tripped`, which holds the motor off until `run` is false.
+fn motor(b: &Block, drv: &Drivers, doc: &mut Doc) {
+    let (speed, latch) = (format!("{}.speed", b.id), format!("{}.tripped", b.id));
+    let run = driver(b, drv, "run").expect("a required input is wired");
+    let run = format!("(({run}) != 0)");
+    let under = driver(b, drv, "voltage").map(|v| format!("(({v}) < {})", opt(b, "v_min", 0.9)));
+    let trip = driver(b, drv, "trip").map(|t| format!("(({t}) != 0)"));
+    let causes: Vec<String> = under.into_iter().chain(trip).collect();
+    let bad = match causes.is_empty() {
+        true => "0".into(),
+        false => causes.join(" || "),
+    };
+    let fault = format!("(({bad}) || {latch} > 0)");
+    follow(
+        doc,
+        &latch,
+        "0".into(),
+        format!("(({run} && {fault}) ? 1 : 0)"),
+        INSTANT.into(),
+    );
+    let set = driver(b, drv, "speed_set").unwrap_or_else(|| "1".into());
+    let target = format!(
+        "(({run} && !{fault}) ? clamp({set}, {}, {}) : 0)",
+        opt(b, "min_speed", 0.0),
+        opt(b, "max_speed", 1.0)
+    );
+    // 0 to 1 per unit takes `start_s` up and `stop_s` down
+    let rate = format!(
+        "({target} > {speed} ? 1 / {} : 1 / {})",
+        opt(b, "start_s", 10.0),
+        opt(b, "stop_s", 10.0)
+    );
+    follow(doc, &speed, "0".into(), target, rate);
+    out_as(doc, b, "running", Kind::Binary, format!("({speed} > 0)"));
 }
 
 /// `speed` follows the clamped `run` at `max_speed / accel_s` (0 while jammed or tripped on overload, less the share

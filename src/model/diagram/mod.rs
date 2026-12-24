@@ -253,7 +253,7 @@ const fn block(
     }
 }
 
-static REGISTRY: [BlockType; 50] = [
+static REGISTRY: [BlockType; 53] = [
     BlockType {
         name: "constant",
         group: "signal",
@@ -662,12 +662,14 @@ static REGISTRY: [BlockType; 50] = [
             out("level"),
             out("head"),
             out("full"),
+            out("chlorine"),
         ],
         &[
             req_const("area"),
             req_const("depth"),
             req_const("init"),
             opt_const("elev"),
+            opt_const("decay"),
         ],
     ),
     block(
@@ -675,7 +677,7 @@ static REGISTRY: [BlockType; 50] = [
         "water",
         "A water body of fixed head that never changes, however much flows in or out.",
         &[fluid("w"), opt_in("head"), out("head")],
-        &[opt_const("head")],
+        &[opt_const("head"), opt_const("chlorine")],
     ),
     block(
         "valve",
@@ -690,6 +692,39 @@ static REGISTRY: [BlockType; 50] = [
             out("flow"),
         ],
         &[req_const("cv"), opt_const("stroke_s"), opt_const("init")],
+    ),
+    block(
+        "pump",
+        "water",
+        "A centrifugal water pump from a to b on a head-flow curve, with a check valve; its speed comes from a signal, as from a motor.",
+        &[
+            fluid("a"),
+            fluid("b"),
+            port("speed", Dir::In),
+            out("flow"),
+            out("p_mw"),
+            out("running"),
+            out("status"),
+        ],
+        &[
+            req_const("shutoff_head"),
+            req_const("rated_head"),
+            req_const("rated_flow"),
+            opt_const("eta"),
+        ],
+    ),
+    block(
+        "dosing",
+        "water",
+        "Feeds chlorine into a tank at a dose rate in g/s, up to max_rate, while enabled, and totals what it fed.",
+        &[
+            fluid("w"),
+            port("dose", Dir::In),
+            opt_in("enable"),
+            out("rate"),
+            out("total"),
+        ],
+        &[req_const("max_rate")],
     ),
     block(
         "spillway_gate",
@@ -844,6 +879,28 @@ static REGISTRY: [BlockType; 50] = [
             opt_num("pitch"),
             opt_num("eye_window"),
             opt_const("slip"),
+        ],
+    ),
+    block(
+        "motor",
+        "industrial",
+        "A motor or variable speed drive: ramps its speed toward a set point while run is true, and trips on undervoltage or a trip signal.",
+        &[
+            port("run", Dir::In),
+            opt_in("speed_set"),
+            opt_in("voltage"),
+            opt_in("trip"),
+            out("speed"),
+            out("running"),
+            out("tripped"),
+        ],
+        &[
+            opt_const("start_s"),
+            opt_const("stop_s"),
+            opt_const("min_speed"),
+            opt_const("max_speed"),
+            opt_const("v_min"),
+            opt_const("eta"),
         ],
     ),
     block(
