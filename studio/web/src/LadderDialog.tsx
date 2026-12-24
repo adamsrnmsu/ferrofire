@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { download, type LadderVar, type Node, type Program } from "./api";
+import { api, download, type LadderVar, type Node, type Program } from "./api";
 import { Modal } from "./Modal";
 import { LadderSvg } from "./LadderSvg";
 import { type Cell, clearAllWrites, clearWrites, forceOf, forceWrites, importError, layout, live, parsePath, parseProgram, pathOf, setProgramOp } from "./ladder";
@@ -8,7 +8,7 @@ import {
   setOperand, setPreset, slotOffered, type Tool,
 } from "./ladderEdit";
 import { writeTags } from "./live";
-import { say, useStore } from "./store";
+import { pendingPrograms, say, useStore } from "./store";
 import { TagPicker } from "./TagPicker";
 
 const TOOLS: [Tool, string][] = [
@@ -32,18 +32,22 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
   const [name, setName] = useState(first);
   const o = state.open;
   const running = state.run !== undefined;
-  // while a run is live the drawing shows the program the run started with, not a later edit
-  const stored: Program = (running ? state.runPrograms : o?.diagram.programs)?.[name] ?? o?.diagram.programs?.[name] ?? { vars: [], rungs: [] };
+  // while edits wait for Apply to run, the live paths and readings belong to another program: no power flow, no forcing
+  const pending = pendingPrograms(state);
+  const stored: Program = o?.diagram.programs?.[name] ?? { vars: [], rungs: [] };
   // a program is never undrawable: no rungs draws (and edits as) one empty rung
   const shown: Program = stored.rungs.length > 0 ? stored : { ...stored, rungs: [[]] };
   const l = layout(shown);
-  const view = running ? live(l, state.run?.ladder, block) : undefined;
+  const view = running && !pending ? live(l, state.run?.ladder, block) : undefined;
   const navs = l.cells.filter((c) => c.kind !== "slot" || slotOffered(shown, c.path));
   const json = JSON.stringify(stored, null, 2);
   const [text, setText] = useState(json);
   useEffect(() => setText(json), [json]);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // why Apply to run was refused; shown beside its button, gone on the next edit
+  const [refusal, setRefusal] = useState<string>();
+  useEffect(() => setRefusal(undefined), [json]);
   const [sel, setSel] = useState<string>();
   const [anchor, setAnchor] = useState<string>();
   const [message, setMessage] = useState<string>();
@@ -57,7 +61,7 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
 
   const cell = (path?: string) => l.cells.find((c) => c.path === path);
   const here = cell(sel);
-  const off = running || busy;
+  const off = busy;
   // the selected range, in drawing order, for the highlight and for Branch
   const range = (() => {
     if (here === undefined) return [] as Cell[];
@@ -243,20 +247,41 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
   };
   const exportXml = () => download(`/api/diagrams/${encodeURIComponent(o.name)}/programs/${encodeURIComponent(name)}/tc6`, `${name}.xml`).catch((e) => setError(say(e)));
 
+  const applyToRun = async () => {
+    setBusy(true);
+    setRefusal(undefined);
+    try {
+      await api("POST", `/api/diagrams/${encodeURIComponent(o.name)}/run/apply`);
+    } catch (e) {
+      setRefusal(say(e));
+    }
+    setBusy(false);
+  };
+
   const apply = async () => {
     const r = parseProgram(name, text);
     if ("error" in r) return setError(r.error);
     setBusy(true);
     setError(undefined);
-    await edit([r.op], { done: onClose, onError: (e) => setError(say(e)) });
+    // during a run the dialog stays, so Apply to run is in reach
+    await edit([r.op], { done: running ? undefined : onClose, onError: (e) => setError(say(e)) });
     setBusy(false);
   };
 
   return (
     <Modal label={`Ladder ${name}`} className="ladder" onClose={onClose}>
       <h2>Ladder: {name}</h2>
+      {pending && (
+        <div className="banner ladder-pending">
+          <span>Pending changes: the run {state.runPrograms ? "still has its" : "may have"} older logic.</span>
+          <button className="btn pri" disabled={busy} onClick={() => void applyToRun()}>
+            Apply to run
+          </button>
+          {refusal && <div className="err" role="alert">{refusal}</div>}
+        </div>
+      )}
       <div className="ladder-tools" role="toolbar" aria-label="Ladder tools">
-        {running && <span className="sub">Stop the run to edit</span>}
+        {force && <span className="sub">Running: click a contact or coil to force it, its name to edit it</span>}
         {TOOLS.map(([t, label]) => (
           <button key={t} className="btn" aria-label={label} disabled={off} onClick={() => useTool(t)}>
             {label}
@@ -307,7 +332,7 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
         <summary>Advanced: JSON</summary>
         <textarea className="paste" aria-label="Program text" value={text} onChange={(e) => setText(e.target.value)} />
         <div className="acts">
-          <button className="btn pri" disabled={busy || running} onClick={() => void apply()}>
+          <button className="btn pri" disabled={busy} onClick={() => void apply()}>
             {busy ? "Applying…" : "Apply"}
           </button>
         </div>

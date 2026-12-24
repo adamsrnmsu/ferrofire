@@ -5,6 +5,8 @@ use super::logic::Logic;
 use super::store::Store;
 use crate::model::Value;
 use crate::transport::Requester;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -130,6 +132,22 @@ pub fn pause(d: Duration, stop: &CancellationToken) {
     }
 }
 
+/// Take the program file's new content, between two cycles.
+fn swap(ladder: Option<&mut Ladder>) {
+    let Some(l) = ladder else {
+        return;
+    };
+    match l.reload() {
+        Ok(()) => {
+            tracing::info!("ladder: the new program runs; variables, timers and counters kept")
+        }
+        Err(e) => {
+            let e = e.replace('\n', " ");
+            tracing::error!("ladder: new program refused, the old one runs on: {e}");
+        }
+    }
+}
+
 /// Run cycles every `cycle_ms` (plus the work) until `stop`.
 pub fn run(
     mut logic: Logic,
@@ -138,8 +156,12 @@ pub fn run(
     store: Store,
     cycle_ms: u64,
     stop: CancellationToken,
+    reload: Arc<AtomicBool>,
 ) {
     while !stop.is_cancelled() {
+        if reload.swap(false, Ordering::Relaxed) {
+            swap(ladder.as_mut());
+        }
         for n in cycle(&mut logic, ladder.as_mut(), &mut outputs, &store, cycle_ms) {
             tracing::warn!("{n}");
         }
@@ -502,7 +524,8 @@ mod tests {
         let logic = Logic::parse("n = 3", &kinds, &Opts::default()).unwrap();
         let stop = CancellationToken::new();
         let (s2, stop2) = (s.clone(), stop.clone());
-        let h = std::thread::spawn(move || run(logic, None, vec![], s2, 20, stop2));
+        let h =
+            std::thread::spawn(move || run(logic, None, vec![], s2, 20, stop2, Default::default()));
         let t = Instant::now();
         while s.get_f64("n") != Some(3.0) && t.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(10));

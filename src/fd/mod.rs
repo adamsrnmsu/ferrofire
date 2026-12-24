@@ -19,6 +19,8 @@ pub mod store;
 
 use config::{Config, Opts};
 use scan::Output;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 /// How long a provider request waits for its reply (SPEC 3.2).
@@ -158,8 +160,9 @@ pub fn run_with(
     }
     let (store, logic, ladder, cycle_ms) = (cfg.store.clone(), cfg.logic, cfg.ladder, cfg.cycle_ms);
     let stop2 = stop.clone();
+    let reload = reload_flag(&rt, [signals, ladder.is_some()]);
     threads.push(std::thread::spawn(move || {
-        scan::run(logic, ladder, outputs, store, cycle_ms, stop2)
+        scan::run(logic, ladder, outputs, store, cycle_ms, stop2, reload)
     }));
     rt.block_on(wait(&stop, signals));
     stop.cancel();
@@ -178,6 +181,28 @@ pub fn run_with(
         return Err(msg);
     }
     fed_end
+}
+
+/// The flag that SIGUSR1 (from `ferrofire watch`) sets: the scan thread reloads the ladder program before its next
+/// cycle. The signal is taken only when the device handles signals and runs a ladder (`wanted`).
+fn reload_flag(rt: &tokio::runtime::Runtime, wanted: [bool; 2]) -> Arc<AtomicBool> {
+    use tokio::signal::unix::{signal, SignalKind};
+    let flag = Arc::<AtomicBool>::default();
+    if wanted == [true; 2] {
+        let _in_runtime = rt.enter();
+        match signal(SignalKind::user_defined1()) {
+            Ok(mut usr1) => {
+                let flag = flag.clone();
+                rt.spawn(async move {
+                    while usr1.recv().await.is_some() {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                });
+            }
+            Err(e) => tracing::error!("ladder: cannot take SIGUSR1: {e}"),
+        }
+    }
+    flag
 }
 
 /// The runtime for a device that serves `modules` protocol servers. One server runs on the thread that waits for the stop, so a request

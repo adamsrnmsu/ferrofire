@@ -1,6 +1,7 @@
 //! The live run: `Runs` driven directly, with a broadcast receiver standing in for the event stream.
 
 use ferrofire::model::diagram::{parse, Diagram};
+use ferrofire::studio::actions::Source;
 use ferrofire::studio::run::{
     check_tag_count, guarded, publish_interval, watch_deleted, RunError, RunEvent, Runs,
 };
@@ -689,4 +690,123 @@ fn a_run_write_accepts_a_mode_name_and_lists_the_modes_when_it_refuses() {
         );
     }
     r.stop("a", "stopped").unwrap();
+}
+
+/// The tank example with its program replaced by `f` of it.
+fn tank_edited(f: impl FnOnce(&mut Diagram)) -> (Diagram, Diagram, PathBuf) {
+    let (d, m) = tank();
+    let mut e = d.clone();
+    f(&mut e);
+    (d, e, m)
+}
+
+/// Adds a variable `lamp2` (`%QX0.7`) and a rung that lights it, as the editor would.
+fn add_lamp(d: &mut Diagram) {
+    let p = d.programs.values_mut().next().unwrap();
+    let var = json!({"name": "lamp2", "address": "%QX0.7", "type": "BOOL"});
+    p.vars.push(serde_json::from_value(var).unwrap());
+    let rung = json!([{"contact": "lamp2", "nc": true}, {"coil": "lamp2"}]);
+    p.rungs.push(serde_json::from_value(rung).unwrap());
+}
+
+/// The run's state 0.3 simulated seconds from now, however late a busy machine runs it.
+fn newest(r: &Runs, name: &str) -> RunEvent {
+    let from = r.status(name).unwrap().t;
+    for _ in 0..500 {
+        nap(0.02);
+        let e = r.status(name).unwrap();
+        if e.t >= from + 0.3 {
+            return e;
+        }
+    }
+    panic!("run `{name}` stands still at {from} s");
+}
+
+#[test]
+fn apply_swaps_the_programs_of_a_live_run() {
+    let (d, mut e, m) = tank_edited(add_lamp);
+    let (r, _rx) = runs();
+    r.start("t", &d, 1, &m, pub100(), false, || true).unwrap();
+    let w = [("start".to_string(), json!(1))];
+    assert!(r.write("t", &w).unwrap().is_empty());
+    let before = newest(&r, "t");
+    assert_eq!(before.ladder["plc1.motor"], 1.0);
+    let force = [("plc1.force.lamp2".to_string(), json!(0))];
+    assert_eq!(r.write("t", &force).unwrap().len(), 1, "not a tag yet");
+    // a moved block does not count as a change
+    e.blocks[0].at = Some([999.0, 999.0]);
+    r.apply("t", Source::Diagram(e), 2, &m).unwrap();
+    let after = newest(&r, "t");
+    assert_eq!((before.rev, after.rev), (1, 2));
+    assert_eq!(after.ladder["plc1.lamp2"], 1.0, "the new rung acts");
+    assert_eq!(after.ladder["plc1.motor"], 1.0);
+    assert!(after.t > before.t);
+    assert!(r.write("t", &force).unwrap().is_empty(), "the tags follow");
+    // an apply that read the diagram before that save, and got here after it
+    let late = r.apply("t", Source::Diagram(d), 1, &m).unwrap_err();
+    assert_eq!(late, RunError::Refused("the run has newer logic".into()));
+    assert_eq!(newest(&r, "t").rev, 2);
+    r.stop("t", "stopped").unwrap();
+}
+
+#[test]
+fn an_apply_to_a_run_that_stops_gives_up_at_once() {
+    let (d, m) = tank();
+    let (r, _rx) = runs();
+    r.start("t", &d, 1, &m, pub100(), false, || true).unwrap();
+    std::thread::scope(|s| {
+        // holds the run thread, so the apply's job is still queued when the run stops
+        s.spawn(|| r.read_model("t", |_| nap(1.0)));
+        nap(0.2);
+        let apply = s.spawn(|| r.apply("t", Source::Diagram(d.clone()), 2, &m));
+        nap(0.3);
+        let asked = Instant::now();
+        r.stop("t", "stopped").unwrap();
+        assert_eq!(apply.join().unwrap(), Err(RunError::NotRunning));
+        assert!(asked.elapsed() < Duration::from_secs(10));
+    });
+}
+
+#[test]
+fn a_refused_apply_leaves_the_old_logic_running() {
+    let (d, bad, m) = tank_edited(|d| {
+        let p = d.programs.values_mut().next().unwrap();
+        let rung = json!([{"coil": "nothing"}]);
+        p.rungs = vec![serde_json::from_value(rung).unwrap()];
+    });
+    let (r, _rx) = runs();
+    let gone = r.apply("t", Source::Diagram(d.clone()), 2, &m);
+    assert_eq!(gone, Err(RunError::NotRunning));
+    r.start("t", &d, 1, &m, pub100(), false, || true).unwrap();
+    let w = [("start".to_string(), json!(1))];
+    assert!(r.write("t", &w).unwrap().is_empty());
+    let e = r.apply("t", Source::Diagram(bad), 2, &m).unwrap_err();
+    assert!(
+        matches!(&e, RunError::Load(i) if i.message.contains("nothing")),
+        "{e:?}"
+    );
+    let changes: [fn(&mut Diagram); 3] = [
+        |d| d.dt *= 2.0,
+        |d| {
+            d.wires.pop();
+        },
+        |d| {
+            d.blocks.pop();
+        },
+    ];
+    for change in changes {
+        let (mut x, m) = tank();
+        change(&mut x);
+        let e = r.apply("t", Source::Diagram(x), 2, &m).unwrap_err();
+        assert!(e.to_string().contains("restart the run"), "{e}");
+    }
+    let text = Source::Model {
+        name: "t".into(),
+        text: String::new(),
+    };
+    let e = r.apply("t", text, 2, &m).unwrap_err();
+    assert!(e.to_string().contains("restart the run"), "{e}");
+    let now = newest(&r, "t");
+    assert_eq!((now.rev, now.ladder["plc1.motor"]), (1, 1.0));
+    r.stop("t", "stopped").unwrap();
 }

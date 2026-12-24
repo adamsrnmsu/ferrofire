@@ -48,7 +48,7 @@ impl Opts {
 }
 
 /// Every tag of the device and its kind. Modules look their mappings up here and may add device-local tags.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Tags {
     pub(super) kinds: HashMap<String, Kind>,
     pub(super) internal: Vec<(String, Value)>,
@@ -189,7 +189,7 @@ pub struct OutputSpec {
 }
 
 /// The shape of `<ladder>`: the program file, an optional program name and `(variable, tag)` overrides.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LadderSpec {
     pub file: String,
     pub program: Option<String>,

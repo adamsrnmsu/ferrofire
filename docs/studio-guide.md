@@ -64,7 +64,10 @@ The tank example is a seal-in start and stop circuit that fills a tank and raise
 
 ![The ladder editor during a run](img/studio/ladder-editor-live.png)
 
-To edit the program, **■ Stop** the run first: the toolbar then offers NO and NC contacts, coils, timers, counters, compare, move and
+You can edit the program during the run too. The dialog then shows **Pending changes**, and the run keeps the old logic until
+you press **Apply to run**. The tank level, the timers and the forces stay (see [Online edit](ladder.md#online-edit)).
+
+The toolbar offers NO and NC contacts, coils, timers, counters, compare, move and
 math, **Branch**, **Add leg**, **Add rung**, **Delete**, **Undo** and **Redo**, **Import** and **Export** (PLCopen TC6 XML). Select a gap
 between two elements, or an empty rung, and click a tool to put the element there. A tool that names a variable opens a picker, with **New
 tag…** to create one. Every gesture is stored at once.

@@ -125,6 +125,7 @@ impl Watch {
     }
 
     /// Hash the firmware, config and ladder file; true when a new set has been stable for two polls (the old child is stopped).
+    /// A new ladder file alone is not one of those: the running child reloads it.
     fn changed(&mut self) -> bool {
         let now: Hashes = (
             sha256(&self.cli.firmware),
@@ -140,11 +141,30 @@ impl Watch {
             return false;
         }
         if let Some(a) = &self.applied {
-            eprintln!("watch: restart: {} changed", reason(a, &now));
+            let why = reason(a, &now);
+            if why == "ladder" && self.reload() {
+                self.applied = self.pending.take();
+                return false;
+            }
+            eprintln!("watch: restart: {why} changed");
         }
         self.applied = self.pending.take();
         self.backoff = 1;
         self.stop();
+        true
+    }
+
+    /// Ask a running device to load the ladder file again (SIGUSR1; it logs whether it took the program). False when
+    /// no device runs. A firmware with no handler dies of the signal and is started again, as a restart would.
+    fn reload(&mut self) -> bool {
+        let Some(c) = self.child.as_mut() else {
+            return false;
+        };
+        if !matches!(c.try_wait(), Ok(None)) {
+            return false;
+        }
+        eprintln!("watch: reload: ladder changed");
+        sys::kill(c.id() as i32, libc::SIGUSR1);
         true
     }
 
@@ -262,6 +282,30 @@ mod tests {
         assert!(!w.changed(), "seen once is not stable");
         assert!(w.changed(), "stable on the second poll");
         assert!(!w.changed());
+    }
+
+    #[test]
+    fn ladder_change_signals_a_running_device_and_config_change_stops_it() {
+        let (d, mut w) = setup("usr1", WITH);
+        fs::write(d.join("p.json"), "one").unwrap();
+        w.changed();
+        assert!(w.changed());
+        let device = || Command::new("sleep").arg("30").process_group(0).spawn();
+        w.child = Some(device().unwrap());
+        fs::write(d.join("p.json"), "two").unwrap();
+        assert!(!w.changed() && !w.changed(), "no restart");
+        assert!(!w.changed(), "asked once, no loop");
+        let got = w.child.as_mut().unwrap().wait().unwrap();
+        assert_eq!(got.signal(), Some(libc::SIGUSR1));
+        // that child is gone: the next ladder change starts a device
+        fs::write(d.join("p.json"), "three").unwrap();
+        assert!(!w.changed() && w.changed());
+        assert!(w.child.is_none());
+        w.child = Some(device().unwrap());
+        fs::write(d.join("p.json"), "four").unwrap();
+        fs::write(d.join("config.xml"), format!("{WITH} ")).unwrap();
+        assert!(!w.changed() && w.changed(), "config and ladder: restart");
+        assert!(w.child.is_none());
     }
 
     #[test]

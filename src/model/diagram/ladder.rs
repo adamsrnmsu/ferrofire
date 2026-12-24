@@ -4,11 +4,12 @@
 
 use super::signal::{follow, ode, out_def, INSTANT};
 use super::{is_id, num, text, Block, Diagram, Dir, Doc, Drivers, Param, Port, PortKind, Wire};
-use crate::model::{Default_, InputDef, Kind};
+use crate::model::{Default_, EdgeMem, InputDef, Kind};
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{self, DeserializeSeed, IntoDeserializer, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash, Hasher};
 
 /// One ladder program: its variables and its rungs, top to bottom.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -697,6 +698,21 @@ fn live_power(id: &str, rung: &[Node], base: &str, out: &mut Vec<(String, String
     }
 }
 
+/// A name for each rung from what is in it (and which copy of that it is), so a rung keeps its edge contact memory
+/// when rungs are added or moved around it.
+fn rung_names(rungs: &[Rung]) -> Vec<String> {
+    let mut seen: HashMap<u64, usize> = HashMap::new();
+    let name = |r: &Rung| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        serde_json::to_string(r).unwrap_or_default().hash(&mut h);
+        let h = h.finish();
+        let copy = seen.entry(h).or_default();
+        *copy += 1;
+        format!("k{h:x}_{copy}")
+    };
+    rungs.iter().map(name).collect()
+}
+
 /// A bit input latches as 0 or 1; a word input truncates toward zero and clamps to the INT range.
 fn latch(ty: VarType, sym: &str) -> String {
     match ty {
@@ -720,6 +736,12 @@ struct Scan<'a> {
     writes: usize,
     /// The scan instant symbol, 1 on the steps that run a scan.
     scan: String,
+    /// The type of each variable and the box kind of each member, by the name `cur` knows it by.
+    kinds: HashMap<String, String>,
+    /// `cur` as it was before the first rung.
+    start: HashMap<String, String>,
+    /// The name of the rung being solved in edge memory symbols (see `rung_names`).
+    rung: String,
     doc: &'a mut Doc,
 }
 
@@ -804,16 +826,22 @@ impl<'a> Scan<'a> {
     /// those.
     fn register_boxes(&mut self, rung: &[Node]) {
         let _ = walk(rung, &mut |n| {
-            let (i, members): (&str, &[&str]) = match n {
-                Node::Timer(t) if t.timer == TimerKind::Tp => {
-                    (&t.instance, &["acc", "q", "et", "in"])
+            let (i, members, kind): (&str, &[&str], String) = match n {
+                Node::Timer(t) => {
+                    let pulse = t.timer == TimerKind::Tp;
+                    let members: &[&str] = if pulse {
+                        &["acc", "q", "et", "in"]
+                    } else {
+                        &["acc", "q", "et"]
+                    };
+                    (&t.instance, members, format!("{:?}", t.timer))
                 }
-                Node::Timer(t) => (&t.instance, &["acc", "q", "et"]),
-                Node::Counter(c) => (&c.instance, &["cv", "q", "in"]),
+                Node::Counter(c) => (&c.instance, &["cv", "q", "in"], format!("{:?}", c.counter)),
                 _ => return Ok(()),
             };
             for k in members {
                 let key = format!("{i}.{k}");
+                self.kinds.insert(key.clone(), kind.clone());
                 self.cur.insert(key.clone(), format!("{}.t.{key}", self.id));
                 self.held.push(key);
             }
@@ -824,7 +852,10 @@ impl<'a> Scan<'a> {
     /// One scan of `rungs`, top to bottom; errors name `at.rung N`.
     fn solve(&mut self, rungs: &'a [Rung], at: &str) -> Result<(), String> {
         rungs.iter().for_each(|r| self.register_boxes(r));
+        self.start = self.cur.clone();
+        let names = rung_names(rungs);
         for (i, rung) in rungs.iter().enumerate() {
+            self.rung.clone_from(&names[i]);
             let on = |e| format!("{at}.rung {}: {e}", i + 1);
             self.series(rung, "1".into(), &format!("r{i}"))
                 .map_err(on)?;
@@ -837,6 +868,9 @@ impl<'a> Scan<'a> {
         for key in std::mem::take(&mut self.held) {
             let held = format!("{}.t.{key}", self.id);
             let target = format!("({scan} != 0 ? {} : {held})", self.cur[&key]);
+            self.doc
+                .kinds
+                .push((held.clone(), self.kinds[&key].clone()));
             follow(self.doc, &held, "0".into(), target, INSTANT.into());
         }
     }
@@ -974,7 +1008,14 @@ impl<'a> Scan<'a> {
             return Ok(format!("(({p}) && ({var} {op} 0))"));
         };
         let now = format!("({var} != 0)");
+        let at = path.split_once('.').map_or(path, |p| p.1);
         let (held, scan) = (format!("{}.e.{path}", self.id), self.scan.clone());
+        let name = c.contact.to_lowercase();
+        self.doc.edges.push(EdgeMem {
+            held: held.clone(),
+            var: self.start[&name].clone(),
+            key: format!("{}.{}.{}.{at}", self.id, self.kinds[&name], self.rung),
+        });
         let live = self.emit("e", now);
         let target = format!("({scan} != 0 ? {live} : {held})");
         follow(self.doc, &held, "0".into(), target, INSTANT.into());
@@ -1097,9 +1138,18 @@ fn plc(
         held: vec![],
         writes: 0,
         scan: scan.clone(),
+        kinds: (p.vars.iter())
+            .map(|v| (v.name.clone(), format!("{:?}", v.ty)))
+            .collect(),
+        start: HashMap::new(),
+        rung: String::new(),
         doc,
     };
     for v in &p.vars {
+        for part in ["v", "force", "forceval"] {
+            let sym = format!("{id}.{part}.{}", v.name);
+            s.doc.kinds.push((sym, format!("{:?}", v.ty)));
+        }
         let sym = match v.address.as_deref().and_then(place) {
             Some(Place::In) => latch_input(s.doc, drv, id, v, run),
             _ => s.start_value(v, run),

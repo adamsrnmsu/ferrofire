@@ -96,6 +96,7 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
             get(run_status).post(run_start).delete(run_stop),
         )
         .route("/api/diagrams/{name}/run/writes", post(run_writes))
+        .route("/api/diagrams/{name}/run/apply", post(run_apply))
         .route("/api/diagrams/{name}/run/disarm", post(run_disarm))
         .route("/api/diagrams/{name}/analyze/power", post(analyze_power))
         .route("/api/diagrams/{name}/analyze/fixes", post(analyze_fixes))
@@ -643,6 +644,14 @@ async fn run_start(State(st): State<AppState>, Path(name): Path<String>, b: Byte
     })
     .await??;
     ok(json!({ "tags": tags }))
+}
+
+/// Put the saved ladder programs into the live run (see `Runs::apply`).
+async fn run_apply(State(st): State<AppState>, Path(name): Path<String>) -> Res {
+    let (src, rev) = st.ws.lock().unwrap().source(&name)?;
+    let (runs, dir) = (st.runs.clone(), st.cfg.dir.clone());
+    blocking(move || runs.apply(&name, src, rev, &dir)).await??;
+    ok(json!({ "rev": rev }))
 }
 
 #[derive(Deserialize, Default)]

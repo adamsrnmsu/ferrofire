@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Diagram, RunEvent, WsEvent } from "./api";
-import { initial, loadOpen, reducer, restoreDiagram, snapshot, type Open, type State } from "./store";
+import { initial, loadOpen, reducer, restoreDiagram, snapshot, type Open, type State, pendingPrograms } from "./store";
 
 const dg = (n: number): Diagram => ({
   version: 2,
@@ -124,10 +124,19 @@ describe("store", () => {
     expect(s.runPrograms?.p?.rungs).toHaveLength(1); // an edit after Run does not change the drawn program
     s = reducer(s, { type: "run", run: { ...r, t: 1 } });
     expect(s.runPrograms?.p?.rungs).toHaveLength(1); // later events keep it
+    expect(pendingPrograms(s)).toBe(true);
+    // an apply: the run now steps the saved revision
+    s = reducer(s, { type: "run", run: { ...r, rev: 5 } });
+    expect(s.runPrograms?.p?.rungs).toHaveLength(2);
+    expect(pendingPrograms(s)).toBe(false);
     s = reducer(s, { type: "run", run: undefined });
     expect(s.runPrograms).toBeUndefined();
     s = reducer(reducer(st({ open: withProg(1) }), { type: "run", run: r }), { type: "run", run: { ...r, stopped: "x" } });
     expect(s.runPrograms).toBeUndefined();
+    expect(pendingPrograms(s)).toBe(false);
+    // a run of an older revision than the one open: what it steps is not known
+    s = reducer(st({ open: withProg(1) }), { type: "run", run: { ...r, rev: 3 } });
+    expect([s.runPrograms, pendingPrograms(s)]).toEqual([undefined, true]);
   });
 });
 

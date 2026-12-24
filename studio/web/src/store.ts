@@ -17,7 +17,7 @@ export interface State {
   diagrams: Summary[];
   open?: Open;
   run?: RunEvent;
-  /** the programs of the open diagram as they were when the run started; the ladder drawing shows these while it runs */
+  /** the programs the live run steps, taken when its revision was the one open (a start or an apply); undefined when not known */
   runPrograms?: Record<string, Program>;
   toasts: Toast[];
   theme: Theme;
@@ -88,8 +88,13 @@ function onEvent(s: State, e: WsEvent): State {
 export function reducer(s: State, a: Action): State {
   const n = apply(s, a);
   if (n.run === undefined) return n.runPrograms === undefined ? n : { ...n, runPrograms: undefined };
-  return s.run === undefined ? { ...n, runPrograms: n.open?.diagram.programs ?? {} } : n;
+  if (n.runPrograms !== undefined && n.run.rev === s.run?.rev) return n;
+  return { ...n, runPrograms: n.run.rev === n.open?.rev ? (n.open.diagram.programs ?? {}) : undefined };
 }
+
+/** A run is live and the saved ladder programs are not, or are not known to be, the ones it steps. */
+export const pendingPrograms = (s: State): boolean =>
+  s.run !== undefined && (s.runPrograms === undefined || JSON.stringify(s.runPrograms) !== JSON.stringify(s.open?.diagram.programs ?? {}));
 
 function apply(s: State, a: Action): State {
   switch (a.type) {

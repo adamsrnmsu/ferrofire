@@ -1807,3 +1807,246 @@ fn two_edge_contacts_on_one_variable_keep_separate_state() {
     }
     assert_eq!(qr, [(1., 0.), (0., 0.), (0., 1.), (0., 0.)]);
 }
+
+// ---- online edit (`Model::adopt`) ---------------------------------------------------------------------------------
+
+/// Edge contact rungs: `b` counts rising `go`, `a` counts rising `y`, which the last rung writes after `a` read it.
+const EDGE_A: &str = "[{contact: y, edge: p}, {math: ADD, a: a, b: 1, to: a}]";
+const EDGE_B: &str = "[{contact: go, edge: p}, {math: ADD, a: b, b: 1, to: b}]";
+const SET_Y: &str = "[{contact: go}, {coil: y}]";
+const TIMED: &str = "[{contact: go}, {timer: TON, instance: t1, preset_ms: 5000}, {coil: q}]";
+const VARS: &str = "{name: go, address: '%IX0.0', type: BOOL}, {name: q, address: '%QX0.0', type: BOOL}, {name: y, type: BOOL}, {name: a, type: INT}, {name: b, type: INT}";
+
+fn online(vars: &str, rungs: &[&str]) -> Model {
+    let yaml = format!(
+        "version: 2\ndt: 0.1\nprograms:\n  p:\n    vars: [{vars}]\n    rungs: [{}]\nblocks:\n  - {{id: u, type: input, params: {{tag: go, kind: analog, default: 0}}}}\n  - {{id: plc1, type: plc, params: {{program: p}}}}\n  - {{id: o, type: output, params: {{tag: q}}}}\nwires:\n  - {{from: u.out, to: plc1.go}}\n  - {{from: plc1.q, to: o.in}}\n",
+        rungs.join(", ")
+    );
+    Model::load_for_run(&yaml, None).unwrap_or_else(|e| panic!("{e}\n{yaml}"))
+}
+
+fn peek(m: &Model, s: &str) -> f64 {
+    m.peek(s).unwrap_or_else(|| panic!("no {s}"))
+}
+
+fn adopted(mut new: Model, old: &mut Model) -> Model {
+    new.adopt(old).unwrap();
+    new
+}
+
+#[test]
+fn a_running_timer_and_a_held_force_survive_an_added_rung() {
+    let rungs = [TIMED, EDGE_B];
+    let mut old = online(VARS, &rungs);
+    set(&mut old, "go", 1.0);
+    set(&mut old, "plc1.forceval.y", 1.0);
+    set(&mut old, "plc1.force.y", 1.0);
+    for _ in 0..20 {
+        step(&mut old);
+    }
+    let (et, t) = (peek(&old, "plc1.t.t1.et"), old.time);
+    assert_eq!((et, peek(&old, "plc1.v.b")), (1900.0, 1.0));
+    let new_vars = format!("{VARS}, {{name: m, type: INT, init: 7}}");
+    let edge_on_go = "[{contact: go, edge: p}, {math: ADD, a: m, b: 1, to: m}]";
+    let mut m = adopted(online(&new_vars, &[edge_on_go, TIMED, EDGE_B]), &mut old);
+    assert_eq!((peek(&m, "plc1.t.t1.et"), m.time), (et, t));
+    assert_eq!(peek(&m, "plc1.force.y"), 1.0);
+    assert_eq!(
+        peek(&m, "plc1.v.m"),
+        7.0,
+        "a new variable starts at its init"
+    );
+    for _ in 0..3 {
+        step(&mut m);
+    }
+    assert_eq!(peek(&m, "plc1.t.t1.et"), et + 300.0);
+    // `go` was on all along: neither the new contact nor the moved one saw an edge
+    assert_eq!((peek(&m, "plc1.v.m"), peek(&m, "plc1.v.b")), (7.0, 1.0));
+    assert_eq!(peek(&m, "plc1.v.y"), 1.0, "still forced");
+    // and the new contact does see the next one
+    set(&mut m, "go", 0.0);
+    step(&mut m);
+    set(&mut m, "go", 1.0);
+    step(&mut m);
+    assert_eq!((peek(&m, "plc1.v.m"), peek(&m, "plc1.v.b")), (8.0, 2.0));
+}
+
+#[test]
+fn an_edge_not_yet_seen_still_fires_after_a_rung_is_added_above_it() {
+    let mut old = online(VARS, &[EDGE_A, SET_Y]);
+    set(&mut old, "go", 1.0);
+    step(&mut old);
+    // `y` rose below the contact that reads it: the next scan sees the edge
+    assert_eq!((peek(&old, "plc1.v.y"), peek(&old, "plc1.v.a")), (1.0, 0.0));
+    let mut m = adopted(online(VARS, &[TIMED, EDGE_A, SET_Y]), &mut old);
+    step(&mut m);
+    assert_eq!(peek(&m, "plc1.v.a"), 1.0);
+}
+
+#[test]
+fn two_copies_of_a_rung_keep_their_own_edge_memory() {
+    // the first copy reads `y` before it rises, the second after: only the first has the edge still to see
+    let mut old = online(VARS, &[EDGE_A, SET_Y, EDGE_A]);
+    set(&mut old, "go", 1.0);
+    step(&mut old);
+    assert_eq!(peek(&old, "plc1.v.a"), 1.0);
+    let mut m = adopted(online(VARS, &[EDGE_A, SET_Y, EDGE_A]), &mut old);
+    step(&mut m);
+    assert_eq!(peek(&m, "plc1.v.a"), 2.0);
+}
+
+#[test]
+fn a_new_falling_edge_contact_on_a_bit_that_is_on_fires_when_it_drops() {
+    let fall = "[{contact: go, edge: n}, {math: ADD, a: a, b: 1, to: a}]";
+    let mut old = online(VARS, &[SET_Y]);
+    set(&mut old, "go", 1.0);
+    step(&mut old);
+    let mut m = adopted(online(VARS, &[SET_Y, fall]), &mut old);
+    set(&mut m, "go", 0.0);
+    step(&mut m);
+    assert_eq!(peek(&m, "plc1.v.a"), 1.0);
+}
+
+#[test]
+fn a_changed_type_starts_over_and_a_removed_instance_drops() {
+    let off = "[{contact: go}, {timer: TOF, instance: t1, preset_ms: 5000}, {coil: q}]";
+    let fall = "[{contact: a, edge: n}, {coil: y}]";
+    let mut old = online(VARS, &[TIMED, fall]);
+    set(&mut old, "go", 1.0);
+    set(&mut old, "plc1.forceval.a", 5.0);
+    set(&mut old, "plc1.force.a", 1.0);
+    for _ in 0..10 {
+        step(&mut old);
+    }
+    assert_eq!(peek(&old, "plc1.v.a"), 5.0);
+    // `a` is now a BOOL and `t1` a TOF
+    let vars = VARS.replace("{name: a, type: INT}", "{name: a, type: BOOL}");
+    let mut m = adopted(online(&vars, &[off, fall]), &mut old);
+    for s in [
+        "plc1.v.a",
+        "plc1.force.a",
+        "plc1.forceval.a",
+        "plc1.t.t1.acc",
+    ] {
+        assert_eq!(peek(&m, s), 0.0, "{s}");
+    }
+    step(&mut m);
+    assert_eq!(peek(&m, "plc1.v.y"), 0.0, "no edge from the old INT");
+    let mut gone = adopted(online(&vars, &[SET_Y]), &mut m);
+    step(&mut gone);
+    assert_eq!(gone.peek("plc1.t.t1.acc"), None);
+}
+
+/// A grid (IEEE 9-bus with its frequency loop), a belt, a PID and a ladder program that scans every third step.
+fn plant() -> ferrofire::model::diagram::Diagram {
+    let mut d = parse(&std::fs::read_to_string("data/models/ieee9.yaml").unwrap()).unwrap();
+    let extra = parse(
+        "version: 2
+dt: 0.1
+programs:
+  p:
+    vars: [{name: go, address: '%IX0.0', type: BOOL}, {name: run, address: '%QX0.0', type: BOOL}, {name: cnt, type: INT}, {name: seen, type: BOOL}, {name: full, type: BOOL}, {name: pulse, type: BOOL}]
+    rungs:
+      - [{contact: go}, {timer: TON, instance: t1, preset_ms: 900}, {coil: run}]
+      - [{contact: t1.Q, edge: p}, {coil: seen, mode: set}]
+      - [{contact: go, edge: p}, {math: ADD, a: cnt, b: 1, to: cnt}]
+      - [{contact: go}, {counter: CTU, instance: c1, preset: 3}, {coil: full}]
+      - [{contact: go}, {timer: TP, instance: t2, preset_ms: 900}, {coil: pulse}]
+blocks:
+  - {id: u, type: input, params: {tag: go, kind: binary, default: 0}}
+  - {id: feed, type: input, params: {tag: feed, kind: binary, default: 0}}
+  - {id: sp, type: input, params: {tag: sp, kind: analog, default: 3}}
+  - {id: plc1, type: plc, params: {program: p, scan: 3}}
+  - {id: belt, type: belt, params: {length: 2, max_speed: 1}}
+  - {id: pid, type: pid, params: {kp: 1, ki: 0.5, kd: 0.1, tf: 0.2, min: -100, max: 100}}
+  - {id: o2, type: output, params: {tag: pidout}}
+wires:
+  - {from: u.out, to: plc1.go}
+  - {from: plc1.run, to: belt.run}
+  - {from: feed.out, to: belt.feed}
+  - {from: sp.out, to: pid.in}
+  - {from: pid.out, to: o2.in}
+",
+    )
+    .unwrap();
+    d.blocks.extend(extra.blocks);
+    d.wires.extend(extra.wires);
+    d.programs = extra.programs;
+    d
+}
+
+/// The writes of step `k`: the belt is fed and stopped, the grid is loaded and a force goes on.
+fn script(m: &mut Model, k: usize) {
+    let tag = |t: &str, x: f64| (t.to_string(), Value::Analog(x));
+    let mut w = vec![
+        tag("go", f64::from(u8::from(k % 41 < 30))),
+        tag("feed", f64::from(u8::from(k % 7 < 3))),
+    ];
+    if k == 20 {
+        w.push(tag("bus-5.load_mw", 140.0));
+        w.push(tag("plc1.forceval.seen", 0.0));
+        w.push(tag("plc1.force.seen", 1.0));
+    }
+    assert_eq!(m.apply_writes(&w), Vec::<String>::new());
+}
+
+#[test]
+fn adopting_the_same_diagram_mid_run_changes_no_bit() {
+    let d = plant();
+    let load = || Model::load_for_run(&to_yaml(&d), None).unwrap();
+    let mut syms: Vec<String> = ferrofire::model::diagram::ladder::live(&d)
+        .into_iter()
+        .map(|p| p.1)
+        .collect();
+    syms.extend(
+        [
+            "pid.out",
+            "belt.count_in",
+            "belt.count_out",
+            "belt.on_belt",
+            "belt.travel",
+            "plc1.s.tick",
+        ]
+        .map(String::from),
+    );
+    let seen = |m: &Model| -> Vec<(String, u64)> {
+        let tags = m.snapshot().into_iter().map(|(n, v)| {
+            let x = match v {
+                Value::Analog(x) => x,
+                Value::Binary(b) => f64::from(u8::from(b)),
+            };
+            (n.to_string(), x.to_bits())
+        });
+        tags.chain(syms.iter().map(|s| (s.clone(), peek(m, s).to_bits())))
+            .chain([("time".to_string(), m.time.to_bits())])
+            .collect()
+    };
+    let (mut whole, mut half) = (load(), load());
+    for k in 0..300 {
+        script(&mut whole, k);
+        script(&mut half, k);
+        // 37 is between two scans; 100 has a written but not yet stepped load
+        if k == 37 || k == 100 {
+            half = adopted(load(), &mut half);
+        }
+        whole.step(0.1);
+        half.step(0.1);
+        assert_eq!(seen(&whole), seen(&half), "step {k}");
+    }
+    assert!(
+        peek(&whole, "belt.count_out") > 0.0,
+        "the line was exercised"
+    );
+    assert!(peek(&whole, "plc1.t.c1.cv") > 1.0, "the counter counted");
+}
+
+#[test]
+fn a_model_with_another_power_case_is_not_adopted() {
+    let mut old = Model::load_for_run(&to_yaml(&plant()), None).unwrap();
+    old.step(0.1);
+    let mut new = online(VARS, &[SET_Y]);
+    let e = new.adopt(&mut old).unwrap_err();
+    assert!(e.contains("restart the run"), "{e}");
+    assert_eq!((new.time, old.time), (0.0, 0.1));
+    old.step(0.1);
+}

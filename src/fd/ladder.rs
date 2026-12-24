@@ -8,10 +8,10 @@ use crate::model::diagram::ladder::{ext_ports, solo_model, Program, VarType};
 use crate::model::diagram::{tc6, Dir, Port};
 use crate::model::{Kind, Model, Value};
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What backs a device's tags, as far as a `%Q` variable cares.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Backing {
     /// Tags whose point only an `<input>` lists: the provider would overwrite a ladder write.
     pub input_only: HashSet<String>,
@@ -32,6 +32,19 @@ pub struct Ladder {
     pub dt: f64,
     /// No scan yet: the first one sends every `%Q` value, so a restart re-syncs the provider.
     first: bool,
+    /// What the program was loaded against, for `reload`.
+    source: Source,
+}
+
+/// What `Ladder::load` was given: the running device's side of the program, which a reload does not change.
+#[derive(Clone)]
+struct Source {
+    spec: LadderSpec,
+    base: PathBuf,
+    tags: Tags,
+    backing: Backing,
+    logic_targets: Vec<String>,
+    cycle_ms: u64,
 }
 
 /// `programs:` or a bare map of name to program, as studio writes them.
@@ -100,22 +113,25 @@ impl Ladder {
         logic_targets: &[&str],
         cycle_ms: u64,
     ) -> Result<Ladder, ConfigError> {
-        let path = base.join(&spec.file);
-        let text = std::fs::read_to_string(&path).map_err(|e| named(e, &path))?;
-        let all = parse_file(&text).map_err(|e| named(e, &path))?;
-        if all.is_empty() {
-            return Err(named("the file holds no programs", &path));
+        Source {
+            spec: spec.clone(),
+            base: base.into(),
+            tags: tags.clone(),
+            backing: backing.clone(),
+            logic_targets: logic_targets.iter().map(|t| t.to_string()).collect(),
+            cycle_ms,
         }
-        let p = pick(all, spec.program.as_deref()).map_err(|e| named(e, &path))?;
-        let dt = cycle_ms as f64 / 1000.0;
-        let model = solo_model(&p, dt).map_err(|e| named(e, &path))?;
-        let bridge = bind(&p, spec, tags, backing, logic_targets)?;
-        Ok(Ladder {
-            model,
-            bridge,
-            dt,
-            first: true,
-        })
+        .build()
+    }
+
+    /// Read the program file again, check it as `load` does, and go on with it: variables, timers and counters keep their
+    /// state (`Model::adopt`). Call it between two scans. On an error the old program stays.
+    pub fn reload(&mut self) -> Result<(), String> {
+        let mut new = self.source.clone().build().map_err(|e| e.to_string())?;
+        new.model.adopt(&mut self.model)?;
+        new.first = self.first;
+        *self = new;
+        Ok(())
     }
 
     /// One scan: copy each mapped tag into its `%I` variable, step the model once, queue every `%Q` value that differs from what
@@ -144,6 +160,29 @@ impl Ladder {
                 let _ = store.write_if_queued(&b.tag, new, seen);
             }
         }
+    }
+}
+
+impl Source {
+    fn build(self) -> Result<Ladder, ConfigError> {
+        let path = self.base.join(&self.spec.file);
+        let text = std::fs::read_to_string(&path).map_err(|e| named(e, &path))?;
+        let all = parse_file(&text).map_err(|e| named(e, &path))?;
+        if all.is_empty() {
+            return Err(named("the file holds no programs", &path));
+        }
+        let p = pick(all, self.spec.program.as_deref()).map_err(|e| named(e, &path))?;
+        let dt = self.cycle_ms as f64 / 1000.0;
+        let model = solo_model(&p, dt).map_err(|e| named(e, &path))?;
+        let targets: Vec<&str> = self.logic_targets.iter().map(String::as_str).collect();
+        let bridge = bind(&p, &self.spec, &self.tags, &self.backing, &targets)?;
+        Ok(Ladder {
+            model,
+            bridge,
+            dt,
+            first: true,
+            source: self,
+        })
     }
 }
 
@@ -900,5 +939,36 @@ wires:
         let s = local(&[("start", b(true))]); // no stop/high/motor/alarm in this store
         l.scan(&s);
         assert_eq!(s.get("motor"), None);
+    }
+
+    /// PT 3000 ms at 500 ms fires on the 7th true scan: 4 before the swap and 3 after.
+    #[test]
+    fn reload_keeps_the_timer_and_a_refused_file_keeps_the_old_program() {
+        let (mut l, s) = tank_ladder(3000, 500, "reload");
+        l.reload().unwrap();
+        assert!(l.first, "a reload before the first scan is not a scan");
+        put(&s, "start", b(true));
+        put(&s, "high", b(true));
+        for _ in 0..4 {
+            scan(&mut l, &s);
+        }
+        put(&s, "start", b(false));
+        let file = l.source.base.join("p.yaml");
+        std::fs::write(&file, "nonsense: [").unwrap();
+        let e = l.reload().unwrap_err();
+        assert!(e.contains("p.yaml"), "{e}");
+        scan(&mut l, &s);
+        std::fs::write(&file, TANK.replace("PT", "3000")).unwrap();
+        l.reload().unwrap();
+        assert!(!l.first, "no second sync of every %Q");
+        scan(&mut l, &s);
+        assert_eq!(s.get("alarm"), Some(b(false)), "6 true scans");
+        scan(&mut l, &s);
+        assert_eq!(s.get("alarm"), Some(b(true)), "7th true scan");
+        assert_eq!(
+            s.get("motor"),
+            Some(b(true)),
+            "the seal-in held over the swap"
+        );
     }
 }

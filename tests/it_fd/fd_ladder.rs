@@ -14,6 +14,8 @@ use std::net::UdpSocket;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio_util::sync::CancellationToken;
 
 const CYCLE_MS: u64 = 20;
@@ -309,4 +311,170 @@ async fn stock_config_without_ladder_still_serves_modbus() {
     stop.cancel();
     dev.join().unwrap().unwrap();
     prov_thread.join().unwrap();
+}
+
+/// `ferrofire watch` with the real binary as firmware, and its stderr (the device's log goes there too).
+struct Watched {
+    dir: std::path::PathBuf,
+    child: std::process::Child,
+}
+
+impl Watched {
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.dir.join("err")).unwrap_or_default()
+    }
+
+    fn count(&self, what: &str) -> usize {
+        self.log().matches(what).count()
+    }
+
+    /// The waits are long: the watcher hashes the debug binary (hundreds of MB) on every poll.
+    async fn wait(&self, what: &str, n: usize) {
+        let t = Instant::now();
+        while self.count(what) < n {
+            assert!(
+                t.elapsed() < Duration::from_secs(60),
+                "{what}:\n{}",
+                self.log()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        // SIGTERM so the watcher stops its device too
+        let _ = std::process::Command::new("kill")
+            .arg(self.child.id().to_string())
+            .status();
+        let _ = self.child.wait();
+    }
+}
+
+/// One request on an open Modbus connection; panics when the device closed it.
+async fn on(s: &mut TcpStream, pdu: &[u8]) -> Vec<u8> {
+    s.write_all(&good(1, pdu)).await.unwrap();
+    let mut head = [0; 7];
+    s.read_exact(&mut head).await.expect("connection open");
+    let mut body = vec![0; u16::from_be_bytes([head[4], head[5]]) as usize - 1];
+    s.read_exact(&mut body).await.unwrap();
+    body
+}
+
+async fn bit(s: &mut TcpStream, i: u8) -> bool {
+    on(s, &[1, 0, i, 0, 1]).await[2] == 1
+}
+
+#[tokio::test]
+async fn watch_swaps_a_new_ladder_without_a_restart() {
+    const PT: Duration = Duration::from_secs(8);
+    let dir = std::env::temp_dir().join(format!("ff-fdladder-swap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let v1 = TANK.replace("PT", "8000");
+    // v2 drops the seal-in's stop contact for an alarm interlock: with alarm on, the motor drops
+    let v2 = v1.replace("{contact: stop, nc: true}", "{contact: alarm, nc: true}");
+    std::fs::write(dir.join("tank.yaml"), &v1).unwrap();
+    let (modbus, udp, prov) = (free_port(), free_port(), free_port());
+    let (stop, seen) = (CancellationToken::new(), Arc::new(Mutex::new(vec![])));
+    let prov_thread = provider(prov, stop.clone(), seen.clone());
+    let ladder = "<ladder><file>tank.yaml</file></ladder>";
+    let xml = config(&dir, ladder, modbus, udp, prov);
+    std::fs::write(dir.join("config.xml"), &xml).unwrap();
+    let child = std::process::Command::new(env!("CARGO_BIN_EXE_ferrofire"))
+        .args(["watch", "--poll-ms", "50", "--firmware"])
+        .arg(env!("CARGO_BIN_EXE_ferrofire"))
+        .arg("--file")
+        .arg(dir.join("config.xml"))
+        .arg("--run-dir")
+        .arg(dir.join("run"))
+        .current_dir(&dir)
+        .stderr(std::fs::File::create(dir.join("err")).unwrap())
+        .spawn()
+        .unwrap();
+    let w = Watched {
+        dir: dir.clone(),
+        child,
+    };
+    let ep = format!("udp://127.0.0.1:{udp}");
+    let sender = std::thread::spawn({
+        let done = stop.clone();
+        move || {
+            let s = UdpSocket::bind("127.0.0.1:0").unwrap();
+            while !done.is_cancelled() {
+                let body = frame(&group_for(&ep), b"p.high:true,\0");
+                let _ = s.send_to(&body, ("127.0.0.1", udp));
+                std::thread::sleep(Duration::from_millis(3));
+            }
+        }
+    });
+    w.wait("watch: started", 1).await;
+    let t = Instant::now();
+    let mut s = loop {
+        if let Ok(s) = TcpStream::connect(("127.0.0.1", modbus)).await {
+            break s;
+        }
+        assert!(t.elapsed() < Duration::from_secs(60), "{}", w.log());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    // `high` has been streaming since before the device started, so the TON runs from about now
+    on(&mut s, &[5, 0, 0, 0xFF, 0]).await;
+    let timing = Instant::now();
+    while !bit(&mut s, 2).await {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    on(&mut s, &[5, 0, 0, 0, 0]).await;
+    tokio::time::sleep(PT / 2).await;
+    assert!(!bit(&mut s, 3).await, "alarm before the swap");
+
+    // a half-written file: refused, the old program keeps running, and the watcher does not ask again
+    std::fs::write(dir.join("tank.yaml"), "vars:\n  - {name: start, addr").unwrap();
+    w.wait("new program refused, the old one runs on", 1).await;
+    assert!(w.log().contains("tank.yaml"), "{}", w.log());
+    assert!(bit(&mut s, 2).await, "motor kept by the old program");
+
+    // on a slow machine the TON may be done already, and the check after the swap would prove nothing
+    assert!(!bit(&mut s, 3).await, "alarm before the swap");
+    std::fs::write(dir.join("tank.yaml"), &v2).unwrap();
+    w.wait("ladder: the new program runs", 1).await;
+    let swapped = Instant::now();
+    // the TON kept its elapsed time: it fires well before a whole PT after the swap
+    while !bit(&mut s, 3).await {
+        assert!(
+            swapped.elapsed() < PT * 3 / 4,
+            "TON restarted at the swap, {:?} after its start\n{}",
+            timing.elapsed(),
+            w.log()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // and the new logic is what runs
+    while bit(&mut s, 2).await {
+        assert!(
+            swapped.elapsed() < PT,
+            "v2 interlock never dropped the motor"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // one signal is one load: nothing more is read on the later cycles
+    assert_eq!(w.count("new program refused"), 1, "{}", w.log());
+    assert_eq!(w.count("ladder: the new program runs"), 1, "{}", w.log());
+    assert_eq!(w.count("watch: started"), 1, "{}", w.log());
+    assert_eq!(w.count("watch: restart"), 0, "{}", w.log());
+
+    let mut xml = xml;
+    xml.push_str("<!-- changed -->");
+    std::fs::write(dir.join("config.xml"), xml).unwrap();
+    w.wait("watch: restart: config changed", 1).await;
+    w.wait("watch: started", 2).await;
+    let mut head = [0; 1];
+    assert!(
+        matches!(s.read(&mut head).await, Ok(0) | Err(_)),
+        "the old device is gone"
+    );
+    drop(w);
+    stop.cancel();
+    prov_thread.join().unwrap();
+    sender.join().unwrap();
 }

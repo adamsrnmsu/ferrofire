@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { say, useStore } from "./store";
+import { pendingPrograms, say, useStore } from "./store";
 import { blockLabel, controls, faultBadge, sig, useTags, writeTags, type Control } from "./live";
 import { forcedTags } from "./ladder";
 import { Ladder } from "./LadderDialog";
@@ -104,7 +104,7 @@ export function LivePanel() {
     .sort((a, b) => Number(b.kind === "switch") - Number(a.kind === "switch"));
   return (
     <aside className="insp">
-      {run.rev < o.rev && <div className="banner">Diagram changed since start: restart to apply</div>}
+      {run.rev < o.rev && <div className="banner">Diagram changed since start: restart to apply{pendingPrograms(state) && ", or use Apply to run in the ladder"}</div>}
       <h2>Live controls</h2>
       <div className="sub">Writes go through the same path an RTU uses</div>
       {!ladder && <Forces log={add} />}

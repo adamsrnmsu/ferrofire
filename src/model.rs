@@ -370,9 +370,26 @@ struct Doc {
     /// Version 2 only: (power tag, refusal reason) for each tag a wire drives and the slack `mw`; writes to these are refused.
     #[serde(skip)]
     driven: Vec<(String, String)>,
+    /// Version 2 only: (symbol, kind) of what a ladder program holds; `Model::adopt` carries one only into the same kind.
+    #[serde(skip)]
+    kinds: Vec<(String, String)>,
+    /// Version 2 only: each edge contact's memory.
+    #[serde(skip)]
+    edges: Vec<EdgeMem>,
 }
 fn one() -> usize {
     1
+}
+
+/// The memory of one edge contact of a ladder program.
+#[derive(Debug, Clone, Default)]
+struct EdgeMem {
+    /// The symbol that holds it, named by the contact's place in the program.
+    held: String,
+    /// The symbol of its variable when a scan starts.
+    var: String,
+    /// What `Model::adopt` knows it by: the variable's type and what its rung holds, so it stays when rungs move.
+    key: String,
 }
 
 // ---- compiled model ------------------------------------------------------------------------------------------
@@ -482,6 +499,9 @@ pub struct Model {
     /// (power tag, refusal reason) of each wire-driven tag and each slack unit's `mw` (version 2 only); see `write_refusal`.
     driven: Vec<(String, String)>,
     hardware: Vec<Hw>,
+    /// `Doc::kinds` and `Doc::edges`, for `adopt`.
+    kinds: HashMap<String, String>,
+    edges: Vec<EdgeMem>,
     /// What the publish side last sent for each published tag. The model never reads it.
     pub held: Held,
 }
@@ -1382,7 +1402,77 @@ impl Model {
             driven,
             held: Held::default(),
             hardware: decl.hw,
+            kinds: doc.kinds.iter().cloned().collect(),
+            edges: doc.edges.clone(),
         })
+    }
+
+    /// Take over `old`'s run, so a model compiled from edited ladder programs goes on where `old` was. All else in the
+    /// two diagrams must be the same (the caller checks). Values (by symbol name), time, the power solver, transport
+    /// lines and hardware devices move over. What is new starts as at load; a new edge contact memory takes its
+    /// variable's value now, so a value that is already there is no edge. An error leaves both models as they were.
+    // ponytail: `held` (the publishers' last finite values) stays behind; move it when a publisher adopts.
+    pub fn adopt(&mut self, old: &mut Model) -> Result<(), String> {
+        self.adopt_power(old)?;
+        let fresh = self.adopt_values(old);
+        self.time = old.time;
+        for (new, was) in self.lines.iter_mut().zip(&mut old.lines) {
+            std::mem::swap(&mut new.line, &mut was.line);
+        }
+        for h in &mut self.hardware {
+            let was = old.hardware.iter_mut().find(|o| o.spec.name == h.spec.name);
+            h.dev = was.and_then(|o| o.dev.take());
+        }
+        self.eval();
+        for (held, var) in fresh {
+            self.v[held] = bit(self.v[var] != 0.0);
+        }
+        self.eval();
+        Ok(())
+    }
+
+    /// The values `old` has under the same name and kind, and its edge memories. Returns (memory, variable) of each new
+    /// edge contact, to set once the values are evaluated.
+    fn adopt_values(&mut self, old: &Model) -> Vec<(usize, usize)> {
+        for (name, &s) in &self.names {
+            match old.names.get(name) {
+                Some(&o) if old.kinds.get(name) == self.kinds.get(name) => self.v[s] = old.v[o],
+                _ => {}
+            }
+        }
+        // edge memory goes by key, not by name: a rung added above moves a contact to another name
+        let was: HashMap<&str, f64> = (old.edges.iter())
+            .map(|e| (e.key.as_str(), old.v[old.names[&e.held]]))
+            .collect();
+        let mut fresh = vec![];
+        for e in &self.edges {
+            let held = self.names[&e.held];
+            match was.get(e.key.as_str()) {
+                Some(&x) => self.v[held] = x,
+                None => fresh.push((held, self.names[&e.var])),
+            }
+        }
+        fresh
+    }
+
+    /// The solver (its warm start, ramps and breakers) moves over; it must have the tags this model compiled against.
+    fn adopt_power(&mut self, old: &mut Model) -> Result<(), String> {
+        let tags = |m: &Model| -> Vec<String> {
+            // one slot per power tag
+            (m.power.iter())
+                .flat_map(|p| p.slots.iter().enumerate().map(|(i, _)| p.pw.tag_name(i)))
+                .map(String::from)
+                .collect()
+        };
+        if tags(self) != tags(old) {
+            return Err("the power case changed since the run started: restart the run".into());
+        }
+        if let (Some(new), Some(was)) = (self.power.as_mut(), old.power.as_mut()) {
+            std::mem::swap(&mut new.pw, &mut was.pw);
+            std::mem::swap(&mut new.refused, &mut was.refused);
+            (new.last_solve, new.dirty) = (was.last_solve, was.dirty);
+        }
+        Ok(())
     }
 
     /// Open every hardware device and start exchanging values with it (one I/O thread each; the tick never waits on one). Until
