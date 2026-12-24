@@ -97,10 +97,56 @@ fn limits(b: &Block) -> Result<(), String> {
     ordered(b, ("qmin", -1.0), ("qmax", 1.0))
 }
 
+/// Frequency-watt droops above 0 and deadbands not negative, over-frequency (`fw`) and under (`uf`).
+fn watt_checks(b: &Block) -> Result<(), String> {
+    for (k, db) in [("fw_k", "fw_db_hz"), ("uf_k", "uf_db_hz")] {
+        must(b, k, |v| v > 0.0, "must be greater than 0")?;
+        must(b, db, |v| v >= 0.0, "must not be negative")?;
+    }
+    Ok(())
+}
+
+/// `mode` and the params that belong to one mode only.
+fn mode(b: &Block) -> Result<(), String> {
+    const FOLLOWING: [&str; 11] = [
+        "priority", "rrpwr", "rrpwr_dn", "vv_v", "vv_q", "fw_db_hz", "fw_k", "uf_db_hz", "uf_k",
+        "qmax", "qmin",
+    ];
+    let (refused, why): (&[&str], _) = match text(b, "mode") {
+        None | Some("following") => (&["h_v", "droop", "v_set"], "needs `mode: forming`"),
+        Some("forming") => (&FOLLOWING, "is for `mode: following` only"),
+        Some(m) => {
+            return bad(
+                b,
+                "mode",
+                &format!("is `{m}` (expected following | forming)"),
+            );
+        }
+    };
+    match refused.iter().find(|p| b.params.contains_key(**p)) {
+        Some(p) => bad(b, p, why),
+        None => forming(b),
+    }
+}
+
+/// A forming inverter needs an inertia; its `mbase` weighs that inertia, so it is a number.
+fn forming(b: &Block) -> Result<(), String> {
+    if !power::is_forming(b) {
+        return Ok(());
+    }
+    if !b.params.contains_key("h_v") {
+        return bad(b, "h_v", "is required with `mode: forming`");
+    }
+    literal(b, "mbase")?;
+    ["h_v", "droop", "v_set"]
+        .iter()
+        .try_for_each(|p| must(b, p, |v| v > 0.0, "must be greater than 0"))
+}
+
 fn inverter(b: &Block) -> Result<(), String> {
+    mode(b)?;
     must(b, "mbase", |v| v > 0.0, "must be greater than 0")?;
-    must(b, "fw_k", |v| v > 0.0, "must be greater than 0")?;
-    must(b, "fw_db_hz", |v| v >= 0.0, "must not be negative")?;
+    watt_checks(b)?;
     limits(b)?;
     ramp_rates(b)?;
     match text(b, "priority") {
@@ -185,6 +231,12 @@ pub(super) fn check_wires(d: &Diagram) -> Result<(), String> {
                 b.id
             ));
         }
+        if power::is_forming(b) && wired("q_set") {
+            return Err(format!(
+                "block {}: `q_set` is wired; a forming inverter holds its voltage, so its Q is the solver's",
+                b.id
+            ));
+        }
         if let Some(p) = ["p_hi", "p_lo"].into_iter().find(|p| wired(p)) {
             if wired("p_dc") {
                 return Err(format!(
@@ -204,10 +256,24 @@ pub(super) fn lower(d: &Diagram, drv: &Drivers, doc: &mut Doc) -> Result<(), Str
             "pv" => pv(b, drv, doc),
             "wind_turbine" => wind_turbine(b, drv, doc),
             "battery" => battery_state(d, b, drv, doc),
-            _ => inverter_lower(d, b, buses[&b.id], drv, doc)?,
+            _ => either_inverter(d, b, buses[&b.id], drv, doc)?,
         }
     }
     Ok(())
+}
+
+/// The lowering of an inverter in its `mode`.
+fn either_inverter(
+    d: &Diagram,
+    b: &Block,
+    n: i64,
+    drv: &Drivers,
+    doc: &mut Doc,
+) -> Result<(), String> {
+    match power::is_forming(b) {
+        true => former(d, b, n, drv, doc),
+        false => inverter_lower(d, b, n, drv, doc),
+    }
 }
 
 fn input(b: &Block, drv: &Drivers, port: &str) -> Option<String> {
@@ -356,9 +422,9 @@ fn inverter_lower(
     let enable = input(b, drv, "enable").map_or(String::new(), |e| format!(" && ({e}) != 0"));
     let live = format!("({volt} >= 0.01{enable})");
     let unit = |k: &str, default: f64| format!("{} * {mb}", freq::opt(b, k, default));
-    let (avail, want, floor) = p_target(b, drv, &mb);
+    let (avail, want, floor, ceil) = p_target(b, drv, &mb);
     let (hz, f0) = hz_of(d, n)?;
-    let want = freq_watt(b, &want, &floor, &hz, &f0);
+    let want = freq_watt(b, &want, &floor, &ceil, &hz, &f0);
     let vv = match (list(b, "vv_v"), list(b, "vv_q")) {
         (Some(xs), Some(ys)) => format!(" + {mb} * {}", pwl(&volt, xs, ys)),
         _ => String::new(),
@@ -369,7 +435,7 @@ fn inverter_lower(
         &unit("qmax", 1.0),
     );
     let (pt, qt) = mva_limit(text(b, "priority") == Some("q"), &want, &q, &mb);
-    let tg = format!("max({}, {:?})", freq::opt(b, "tg", 0.02), 2.0 * d.dt);
+    let tg = lag_time(d, b);
     for (axis, target) in [("p", pt), ("q", qt)] {
         let x = format!("{id}.{axis}st");
         let lag = format!("(({live} ? {target} : 0) - {x}) / {tg}");
@@ -387,6 +453,48 @@ fn inverter_lower(
     freq::out(doc, b, "v", volt);
     freq::out(doc, b, "hz", hz);
     Ok(())
+}
+
+/// Grid-forming inverter (virtual synchronous machine at phasor level): a unit of its island, so its gen row and its
+/// speed and angle come from the generator path (`power::former_row`, `freq::frequency`). Here: its droop
+/// `pm' = (P_set - (mbase / droop) * dw - pm) / tg`, the target bounded by what the source has and by `mbase`, and
+/// `run`, which takes the unit out of service on `enable` 0 or with nothing to give (`ceiling <= 0`) unless `p_set`
+/// asks to charge. `p` and `q` are what the solver gives the unit, which `pm` does not bound.
+fn former(d: &Diagram, b: &Block, n: i64, drv: &Drivers, doc: &mut Doc) -> Result<(), String> {
+    let id = &b.id;
+    let name = power::gen_devices(d)?[id].1.clone();
+    let mb = num_text(b, "mbase");
+    let (avail, want, floor, ceil) = p_target(b, drv, &mb);
+    let (floor, ceil) = (format!("max({floor}, -{mb})"), format!("min({ceil}, {mb})"));
+    let droop = freq::the_frequency(d)?.map_or(String::new(), |sf| {
+        let (k, dw) = (freq::opt(b, "droop", 0.05), freq::dw_state(sf, b));
+        format!(" - ({mb} / {k}) * {dw}")
+    });
+    let target = clamp(&format!("{want}{droop}"), &floor, &ceil);
+    let (x, tg) = (format!("{id}.pst"), lag_time(d, b));
+    signal::ode(doc, &x, "0".into(), format!("({target} - {x}) / {tg}"));
+    doc.seeds.push((x, target));
+    let enable = input(b, drv, "enable").map_or(String::new(), |e| format!("({e}) != 0 && "));
+    let run = format!("(({enable}({ceil} > 0 || ({want} < 0 && {floor} < 0))) ? 1 : 0)");
+    freq::out(doc, b, "run", run);
+    let volt = power::bus_tag(n, "voltage");
+    freq::out(doc, b, "online", format!("`{name}`.active && {volt} > 0"));
+    freq::out(doc, b, "island", format!("`{name}`.island"));
+    let live = format!("{id}.online");
+    freq::out(doc, b, "p", format!("({live} ? `{name}`.mw : 0)"));
+    freq::out(doc, b, "q", format!("({live} ? `{name}`.mvar : 0)"));
+    let (curt, dead_curt) = curtailment(b, drv, &mb, &avail);
+    freq::out(doc, b, "p_avail", avail);
+    freq::out(doc, b, "p_curt", format!("({live} ? {curt} : {dead_curt})"));
+    freq::out(doc, b, "status", format!("({live} ? 1 : 0)"));
+    freq::out(doc, b, "v", volt);
+    freq::out(doc, b, "hz", hz_of(d, n)?.0);
+    Ok(())
+}
+
+/// The inverter's lag `tg`: 0.02 s by default, at least two steps.
+fn lag_time(d: &Diagram, b: &Block) -> String {
+    format!("max({}, {:?})", freq::opt(b, "tg", 0.02), 2.0 * d.dt)
 }
 
 /// `p_curt` live and dead. A DC source: what is available and not delivered. Else what `p_set` asked for (cut to the
@@ -417,18 +525,32 @@ fn hz_of(d: &Diagram, n: i64) -> Result<(String, String), String> {
     })
 }
 
-/// Over-frequency frequency-watt (on when `fw_db_hz` or `fw_k` is given; deadband 0.036 Hz and droop 0.05 by default,
-/// IEEE 1547-2018 defaults, unverified): above `f0 + db` a positive target falls by `target * (hz - f0 - db) /
-/// (f0 * k)`, no lower than `floor`. A target at or below 0 and under-frequency are left alone.
-fn freq_watt(b: &Block, want: &str, floor: &str, hz: &str, f0: &str) -> String {
-    if !b.params.contains_key("fw_db_hz") && !b.params.contains_key("fw_k") {
-        return want.to_string();
+/// `(deadband, droop)` of one side of frequency-watt, 0.036 Hz and 0.05 by default; `None` when neither is given.
+fn droop(b: &Block, db: &str, k: &str) -> Option<(String, String)> {
+    (b.params.contains_key(db) || b.params.contains_key(k))
+        .then(|| (freq::opt(b, db, 0.036), freq::opt(b, k, 0.05)))
+}
+
+/// Frequency-watt, each side on when its deadband or droop is given (0.036 Hz and 0.05 by default, IEEE 1547-2018
+/// defaults, unverified). Over (`fw`): above `f0 + db` a positive target falls by `target * (hz - f0 - db) / (f0 * k)`,
+/// no lower than `floor`; a target at or below 0 is left alone. Under (`uf`): below `f0 - db` the target rises by
+/// `|target| * (f0 - db - hz) / (f0 * k)`, no higher than `ceil`, so a charging (negative) target shrinks, then turns
+/// into discharge; a target of 0 stays 0. It takes the base of the over side, not verified against the standard.
+fn freq_watt(b: &Block, want: &str, floor: &str, ceil: &str, hz: &str, f0: &str) -> String {
+    let mut want = want.to_string();
+    if let Some((db, k)) = droop(b, "fw_db_hz", "fw_k") {
+        let cut = format!("(({hz}) - {f0} - {db})");
+        want = format!(
+            "(({want}) > 0 && {cut} > 0 ? max(({want}) - ({want}) * {cut} / ({f0} * {k}), {floor}) : ({want}))"
+        );
     }
-    let (db, k) = (freq::opt(b, "fw_db_hz", 0.036), freq::opt(b, "fw_k", 0.05));
-    let cut = format!("(({hz}) - {f0} - {db})");
-    format!(
-        "(({want}) > 0 && {cut} > 0 ? max(({want}) - ({want}) * {cut} / ({f0} * {k}), {floor}) : ({want}))"
-    )
+    if let Some((db, k)) = droop(b, "uf_db_hz", "uf_k") {
+        let dip = format!("({f0} - {db} - ({hz}))");
+        want = format!(
+            "({dip} > 0 ? min(({want}) + abs({want}) * {dip} / ({f0} * {k}), {ceil}) : ({want}))"
+        );
+    }
+    want
 }
 
 /// The P state's derivative limited to `rrpwr` pu of `mbase` per second up and `rrpwr_dn` (default `rrpwr`) down.
@@ -446,22 +568,19 @@ fn ramp(b: &Block, mb: &str, lag: String) -> String {
     }
 }
 
-/// `(p_avail, P target, lower floor)` before frequency-watt and the MVA limit.
-fn p_target(b: &Block, drv: &Drivers, mb: &str) -> (String, String, String) {
+/// `(p_avail, P target, lower floor, upper ceiling)` before frequency-watt and the MVA limit.
+fn p_target(b: &Block, drv: &Drivers, mb: &str) -> (String, String, String, String) {
     let unit = |k: &str, default: f64| format!("{} * {mb}", freq::opt(b, k, default));
     let (pset, hi) = (input(b, drv, "p_set"), input(b, drv, "p_hi"));
     let Some(dc) = input(b, drv, "p_dc") else {
         let lo = input(b, drv, "p_lo").unwrap_or_else(|| unit("pmin", -1.0));
-        let want = clamp(
-            &pset.unwrap_or_default(),
-            &lo,
-            &hi.clone().unwrap_or_else(|| unit("pmax", 1.0)),
-        );
-        return (hi.map_or("0".into(), |h| format!("({h})")), want, lo);
+        let ceil = hi.clone().unwrap_or_else(|| unit("pmax", 1.0));
+        let want = clamp(&pset.unwrap_or_default(), &lo, &ceil);
+        return (hi.map_or("0".into(), |h| format!("({h})")), want, lo, ceil);
     };
     let avail = format!("max({dc}, 0)");
     let want = pset.map_or(avail.clone(), |s| format!("max(min({s}, {avail}), 0)"));
-    (avail, want, "0".into())
+    (avail.clone(), want, "0".into(), avail)
 }
 
 /// The targets `(p, q)` inside the circle of radius `mb`: the priority axis keeps its value (cut to `mb`), the other

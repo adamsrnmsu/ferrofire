@@ -1,0 +1,63 @@
+# A hybrid DC bus: a 5 MW solar farm, a 3 MW wind farm and a 2 MW / 10 MWh battery behind one 6 MVA inverter.
+# It uses no special block: two `sum` blocks and two `expression` blocks are the DC bus. Recipe: docs/studio.md, "Hybrid DC bus".
+# The numbers are chosen, not measured; the source values are as in ibr-plant.yaml (unverified there too).
+# Inputs: env.g (W/m2), env.v (m/s), plant.demand (MW the plant should deliver).
+# Outputs (MW): plant.p (inverter AC power), dc.p_batt (discharge positive), dc.p_curt (source power not used), dc.soc.
+# Each step: solar + wind + dc.p_batt = plant.p + dc.p_curt. The battery never charges from the grid.
+# Limit: after a source drop the lagged inverter.p takes the battery above its rating for a moment, and at soc_min that
+# energy has no supply. See docs/studio.md, "Hybrid DC bus".
+version: 2
+dt: 0.1
+blocks:
+  - {id: b1, type: bus, params: {number: 1, type: slack, base_kv: 13.8}, at: [0, 0]}
+  - {id: b2, type: bus, params: {number: 2, type: pq, base_kv: 13.8}, at: [300, 0]}
+  - {id: l12, type: line, params: {r: 0.01, x: 0.05, rate: 40}, at: [150, 0]}
+  - {id: grid, type: generator, params: {pg: 0, vg: 1.0, qmax: 20, qmin: -20, pmax: 30, pmin: -30, h_s: 5}, at: [0, 100]}
+  - {id: town, type: load, params: {p_mw: 4, q_mvar: 1}, at: [450, 0]}
+  # ---- inputs -----------------------------------------------------------------------------------------------------
+  - {id: i_g, type: input, params: {tag: env.g, kind: analog, default: 1000, min: 0, max: 1400}, at: [0, 250]}
+  - {id: i_v, type: input, params: {tag: env.v, kind: analog, default: 12, min: 0}, at: [0, 350]}
+  - {id: i_dem, type: input, params: {tag: plant.demand, kind: analog, default: 4, min: 0}, at: [600, 100]}
+  # ---- sources, battery, inverter ---------------------------------------------------------------------------------
+  - {id: pv, type: pv, params: {kwp: 5000}, at: [150, 250]}
+  - {id: wind, type: wind_turbine, params: {cut_in: 3, rated_speed: 12, p_rated_mw: 3, cut_out: 25}, at: [150, 350]}
+  - {id: bess, type: battery, params: {e_mwh: 10, p_dis_max_mw: 2, p_chg_max_mw: 2, eta_rt: 0.9, soc_init: 0.5}, at: [450, 500]}
+  - {id: inv, type: inverter, params: {mbase: 6}, at: [750, 200]}
+  # ---- the DC bus -------------------------------------------------------------------------------------------------
+  - {id: dc_src, type: sum, params: {signs: "++"}, at: [300, 300]}
+  - {id: dc_avail, type: sum, params: {signs: "++"}, at: [600, 250]}
+  # inverter p, sources, p_chg_avail: the battery covers a shortfall and takes a surplus up to its limit
+  - {id: dc_batt, type: expression, params: {expr: "max(in1 - in2, -in3)", n: 3}, at: [600, 400]}
+  # sources, inverter p, p_chg_avail: what neither the inverter nor the battery took
+  - {id: dc_curt, type: expression, params: {expr: "max(in1 - in2 - in3, 0)", n: 3}, at: [600, 600]}
+  # ---- outputs ----------------------------------------------------------------------------------------------------
+  - {id: o_p, type: output, params: {tag: plant.p}, at: [900, 200]}
+  - {id: o_batt, type: output, params: {tag: dc.p_batt}, at: [900, 400]}
+  - {id: o_curt, type: output, params: {tag: dc.p_curt}, at: [900, 600]}
+  - {id: o_soc, type: output, params: {tag: dc.soc}, at: [900, 500]}
+wires:
+  - {from: b1.t, to: l12.a}
+  - {from: l12.b, to: b2.t}
+  - {from: grid.t, to: b1.t}
+  - {from: town.t, to: b2.t}
+  - {from: inv.t, to: b2.t}
+  - {from: i_g.out, to: pv.g}
+  - {from: i_v.out, to: wind.v}
+  - {from: pv.p_dc, to: dc_src.in1}
+  - {from: wind.p_dc, to: dc_src.in2}
+  # the inverter may use the sources plus what the battery can give; the demand caps it
+  - {from: dc_src.out, to: dc_avail.in1}
+  - {from: bess.p_dis_avail, to: dc_avail.in2}
+  - {from: dc_avail.out, to: inv.p_dc}
+  - {from: i_dem.out, to: inv.p_set}
+  - {from: inv.p, to: dc_batt.in1}
+  - {from: dc_src.out, to: dc_batt.in2}
+  - {from: bess.p_chg_avail, to: dc_batt.in3}
+  - {from: dc_batt.out, to: bess.p}
+  - {from: dc_src.out, to: dc_curt.in1}
+  - {from: inv.p, to: dc_curt.in2}
+  - {from: bess.p_chg_avail, to: dc_curt.in3}
+  - {from: inv.p, to: o_p.in}
+  - {from: dc_batt.out, to: o_batt.in}
+  - {from: dc_curt.out, to: o_curt.in}
+  - {from: bess.soc, to: o_soc.in}

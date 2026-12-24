@@ -26,6 +26,8 @@ use std::collections::HashMap;
 pub enum Islands {
     Fail,
     Deenergize,
+    /// `Deenergize`, and the whole grid reads dead when no unit is left (a diagram with a forming inverter).
+    Blackout,
 }
 
 /// What a power model offers the engine: tags, writes, one solve a tick. Implemented by the balanced `Power` and by
@@ -1050,7 +1052,7 @@ impl Power {
             case: self.effective(),
             gen_dev: self.gen_dev.clone(),
             branch_dev: self.br_dev.clone(),
-            deenergize: self.islands == Islands::Deenergize,
+            deenergize: self.deenergize(),
             split: self.split,
             prefer: self.prefer(),
             sc: self.sc.clone(),
@@ -1104,6 +1106,10 @@ impl Power {
         snaps
     }
 
+    fn deenergize(&self) -> bool {
+        self.islands != Islands::Fail
+    }
+
     /// Once split, the reference island stays island 1 (its first bus row) as the load moves.
     fn prefer(&self) -> Option<usize> {
         (self.n_islands() > 1)
@@ -1116,7 +1122,8 @@ impl Power {
     pub fn solve(&mut self) {
         let eff = self.effective();
         let o = pf::Opts {
-            deenergize: self.islands == Islands::Deenergize,
+            deenergize: self.deenergize(),
+            blackout: self.islands == Islands::Blackout,
             enforce_q_lims: self.enforce_q_lims,
             prefer: self.prefer(),
             ..Default::default()

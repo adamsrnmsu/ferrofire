@@ -100,15 +100,43 @@ impl<'a> Net<'a> {
     }
 }
 
-/// Each inverter with the number of the bus it sits on; the bus must be a pq bus.
+/// A grid-forming inverter (`mode: forming`).
+pub(super) fn is_forming(b: &Block) -> bool {
+    b.ty == "inverter" && text(b, "mode") == Some("forming")
+}
+
+/// A block that is a unit of its island: a generator, or a grid-forming inverter.
+pub(super) fn is_unit(b: &Block) -> bool {
+    b.ty == "generator" || is_forming(b)
+}
+
+/// Each grid-following inverter with the number of the bus it sits on; the bus must be a pq bus.
 fn inverters<'a>(net: &Net<'a>) -> Result<Vec<(&'a Block, i64)>, String> {
     net.blocks(&["inverter"])
+        .filter(|b| !is_forming(b))
         .map(|b| {
             let bus = net.bus(b, "t")?;
             match text(bus, "type") {
                 Some("pq") | None => Ok((b, net.numbers[bus.id.as_str()])),
                 Some(t) => Err(format!(
                     "block {}: terminal `t` is on {t} bus {}; an inverter needs a pq bus",
+                    b.id, bus.id
+                )),
+            }
+        })
+        .collect()
+}
+
+/// Each grid-forming inverter with its bus number; the bus must hold a voltage, so it is a pv or slack bus.
+fn formers<'a>(net: &Net<'a>) -> Result<Vec<(&'a Block, i64)>, String> {
+    net.blocks(&["inverter"])
+        .filter(|b| is_forming(b))
+        .map(|b| {
+            let bus = net.bus(b, "t")?;
+            match text(bus, "type") {
+                Some("pv" | "slack") => Ok((b, net.numbers[bus.id.as_str()])),
+                _ => Err(format!(
+                    "block {}: terminal `t` is on pq bus {}; a forming inverter needs a pv or slack bus",
                     b.id, bus.id
                 )),
             }
@@ -126,8 +154,8 @@ pub(super) fn inverter_buses(d: &Diagram) -> Result<HashMap<String, i64>, String
         at: attachments(d)?,
         numbers: numbers(d)?,
     };
-    Ok(inverters(&net)?
-        .into_iter()
+    Ok((inverters(&net)?.into_iter())
+        .chain(formers(&net)?)
         .map(|(b, n)| (b.id.clone(), n))
         .collect())
 }
@@ -198,12 +226,64 @@ fn gen_row(b: &Block, bus: i64) -> IGen {
     }
 }
 
+/// The case row of a grid-forming inverter: it holds `v_set`; `drive_formers` sets its `mw` and `active`.
+fn former_row(b: &Block, bus: i64) -> IGen {
+    let mbase = opt(b, "mbase", 0.0);
+    IGen {
+        bus: bus as f64,
+        pg: 0.0,
+        qg: 0.0,
+        vg: opt(b, "v_set", 1.0),
+        qmax: mbase,
+        qmin: -mbase,
+        pmax: Some(mbase),
+        pmin: -mbase,
+        status: 1.0,
+        cost: vec![],
+    }
+}
+
+/// The gen rows: every generator, then every forming inverter (so generator device names do not move).
+fn gen_rows(net: &Net, dev: &mut Devices) -> Result<Vec<IGen>, String> {
+    let mut units = vec![];
+    for g in net.blocks(&["generator"]) {
+        units.push((g, net.number(g, "t")?));
+    }
+    let formers = formers(net)?;
+    dev.blackout = !formers.is_empty();
+    units.extend(formers);
+    let mut count: HashMap<i64, usize> = HashMap::new();
+    let row = |(b, n): (&Block, i64)| {
+        let c = count.entry(n).and_modify(|c| *c += 1).or_insert(1);
+        dev.gen
+            .insert(b.id.clone(), (n, format!("generator-{c}_bus-{n}")));
+        match b.ty.as_str() {
+            "generator" => gen_row(b, n),
+            _ => former_row(b, n),
+        }
+    };
+    Ok(units.into_iter().map(row).collect())
+}
+
 /// Bennu device names of the case, by block id.
 #[derive(Default)]
 struct Devices {
     branch: HashMap<String, (i64, i64, String)>,
     gen: HashMap<String, (i64, String)>,
     load: HashMap<i64, String>,
+    /// The diagram has a forming inverter.
+    blackout: bool,
+}
+
+impl Devices {
+    /// `power.islands`: only a diagram with a forming inverter goes dead with its last unit; others keep the last
+    /// solution, as before.
+    fn islands(&self) -> &'static str {
+        match self.blackout {
+            true => "blackout",
+            false => "deenergize",
+        }
+    }
 }
 
 /// One load per bus, as bennu has one `load-1_bus-N` device there.
@@ -248,14 +328,7 @@ fn case_of(net: &Net) -> Result<(Inline, Devices), String> {
             .insert(b.id.clone(), (f, t, format!("branch-{c}_{f}-{t}")));
         inline.branches.push(branch_row(b, f, t));
     }
-    let mut count: HashMap<i64, usize> = HashMap::new();
-    for g in net.blocks(&["generator"]) {
-        let n = net.number(g, "t")?;
-        let c = count.entry(n).and_modify(|c| *c += 1).or_insert(1);
-        dev.gen
-            .insert(g.id.clone(), (n, format!("generator-{c}_bus-{n}")));
-        inline.gens.push(gen_row(g, n));
-    }
+    inline.gens = gen_rows(net, &mut dev)?;
     dev.load = ld.iter().map(|(n, l)| (*n, l.id.clone())).collect();
     Ok((inline, dev))
 }
@@ -361,7 +434,7 @@ fn sync_ports(d: &Diagram, b: &Block, (f, t, name): &(i64, i64, String)) -> Port
 
 /// Only a diagram with two units can hold two energized islands; with fewer the sync ports are constant 0.
 fn can_split(d: &Diagram) -> bool {
-    d.blocks.iter().filter(|g| g.ty == "generator").count() > 1
+    d.blocks.iter().filter(|g| is_unit(g)).count() > 1
 }
 
 /// The `close_angle` latch of a branch-like block: the sync angle of the last evaluation before the branch closed.
@@ -518,7 +591,27 @@ fn drives(net: &Net, dev: &Devices, drv: &Drivers) -> Result<Drive, String> {
         drive_block(net, dev, drv, b, &mut out)?;
     }
     drive_inverters(net, drv, &mut out)?;
+    drive_formers(net, dev, &mut out)?;
     Ok(out)
+}
+
+/// A forming inverter's unit is in service while `id.run`, and its set point is its mechanical power `id.pst`; the
+/// first unit on a slack bus is the balance, so its `mw` is the solver's.
+fn drive_formers(net: &Net, dev: &Devices, out: &mut Drive) -> Result<(), String> {
+    for (b, n) in formers(net)? {
+        let name = &dev.gen[&b.id].1;
+        let mut put = |field: &str, port: &str| {
+            let tag = format!("{name}.{field}");
+            let wire = format!("{}.{port} -> {tag}", b.id);
+            out.put(tag, &format!("{}.{port}", b.id), wire, b)
+        };
+        put("active", "run")?;
+        let slack = text(net.bus(b, "t")?, "type") == Some("slack");
+        if !(slack && *name == format!("generator-1_bus-{n}")) {
+            put("mw", "pst")?;
+        }
+    }
+    Ok(())
 }
 
 /// The one load of a bus with inverters is the bus's own load (its `load` block, else 0) less what the inverters
@@ -631,7 +724,7 @@ pub(super) fn lower(d: &Diagram, drv: &Drivers, doc: &mut Doc) -> Result<Vec<Str
         max_interval: None,
         dc_fallback: false,
         enforce_q_lims: false,
-        islands: Some("deenergize".into()),
+        islands: Some(dev.islands().into()),
         ramp: None,
         noise: None,
         drive: Ordered(drive.0),
@@ -641,4 +734,27 @@ pub(super) fn lower(d: &Diagram, drv: &Drivers, doc: &mut Doc) -> Result<Vec<Str
         short_circuit: None,
     });
     Ok(tags)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_forming_inverter_row_is_rated_both_ways() {
+        let b = Block {
+            id: "x".into(),
+            ty: "inverter".into(),
+            params: [("mbase".to_string(), Param::Num(7.0))]
+                .into_iter()
+                .collect(),
+            at: None,
+            disabled: false,
+        };
+        let g = former_row(&b, 2);
+        assert_eq!(
+            (g.qmin, g.qmax, g.pmin, g.pmax),
+            (-7.0, 7.0, -7.0, Some(7.0))
+        );
+    }
 }

@@ -63,7 +63,7 @@ Optional `units: m3/s` on an input, state or output is documentation only; `ferr
 
 ## Power options
 
-`power:` takes `case`, `inline` or `feeder` (one of them), `islands: fail|deenergize`, `dc_fallback`, `drive`, `vmin`, `vmax` and `enforce_q_lims: true`.
+`power:` takes `case`, `inline` or `feeder` (one of them), `islands: fail|deenergize|blackout`, `dc_fallback`, `drive`, `vmin`, `vmax` and `enforce_q_lims: true`.
 
 `enforce_q_lims: true` behaves as PYPOWER's `ENFORCE_Q_LIMS = 1`:
 
@@ -77,6 +77,8 @@ Optional `units: m3/s` on an input, state or output is documentation only; `ferr
 The default is off, because SCEPTRE's PyPower simulator runs without it.
 
 ### Islands
+
+`islands: blackout` is `deenergize`, and when no unit is left every bus reads dead. A diagram with a forming inverter uses it.
 
 With `islands: deenergize`, every island with an in-service generator stays energized with its own reference, frequency and drifting phase
 angle, and an open branch between two live islands reads a sync-check angle and slip; islands without a unit read 0 V. With `fail`, the

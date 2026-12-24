@@ -75,6 +75,7 @@ the WECC dynamic models can be added later without renaming what users have save
   loops, low-voltage ride-through shapes, fault current. Names align so these can come later; no equations do.
 - Grid-forming inverters and virtual inertia. The inverter is grid-following and has no inertia.
 - A DC bus with several sources and storage behind one inverter (hybrid DC coupling); use two inverters on one bus.
+  (Later: docs/studio.md, "Hybrid DC bus", wires one from present blocks, with limits.)
 - Weather data, sun position, cloud models, wake effects, a farm of many turbines as a collector network. The
   irradiance and wind inputs are signals the user wires, writes or drives from a signal block.
 - Battery ageing, thermal behaviour, state of health, converter and transformer losses beyond `eta_rt`.
@@ -170,7 +171,8 @@ Each is the orchestrator's call, with the reason; these refine the numbered deci
    flag risk. 1547 numbers stay marked unverified unless the builder reads the standard.
 5. **Frequency-watt** is over-frequency only in v1: for `hz > f0 + db`, `P = P_pre - P_pre * (hz - f0 - db) / (f0 *
    fw_k)`, floored at the lower limit (0 for DC sources), where `P_pre` is the target before frequency-watt. `f0` from
-   the `system_frequency` block, else 60. No under-frequency response.
+   the `system_frequency` block, else 60. No under-frequency response
+   in v1; added later (ferrofire-ih8) as `uf_db_hz` and `uf_k`, off by default, see `docs/studio.md`.
 6. **No `system_frequency` block:** `hz` output is 60 and frequency-watt is a no-op. With one: `hz = f0 * (1 +
    island_dw(bus.island))`.
 7. **Reactive.** Optional input `q_set` (MVAr, injecting positive). Q demand = `q_set` (0 if unwired) plus volt-var

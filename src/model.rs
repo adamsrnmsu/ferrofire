@@ -910,7 +910,10 @@ fn power_islands(pd: &PowerDef) -> Result<Islands, String> {
     match pd.islands.as_deref() {
         None | Some("deenergize") => Ok(Islands::Deenergize),
         Some("fail") => Ok(Islands::Fail),
-        Some(o) => Err(format!("power.islands: `{o}` (expected fail | deenergize)")),
+        Some("blackout") => Ok(Islands::Blackout),
+        Some(o) => Err(format!(
+            "power.islands: `{o}` (expected fail | deenergize | blackout)"
+        )),
     }
 }
 
