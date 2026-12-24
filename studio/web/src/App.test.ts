@@ -169,6 +169,34 @@ describe("App", () => {
     expect(h.api).toHaveBeenCalledWith("POST", "/api/diagrams/a/run", {});
   });
 
+  it("the force count stays in sight while Lessons or Tutor takes the live panel's place, once", async () => {
+    const base = h.api.getMockImplementation()!;
+    const run = { name: "a", rev: 1, t: 1, step_ms: 0.1, overruns: 0, values: { "p.force.x": 1, "p.forceval.x": 1 }, ports: {}, hardware: "off", stopped: null };
+    h.api.mockImplementation(async (m: string, p: string, b?: unknown) => {
+      if (p === "/api/runs") return ["a"];
+      if (p === "/api/diagrams/a/run") return run;
+      if (p.endsWith("/tags")) return { tags: [] };
+      if (p.endsWith("/run/writes")) return { refused: [{ tag: "p.force.x", reason: "not writable" }] };
+      if (p === "/api/lessons") return [];
+      return base(m, p, b as { name: string });
+    });
+    await change(host.querySelector("select")!, "a", HTMLSelectElement.prototype);
+    const badges = () => host.querySelectorAll(".pill.forced").length;
+    expect(badges()).toBe(1);
+    expect(host.querySelector(".forcebar")).toBeNull();
+    for (const panel of ["Lessons", "Tutor"]) {
+      await press(panel);
+      expect(host.querySelector(".forcebar .pill.forced")!.textContent).toBe("1 forced");
+      expect(badges()).toBe(1);
+      await press(panel);
+      expect(host.querySelector(".forcebar")).toBeNull();
+    }
+    await press("Lessons");
+    await press("Clear all forces");
+    expect(h.api).toHaveBeenCalledWith("POST", "/api/diagrams/a/run/writes", { writes: [{ tag: "p.force.x", value: 0 }] });
+    expect(host.textContent).toContain("refused p.force.x: not writable");
+  });
+
   it("a warning-only validate result still reads valid", async () => {
     h.api.mockImplementation(async (_m: string, p: string) => {
       if (p === "/api/blocks") return [];

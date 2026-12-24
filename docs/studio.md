@@ -298,8 +298,9 @@ one, the arrow keys reach both.
 While a run is live the same dialog forces variables: click a contact or coil to force it to the opposite of its reading,
 click a forced one to flip the forced value, click the `F` beside it to release it, or press "Clear all forces". A set or
 reset bit, a MOVE or MATH target while its box does not write, or a variable that no rung writes keeps the forced value
-after the release. The live panel counts the forces that
-are on and clears them all. A run that drives hardware takes no new force (see [Ladder logic](ladder.md)). The toolbar also has Import (a TC6 `.xml` file, one `import_tc6` op; on a
+after the release. With the keyboard, Tab reaches each contact, coil and `F`, and Enter or
+Space does what a click does. The live panel counts the forces that are on and clears them all. While Analyze, Tutor or
+Lessons takes its place, the count and the button show above the page. A run that drives hardware takes no new force (see [Ladder logic](ladder.md)). The toolbar also has Import (a TC6 `.xml` file, one `import_tc6` op; on a
 refusal the dialog shows `<file> is outside the supported ladder subset: <importer message>` and nothing changes; a file
 with one LD pou replaces the program the dialog shows, which the block runs, and Undo restores it; a file with several
 opens the first and the status line says which program the block runs and how to switch) and Export (downloads `<program>.xml`). Import is off while a run

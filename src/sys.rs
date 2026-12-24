@@ -156,3 +156,80 @@ pub fn recv_nowait(s: &std::net::UdpSocket, buf: &mut [u8]) -> std::io::Result<u
     };
     usize::try_from(n).map_err(|_| std::io::Error::last_os_error())
 }
+
+/// One `read` that a signal does not end. On Linux a socket with a read timeout gives `Interrupted` on any signal, `SA_RESTART` or
+/// not (a child that ends sends one), and only `read_exact`, `read_line` and their kin retry it themselves. Each retry starts the
+/// socket timeout again, so none starts after `within` (the socket's timeout): signals without end cannot hold the caller.
+pub fn read_retry(
+    r: &mut impl std::io::Read,
+    buf: &mut [u8],
+    within: std::time::Duration,
+) -> std::io::Result<usize> {
+    let end = std::time::Instant::now() + within;
+    loop {
+        match r.read(buf) {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::Interrupted
+                    && std::time::Instant::now() < end => {}
+            done => return done,
+        }
+    }
+}
+
+/// Test aid: run `f` on its own thread, signal that thread every 10 ms for 200 ms, call `then`, give what `f` returned.
+#[cfg(test)]
+pub(crate) fn under_signals<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+    then: impl FnOnce(),
+) -> T {
+    extern "C" fn ignore(_: libc::c_int) {}
+    // SAFETY: the handler does nothing; SA_RESTART as tokio's SIGCHLD handler has it.
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = ignore as *const () as usize;
+        sa.sa_flags = libc::SA_RESTART;
+        libc::sigaction(libc::SIGUSR1, &sa, std::ptr::null_mut());
+    }
+    let t = std::thread::spawn(f);
+    let id = std::os::unix::thread::JoinHandleExt::as_pthread_t(&t);
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        // SAFETY: `t` is not joined yet, so `id` still names it.
+        unsafe { libc::pthread_kill(id, libc::SIGUSR1) };
+    }
+    then();
+    t.join().unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_cut_short_by_a_signal_still_gets_the_answer() {
+        use std::io::Write as _;
+        let (mut here, mut there) = std::os::unix::net::UnixStream::pair().unwrap();
+        here.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let got = under_signals(
+            move || {
+                let mut b = [0u8; 8];
+                read_retry(&mut here, &mut b, std::time::Duration::from_secs(5))
+                    .map(|n| b[..n].to_vec())
+            },
+            || there.write_all(b"ok").unwrap(),
+        );
+        assert_eq!(got.unwrap(), b"ok");
+    }
+
+    // Linux only: elsewhere SA_RESTART restarts the read and no `Interrupted` reaches the caller.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn signals_without_end_do_not_hold_a_read_past_its_time() {
+        let (mut here, _there) = std::os::unix::net::UnixStream::pair().unwrap();
+        let wait = std::time::Duration::from_millis(100);
+        here.set_read_timeout(Some(wait)).unwrap();
+        let got = under_signals(move || read_retry(&mut here, &mut [0u8; 8], wait), || {});
+        assert_eq!(got.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
+    }
+}

@@ -51,6 +51,31 @@ function Num({ c, value, write }: { c: Extract<Control, { kind: "number" }>; val
 /** The state of a switch in words: a `.closed` tag is a breaker, which is closed or open. */
 export const switchWord = (tag: string, on: boolean): string => (tag.endsWith(".closed") ? (on ? "closed" : "open") : on ? "on" : "off");
 
+/** How many forces are on and the button that clears them; nothing with none. Without a `log`, a refusal is a toast. */
+export function Forces({ log }: { log?(line: string): void }) {
+  const { state, dispatch } = useStore();
+  const o = state.open;
+  const forced = forcedTags(state.run?.values ?? {});
+  if (!o || forced.length === 0) return null;
+  const toast = (text: string) => dispatch({ type: "toast", text });
+  const clear = async () => {
+    for (const tag of forced) log?.(`write ${tag} = 0`);
+    try {
+      for (const r of (await writeTags(o.name, forced.map((tag) => ({ tag, value: 0 })))).refused) (log ?? toast)(`refused ${r.tag}: ${r.reason}`);
+    } catch (e) {
+      toast(say(e));
+    }
+  };
+  return (
+    <div className="row">
+      <span className="pill forced">{forced.length} forced</span>
+      <button className="btn" onClick={() => void clear()}>
+        Clear all forces
+      </button>
+    </div>
+  );
+}
+
 /** The inspector while a run goes: a control for every writable tag the run has, and the event log. */
 export function LivePanel() {
   const { state, dispatch } = useStore();
@@ -73,15 +98,6 @@ export function LivePanel() {
       dispatch({ type: "toast", text: say(e) });
     }
   };
-  const forced = forcedTags(run.values);
-  const clearForces = async () => {
-    for (const tag of forced) add(`write ${tag} = 0`);
-    try {
-      for (const r of (await writeTags(o.name, forced.map((tag) => ({ tag, value: 0 })))).refused) add(`refused ${r.tag}: ${r.reason}`);
-    } catch (e) {
-      dispatch({ type: "toast", text: say(e) });
-    }
-  };
   // the run's own tags: the diagram may have changed since it started
   // switches first, as breakers come before setpoints; a long list can be filtered by name
   const mine = controls(tags.filter((t) => t.tag in run.values && t.tag.includes(find.trim())))
@@ -91,14 +107,7 @@ export function LivePanel() {
       {run.rev < o.rev && <div className="banner">Diagram changed since start: restart to apply</div>}
       <h2>Live controls</h2>
       <div className="sub">Writes go through the same path an RTU uses</div>
-      {forced.length > 0 && !ladder && (
-        <div className="row">
-          <span className="pill forced">{forced.length} forced</span>
-          <button className="btn" onClick={() => void clearForces()}>
-            Clear all forces
-          </button>
-        </div>
-      )}
+      {!ladder && <Forces log={add} />}
       <input className="search" aria-label="Filter controls" placeholder="Filter tags…" value={find} onChange={(e) => setFind(e.target.value)} />
       {mine.length === 0 && <p className="sub">No writable tags.</p>}
       {mine.map((c) => (

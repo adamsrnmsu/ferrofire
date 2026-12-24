@@ -7,7 +7,7 @@
 
 use crate::probe::json_str;
 use crate::top;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -125,7 +125,7 @@ fn request_line(s: &mut TcpStream) -> Option<String> {
     let mut buf = vec![0u8; MAX_HEAD];
     let mut n = 0;
     while n < MAX_HEAD {
-        match s.read(&mut buf[n..]) {
+        match crate::sys::read_retry(s, &mut buf[n..], IO_TIMEOUT) {
             Ok(0) | Err(_) => break,
             Ok(k) => n += k,
         }

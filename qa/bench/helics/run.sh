@@ -8,10 +8,11 @@
 # fdcheck.py reads and writes the RTUs over Modbus/TCP and judges; then the physics is stopped (SIGSTOP) so the RTUs block waiting for
 # a grant, and SIGTERM must end an RTU within 5 s.
 # Scenarios 5 and 6: the same bench with the physics in real time too (physics-rt.json); rtu1 is stopped (SIGSTOP), then, in a fresh
-# container, killed (kill -9), and the physics clock must still follow the wall clock.
+# container, killed (kill -9). rtu2 must still get new values and its command must still reach the physics. The stall uses the
+# zmq core, the kill the tcp core: with zmq a killed RTU blocks the broker's sends (CORE=zmq shows it, docs/helics.md "A dead RTU").
 # env: FF_BIN (default target-linux/debug/ferrofire: `make dut`), IMAGE (ff-physics:22.04: HELICS 3.6.1 Python wheel, helics_broker,
 #      pyzmq; built from qa/bench/physics/Dockerfile when missing), OUT (target/helics), PFX (container name prefix, ff-helics),
-#      GRANTS (600). Only the containers <PFX>-run and <PFX>-fd are created and removed.
+#      GRANTS (600), CORE (one core for both scenarios 5 and 6). Only the containers <PFX>-run and <PFX>-fd are created and removed.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd); root=$here/../../..
 FF_BIN=${FF_BIN:-$root/target-linux/debug/ferrofire}; IMAGE=${IMAGE:-ff-physics:22.04}; OUT=${OUT:-$root/target/helics}
@@ -33,17 +34,18 @@ docker rm -f "$C" >/dev/null
 grep -E '^(ok|FAIL):' "$OUT/controller.txt" || true
 sed -n '1,3p;$p' "$OUT/controller.txt" | grep '^t=' || true
 
-# up RTU1_JSON RTU2_JSON PACE [PHYSICS_JSON]: physics plus two RTUs in container $D, all real federates of one broker
+# up RTU1_JSON RTU2_JSON PACE [PHYSICS_JSON [CORE]]: physics plus two RTUs in container $D, all real federates of one broker
 # (-f 3 counts the physics and both devices)
 D=${PFX:-ff-helics}-fd
 up() {
-  pace=$3; phys=${4:-physics.json}
+  pace=$3; phys=${4:-physics.json}; core=${5:-zmq}
   docker rm -f "$D" >/dev/null 2>&1 || true
   docker run -d --name "$D" "$IMAGE" sleep 300 >/dev/null
   docker cp "$here/." "$D:/helics"; docker cp "$FF_BIN" "$D:/usr/local/bin/ferrofire"
-  docker exec -d "$D" sh -c 'helics_broker -f 3 --local_interface=127.0.0.1 > /tmp/broker.out 2>&1'; sleep 1
+  docker exec -d "$D" sh -c 'helics_broker -t '"$core"' -f 3 --local_interface=127.0.0.1 > /tmp/broker.out 2>&1'; sleep 1
   [ "$phys" = physics.json ] || docker exec "$D" cp "/helics/$phys" /helics/physics.json
   docker exec "$D" sh -c "cd /helics
+    sed -i 's/\"coreType\":\"zmq\"/\"coreType\":\"$core\"/' *.json
     sed -e 's/@RTU@/rtu1/g;s/@PACE@/$pace/;s/@JSON@/$1/;s/@PORT@/5021/;s/@CMD@/valve.open/;s/@FORMAT@/text/' rtu.xml > rtu1.xml
     sed -e 's/@RTU@/rtu2/g;s/@PACE@/$pace/;s/@JSON@/$2/;s/@PORT@/5022/;s/@CMD@/drain.open/;s/@FORMAT@/json/' rtu.xml > rtu2.xml"
   for p in 'run tank-fed.yaml --server tcp://127.0.0.1:5555' 'field-device --file /helics/rtu1.xml' 'field-device --file /helics/rtu2.xml'; do
@@ -73,15 +75,15 @@ fd() {
   docker exec "$D" sh -c 'pkill -CONT -f "ferrofire run"; pkill -TERM ferrofire; sleep 1; pkill -KILL ferrofire' >/dev/null 2>&1 || true
   down "$mode"
 }
-# dead MODE: the physics in real time (physics-rt.json); fdcheck.py then stops (stall) or kill -9s (kill) rtu1
+# dead MODE CORE: the physics in real time (physics-rt.json); fdcheck.py then stops (stall) or kill -9s (kill) rtu1
 dead() {
-  up rtu1.json rtu2.json realtime physics-rt.json; judge "$1"; down "$1"
+  up rtu1.json rtu2.json realtime physics-rt.json "${CORE:-$2}"; judge "$1"; down "$1"
 }
 fd plain rtu1.json rtu2.json realtime
 fd delay rtu1-delay.json rtu2.json realtime
 # pace latest: the RTUs must not hold the physics back (spec, "Spike result": event triggered, an input delay ferrofire sets itself)
 fd latest rtu1-latest.json rtu2-latest.json latest
 # a dead RTU must not stop a real-time physics (ferrofire-k9n)
-dead stall
-dead kill
+dead stall zmq
+dead kill tcp
 [ $rc = 0 ] && echo "HELICS PASS" || { echo "HELICS FAIL (see $OUT)"; exit 1; }

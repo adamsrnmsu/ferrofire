@@ -230,7 +230,8 @@ impl Conn {
                 buf.extend_from_slice(&chunk[..n]);
                 Ok(())
             }
-            Err(e) if is_timeout(&e) => Ok(()),
+            // a signal (a child that ends) cuts the read short: the next call waits for what is left until `deadline`
+            Err(e) if is_timeout(&e) || e.kind() == std::io::ErrorKind::Interrupted => Ok(()),
             Err(e) => Err(down(e)),
         }
     }
@@ -750,6 +751,21 @@ mod tests {
         assert!(matches!(take(&mut short, 1), Err(Fail::Down(_))));
         let mut huge = vec![0, 1, 0, 0, 1, 0, 1];
         assert!(matches!(take(&mut huge, 1), Err(Fail::Down(_))));
+    }
+
+    #[test]
+    fn a_signal_during_the_wait_for_an_answer_is_not_a_device_down() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let mut c = Conn::open(&addr, 1, MS(5000)).unwrap();
+        let (mut peer, _) = l.accept().unwrap();
+        let got = crate::sys::under_signals(
+            move || c.xact(&[3, 0, 0, 0, 1], MS(5000)).ok(),
+            || {
+                let _ = peer.write_all(&[0, 1, 0, 0, 0, 5, 1, 3, 2, 0, 7]);
+            },
+        );
+        assert_eq!(got, Some(vec![3, 2, 0, 7]));
     }
 
     // ---- against a stub server on 127.0.0.1 that records every request and answers from a closure ----

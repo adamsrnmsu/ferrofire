@@ -151,16 +151,31 @@ This is opt-in. Set these keys in the physics federate's JSON (`qa/bench/helics/
 ```
 
 HELICS then grants the physics a time when it is `rt_lag` late, even if an RTU has not asked for one. HELICS 3.6.1 also accepts
-the key `real_time`. Measured with `make helics` and longer runs by hand (HELICS 3.6.1, zmq core, one host):
+the key `real_time`.
 
-| physics JSON | rtu1 | physics clock | what rtu2 serves |
-|---|---|---|---|
-| `physics.json` | `kill -9` or SIGSTOP | stops, still stopped after 60 s, nothing in the broker log | stops |
-| `physics-rt.json` | SIGSTOP | 1.00 s per s | 1.00 s per s for 540 s, and its commands still arrive |
-| `physics-rt.json` | `kill -9` | 1.00 s per s | **stops after about 6 to 12 s, and its commands no longer arrive** |
+To cover a **killed** RTU as well, use the `tcp` core, not `zmq`. Set `"coreType":"tcp"` in the JSON of **every** federate and
+start the broker with `helics_broker -t tcp`.
 
-So this setting covers a stalled RTU. It does **not** cover a killed RTU: the physics runs on, but the other RTUs serve old values.
-The reason is not known. A restart of the whole federation is the way back.
+Measured with `make helics` and longer runs by hand (HELICS 3.6.1, one host):
+
+| physics JSON | core | rtu1 | physics clock | what rtu2 serves |
+|---|---|---|---|---|
+| `physics.json` | zmq or tcp | `kill -9` or SIGSTOP | stops, still stopped after 60 s (tcp: watched for 40 s only), nothing in the zmq broker log | stops |
+| `physics-rt.json` | zmq | SIGSTOP | 1.00 s per s | 1.00 s per s for 540 s, and its commands still arrive |
+| `physics-rt.json` | zmq | `kill -9` | 1.00 s per s | **stops after about 6 to 12 s, and its commands no longer arrive** |
+| `physics-rt.json` | tcp | `kill -9` | 1.00 s per s | follows the physics, and its commands still arrive |
+| `physics-rt.json` | tcp | SIGSTOP | 1.00 s per s | follows the physics for 480 s (one run) |
+
+Why zmq fails after a kill: a killed federate reads nothing, so messages for it back up. Then the broker's send to it blocks and
+holds back all other sends. The likely reason is that the broker sends to all federates from one thread (not seen in a stack or
+in the HELICS source). The broker logs no error.
+Proof: while rtu2 got no new values, a new ZeroMQ PULL socket on the port of the dead rtu1 took 1632 waiting messages, and rtu2 went to the
+current time at once. The ping and timeout settings of the broker (`--tick=1s --timeout=3s`, `--terminate_on_error
+--granttimeout=2s`) and `--maxcount=100000` did not help. With `tcp` the send to a dead peer returns an error (`Broken pipe` in
+the broker log) and the broker goes on. `tcpss`, `zmqss` and `udp` also passed one 40 s kill run each. The bench does not use them.
+
+The price of `tcp`: the broker logs one `Broken pipe` error for every message to the dead RTU, about 80 lines per second on the
+bench. Watch the size of the broker log, and restart the federation to bring the dead RTU back.
 
 Other limits:
 
@@ -169,8 +184,11 @@ Other limits:
 - libhelics logs a `forced Granted Time` warning at every forced grant, here about 10 per second.
 - Do not use it with `<pace>latest</pace>`: the physics is then held to the wall clock.
 - The keys go in the JSON, so this needs the `config:` form.
-- A stalled RTU that runs again (SIGCONT, after 63 s, one run) rejoins. It serves the current clock and its commands reach the
-  physics again.
+- Not tried: with `tcp`, a stall of more than 8 minutes, a dead RTU on another host, or a host that goes off the network. The `tcp`
+  send to such a peer may block when the socket buffers fill, and then the other RTUs get no new values.
+- A stalled RTU that runs again rejoins. It serves the current clock. With zmq: SIGCONT after 63 s, one run, and its commands
+  reach the physics again. With tcp: SIGCONT after 480 s, one run. An rtu2 command
+  still reached the physics. A command from the RTU that came back was not checked.
 
 ## Endpoints and filters
 
