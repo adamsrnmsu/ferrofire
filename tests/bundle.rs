@@ -446,6 +446,29 @@ fn bundle_carries_the_feeder() {
 }
 
 #[test]
+fn bundle_carries_a_diagrams_feeder_file() {
+    let d = tmp("feeder-diagram");
+    let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/feeder/ieee13.feeder.json");
+    std::fs::create_dir_all(d.join("net")).unwrap();
+    std::fs::copy(&fx, d.join("net/f.feeder.json")).unwrap();
+    // a disabled feeder block's file is neither needed nor carried
+    let yaml = "version: 2\ndt: 0.05\nblocks:\n  - {id: f, type: feeder, params: {file: net/f.feeder.json}}\n  \
+                - {id: g, type: feeder, params: {file: gone.json}, disabled: true}\n";
+    std::fs::write(d.join("m.yaml"), yaml).unwrap();
+    let out = d.join("out");
+    write(Path::new(BIN), &d.join("m.yaml"), host(), &out).unwrap();
+    let b = embedded(&out).unwrap().unwrap();
+    let names: Vec<_> = b.files.iter().map(|f| f.0.as_str()).collect();
+    assert_eq!(names, ["m.yaml", "net/f.feeder.json"]);
+    std::fs::remove_dir_all(d.join("net")).unwrap();
+    let at = b.extract().unwrap();
+    let text = std::fs::read_to_string(&at).unwrap();
+    let mut m = ferrofire::model::Model::load_in(&text, at.parent()).unwrap();
+    m.step(0.05);
+    assert!(m.tags().any(|(t, _)| t == "bus_634.voltage_mag_p1"));
+}
+
+#[test]
 fn ibr_plant_bundles() {
     let out = bundle("ibr", &model("ibr-plant.yaml"));
     let b = embedded(&out).unwrap().unwrap();

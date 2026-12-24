@@ -1,6 +1,7 @@
 //! Lowering of the power blocks: every bus, line, transformer, generator and load of a diagram becomes one inline
 //! case (`power:` of the lowered doc). A wired input becomes a `power.drive` entry on the bennu tag; each output
 //! port is an expression over the bennu tags, so the lowered signal `block.port` reads like any other.
+//! A `feeder` block is instead the whole network: it lowers onto `power.feeder` and has no ports.
 
 use super::{
     end, freq, num, signal, text, Block, Diagram, Dir, Doc, Drivers, Param, PortKind, Wire,
@@ -16,7 +17,7 @@ const DEG: f64 = std::f64::consts::PI / 180.0;
 pub(super) fn is_power(ty: &str) -> bool {
     matches!(
         ty,
-        "bus" | "line" | "transformer" | "breaker" | "generator" | "load"
+        "bus" | "line" | "transformer" | "breaker" | "generator" | "load" | "feeder"
     )
 }
 
@@ -43,6 +44,9 @@ pub(super) fn check(b: &Block) -> Result<(), String> {
         }
         "line" | "transformer" if opt(b, "r", 0.0).hypot(opt(b, "x", 0.0)) == 0.0 => {
             err("params `r` and `x` cannot both be 0".into())
+        }
+        "feeder" if !crate::bundle::plain_relative(text(b, "file").unwrap_or("")) => {
+            err("param `file` must be a relative path inside the model's folder".into())
         }
         _ => Ok(()),
     }
@@ -693,8 +697,38 @@ pub(super) fn gen_devices(d: &Diagram) -> Result<HashMap<String, (i64, String)>,
     Ok(dev.gen)
 }
 
-/// Lower every power block into `doc`; returns the power tags to publish after the Output-block tags.
+/// A feeder diagram holds one feeder block and no block of another power network. The file is read when the model
+/// loads, so the tag names are known only there.
+fn lower_feeder(d: &Diagram, f: &Block, doc: &mut Doc) -> Result<(), String> {
+    let other = (d.blocks.iter()).find(|b| b.id != f.id && (is_power(&b.ty) || b.ty == "inverter"));
+    if let Some(b) = other {
+        return Err(format!(
+            "block {}: a `{}` block cannot share a diagram with feeder block {}; the feeder file is the whole network",
+            b.id, b.ty, f.id
+        ));
+    }
+    doc.feeder_block = Some(f.id.clone());
+    doc.power = Some(PowerDef {
+        feeder: text(f, "file").map(String::from),
+        vmin: num(f, "vmin"),
+        vmax: num(f, "vmax"),
+        max_interval: num(f, "max_interval"),
+        ..PowerDef::default()
+    });
+    Ok(())
+}
+
+/// Lower every power block into `doc`; returns the power tags to publish after the Output-block tags (none named
+/// for a feeder, whose tags follow by themselves).
 pub(super) fn lower(d: &Diagram, drv: &Drivers, doc: &mut Doc) -> Result<Vec<String>, String> {
+    match d.blocks.iter().find(|b| b.ty == "feeder") {
+        Some(f) => lower_feeder(d, f, doc).map(|()| vec![]),
+        None => lower_case(d, drv, doc),
+    }
+}
+
+/// The balanced case of the bus, line, generator and load blocks.
+fn lower_case(d: &Diagram, drv: &Drivers, doc: &mut Doc) -> Result<Vec<String>, String> {
     if !d.blocks.iter().any(|b| is_power(&b.ty)) {
         return Ok(vec![]);
     }

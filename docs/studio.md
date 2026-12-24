@@ -363,6 +363,22 @@ the coupling to the power flow is first order in `dt`. Measured on `data/models/
 run to 20 s against a run at dt 0.003125: the largest frequency error on a 0.1 s grid is 3.93e-4 Hz at dt 0.1, 1.90e-4
 at 0.05, 8.85e-5 at 0.025 and 3.79e-5 at 0.0125 (fitted order 1.12); the nadir (59.439 Hz) is off by 3.81e-4 Hz at dt 0.1 (the test pins both below 4.33e-4 Hz). First order is the measured end-to-end order of the whole run, which also includes the zero-order-hold and the time-constant blocks; the rate-limit part is isolated by the separate `toward` test.
 
+## Feeder block
+
+The `feeder` block (power group) runs an unbalanced distribution feeder from a feeder file, the same one `power: {feeder: PATH}` takes (see [Feeder models](model-format.md#feeder-models)).
+
+| Param | Meaning |
+|---|---|
+| `file` | the feeder file, a relative path inside the diagram's folder. Required. `..` and absolute paths are refused. A symlink in the folder is followed, even to a file outside it. |
+| `vmin`, `vmax` | voltage limits of the feeder report, in per unit. Defaults 0.95 and 1.05. |
+| `max_interval` | the longest time between two solves, in seconds of model time. Default 1. |
+
+- The diagram publishes the feeder's own tags, under the same names as a run-only feeder model. The tags of `output` blocks come first.
+- The block has no ports. A feeder has too many tags for ports, and an expression cannot name a model tag. No block in the diagram can read or drive the feeder. Read and write its tags from outside, as with any tag.
+- A diagram has one `feeder` block. It cannot share a diagram with a `bus`, `line`, `transformer`, `breaker`, `generator`, `load` or `inverter` block. Other blocks can be there.
+- A bundle carries the feeder file with the diagram.
+- A run in Studio is refused above 50,000 tags, as for a run-only model. The file is read each time the diagram is checked.
+
 ## IBR blocks
 
 The `ibr` palette group (inverter-based resources). `pv` and `wind_turbine` are closed-form expressions with no state;
