@@ -183,7 +183,7 @@ A model with `publish_full_rate` or `publish_slices` is benched as `run` publish
 
 `check` also predicts a feeder model's worst tick on the host, before anything runs:
 it times one refactor, one solver iteration, one derive and one publish tick (the slices and one full-set share) and prints
-`Info: predicted worst tick X ms (P% of dt D)`, plus a `Warn:` above 25% of dt. The worst tick is `refactor + 20 * iteration +
+`Info: predicted worst tick X ms (P% of dt D)`, plus a `Warn:` above 25% of dt. The worst tick is `refactor + 30 * iteration +
 derive + publish`: a typical busy tick, not an upper bound (it leaves out a dead-section search and restamps), so it can sit below the
 measured worst; `ferrofire bench` measures that.
 

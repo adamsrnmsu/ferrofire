@@ -493,7 +493,7 @@ pub fn prediction_lines(x_ms: f64, dt: f64) -> Vec<String> {
     lines
 }
 
-/// What `ferrofire check` says about a feeder model's worst tick: one refactor, 20 iterations, one derive and one
+/// What `ferrofire check` says about a feeder model's worst tick: one refactor, `ITER_CAP` iterations, one derive and one
 /// publish tick (the slices and one full-set share) timed on this host. Nothing for a model that is not a feeder.
 /// It loads its own copy of the model (from `yaml`, with `dir` for relative paths, at tick `dt`), so the timed
 /// ticks never move the model the caller goes on to run.

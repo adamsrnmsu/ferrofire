@@ -143,9 +143,12 @@ pub struct Cost {
 }
 
 impl Cost {
-    /// The worst tick: a refactor, a capped step of 20 iterations, a derive and the publish.
+    /// The worst tick: a refactor, a step of `ITER_CAP` iterations, a derive and the publish.
     pub fn worst(&self, publish: f64) -> f64 {
-        self.refactor + 20.0 * self.solve / self.iterations as f64 + self.derive + publish
+        self.refactor
+            + feeder::ITER_CAP as f64 * self.solve / self.iterations as f64
+            + self.derive
+            + publish
     }
 }
 

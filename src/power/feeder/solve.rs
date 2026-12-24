@@ -6,8 +6,9 @@ use super::file::{yeq, Element, FeederFile, LoadPiece};
 use crate::power::lu::{order, refactor, Csc, Factors, Order};
 use num_complex::Complex64 as C;
 
-/// Iterations per `solve_step`, and the stopping rule `max |dV| / max(|V|, 1 V) < TOL`.
-pub const ITER_CAP: usize = 20;
+/// Iterations per `solve_step`, and the stopping rule `max |dV| / max(|V|, 1 V) < TOL`. The hardest switch step of the
+/// IEEE 8500 needs 26.
+pub const ITER_CAP: usize = 30;
 pub const TOL: f64 = 1e-4;
 
 /// One complex entry `(i, j)` of a stamp: `rc` its conductor pair inside the element, `pq` where its real expansion sits

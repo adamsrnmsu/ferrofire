@@ -494,16 +494,29 @@ fn refactors_once_on_new() {
     assert_eq!(net.refactors(), 1);
 }
 
-/// The IEEE 123 stressed to 3.1 times its load as pure constant power (no Vmin/Vlow region to save it): a flat start
-/// needs 26 iterations, so the first call stops at the cap. (From a flat or zero start the stock case needs 4.)
-#[test]
-fn iteration_cap_carries_over() {
+/// The IEEE 123 at `x` times its load as pure constant power (no Vmin/Vlow region to save it), from a flat start.
+fn stressed_123(x: f64) -> Network {
     let mut f = load("ieee123");
     for l in &mut f.loads {
-        (l.kw, l.kvar) = (l.kw * 3.1, l.kvar * 3.1);
+        (l.kw, l.kvar) = (l.kw * x, l.kvar * x);
         (l.vminpu, l.vlowpu, l.vmaxpu) = (0.0, 0.0, 9.0);
     }
-    let mut net = Network::new(&f).unwrap();
+    Network::new(&f).unwrap()
+}
+
+/// The hardest switch steps of the IEEE 8500 need up to 26 iterations; so does 3.1 times the load here. One call must
+/// finish them. (From a flat or zero start the stock case needs 4.)
+#[test]
+fn a_26_iteration_step_finishes_in_one_call() {
+    let mut net = stressed_123(3.1);
+    assert_eq!(net.solve_step(), 26);
+    assert!(net.converged());
+}
+
+/// At 3.18 times the load a flat start needs 40 iterations, so the first call stops at the cap.
+#[test]
+fn iteration_cap_carries_over() {
+    let mut net = stressed_123(3.18);
     let flat = net.voltages().to_vec();
     assert_eq!(net.solve_step(), ITER_CAP);
     assert!(!net.converged());
@@ -1823,8 +1836,8 @@ fn the_worst_tick_adds_up() {
         iterations: 3,
         derive: 0.002,
     };
-    // 0.01 + 20 * (0.06 / 3) + 0.002 + 0.5
-    assert!((c.worst(0.5) - 0.912).abs() < 1e-12, "{}", c.worst(0.5));
+    // 0.01 + 30 * (0.06 / 3) + 0.002 + 0.5
+    assert!((c.worst(0.5) - 1.112).abs() < 1e-12, "{}", c.worst(0.5));
 }
 
 #[test]
