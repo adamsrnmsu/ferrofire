@@ -1227,6 +1227,8 @@ fn empty_doc(d: &Diagram) -> Doc {
         resets: vec![],
         seeds: vec![],
         island_angles: vec![],
+        kinds: vec![],
+        edges: vec![],
         driven: vec![],
     }
 }

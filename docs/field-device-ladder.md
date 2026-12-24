@@ -87,17 +87,43 @@ writes; that is the config author's job.
    curl -fsS -H "Authorization: Bearer $TOKEN" -o name.json http://127.0.0.1:7654/api/diagrams/DIAGRAM/programs/PROGRAM
    ```
 3. Copy it next to `config.xml` and add `<ladder><file>name.xml</file></ladder>` (and a `<map>` if tag names differ).
-4. Restart `ferrofire field-device`, or let `ferrofire watch` do it: it hashes the firmware, the config and the file the
-   config's `<ladder><file>` names (a relative path resolves against the config's directory), and restarts the device
-   when any of them has the same new hash on two consecutive polls, logging `watch: restart: ladder changed`. The device
-   restarts rather than hot-swapping, so timer and counter state is lost on a program change, and the first scan of the new program sends every `%Q` value once, even one that equals the stored value (0 at start), so the provider takes the new state of every output. A deleted or half-written
-   ladder file hashes as absent; the restart waits for it to be stable, and a restart onto a missing file fails with
-   the file name and backs off like any failed start.
+4. Restart `ferrofire field-device`, or let `ferrofire watch` do it. See the next section.
 
 An OpenPLC Editor project exported as PLCopen XML takes the same path (a studio export loads and runs on the real binary, checked by hand, but `tests/it_fd/fd_ladder.rs` deploys only JSON and the hand-written fixture). Modbus clients then read the `%Q` coils the device
 serves (`tests/it_fd/fd_ladder.rs` drives start, high and stop over Modbus and compares the changes with a plc block).
 
+## Changing the program while the device runs
+
+`ferrofire watch` hashes the firmware, the config and the file that `<ladder><file>` names (a relative path resolves
+against the config's directory). It acts when a new set of hashes is the same on two polls in a row.
+
+- Only the ladder file changed: the device keeps running. The watcher logs `watch: reload: ladder changed` and sends the
+  device `SIGUSR1`. The device reads the file, checks it as at start, and swaps programs between two scans.
+- The firmware or the config changed (also together with the ladder file): the watcher restarts the device. All state is
+  lost.
+
+A swap keeps variables, timers, counters and protocol sessions. The rules are those of a live program change in studio:
+a value stays when its name and its type stay. A new variable starts as at load. A `%Q` tag that the new program no
+longer writes keeps its last value.
+
+A file that does not parse or fails a check (missing, a variable with no tag, a kind mismatch) is refused. The old
+program runs on, and the device logs one line, `ladder: new program refused, the old one runs on:`, with the reason. The
+watcher does not ask again until the file changes. If the device restarts later for another reason, it loads the file
+that is on disk, so a bad file then fails the start.
+
+A half-written file is not always refused. A YAML file that is cut at the end of a line can be a valid shorter program,
+and the device loads it. A timer or counter that is missing from that program loses its state. Write the new program to
+another file in the same directory, then rename it over the old one.
+
+The tags and point addresses come from the config only, so a ladder file cannot change them. To use a new tag, add it to
+the config, which restarts the device.
+
+A device with a ladder that runs without the watcher takes `SIGUSR1` too (`kill -USR1 <pid>`). A device without a
+ladder, or a firmware that has no handler for the signal, ends on it. The watcher signals the process that it started.
+If the firmware is a wrapper script, the script must `exec` the device. If it does not, the signal ends the script, the
+watcher starts it again, and all state is lost.
+
 ## Not supported
 
-Structured Text, IL, FBD and SFC bodies, function and function-block pous, online edit or forcing from the device, hot
-swap, and more than one program per device.
+Structured Text, IL, FBD and SFC bodies, function and function-block pous, online edit or forcing from the device, and more
+than one program per device.

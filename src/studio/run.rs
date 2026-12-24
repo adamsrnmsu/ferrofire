@@ -143,7 +143,11 @@ struct Run {
     reason: Mutex<String>,
     writes: Mutex<Vec<(String, Value)>>,
     latest: Mutex<Option<RunEvent>>,
-    tags: Vec<TagInfo>,
+    /// The tags of the model that steps now; `apply` changes them.
+    tags: Mutex<Vec<TagInfo>>,
+    /// What the run was started from and the revision it steps, held through a whole `apply`, so two take turns. An
+    /// `apply` changes only what `only_programs` ignores, so the source never needs an update.
+    src: Mutex<(Source, u64)>,
     handle: Mutex<Option<JoinHandle<()>>>,
     /// Waiting read jobs: the run thread calls each between two steps.
     jobs: Mutex<Vec<Job>>,
@@ -151,9 +155,26 @@ struct Run {
 
 type SnapReply = Result<Snap, &'static str>;
 /// A read of the live model, called by the run thread between two steps.
-type Job = Box<dyn FnOnce(&Model) + Send>;
+type Job = Box<dyn FnOnce(&mut Model, &mut Probe) + Send>;
 
 impl Run {
+    /// Have the run thread call `job` between two steps. A run that ends drops the job, which ends its caller's wait.
+    fn send(&self, job: Job) {
+        let mut jobs = self.jobs.lock().unwrap();
+        if !self.stop.load(Ordering::Acquire) {
+            jobs.push(job);
+        }
+        drop(jobs);
+        if let Some(h) = self.handle.lock().unwrap().as_ref() {
+            h.thread().unpark();
+        }
+    }
+
+    /// Outputs are being written (a disarm not yet acted on counts).
+    fn armed(&self) -> bool {
+        matches!(self.hw.load(Ordering::Acquire), HW_ARMED | HW_DISARM)
+    }
+
     fn ask_disarm(&self) {
         let armed = (self.hw)
             .compare_exchange(HW_ARMED, HW_DISARM, Ordering::AcqRel, Ordering::Acquire)
@@ -197,6 +218,17 @@ struct Probe {
 }
 
 impl Probe {
+    fn new(name: &str, rev: u64, m: &Model, tags: &[TagInfo], src: &Source) -> Probe {
+        Probe {
+            name: name.to_string(),
+            rev,
+            dt: m.dt,
+            tags: tags.iter().map(|t| t.tag.clone()).collect(),
+            ports: out_ports(src),
+            ladder: live_ladder(src),
+        }
+    }
+
     fn event(&self, m: &Model, k: u64, step_ms: f64, overruns: u64, hw: u8) -> RunEvent {
         let value = |sym: &str| m.peek(sym);
         let (ports, ladder) = (self.ports.iter(), self.ladder.iter());
@@ -271,12 +303,12 @@ fn judge(t: &TagInfo, v: &serde_json::Value) -> Result<Value, String> {
 
 /// A run that drives hardware takes no new force (a plc force flag set to anything but 0). A release always passes. No
 /// force is on in such a run, so a write to a forced value changes nothing and passes too.
-fn arm_gate(run: &Run, tag: &str, val: Value) -> Result<Value, String> {
-    let armed = matches!(run.hw.load(Ordering::Acquire), HW_ARMED | HW_DISARM);
+fn arm_gate(run: &Run, tags: &[TagInfo], tag: &str, val: Value) -> Result<Value, String> {
+    let armed = run.armed();
     let release = matches!(val, Value::Binary(false) | Value::Analog(0.0));
     // a flag has a value twin; a user's own tag with `.force.` in its name has none
     let twin = tag.replacen(".force.", ".forceval.", 1);
-    let flag = twin != tag && run.tags.iter().any(|t| t.tag == twin);
+    let flag = twin != tag && tags.iter().any(|t| t.tag == twin);
     match armed && flag && !release {
         true => Err(format!(
             "`{tag}`: the run drives hardware, disarm it before you force a variable"
@@ -328,14 +360,7 @@ impl Runs {
         } else {
             HW_OFF
         };
-        let probe = Probe {
-            name: name.to_string(),
-            rev,
-            dt: m.dt,
-            tags: tags.iter().map(|t| t.tag.clone()).collect(),
-            ports: out_ports(&src),
-            ladder: live_ladder(&src),
-        };
+        let probe = Probe::new(name, rev, &m, &tags, &src);
         let every = ((publish.as_secs_f64() / m.dt).round() as u64).max(1);
         let first = probe.event(&m, 0, 0.0, 0, hw);
         let run = Arc::new(Run {
@@ -344,7 +369,8 @@ impl Runs {
             reason: Mutex::new("stopped".into()),
             writes: Mutex::default(),
             latest: Mutex::new(Some(first.clone())),
-            tags: tags.clone(),
+            tags: Mutex::new(tags.clone()),
+            src: Mutex::new((src, rev)),
             handle: Mutex::default(),
             jobs: Mutex::default(),
         });
@@ -378,11 +404,17 @@ impl Runs {
     ) -> std::thread::JoinHandle<()> {
         let (tx, t) = (self.tx.clone(), self.table.clone());
         std::thread::spawn(move || {
-            let reason = guarded(|| drive(m, &r, &probe, every, &tx))
+            let name = probe.name.clone();
+            let reason = guarded(|| drive(m, &r, probe, every, &tx))
                 .unwrap_or_else(|e| format!("error: {e}"));
+            // nothing answers a job from here on; `stop` is set under the lock so `send` cannot queue one after
+            let mut jobs = r.jobs.lock().unwrap();
+            r.stop.store(true, Ordering::Release);
+            jobs.clear();
+            drop(jobs);
             let mut table = t.lock().unwrap();
-            if table.get(&probe.name).is_some_and(|x| Arc::ptr_eq(x, &r)) {
-                table.remove(&probe.name);
+            if table.get(&name).is_some_and(|x| Arc::ptr_eq(x, &r)) {
+                table.remove(&name);
             }
             drop(table);
             let last = r.latest.lock().unwrap().take();
@@ -408,15 +440,16 @@ impl Runs {
     ) -> Result<Vec<Refusal>, RunError> {
         let run = self.get(name)?;
         let (mut refused, mut accepted) = (vec![], vec![]);
+        let tags = run.tags.lock().unwrap();
         for (tag, v) in writes {
-            let judged = match run.tags.iter().find(|t| t.tag == *tag) {
+            let judged = match tags.iter().find(|t| t.tag == *tag) {
                 Some(t) if t.writable => judge(t, v),
                 Some(TagInfo {
                     refused: Some(r), ..
                 }) => Err(r.clone()),
                 _ => Err(format!("`{tag}` is unknown or read-only")),
             };
-            match judged.and_then(|val| arm_gate(&run, tag, val)) {
+            match judged.and_then(|val| arm_gate(&run, &tags, tag, val)) {
                 Ok(val) => accepted.push((tag.clone(), val)),
                 Err(reason) => refused.push(Refusal {
                     tag: tag.clone(),
@@ -426,6 +459,45 @@ impl Runs {
         }
         run.writes.lock().unwrap().extend(accepted);
         Ok(refused)
+    }
+
+    /// Put the ladder programs of `src` (the diagram at `rev`) into the live run, between two steps; plant, timer,
+    /// counter and force state stay (`Model::adopt`). Refused while hardware is armed, or when anything but programs
+    /// and block positions changed. A program that does not load leaves the run as it was.
+    pub fn apply(&self, name: &str, src: Source, rev: u64, dir: &Path) -> Result<(), RunError> {
+        let run = self.get(name)?;
+        let mut applied = run.src.lock().unwrap();
+        if run.armed() {
+            return Err(RunError::Refused(
+                "the run drives hardware: disarm it before you apply".into(),
+            ));
+        }
+        // the caller read `src` before the lock, so a later save may have gone in first
+        if rev < applied.1 {
+            return Err(RunError::Refused("the run has newer logic".into()));
+        }
+        only_programs(&applied.0, &src)?;
+        let mut new = actions::load_source_for_run(&src, dir).map_err(RunError::Load)?;
+        check_tag_count(new.tags().count() + new.input_tags().count())?;
+        let tags = actions::tags_of(&new);
+        let probe = Probe::new(name, rev, &new, &tags, &src);
+        let (tx, rx) = channel();
+        let r = run.clone();
+        run.send(Box::new(move |m, p| {
+            // the tags change with the model, also when the caller has stopped waiting
+            let adopted = new.adopt(m).map(|()| {
+                (*m, *p) = (new, probe);
+                *r.tags.lock().unwrap() = tags;
+            });
+            drop(tx.send(adopted));
+        }));
+        // a long wait: giving up on a swap that then happens would report a failure that was none
+        let adopted = rx.recv_timeout(DISARM_WAIT);
+        adopted
+            .map_err(|_| RunError::NotRunning)?
+            .map_err(RunError::Refused)?;
+        applied.1 = rev;
+        Ok(())
     }
 
     /// Write every output of the run's hardware its `safe` value and stop writing; returns once they are written (or after
@@ -474,12 +546,8 @@ impl Runs {
     ) -> Result<T, RunError> {
         let run = self.get(name)?;
         let (tx, rx) = channel();
-        let job = move |m: &Model| drop(tx.send(f(m)));
-        run.jobs.lock().unwrap().push(Box::new(job));
-        if let Some(h) = run.handle.lock().unwrap().as_ref() {
-            h.thread().unpark();
-        }
-        // a run that ends first never answers: the wait times out
+        run.send(Box::new(move |m, _| drop(tx.send(f(m)))));
+        // a run that ends first drops the job, and the wait with it
         rx.recv_timeout(SNAP_WAIT).map_err(|_| RunError::NotRunning)
     }
 
@@ -558,20 +626,40 @@ pub fn hardware_check(d: &Diagram, dir: &Path) -> Result<Vec<HwDevice>, RunError
         .collect())
 }
 
+/// `Ok` when `new` is `old` but for its programs and where its blocks sit.
+fn only_programs(old: &Source, new: &Source) -> Result<(), RunError> {
+    let rest = |s: &Source| match s {
+        Source::Diagram(d) => {
+            let mut d = d.clone();
+            d.programs.clear();
+            d.blocks.iter_mut().for_each(|b| b.at = None);
+            Some(d)
+        }
+        Source::Model { .. } => None,
+    };
+    match rest(old).is_some_and(|o| Some(o) == rest(new)) {
+        true => Ok(()),
+        false => Err(RunError::Refused(
+            "more than ladder programs changed: restart the run".into(),
+        )),
+    }
+}
+
 /// Step until stopped or until a published value is not finite; the reason the run ended. The deadline for step k
 /// is `t0 + k*dt`, as in `bennu::engine`.
 fn drive(
     mut m: Model,
     run: &Run,
-    p: &Probe,
+    mut p: Probe,
     every: u64,
     tx: &broadcast::Sender<RunEvent>,
 ) -> String {
     if run.hw.load(Ordering::Acquire) != HW_OFF {
         m.enable_hardware();
     }
-    let t0 = Instant::now();
-    let at = |k: u64| t0 + Duration::from_secs_f64(k as f64 * p.dt);
+    // an `apply` keeps `dt`
+    let (t0, dt) = (Instant::now(), p.dt);
+    let at = |k: u64| t0 + Duration::from_secs_f64(k as f64 * dt);
     let (mut k, mut worst, mut overruns) = (0u64, 0.0f64, 0u64);
     loop {
         if run.stop.load(Ordering::Acquire) {
@@ -579,7 +667,7 @@ fn drive(
         }
         let waiting = std::mem::take(&mut *run.jobs.lock().unwrap());
         for job in waiting {
-            job(&m);
+            job(&mut m, &mut p);
         }
         let s = run.hw.load(Ordering::Acquire);
         let now_state = hw_next(&mut m, s);

@@ -38,7 +38,7 @@ test("power flows through the seal-in while the tank example runs", async ({ pag
   await pick(page, "tank-start-stop");
   await page.getByRole("button", { name: "View ladder plc1" }).click();
   const svg = page.getByRole("group", { name: "Ladder diagram" });
-  await expect(page.getByText("Stop the run to edit")).toBeVisible();
+  await expect(page.getByText("Pending changes")).toBeHidden();
   // start pressed: the rail, the seal-in and the motor coil are energized
   await expect(svg.locator("line.lw.on")).not.toHaveCount(0);
   await expect(svg.locator("ellipse.coilbody.on")).toHaveCount(1);
@@ -204,4 +204,39 @@ test("the Ladder header button is absent on a diagram without a plc", async ({ p
   await openEditor(page);
   await pick(page, "ieee9");
   await expect(page.getByRole("button", { name: "Ladder", exact: true })).toHaveCount(0);
+});
+
+test("edit a rung during a run, apply it, and the new rung acts", async ({ page, request }) => {
+  await plcDiagram(request, "e2e-online");
+  const set = await request.post("/api/diagrams/e2e-online/ops", { headers: json, data: { ops: [{ op: "set_program", name: "main", program: { vars: [{ name: "lamp", type: "BOOL" }, { name: "idle", type: "BOOL" }], rungs: [[{ contact: "idle" }, { coil: "idle" }]] } }] } });
+  expect(set.ok(), await set.text()).toBeTruthy();
+  expect((await request.post("/api/diagrams/e2e-online/run", { headers: auth, data: {} })).ok()).toBeTruthy();
+  await openEditor(page);
+  await pick(page, "e2e-online");
+  await page.getByRole("button", { name: "View ladder plc1" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("group", { name: "Ladder diagram" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Add rung", exact: true }).click();
+  await expect(dialog.getByText("Pending changes")).toBeVisible();
+  // a new coil on rung 2: it has no contact, so it is true once the run has it
+  await dialog.locator('g[data-path="r1.s0"]').click();
+  await dialog.getByRole("button", { name: "Coil", exact: true }).click();
+  await page.getByRole("combobox", { name: "Tag" }).fill("lamp");
+  await page.getByRole("option", { name: /^lamp/ }).click();
+  await expect(dialog.getByRole("img", { name: /coil lamp/ })).toBeVisible();
+  await expect(dialog.locator("ellipse.coilbody.on")).toHaveCount(0);
+  for (const scheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    for (const [w, h] of [[1280, 800], [390, 800]] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.screenshot({ path: `../../target/shots/online-pending-${scheme}-${w}.png` });
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect((await new AxeBuilder({ page }).include(".ladder-pending").analyze()).violations).toEqual([]);
+  await dialog.getByRole("button", { name: "Apply to run" }).press("Enter");
+  await expect(dialog.getByText("Pending changes")).toBeHidden();
+  await expect(dialog.locator("ellipse.coilbody.on")).toHaveCount(1);
+  await page.screenshot({ path: "../../target/shots/online-applied-1280.png" });
+  await stopRun(request, "e2e-online");
 });

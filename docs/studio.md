@@ -71,6 +71,7 @@ DELETE need `Content-Type: application/json`.
 | `GET /api/bundles/{file}` | | the executable |
 | `POST /api/diagrams/{name}/run` | `{publish_ms?, hardware?}` | `{tags}`: starts a live run (see below; `hardware: true` drives the diagram's hardware blocks, see "Hardware mode"); 409 if it already runs or four are going, 422 `{error, issues}` if it does not load |
 | `POST /api/diagrams/{name}/run/writes` | `{writes: [{tag, value}]}` | `{refused: [{tag, reason}]}`; 404 if not running; a run's tag list also holds `<plc>.force.<var>` and `<plc>.forceval.<var>` for every variable of a plc block, declared only when compiled for a run (not by `tags`, `check`, `bundle` or `simulate`), see [Ladder logic](ladder.md) |
+| `POST /api/diagrams/{name}/run/apply` | | `{rev}`: puts the saved ladder programs into the live run and keeps its state, see [Online edit](ladder.md#online-edit); 404 if not running; 422 while hardware is armed, when more than programs and block positions changed, or when the diagram does not load (with `issues`) |
 | `POST /api/diagrams/{name}/run/disarm` | | `{}`: writes every hardware output its `safe` value and stops writing, the run goes on; 404 if not running |
 | `POST /api/diagrams/{name}/analyze/power` | `{n1?, budget_s?}` | the power report of the live run, plus `n1` when asked, see [Analyze: Power](#analyze-power) |
 | `POST /api/diagrams/{name}/analyze/fixes` | `{edits?, budget_s?}` | ranked fixes for each problem of the live power case, see [Analyze: Fix suggestions](#analyze-fix-suggestions) |
@@ -166,10 +167,11 @@ The `text` and `dt` fields are set only for a run-only model. The same stream ca
 
 A live run compiles the diagram as it is when started and steps it on its own thread at its `dt` of wall clock (1.0x,
 no pause), until it is stopped, its diagram is deleted, or the server exits. Closing the browser does not stop it.
-There is one run per diagram and at most four at a time. Editing the diagram during a run does not change the run.
+There is one run per diagram and at most four at a time. Editing the diagram during a run does not change the run, until you apply ladder program changes with
+[Apply to run](ladder.md#online-edit).
 
 While a run goes, `/api/events` also sends `run` events, every `publish_ms` (default 100, clamped to 50..=1000, and
-rounded to a whole number of steps). The data is a `RunEvent`: `name`, `rev` (the revision the run started from), `t`
+rounded to a whole number of steps). The data is a `RunEvent`: `name`, `rev` (the revision the run steps: its start, or the last apply), `t`
 (simulated seconds), `step_ms` (the longest step since the last event), `overruns` (steps so far that finished after
 their deadline plus `dt`), `values` (every listed tag, binary as 0 or 1), `ports` (every block output port keyed
 `block.port`; an `input` block's port holds its tag's value), `hardware` (`off`, `armed` or `disarmed`, see "Hardware mode"), `ladder` (what each `plc` block shows live, see
@@ -224,7 +226,8 @@ It has one screen, in two states:
   is moved to stay inside the window. During a live run it behaves as the keyboard does: Delete and Duplicate still edit the saved
   diagram (the run uses the model compiled at its start). When the diagram has a `plc` with a program, the header has a **Ladder**
   button after Simulate (one plc opens its ladder directly, several open a list), and every `plc` block has a small ladder button of its own
-  (`Edit ladder <id>`); during a run these open the dialog read-only. Every canvas action is one `ops` request carrying
+  (`Edit ladder <id>`); during a run these open the dialog too, and edits wait for [Apply to run](ladder.md#online-edit).
+  Every canvas action is one `ops` request carrying
   `base_rev`. **Undo** and **Redo** in the header (Cmd or Ctrl+Z, and with Shift, or Ctrl+Y) step your own edits of the open diagram, one
   request at a time, up to 50 back. An undo puts the whole diagram back as it was, so an edit from elsewhere ends it: the
   buttons go grey, and the next edit of yours starts a new list. The list is in the page, so a reload clears it. In a text field and in the
@@ -248,10 +251,10 @@ It has one screen, in two states:
   live panel has a View ladder button per `plc` block, and the same dialog shows the power flow of the run's `ladder`
   map: energized wire is a thicker accent stroke, a true contact a heavier symbol, a lit coil a filled body, a timer's
   `ET n ms` and a counter's `CV n` under its tag; an event with no key of the block lights nothing. The drawing is the
-  program the run started with (`state.runPrograms`, a snapshot of the diagram's programs taken when the run begins
-  and dropped when it ends), so an edit made after Run does not change it; the toolbar slot says "Stop the run to edit".
-  A page that reattaches to a run snapshots the programs it loaded, which are the run's only if the diagram has not
-  changed since the run started (the live panel's "Diagram changed since start" banner covers that case).
+  saved program. While it differs from the program the run steps (`state.runPrograms`, taken when the run's revision is
+  the open one), the dialog shows "Pending changes" with **Apply to run**, and no power flow and no forcing. A page that
+  joins a run after the diagram changed cannot know what the run steps, so its banner says the run may have older
+  logic. A refused apply shows its reason in the banner.
 - **Phone.** At 700 px wide and below, the header is two rows at most. The diagram picker, the issue label, Run live or
   Stop and Range stay in it. The other buttons are under **More** (Escape or a tap outside closes it). Hardware mode stays
   next to Run while it is on. The palette, the canvas and the side panel stack, and the page scrolls down, not sideways.
@@ -292,8 +295,10 @@ server's answer show in the status line (a live region) and the drawing keeps th
 what the server would (`mirrorCheck` in `ladderEdit.ts` copies the rules of `ladder::check`) and the textbook shape: a
 coil ends its rung or branch and nothing follows it, no write to an `%I` variable, no instance name clash; the message
 shows in the status line and nothing is sent. Undo and Redo step one gesture and live in the dialog (they resend the
-previous program; the store has no general undo) so they are gone when it closes. Editing is disabled while a run is
-live. Keys and buttons stop at the dialog so Delete does not delete the block on the canvas behind it. Slots at the edge
+previous program; the store has no general undo) so they are gone when it closes. You can edit while a run is
+live: the changes wait until you press **Apply to run** (see [Online edit](ladder.md#online-edit)). During a run a click
+on a contact or coil symbol forces it, so select it by a click on its tag text above the symbol, or with the keyboard.
+While changes are pending, a click selects as usual. Keys and buttons stop at the dialog so Delete does not delete the block on the canvas behind it. Slots at the edge
 of a branch can lie on top of each other (the one before a parallel and the first of its legs); a click takes the top
 one, the arrow keys reach both.
 
@@ -305,8 +310,7 @@ Space does what a click does. The live panel counts the forces that are on and c
 Lessons takes its place, the count and the button show above the page. A run that drives hardware takes no new force (see [Ladder logic](ladder.md)). The toolbar also has Import (a TC6 `.xml` file, one `import_tc6` op; on a
 refusal the dialog shows `<file> is outside the supported ladder subset: <importer message>` and nothing changes; a file
 with one LD pou replaces the program the dialog shows, which the block runs, and Undo restores it; a file with several
-opens the first and the status line says which program the block runs and how to switch) and Export (downloads `<program>.xml`). Import is off while a run
-is live, Export is not.
+opens the first and the status line says which program the block runs and how to switch) and Export (downloads `<program>.xml`).
 
 ## Power ports and islands
 

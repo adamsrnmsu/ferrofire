@@ -512,3 +512,37 @@ fn a_second_signal_ends_a_studio_that_waits_for_a_silent_device() {
     };
     assert_eq!(code, Some(130));
 }
+
+#[tokio::test]
+async fn apply_waits_for_disarm_and_keeps_each_device() {
+    let (fake, other) = (FakeT4::start(), FakeT4::start());
+    let y = format!(
+        "{}  - {{id: t2, type: labjack_t4, params: {{endpoint: '127.0.0.1:{}'}}}}\n  - {{id: zz, type: output, params: {{tag: zz, kind: analog}}}}\nwires:\n  - {{from: t.ain0, to: yy.in}}\n  - {{from: v.out, to: t.dac0}}\n  - {{from: t2.ain0, to: zz.in}}\n",
+        t4(fake.port()).split("wires:").next().unwrap(),
+        other.port()
+    );
+    let st = state("apply", &y);
+    let app = router(st.clone());
+    let start = json!({"hardware": true});
+    call(&app, "POST", "/api/diagrams/a/run", start).await;
+    wait("the output", || fake.dac(0) == 2.5);
+    let apply = "/api/diagrams/a/run/apply";
+    let (s, v) = call(&app, "POST", apply, json!({})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(
+        v["error"],
+        "the run drives hardware: disarm it before you apply"
+    );
+    call(&app, "POST", "/api/diagrams/a/run/disarm", json!({})).await;
+    let (s, v) = call(&app, "POST", apply, json!({})).await;
+    assert_eq!((s, v), (StatusCode::OK, json!({"rev": 1})));
+    // the same devices are still read, each into its own points, and still not driven
+    fake.set_ain(0, 1.5);
+    other.set_ain(0, 3.5);
+    wait("the inputs", || {
+        let now = st.runs.status("a").unwrap().values;
+        (now["yy"], now["zz"]) == (1.5, 3.5)
+    });
+    assert_eq!(fake.dac(0), 0.0);
+    st.runs.stop("a", "stopped").unwrap();
+}

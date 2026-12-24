@@ -311,6 +311,8 @@ aside.lessons .hint { background: var(--chip); border-radius: 6px; padding: 6px 
 .rungs .pin.b { font-weight: 700; }
 .ladder-tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 4px 0; }
 .ladder-tools .sep { width: 10px; }
+.ladder-pending { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.ladder-pending .err { flex-basis: 100%; margin: 0; }
 .ladder-draw:focus-visible { outline: 2px solid light-dark(#2563eb, #60a5fa); outline-offset: 2px; }
 .ladder-props, .tagpicker { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
 .tagpicker ul { list-style: none; margin: 0; padding: 0; max-height: 160px; overflow: auto; border: 1px solid var(--border2); border-radius: 6px; min-width: 260px; }

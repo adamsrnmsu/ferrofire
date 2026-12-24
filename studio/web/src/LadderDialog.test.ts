@@ -22,7 +22,8 @@ vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), d
     if (w.fail !== undefined) throw new Error(w.fail);
     w.downloads.push([u, f]);
   } }));
-vi.mock("./store", () => ({
+vi.mock("./store", async (orig) => ({
+  pendingPrograms: (await orig<typeof import("./store")>()).pendingPrograms,
   say: (e: unknown) => (e instanceof Error ? e.message : String(e)),
   useStore: () => ({
     state: h.state,
@@ -55,7 +56,7 @@ const program = () => (h.state.open as { diagram: { programs: Record<string, Pro
 const sent = () => h.sent.map((o) => (o[0] as { program: Program }).program);
 
 const set = (p: Program, run = false) => {
-  h.state = { open: { name: "d", rev: 1, diagram: { programs: { p } } }, run: run ? {} : undefined, runPrograms: run ? { p } : undefined };
+  h.state = { open: { name: "d", rev: 1, diagram: { programs: { p } } }, run: run ? {} : undefined, runPrograms: run ? { p: structuredClone(p) } : undefined };
 };
 const mount = () => act(async () => root.render(createElement(Ladder, { name: "p", block: "plc1", onClose: () => {} })));
 const app = () => host.querySelector<HTMLElement>('[role="application"]')!;
@@ -255,15 +256,44 @@ describe("ladder dialog", () => {
     expect(at("r0.1")).not.toBeNull();
   });
 
-  it("the toolbar is disabled with a note while a run is live", async () => {
+  it("a live run takes edits, shows them as pending without forcing, and applies them", async () => {
+    const calls: [string, string | undefined][] = [];
+    let answer = () => new Response("{}");
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => (calls.push([url, init?.method]), answer()));
     set(structuredClone(base), true);
+    h.state = { ...h.state, run: { values: { "plc1.force.start": 0, "plc1.forceval.start": 0 }, ladder: {} } };
     await mount();
-    expect(host.textContent).toContain("Stop the run to edit");
-    // Export and Clear all forces do not edit the program, so they stay live
-    for (const b of host.querySelectorAll<HTMLButtonElement>('.ladder-tools button:not([aria-label="Export"]):not([aria-label="Clear all forces"])')) expect(b.disabled, b.getAttribute("aria-label") ?? "").toBe(true);
-    await click(at("r0.1"));
-    await key("Delete");
-    expect(sent()).toHaveLength(0);
+    const applyButton = () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Apply to run");
+    expect(host.textContent).not.toContain("Pending changes");
+    expect(applyButton()).toBeUndefined();
+    expect(host.querySelector(".forcehit")).not.toBeNull();
+    expect(button("Add rung").disabled).toBe(false);
+    await click(button("Add rung"));
+    await mount();
+    expect(host.textContent).toContain("Pending changes");
+    expect(host.querySelector(".forcehit")).toBeNull();
+    expect(button("Clear all forces")).not.toBeNull();
+
+    answer = () => new Response(JSON.stringify({ error: "rung 2: nope" }), { status: 422 });
+    await click(applyButton()!);
+    expect(calls).toEqual([["/api/diagrams/d/run/apply", "POST"]]);
+    expect(host.querySelector(".ladder-pending .err")!.textContent).toBe("rung 2: nope");
+    expect(host.textContent).toContain("the run still has its older logic");
+    answer = () => new Response(JSON.stringify({ rev: 2 }));
+    await click(applyButton()!);
+    expect(host.querySelector(".err")).toBeNull();
+
+    // the run's next event carries the new revision: the store takes these programs as the run's
+    h.state = { ...h.state, runPrograms: { p: structuredClone(program()) } };
+    await mount();
+    expect(host.textContent).not.toContain("Pending changes");
+    expect(host.querySelector(".forcehit")).not.toBeNull();
+    // a page that joined a run it cannot match to the saved diagram counts as pending
+    h.state = { ...h.state, runPrograms: undefined };
+    await mount();
+    expect(applyButton()).toBeDefined();
+    expect(host.textContent).toContain("the run may have older logic");
+    vi.unstubAllGlobals();
   });
 
   it("rung buttons add, move and delete rungs; Undo and Redo step one gesture", async () => {

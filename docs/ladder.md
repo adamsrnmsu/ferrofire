@@ -149,6 +149,26 @@ so you see them with the dialog closed. The gestures are `forceWrites`, `clearWr
 `studio/web/src/ladder.ts`. The writes go through the same `run/writes` call as the live controls, and a refusal is
 shown in the dialog's status line or the event log.
 
+### Online edit
+
+You can change the programs while a run goes and put them into the run with **Apply to run** (`POST .../run/apply`).
+The new logic is compiled beside the run and swapped in between two steps.
+
+- The run keeps its time, its plant (tanks, belts, the power solver), its timers, its counters, its forces and the
+  values of its variables. A changed `init` does not move a value that the run already has.
+- A new variable starts at its `init`. A new timer or counter starts at rest. A removed one is gone.
+- A variable that changed type starts at its `init`, and a force on it is gone. A timer or counter instance that changed
+  kind starts at rest.
+- An edge contact keeps its memory when its whole rung is unchanged, also when the rung moves. On a new or changed rung
+  it starts from the value its variable has at the swap, so an inserted rung does not fire on a value that is already
+  there. A variable that a rung below the contact writes again in the same scan can still give one pulse. A change that
+  was not scanned yet is not seen on a changed rung. Identical rungs are told apart by their order, so a copy inserted above
+  one takes its memory, and the lower one counts as new.
+- A program that does not load is refused, and the run goes on with the old logic.
+- Apply is refused while the run drives hardware (Disarm first). It is also refused when anything but `programs` and
+  block positions changed. Restart the run for those changes. A new `%I` variable needs a new wire, so it needs a
+  restart too.
+
 ## Example: tank start/stop
 
 `data/models/tank-start-stop.yaml` (`dt: 0.1`, `scan: 5`, so a scan every 0.5 s) wires a supply reservoir through a valve
