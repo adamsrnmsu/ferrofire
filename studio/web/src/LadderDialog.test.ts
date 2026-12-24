@@ -399,6 +399,41 @@ describe("ladder dialog", () => {
     it("no force controls without a run", () => {
       expect(button("Clear all forces")).toBeNull();
       expect(host.querySelector(".forcehit")).toBeNull();
+      expect(host.querySelector(".rungs [tabindex], .rungs [role=button]")).toBeNull();
+    });
+    const press = async (el: Element, k: string, init: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init });
+      await act(async () => void el.dispatchEvent(e));
+      return e;
+    };
+    it("Enter and Space on a contact or coil force it, as a click does", async () => {
+      running({ "plc1.motor": 1 }, { "plc1.force.motor": 0 });
+      await mount();
+      const contact = forceHit("r0.0");
+      expect(contact.getAttribute("tabindex")).toBe("0");
+      expect(contact.getAttribute("role")).toBe("button");
+      expect(contact.getAttribute("aria-label")).toBe("Force start: not forced");
+      expect((await press(contact, "Enter")).defaultPrevented).toBe(true);
+      expect((await press(forceHit("r0.1"), " ")).defaultPrevented).toBe(true);
+      expect(sentWrites()).toEqual([{ "plc1.force.start": 1, "plc1.forceval.start": 1 }, { "plc1.force.motor": 1, "plc1.forceval.motor": 0 }]);
+    });
+    it("other keys, chords and a held key force nothing", async () => {
+      running({});
+      await mount();
+      await press(forceHit("r0.0"), "a");
+      await press(forceHit("r0.0"), "Enter", { ctrlKey: true });
+      await press(forceHit("r0.0"), "Enter", { repeat: true });
+      expect(sentWrites()).toEqual([]);
+    });
+    it("Enter on the F releases the force and puts the focus back on the contact", async () => {
+      running({ "plc1.start": 1 }, { "plc1.force.start": 1, "plc1.forceval.start": 1 });
+      await mount();
+      expect(forceHit("r0.0").getAttribute("aria-label")).toBe("Force start: forced to 1");
+      const f = host.querySelector<SVGElement>('[aria-label="Release force on start"]')!;
+      expect(f.getAttribute("tabindex")).toBe("0");
+      await press(f, "Enter");
+      expect(sentWrites()).toEqual([{ "plc1.force.start": 0 }]);
+      expect(document.activeElement).toBe(forceHit("r0.0"));
     });
 
     const file = (text: string, name = "x.xml") => new File([text], name, { type: "text/xml" });

@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from "react";
 import type { Program } from "./api";
 import { type Cell, layout, type LiveView, PIN_H, TEXT_H } from "./ladder";
 
@@ -91,7 +92,7 @@ export function LadderSvg({ program, view, selected, slots, onSelect, force }: {
   const bottom = l.height - 8;
   const isInput = (tag: string) => !!program.vars.find((v) => v.name === tag)?.address?.startsWith("%I");
   return (
-    <svg className="rungs" role="img" aria-label="Ladder diagram" width={l.width} height={l.height} viewBox={`0 0 ${l.width} ${l.height}`}>
+    <svg className="rungs" role={force ? "group" : "img"} aria-label="Ladder diagram" width={l.width} height={l.height} viewBox={`0 0 ${l.width} ${l.height}`}>
       <line x1={l.left} y1={8} x2={l.left} y2={bottom} className="rail" />
       <line x1={l.right} y1={8} x2={l.right} y2={bottom} className="rail" />
       {l.rungs.map((r) => (
@@ -105,7 +106,7 @@ export function LadderSvg({ program, view, selected, slots, onSelect, force }: {
       {l.cells
         .filter((c) => c.kind !== "slot")
         .map((c) => (
-          <g key={c.path} id={`ld-${c.path}`} role="img" aria-label={c.label} data-path={c.path} aria-selected={selected?.has(c.path) || undefined} onClick={onSelect && (() => onSelect(c.path))}>
+          <g key={c.path} id={`ld-${c.path}`} role={force ? "group" : "img"} aria-label={c.label} data-path={c.path} aria-selected={selected?.has(c.path) || undefined} onClick={onSelect && (() => onSelect(c.path))}>
             {onSelect && <rect x={c.x} y={c.y} width={c.w} height={c.h} className="hit" />}
             {selected?.has(c.path) && <rect x={c.x + 4} y={c.y + 2} width={c.w - 8} height={c.h - 4} className="selbox" />}
             {c.lines.map((t, i) => (
@@ -137,6 +138,14 @@ export function LadderSvg({ program, view, selected, slots, onSelect, force }: {
 
 const forcible = (c: Cell) => c.kind === "contact" || c.kind === "coil";
 
+/** Enter and Space do what a click does, and do not reach the ladder editor's own keys. */
+const press = (act: (from: SVGElement) => void) => (e: KeyboardEvent<SVGElement>) => {
+  if ((e.key !== "Enter" && e.key !== " ") || e.ctrlKey || e.metaKey || e.altKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (!e.repeat) act(e.currentTarget);
+};
+
 /** The click target over a contact or coil during a run: toggles a force, and the `F` that releases it. `keeps`: not an input, so a release may leave the forced value. */
 function ForceMark({ c, force, keeps }: { c: Cell; force: Force; keeps: boolean }) {
   const tag = c.tag;
@@ -144,11 +153,12 @@ function ForceMark({ c, force, keeps }: { c: Cell; force: Force; keeps: boolean 
   const cy = c.y + TEXT_H + PIN_H / 2;
   return (
     <>
-      <rect x={c.x} y={c.y + TEXT_H} width={c.w} height={PIN_H} className="hit forcehit" onClick={(e) => (e.stopPropagation(), force.onClick(tag))}>
+      <rect x={c.x} y={c.y + TEXT_H} width={c.w} height={PIN_H} className="hit forcehit" role="button" tabIndex={0} aria-label={`Force ${tag}: ${f?.on ? `forced to ${f.value}` : "not forced"}`} onClick={(e) => (e.stopPropagation(), force.onClick(tag))} onKeyDown={press(() => force.onClick(tag))}>
         <title>{f?.on ? `Forced to ${f.value}: click to flip it` : `Click to force ${tag}`}</title>
       </rect>
+      {/* the F goes away with the force, so the keyboard focus moves back to the contact or coil first */}
       {f?.on && (
-        <g className="fmark" role="button" aria-label={`Release force on ${tag}`} onClick={(e) => (e.stopPropagation(), force.onClear(tag))}>
+        <g className="fmark" role="button" tabIndex={0} aria-label={`Release force on ${tag}`} onClick={(e) => (e.stopPropagation(), force.onClear(tag))} onKeyDown={press((el) => ((el.previousElementSibling as SVGElement).focus(), force.onClear(tag)))}>
           <title>{keeps ? "Release the force. A set or reset bit, or a bit that no rung writes, keeps this value." : "Release the force"}</title>
           <rect x={c.x + c.w / 2 + 10} y={cy - 24} width={14} height={16} rx={2} className="fbox" />
           <text x={c.x + c.w / 2 + 17} y={cy - 12} textAnchor="middle">

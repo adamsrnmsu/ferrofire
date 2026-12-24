@@ -266,6 +266,7 @@ dialog.scrim::backdrop { background: none; }
 .dev { border: 1px solid var(--border2); border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; }
 .hwbar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; font-weight: 700; background: #dc2626; color: #fff; }
 .hwbar.off { background: var(--panel); color: var(--ink); border-bottom: 1px solid var(--border2); font-weight: 400; }
+.forcebar > .row { justify-content: flex-start; padding: 6px 12px; background: var(--panel); }
 aside.lessons { width: 340px; flex-shrink: 0; background: var(--panel); border-left: 1px solid var(--border); padding: 14px; overflow-y: auto; }
 aside.lessons h2 { margin: 0 0 2px; font-size: 15px; }
 aside.lessons ol { padding-left: 18px; }
@@ -305,6 +306,7 @@ aside.lessons .hint { background: var(--chip); border-radius: 6px; padding: 6px 
 .rungs .selbox { fill: light-dark(#2563eb22, #60a5fa22); stroke: light-dark(#2563eb, #60a5fa); stroke-width: 1.5; }
 .rungs .hit { fill: transparent; stroke: none; }
 .rungs .forcehit { cursor: pointer; }
+.rungs [role="button"]:focus-visible { outline: 2px solid light-dark(#2563eb, #60a5fa); outline-offset: -1px; }
 .rungs .sym.forced { stroke: light-dark(#c2410c, #fb923c); stroke-width: 4.5; stroke-dasharray: 4 2; }
 .rungs .fmark { cursor: pointer; }
 .rungs .fmark text { fill: light-dark(#c2410c, #fb923c); font: bold 13px sans-serif; }

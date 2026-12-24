@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { auth, json, node, openEditor, openLadder, pick, plcDiagram, program, programIssues, removeDiagram, stopRun } from "./helpers";
 
@@ -36,14 +37,14 @@ test("power flows through the seal-in while the tank example runs", async ({ pag
   await openEditor(page);
   await pick(page, "tank-start-stop");
   await page.getByRole("button", { name: "View ladder plc1" }).click();
-  const svg = page.getByRole("img", { name: "Ladder diagram" });
+  const svg = page.getByRole("group", { name: "Ladder diagram" });
   await expect(page.getByText("Stop the run to edit")).toBeVisible();
   // start pressed: the rail, the seal-in and the motor coil are energized
   await expect(svg.locator("line.lw.on")).not.toHaveCount(0);
   await expect(svg.locator("ellipse.coilbody.on")).toHaveCount(1);
   await expect(svg.locator("line.sym.on")).not.toHaveCount(0);
   // the timer rung is idle (the level has not reached the limit) and its elapsed time is live
-  await expect(svg.getByRole("img", { name: "Rung 2, timer t1, TON" })).toContainText(/ET \d+ ms/);
+  await expect(svg.getByRole("group", { name: "Rung 2, timer t1, TON" })).toContainText(/ET \d+ ms/);
   await svg.screenshot({ path: "test-results/ladder-live.png" });
 });
 
@@ -124,7 +125,7 @@ test("force an input mid-run: F shows and the coil lights; clear it", async ({ p
   await openEditor(page);
   await pick(page, "tank-start-stop");
   await page.getByRole("button", { name: "View ladder plc1" }).click();
-  const svg = page.getByRole("img", { name: "Ladder diagram" });
+  const svg = page.getByRole("group", { name: "Ladder diagram" });
   await expect(svg.locator("ellipse.coilbody.on")).toHaveCount(0);
   // start sits in the first leg of the seal-in: one click forces it on
   await svg.locator('g[data-path="r0.0.0.0"] .forcehit').click();
@@ -133,8 +134,19 @@ test("force an input mid-run: F shows and the coil lights; clear it", async ({ p
   await svg.screenshot({ path: "test-results/ladder-forced.png" });
   await svg.getByRole("button", { name: "Release force on start" }).click();
   await expect(svg.locator("g.fmark")).toHaveCount(0);
+  // the keyboard does the same: Enter forces, Enter on the F releases, Space on a coil forces
+  const start = svg.getByRole("button", { name: "Force start: not forced" }).first();
+  await start.focus();
+  await page.keyboard.press("Enter");
+  await expect(svg.locator("g.fmark")).toHaveCount(1);
+  await page.keyboard.press("Tab");
+  await expect(svg.getByRole("button", { name: "Release force on start" })).toBeFocused();
+  expect((await new AxeBuilder({ page }).include("dialog").analyze()).violations).toEqual([]);
+  await page.keyboard.press("Enter");
+  await expect(svg.locator("g.fmark")).toHaveCount(0);
+  await expect(start).toBeFocused();
   // a coil forces too: the alarm output, read as on
-  await svg.locator('g[data-path="r1.2"] .forcehit').click();
+  await svg.locator('g[data-path="r1.2"] .forcehit').press("Space");
   await expect(svg.getByRole("button", { name: "Release force on alarm" })).toBeVisible();
   // with the dialog closed the live panel counts it and clears it
   await page.getByRole("button", { name: "Close", exact: true }).click();

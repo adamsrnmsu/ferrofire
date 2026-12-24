@@ -149,6 +149,8 @@ pub struct Hislip<S = TcpStream> {
     rmt: u8,
     /// The most the instrument takes in one frame, header included.
     max: u64,
+    /// The read timeout of the sync channel.
+    wait: Duration,
     _asy: Option<TcpStream>,
 }
 
@@ -158,19 +160,21 @@ impl Hislip {
         let mut sync = connect_to(host, port, wait)?;
         let mut rd = Reader::default();
         let init = frame(INITIALIZE, 0, 0x0100_4646, sub.as_bytes());
-        let r = exchange(&mut sync, &mut rd, &init).map_err(|e| fail("initialize", e))?;
+        let r = exchange(&mut sync, &mut rd, &init, wait).map_err(|e| fail("initialize", e))?;
         if r.ty != INITIALIZE_RESPONSE {
             return Err(format!("HiSLIP initialize: {}", describe(&r)));
         }
         let mut asy = connect_to(host, port, wait)?;
         let mut ard = Reader::default();
         let open = frame(ASYNC_INITIALIZE, 0, r.param & 0xFFFF, &[]);
-        let a = exchange(&mut asy, &mut ard, &open).map_err(|e| fail("async initialize", e))?;
+        let a =
+            exchange(&mut asy, &mut ard, &open, wait).map_err(|e| fail("async initialize", e))?;
         if a.ty != ASYNC_INITIALIZE_RESPONSE {
             return Err(format!("HiSLIP async initialize: {}", describe(&a)));
         }
         let size = frame(ASYNC_MAX_SIZE, 0, 0, &(1u64 << 20).to_be_bytes());
-        let s = exchange(&mut asy, &mut ard, &size).map_err(|e| fail("maximum message size", e))?;
+        let s = exchange(&mut asy, &mut ard, &size, wait)
+            .map_err(|e| fail("maximum message size", e))?;
         let max = <[u8; 8]>::try_from(s.payload.as_slice()).map_or(272, u64::from_be_bytes);
         Ok(Hislip {
             sync,
@@ -178,6 +182,7 @@ impl Hislip {
             id: 0xFFFF_FF00,
             rmt: u8::default(),
             max,
+            wait,
             _asy: Some(asy),
         })
     }
@@ -191,18 +196,23 @@ fn describe(f: &Frame) -> String {
 }
 
 /// Send `f` and read the one frame that answers it.
-fn exchange(s: &mut (impl Read + Write), rd: &mut Reader, f: &Frame) -> std::io::Result<Frame> {
+fn exchange(
+    s: &mut (impl Read + Write),
+    rd: &mut Reader,
+    f: &Frame,
+    wait: Duration,
+) -> std::io::Result<Frame> {
     s.write_all(&f.encode())?;
-    next(s, rd)
+    next(s, rd, wait)
 }
 
-fn next(s: &mut impl Read, rd: &mut Reader) -> std::io::Result<Frame> {
+fn next(s: &mut impl Read, rd: &mut Reader, wait: Duration) -> std::io::Result<Frame> {
     let mut buf = [0u8; 4096];
     loop {
         if let Some(f) = rd.take().map_err(|e| other(e.1))? {
             return Ok(f);
         }
-        match s.read(&mut buf)? {
+        match crate::sys::read_retry(s, &mut buf, wait)? {
             0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
             n => rd.push(&buf[..n]),
         }
@@ -230,7 +240,7 @@ impl<S: Read + Write> Wire for Hislip<S> {
     fn recv(&mut self) -> std::io::Result<Option<String>> {
         let mut text = vec![];
         loop {
-            let f = match next(&mut self.sync, &mut self.rd) {
+            let f = match next(&mut self.sync, &mut self.rd, self.wait) {
                 Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
                 f => f?,
             };
@@ -529,6 +539,7 @@ mod tests {
             id: ID,
             rmt: 0,
             max,
+            wait: WAIT,
             _asy: None,
         };
         (h, out)
@@ -623,10 +634,10 @@ mod tests {
         let (mut p, _) = pipe(frame(DATA_END, 1, 7, b"xyz").encode(), 1);
         let mut rd = Reader::default();
         assert_eq!(
-            next(&mut p, &mut rd).unwrap(),
+            next(&mut p, &mut rd, WAIT).unwrap(),
             frame(DATA_END, 1, 7, b"xyz")
         );
-        let e = next(&mut p, &mut rd).unwrap_err();
+        let e = next(&mut p, &mut rd, WAIT).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::UnexpectedEof);
     }
 
@@ -799,7 +810,7 @@ mod tests {
             let (mut sent, mut replies) = (vec![], replies.into_iter());
             let (mut sync, _) = l.accept().unwrap();
             let mut r = Reader::default();
-            sent.push(next(&mut sync, &mut r).unwrap());
+            sent.push(next(&mut sync, &mut r, WAIT).unwrap());
             let Some(first) = replies.next() else {
                 return sent;
             };
@@ -809,7 +820,7 @@ mod tests {
             };
             let mut ar = Reader::default();
             for reply in replies {
-                sent.push(next(&mut asy, &mut ar).unwrap());
+                sent.push(next(&mut asy, &mut ar, WAIT).unwrap());
                 asy.write_all(&reply.encode()).unwrap();
             }
             sent

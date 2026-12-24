@@ -12,7 +12,7 @@ import { LessonsPanel } from "./LessonsPanel";
 import { TutorPanel } from "./TutorPanel";
 import { AnalyzePanel } from "./AnalyzePanel";
 import { MoreMenu, useSmallScreen } from "./MoreMenu";
-import { LivePanel, LivePlots, LiveStatus } from "./LivePanel";
+import { Forces, LivePanel, LivePlots, LiveStatus } from "./LivePanel";
 import { disarmRun, issuesOf, startRun, stopRun } from "./live";
 import { Palette } from "./Palette";
 import { RangePanel } from "./RangePanel";
@@ -349,6 +349,12 @@ export function App() {
                 : "Hardware disarmed: outputs hold their safe values"}
             </span>
           )}
+        </div>
+      )}
+      {/* these panels take the place of the live panel, which counts the forces */}
+      {!rangeMode && state.run && (analyze || tutor || lessons) && (
+        <div className="forcebar">
+          <Forces />
         </div>
       )}
       <main>

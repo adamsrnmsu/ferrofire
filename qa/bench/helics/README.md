@@ -41,7 +41,7 @@ The REP check holds ferrofire at a grant (the controller waits half a second bef
 `tank.level` over its REP socket, and compares it with the level HELICS then delivers: one engine, two interfaces.
 
 Output goes to `target/helics/` (`controller.txt`, `ferrofire.out`, `broker.out`). Env: `FF_BIN` (default
-`target-linux/debug/ferrofire`), `IMAGE`, `OUT`, `GRANTS` (600), `PFX` (container name prefix, `ff-helics`). Only the container
+`target-linux/debug/ferrofire`), `IMAGE`, `OUT`, `GRANTS` (600), `PFX` (container name prefix, `ff-helics`), `CORE` (one core for both `stall` and `kill`). Only the container
 `<PFX>-run` is created and removed.
 
 ## Field devices (`rtu.xml`, `fdcheck.py`)
@@ -63,8 +63,8 @@ in `target/helics/`.
 `latest` uses `rtu1-latest.json`/`rtu2-latest.json` (no `realtime`, `rt_*` or `period`) with `<pace>latest</pace>`: the physics clock must
 advance at least 3 simulated seconds per wall second (measured 90 to 110x), commands still land (about 0.01 s), SIGTERM still works.
 
-`stall` and `kill` use `physics-rt.json` (`physics.json` plus `realtime`, `rt_lag` 0.5, `rt_lead` 0.2). rtu1 gets SIGSTOP or
-`kill -9`, and 10 s later the physics clock must still follow the wall clock (15 percent bound). `stall` reads the clock through
-rtu2, then checks that an rtu2 command still reaches the physics. `kill` reads it from the physics over REP, because rtu2 stops getting values after a kill
-([docs/helics.md](../../../docs/helics.md), "A dead RTU"). The `data:` line shows what rtu2 served. With `physics.json` both fail
-at 0.00 simulated seconds per wall second.
+`stall` and `kill` use `physics-rt.json` (`physics.json` plus `realtime`, `rt_lag` 0.5, `rt_lead` 0.2). `stall` uses the `zmq`
+core and `kill` the `tcp` core (`run.sh` rewrites `coreType` and starts the broker with `-t tcp`). rtu1 gets SIGSTOP or `kill -9`. After 10 s (`stall`) or 20 s
+(`kill`), rtu2 must serve a physics clock that follows the wall clock (15 percent bound), and an rtu2 command must reach the
+physics. With `CORE=zmq` the `kill` run fails: rtu2 gets no new value
+([docs/helics.md](../../../docs/helics.md), "A dead RTU"). With `physics.json` both fail.
