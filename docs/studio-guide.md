@@ -59,7 +59,8 @@ The tank example is a seal-in start and stop circuit that fills a tank and raise
 4. Choose **View ladder plc1**. Energized wire is thick, a true contact is heavy, a lit coil is filled, and the timer shows its elapsed
    time. About 20 seconds after the start, the level passes 2 m and, three seconds later, `alarm` comes on.
 5. In the same dialog, click the `stop` contact to *force* it on: `motor` drops out, and a small `F` marks the forced contact. Click the
-   `F` to release it.
+   `F` to release it. You can click a coil to force it too.
+   Close the dialog: while a force is on, the live panel shows `1 forced` and **Clear all forces**.
 
 ![The ladder editor during a run](img/studio/ladder-editor-live.png)
 

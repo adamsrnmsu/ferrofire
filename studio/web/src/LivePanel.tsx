@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { say, useStore } from "./store";
 import { blockLabel, controls, faultBadge, sig, useTags, writeTags, type Control } from "./live";
+import { forcedTags } from "./ladder";
 import { Ladder } from "./LadderDialog";
 import { normalize, NORMALIZE_UNIT, ratingTag, type Normalize } from "./normalize";
 import { defaultTags, NormalizeSelect, Plot, PlotTagPicker } from "./PlotChart";
@@ -72,6 +73,15 @@ export function LivePanel() {
       dispatch({ type: "toast", text: say(e) });
     }
   };
+  const forced = forcedTags(run.values);
+  const clearForces = async () => {
+    for (const tag of forced) add(`write ${tag} = 0`);
+    try {
+      for (const r of (await writeTags(o.name, forced.map((tag) => ({ tag, value: 0 })))).refused) add(`refused ${r.tag}: ${r.reason}`);
+    } catch (e) {
+      dispatch({ type: "toast", text: say(e) });
+    }
+  };
   // the run's own tags: the diagram may have changed since it started
   // switches first, as breakers come before setpoints; a long list can be filtered by name
   const mine = controls(tags.filter((t) => t.tag in run.values && t.tag.includes(find.trim())))
@@ -81,6 +91,14 @@ export function LivePanel() {
       {run.rev < o.rev && <div className="banner">Diagram changed since start: restart to apply</div>}
       <h2>Live controls</h2>
       <div className="sub">Writes go through the same path an RTU uses</div>
+      {forced.length > 0 && !ladder && (
+        <div className="row">
+          <span className="pill forced">{forced.length} forced</span>
+          <button className="btn" onClick={() => void clearForces()}>
+            Clear all forces
+          </button>
+        </div>
+      )}
       <input className="search" aria-label="Filter controls" placeholder="Filter tags…" value={find} onChange={(e) => setFind(e.target.value)} />
       {mine.length === 0 && <p className="sub">No writable tags.</p>}
       {mine.map((c) => (

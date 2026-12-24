@@ -303,25 +303,10 @@ mod tests {
         assert!(cfg.unwrap().ladder.is_some());
     }
     use crate::bennu::{frame, group_for};
+    use crate::test_ports::free_port;
     use std::net::UdpSocket;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
-
-    fn free_udp() -> u16 {
-        UdpSocket::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
-    }
-
-    fn free_tcp() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
-    }
 
     /// A provider REP that ACKs everything and reports each request.
     fn provider(
@@ -358,7 +343,7 @@ mod tests {
 
     #[test]
     fn provider_data_flows_through_logic_to_the_provider_and_modules_run() {
-        let (udp, tcp) = (free_udp(), free_tcp());
+        let (udp, tcp) = (free_port(), free_port());
         let stop = CancellationToken::new();
         let (reqs, prov) = provider(tcp, stop.clone());
         let cfg =

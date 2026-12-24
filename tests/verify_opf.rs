@@ -1,13 +1,23 @@
 //! DC OPF (`opf::dc_opf`) against MATPOWER 8.1 `rundcopf` (legacy core, MIPS), run in GNU Octave by
 //! `make golden-opf-committed` (tests/golden/gen_opf.m) on the committed case9 and case14, a congested case9 and case9
-//! with an angle limit. A missing golden is a failure, not a skip.
+//! with an angle limit, and on case30 to case300 as PYPOWER ships them (from `make golden`). A missing golden is a failure,
+//! not a skip.
 use ferrofire::power::case::*;
 use ferrofire::power::opf::*;
 use ferrofire::power::pf::{runpf, Opts as PfOpts};
 use serde_json::Value;
 use std::path::PathBuf;
 
-const GOLDENS: [&str; 4] = ["case9", "case14", "case9_congested", "case9_angle"];
+const GOLDENS: [&str; 8] = [
+    "case9",
+    "case14",
+    "case9_congested",
+    "case9_angle",
+    "case30",
+    "case57",
+    "case118",
+    "case300",
+];
 /// Pg and Pf, MW: 10x the largest difference measured over the four goldens.
 const PG_GATE: f64 = 1.2e-12; // measured 1.14e-13 (case14)
 /// Va, degrees: 10x the largest difference measured over the four goldens.
@@ -18,6 +28,28 @@ const PRICE_GATE: f64 = 8.6e-13; // measured 8.53e-14 (case9_angle)
 const AT_LIMIT: f64 = 1e-6;
 const ISLAND: &str = "OPF needs a reference bus with a generator in service";
 const DEGREE: &str = "OPF supports polynomial costs of degree 2 or less.";
+/// The cases with gates of their own: more variables, so more rounding than on case9 and case14.
+const BIG: [&str; 4] = ["case30", "case57", "case118", "case300"];
+/// DC gates on [`BIG`] (Pg and Pf, Va, prices): 10x the largest difference measured over the four.
+const BIG_GATES: [f64; 3] = [2.5e-9, 2.8e-10, 1.4e-11]; // measured 2.48e-10, 2.76e-11 (case300), 1.40e-12 (case300)
+
+/// A binding list in the golden order. Multipliers equal to 1e-6 go by name: case118 holds 35 generators at PMIN with one
+/// cost, so their multipliers differ only by rounding and their order says nothing.
+fn tied(mut v: Vec<(String, Limit, f64)>) -> Vec<(String, Limit, f64)> {
+    let key = |mu: f64| (mu * 1e6).round();
+    v.sort_by(|a, b| key(b.2).total_cmp(&key(a.2)).then(a.0.cmp(&b.0)));
+    v
+}
+/// The binding list of a result, largest first as it comes, then as [`tied`].
+fn result_binding(r: &OpfResult) -> Vec<(String, Limit, f64)> {
+    assert!(r.binding.windows(2).all(|w| w[0].mu >= w[1].mu));
+    tied(
+        r.binding
+            .iter()
+            .map(|b| (b.name.clone(), b.limit, b.mu))
+            .collect(),
+    )
+}
 
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/committed")
@@ -31,7 +63,12 @@ fn golden(c: &str) -> Value {
     .unwrap()
 }
 fn case_of(c: &str) -> Case {
-    load_file(&dir().join(format!("{c}.py"))).unwrap()
+    // case9 and case14 are committed, `make golden` copies the others from PYPOWER
+    let d = match c {
+        "case9" | "case14" => dir(),
+        _ => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/golden"),
+    };
+    load_file(&d.join(format!("{c}.py"))).unwrap()
 }
 /// The case of a golden with its `edit` applied.
 fn edited(c: &str) -> Case {
@@ -117,12 +154,16 @@ fn golden_binding(g: &Value) -> Vec<(String, Limit, f64)> {
             ("mu_angmax", Limit::AngMax),
         ],
     );
-    out.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
-    out
+    tied(out)
 }
 
 /// Iterations, cost, the binding list and every value against the golden.
 fn matches(c: &str) {
+    let [pg_gate, va_gate, price_gate] = if BIG.contains(&c) {
+        BIG_GATES
+    } else {
+        [PG_GATE, VA_GATE, PRICE_GATE]
+    };
     let g = golden(c);
     let r = ok(&edited(c));
     assert!(r.converged);
@@ -155,19 +196,16 @@ fn matches(c: &str) {
     ]
     .into_iter()
     .fold(0.0, f64::max);
-    let want = golden_binding(&g);
-    let got: Vec<(String, Limit)> = r
-        .binding
-        .iter()
-        .map(|b| (b.name.clone(), b.limit))
-        .collect();
-    let names: Vec<(String, Limit)> = want.iter().map(|w| (w.0.clone(), w.1)).collect();
-    assert_eq!(got, names, "{c}");
-    for (b, w) in r.binding.iter().zip(&want) {
-        assert!((b.mu - w.2).abs() <= PRICE_GATE, "{c}: {}", b.name);
+    let (want, got) = (golden_binding(&g), result_binding(&r));
+    let names = |v: &[(String, Limit, f64)]| -> Vec<(String, Limit)> {
+        v.iter().map(|w| (w.0.clone(), w.1)).collect()
+    };
+    assert_eq!(names(&got), names(&want), "{c}");
+    for (b, w) in got.iter().zip(&want) {
+        assert!((b.2 - w.2).abs() <= price_gate, "{c}: {}", b.0);
     }
     assert!(
-        pg <= PG_GATE && va <= VA_GATE && price <= PRICE_GATE,
+        pg <= pg_gate && va <= va_gate && price <= price_gate,
         "{c}: {pg:e} {va:e} {price:e}"
     );
 }
@@ -190,6 +228,26 @@ fn opf_matches_matpower_case9_congested() {
 #[test]
 fn opf_matches_matpower_case9_angle() {
     matches("case9_angle");
+}
+
+#[test]
+fn opf_matches_matpower_case30() {
+    matches("case30");
+}
+
+#[test]
+fn opf_matches_matpower_case57() {
+    matches("case57");
+}
+
+#[test]
+fn opf_matches_matpower_case118() {
+    matches("case118");
+}
+
+#[test]
+fn opf_matches_matpower_case300() {
+    matches("case300");
 }
 
 #[test]
@@ -574,7 +632,7 @@ fn non_finite_costs_are_errors() {
 
 // ---- AC OPF against MATPOWER 8.1 `runopf` (MIPS, `opf.violation` default) --------------------------------------------
 
-const AC_GOLDENS: [&str; 8] = [
+const AC_GOLDENS: [&str; 12] = [
     "case9",
     "case14",
     "case9_congested",
@@ -583,6 +641,10 @@ const AC_GOLDENS: [&str; 8] = [
     "case9_load",
     "case9_qmax",
     "case9_vmin",
+    "case30",
+    "case57",
+    "case118",
+    "case300",
 ];
 /// MW, MVAr: 10x the largest difference measured over the eight goldens.
 const AC_POWER: f64 = 6.1e-10; // measured 6.09e-11 (case9_congested)
@@ -596,6 +658,9 @@ const AC_VMU: f64 = 6.3e-7; // measured 6.27e-8 (case9_vmin, mu near 1.3e5)
 /// measured over the eight goldens, in p.u. and degrees, then MW and MVAr.
 const PF_VOLT: f64 = 6.9e-5; // measured 6.81e-6 (case9_congested)
 const PF_POWER: f64 = 1.6e-3; // measured 1.54e-4 (case9_congested)
+/// AC gates on [`BIG`] (MW and MVAr, Vm and Va, prices): 10x the largest difference measured over the four. The voltage
+/// `mu` stays under `AC_VMU`.
+const AC_BIG: [f64; 3] = [3.4e-8, 5.2e-9, 5.6e-9]; // measured 3.41e-9, 5.21e-10, 5.56e-10 (case30)
 const AC_TAIL: &str = "Make sure that the generators can meet the load inside the generator, voltage and branch limits.";
 
 fn ac_golden(c: &str) -> Value {
@@ -673,12 +738,16 @@ fn ac_golden_binding(g: &Value, case: &Case) -> Vec<(String, Limit, f64)> {
             }
         }
     }
-    out.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
-    out
+    tied(out)
 }
 
 /// Iterations, cost, the binding list and every value against the golden.
 fn ac_matches(c: &str) {
+    let [power_gate, volt_gate, price_gate] = if BIG.contains(&c) {
+        AC_BIG
+    } else {
+        [AC_POWER, AC_VOLT, AC_PRICE]
+    };
     let g = ac_golden(c);
     let case = ac_case(c);
     let r = ac_run(&case).unwrap();
@@ -745,23 +814,20 @@ fn ac_matches(c: &str) {
         bus(|_, a| a.mu_vmin, "mu_vmin"),
         bus(|_, a| a.mu_vmax, "mu_vmax"),
     ]);
-    let want = ac_golden_binding(&g, &case);
-    let got: Vec<(String, Limit)> = r
-        .binding
-        .iter()
-        .map(|b| (b.name.clone(), b.limit))
-        .collect();
-    let names: Vec<(String, Limit)> = want.iter().map(|w| (w.0.clone(), w.1)).collect();
-    assert_eq!(got, names, "{c}");
-    for (b, w) in r.binding.iter().zip(&want) {
-        let gate = match b.limit {
+    let (want, got) = (ac_golden_binding(&g, &case), result_binding(&r));
+    let names = |v: &[(String, Limit, f64)]| -> Vec<(String, Limit)> {
+        v.iter().map(|w| (w.0.clone(), w.1)).collect()
+    };
+    assert_eq!(names(&got), names(&want), "{c}");
+    for (b, w) in got.iter().zip(&want) {
+        let gate = match b.1 {
             Limit::Vmin | Limit::Vmax => AC_VMU,
-            _ => AC_PRICE,
+            _ => price_gate,
         };
-        assert!((b.mu - w.2).abs() <= gate, "{c}: {}", b.name);
+        assert!((b.2 - w.2).abs() <= gate, "{c}: {}", b.0);
     }
     assert!(
-        power <= AC_POWER && volt <= AC_VOLT && price <= AC_PRICE && vmu <= AC_VMU,
+        power <= power_gate && volt <= volt_gate && price <= price_gate && vmu <= AC_VMU,
         "{c}: {power:e} {volt:e} {price:e} {vmu:e}"
     );
 }
@@ -805,6 +871,26 @@ fn ac_opf_matches_matpower_case9_qmax() {
 #[test]
 fn ac_opf_matches_matpower_case9_vmin() {
     ac_matches("case9_vmin");
+}
+
+#[test]
+fn ac_opf_matches_matpower_case30() {
+    ac_matches("case30");
+}
+
+#[test]
+fn ac_opf_matches_matpower_case57() {
+    ac_matches("case57");
+}
+
+#[test]
+fn ac_opf_matches_matpower_case118() {
+    ac_matches("case118");
+}
+
+#[test]
+fn ac_opf_matches_matpower_case300() {
+    ac_matches("case300");
 }
 
 #[test]

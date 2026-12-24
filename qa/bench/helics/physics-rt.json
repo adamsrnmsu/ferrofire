@@ -1,0 +1,7 @@
+{"name":"tank","coreType":"zmq","period":0.1,"uninterruptible":true,"realtime":true,"rt_lag":0.5,"rt_lead":0.2,
+ "publications":[
+  {"key":"tank/level","type":"double","global":true},
+  {"key":"tank/clock","type":"double","global":true},
+  {"key":"tank/valve","type":"double","global":true},
+  {"key":"tank/drain","type":"double","global":true}],
+ "endpoints":[{"name":"tank/cmd","global":true}]}

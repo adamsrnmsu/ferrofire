@@ -866,11 +866,7 @@ mod tests {
     #[test]
     fn the_reconnect_pause_doubles_while_refused_and_is_1_s_again_after_a_connection_and_each_outage_is_logged(
     ) {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port(); // closed again at once: refused until the test listens
+        let port = crate::test_ports::free_port(); // refused until the test listens
         let log =
             std::env::temp_dir().join(format!("scpi-client-pause-{}.log", std::process::id()));
         let c = parse_with(

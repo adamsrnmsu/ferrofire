@@ -120,22 +120,34 @@ is heavy on a dark wire. A coil's body is filled when the power into it is 1 (se
 `ET <n> ms` from `P.<inst>.ET` and a counter `CV <n>` from `P.<inst>.CV`. Keys are those of one scan, so while a
 changed input has not been scanned yet its contact is heavy and the wire after it is still dark.
 
-### Forcing inputs
+### Forcing variables
 
-A plc input is wired, so a run write cannot reach it. While compiled for a Studio run, each `%I` variable `v` of plc
-block `P` also gets two input tags: `P.force.v` (binary, default 0) and `P.forceval.v` (default 0). The latched input
-reads `P.force.v != 0 ? P.forceval.v : <wire>` before the BOOL or INT fitting, so a forced INT is truncated and
-clamped like a wired one, the forced value wins over a driven wire, and clearing (`force` back to 0) returns the wire
-value on the next step. They are written through `POST .../run/writes`; a non-input variable has no force tags, so a
-write to `P.force.motor` is refused as not writable. The tags exist for the run only (`check`, `bundle`, `simulate` and
-the tags list of a stopped diagram do not show them), and forces are not saved in the diagram.
+While compiled for a Studio run, each variable `v` of plc block `P` gets two input tags: `P.force.v` (binary, default 0)
+and `P.forceval.v` (default 0). While `P.force.v` is not 0, `v` is `P.forceval.v` with the BOOL or INT fitting, so a
+forced INT is truncated and clamped like a wired one. Every rung and wire reads the forced value.
 
-In the drawing of a live run, clicking a contact whose variable has force tags forces it to the opposite of what it
-reads now; clicking a forced contact flips the forced value (it stays forced); the orange `F` beside a forced contact
-(and its dashed orange symbol, readable in greyscale as the `F`) releases it with `force = 0`; "Clear all forces" writes
-`force = 0` for every input. A contact on a non-input variable shows "Only inputs (%I) can be forced". The gestures are
-`forceWrites`, `clearWrites` and `clearAllWrites` in `studio/web/src/ladder.ts`; the writes go through the same
-`run/writes` call as the live controls and a refusal is shown in the dialog's status line.
+- An input (`%I`) reads the forced value in place of its wire.
+- An output or internal variable takes the forced value when a scan starts and at every write by a rung. So a coil
+  cannot change it. A force takes effect at the next scan.
+- After a release, an input follows its wire again and a variable with a normal coil is computed again. A set or reset
+  bit, a `move` or `math` target while its box does not write (no power, or a `DIV` by 0), or a variable that no rung
+  writes **keeps the forced value**.
+- Timer and counter members (`t1.Q`, `c1.CV`) cannot be forced.
+
+The tags are written through `POST .../run/writes`. While the run drives hardware (`armed`), a new force (`P.force.v`
+not 0) is refused. A release (`P.force.v` = 0) is always taken. No force can be on in an armed run, so a write to
+`P.forceval.v` alone changes nothing there and is taken. After Disarm, forces are taken again. The tags exist for the
+run only (`check`, `bundle`, `simulate` and the tags list of a stopped diagram do not show them), and forces are not
+saved in the diagram.
+
+In the drawing of a live run, clicking a contact or a coil forces its variable to the opposite of what it reads now.
+Clicking a forced one flips the forced value (it stays forced). The orange `F` beside it (and its dashed orange symbol,
+readable in greyscale as the `F`) releases it with `force = 0`. A coil's fill still shows the power into it, not the
+forced value: the tooltip gives the value. "Clear all forces" in the dialog writes `force = 0` for
+every variable of the block. The live panel shows how many forces are on ("3 forced") with its own "Clear all forces",
+so you see them with the dialog closed. The gestures are `forceWrites`, `clearWrites` and `clearAllWrites` in
+`studio/web/src/ladder.ts`. The writes go through the same `run/writes` call as the live controls, and a refusal is
+shown in the dialog's status line or the event log.
 
 ## Example: tank start/stop
 

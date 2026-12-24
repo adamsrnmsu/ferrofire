@@ -1296,7 +1296,7 @@ impl Model {
         Model::load_for(yaml, dir, false)
     }
 
-    /// `load_in` for a studio run: each plc input also gets the force tags `<block>.force.<var>` and
+    /// `load_in` for a studio run: each plc variable also gets the force tags `<block>.force.<var>` and
     /// `<block>.forceval.<var>`.
     pub fn load_for_run(yaml: &str, dir: Option<&Path>) -> Result<Model, String> {
         Model::load_for(yaml, dir, true)

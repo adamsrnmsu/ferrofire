@@ -371,13 +371,23 @@ describe("ladder dialog", () => {
       await click(button("Clear all forces"));
       expect(sentWrites()).toEqual([{ "plc1.force.start": 0, "plc1.force.stop": 0 }]);
     });
-    it("a refused write shows its reason; a non-input says why", async () => {
-      set({ vars, rungs: [[{ contact: "motor" }, { coil: "motor" }]] }, true);
-      h.state.run = { values: { "plc1.force.start": 0 }, ladder: { "plc1.motor": 0 } };
+    it("a click on a coil forces its variable; its F says a release may keep the value", async () => {
+      running({ "plc1.motor": 1 }, { "plc1.force.motor": 0 });
       await mount();
-      expect(host.querySelector('[data-path="r0.0"] title')!.textContent).toBe("Only inputs (%I) can be forced");
-      await click(forceHit("r0.0"));
-      expect(w.writes).toEqual([]);
+      await click(forceHit("r0.1"));
+      expect(sentWrites()).toEqual([{ "plc1.force.motor": 1, "plc1.forceval.motor": 0 }]);
+      running({}, { "plc1.force.motor": 1, "plc1.force.start": 1 });
+      await mount();
+      const title = (v: string) => host.querySelector(`[aria-label="Release force on ${v}"] title`)!.textContent;
+      expect(at("r0.1").querySelector(".sym.forced")).not.toBeNull();
+      expect(title("motor")).toContain("keeps this value");
+      expect(title("start")).toBe("Release the force");
+    });
+    it("no click target without force tags", async () => {
+      set({ vars, rungs: [[{ contact: "t1.Q" }, { coil: "motor" }]] }, true);
+      h.state.run = { values: { "plc1.force.start": 0 }, ladder: {} };
+      await mount();
+      expect(host.querySelector(".forcehit")).toBeNull();
     });
     it("write refusals are shown", async () => {
       running({});

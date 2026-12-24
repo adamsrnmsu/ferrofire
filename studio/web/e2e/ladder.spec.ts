@@ -131,12 +131,17 @@ test("force an input mid-run: F shows and the coil lights; clear it", async ({ p
   await expect(svg.getByRole("button", { name: "Release force on start" })).toBeVisible();
   await expect(svg.locator("ellipse.coilbody.on")).toHaveCount(1);
   await svg.screenshot({ path: "test-results/ladder-forced.png" });
-  // the motor contact is an output: not forcible, and the tooltip says why
-  await expect(svg.locator('g[data-path="r0.0.1.0"] title')).toHaveText("Only inputs (%I) can be forced");
   await svg.getByRole("button", { name: "Release force on start" }).click();
   await expect(svg.locator("g.fmark")).toHaveCount(0);
+  // a coil forces too: the alarm output, read as on
+  await svg.locator('g[data-path="r1.2"] .forcehit').click();
+  await expect(svg.getByRole("button", { name: "Release force on alarm" })).toBeVisible();
+  // with the dialog closed the live panel counts it and clears it
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.locator(".pill.forced")).toHaveText("1 forced");
   await page.getByRole("button", { name: "Clear all forces" }).click();
-  await expect(svg.locator("g.fmark")).toHaveCount(0);
+  await expect(page.locator(".pill.forced")).toHaveCount(0);
+  expect((await request.delete(base, { headers: json })).ok()).toBeTruthy();
 });
 
 test("export a program and import it back; a file outside the subset is refused", async ({ page, request }) => {

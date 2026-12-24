@@ -85,9 +85,9 @@ golden-analyze-committed:  # the two offline Q-limited analysis, PTDF and short 
 	uv run --python 3.11 --with PYPOWER==5.1.19 --with 'numpy<2' --with 'scipy<1.14' python -I -W ignore tests/golden/gen_ptdf.py pypower tests/golden/committed case9 case14
 	uv run --python 3.11 --with pandapower==3.5.6 --with numpy==2.4.6 --with scipy==1.17.1 --with pandas==2.3.3 python -I -W ignore tests/golden/gen_analyze.py pandapower tests/golden/committed case9 case14
 	uv run --python 3.11 --with pandapower==3.5.6 --with numpy==2.4.6 --with scipy==1.17.1 --with pandas==2.3.3 python -I -W ignore tests/golden/gen_sc.py pandapower tests/golden/committed case9 case14
-golden-cpf-committed:  # the PV and QV goldens (case9, case14) from MATPOWER 8.1 runcpf in GNU Octave -> tests/golden/committed (commit the result; needs docker and network)
+golden-cpf-committed: golden  # the PV and QV goldens (case9..case300) from MATPOWER 8.1 runcpf in GNU Octave -> tests/golden/committed (commit the result; needs docker and network)
 	tools/golden-cpf.sh
-golden-opf-committed:  # the DC OPF and MIPS goldens (case9, case14, the t_mips problems) from MATPOWER 8.1 rundcopf, mips and qps_mips in GNU Octave -> tests/golden/committed (commit the result; needs docker and network)
+golden-opf-committed: golden  # the DC and AC OPF and MIPS goldens (case9..case300, the t_mips problems) from MATPOWER 8.1 rundcopf, mips and qps_mips in GNU Octave -> tests/golden/committed (commit the result; needs docker and network)
 	tools/golden-opf.sh
 test: golden image src-free   # unit + integration tests in the container with cargo-nextest, every test at once (no cargo needed on the host)
 	$(IN) cargo nextest run --no-fail-fast

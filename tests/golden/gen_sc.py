@@ -10,7 +10,8 @@ Sets the defaults of sc.rs on the net:
   line r0 = 3 r, x0 = 3 x, c0 = c;
   trafo sn_mva = baseMVA (vk_percent and vkr_percent rescaled to it), vk0 = vk, vkr0 = vkr, mag0_percent 100, mag0_rx 0,
   si0_hv_partial 0.9, vector_group YNyn.
-Every sgen is set out of service. A case with an impedance element, two generators on one bus or a generator on a PQ bus is
+Every sgen is set out of service. An impedance element (a branch with TAP 0 between two base voltages) becomes a transformer,
+as in sc.rs. A case with two generators on one bus or a generator on a PQ bus is
 skipped with a printed line. Runs calc_sc(case="max", fault="3ph") and fault="1ph" for four variants:
   default; dyn (every transformer Dyn); ynd (every transformer YNd);
   custom (grid 5000 MVA, rx 0.2, x0x 2, r0x0 0.2; the generator on the lowest bus number: xdss 0.15, rdss 0.01 pu, sn 250 MVA,
@@ -37,14 +38,31 @@ def num(x):
     return float(x) if math.isfinite(x) else None
 
 
+def impedance_to_trafo(net, ppc):
+    """from_ppc makes an impedance element of a branch with TAP 0 between two base voltages. For sc.rs, as in IEC 60909, such
+    a branch is a transformer (ratio 1, K_T, a vector group), so it becomes one here. Its charging is dropped: neither side
+    uses it in a transformer."""
+    lb = net._from_ppc_lookups["branch"]
+    vn = net.bus.vn_kv
+    for row in np.flatnonzero((lb.element_type == "impedance").values):
+        f, t, r, x = ppc["branch"][row, :4]
+        hv, lv = (int(t), int(f)) if vn[int(t)] > vn[int(f)] else (int(f), int(t))
+        e = pp.create_transformer_from_parameters(
+            net, hv, lv, sn_mva=ppc["baseMVA"], vn_hv_kv=vn[hv], vn_lv_kv=vn[lv], vkr_percent=100 * r,
+            vk_percent=100 * math.copysign(math.hypot(r, x), x), pfe_kw=0.0, i0_percent=0.0)
+        lb.loc[lb.index[row], ["element_type", "element"]] = "trafo", e
+    net.impedance.drop(net.impedance.index, inplace=True)
+
+
 def prepare(ppc, variant):
     """The net of one variant, with every short circuit parameter set; None when the case is outside the port's roles."""
     net = gp.from_ppc(ppc, f_hz=60)
     S = ppc["baseMVA"]
     gb = ppc["gen"][:, GEN_BUS].astype(int)
     types = dict(zip(ppc["bus"][:, 0].astype(int), ppc["bus"][:, BUS_TYPE]))
-    if len(net.impedance) or len(set(gb)) < len(gb) or any(types[b] == PQ for b in gb):
+    if len(set(gb)) < len(gb) or any(types[b] == PQ for b in gb):
         return None
+    impedance_to_trafo(net, ppc)
     net.sgen["in_service"] = False
     eg = net.ext_grid
     eg["s_sc_max_mva"], eg["rx_max"], eg["x0x_max"], eg["r0x0_max"] = 10000.0, 0.1, 1.0, 0.1
@@ -115,7 +133,7 @@ for name in cases:
             "z0": [[num(z.real), num(z.imag)] if g else None for z, g in zip(z0, grounded)],
         }
     if not variants:
-        print("sc golden: skipped", name, "(an impedance element, two generators on a bus or a generator on a PQ bus)")
+        print("sc golden: skipped", name, "(two generators on a bus or a generator on a PQ bus)")
         continue
     json.dump({"case": name, "tools": {"pandapower": gp.TOOL}, "variants": variants}, open(os.path.join(out, "sc_" + name + ".json"), "w"))
     print("sc golden (pandapower) written for", name, "to", out)

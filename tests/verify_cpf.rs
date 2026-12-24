@@ -1,17 +1,18 @@
 //! PV and QV curves (`cpf::pv_curve`, `cpf::qv_curve`) against MATPOWER 8.1 `runcpf` (legacy core) and a MATPOWER power
-//! flow sweep, run in GNU Octave by `make golden-cpf-committed` (tests/golden/gen_cpf.m) on the committed case9 and case14.
-//! A missing golden is a failure, not a skip.
+//! flow sweep, run in GNU Octave by `make golden-cpf-committed` (tests/golden/gen_cpf.m) on case9 to case300 (case9 and
+//! case14 committed, the others from `make golden`). A missing golden is a failure, not a skip.
 use ferrofire::power::case::*;
 use ferrofire::power::cpf::*;
 use ferrofire::power::pf::{runpf, Opts};
 use serde_json::Value;
 use std::path::PathBuf;
 
-const CASES: [&str; 2] = ["case9", "case14"];
+const CASES: [&str; 6] = ["case9", "case14", "case30", "case57", "case118", "case300"];
 /// PV points: MATPOWER and this port take the same steps, so each `lam` and `vm` must agree to the corrector tolerance
-/// (measured 3.1e-15, case14 lam).
+/// (measured 1.5e-13, case300).
 const PV_GATE: f64 = 1e-6;
-/// QV q_mvar, MVAr: 10x the largest difference measured over both cases.
+/// QV q_mvar, MVAr: 10x the largest difference measured over case9 and case14; the four larger cases stay under it
+/// (measured 4.0e-12, case30).
 const QV_GATE: f64 = 2.7e-11; // measured 2.67e-12 (case9)
 
 fn dir() -> PathBuf {
@@ -26,7 +27,12 @@ fn golden(c: &str) -> Value {
     .unwrap()
 }
 fn case_of(c: &str) -> Case {
-    load_file(&dir().join(format!("{c}.py"))).unwrap()
+    // case9 and case14 are committed, `make golden` copies the others from PYPOWER
+    let d = match c {
+        "case9" | "case14" => dir(),
+        _ => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/golden"),
+    };
+    load_file(&d.join(format!("{c}.py"))).unwrap()
 }
 fn nums(v: &Value) -> Vec<f64> {
     v.as_array()
@@ -69,7 +75,15 @@ fn pv_matches(c: &str) {
     assert_eq!(pv.lam.len(), lam.len(), "{c}: point count");
     let d = worst(&pv.lam, &lam);
     assert!(d <= PV_GATE, "{c}: lam off by {d:e}");
-    for (i, row) in g["pv"]["vm"].as_array().unwrap().iter().enumerate() {
+    // the larger cases keep the points `vm_points`, the small ones every point
+    let rows = g["pv"]["vm"].as_array().unwrap();
+    let at: Vec<usize> = match g["pv"].get("vm_points") {
+        Some(v) => nums(v).iter().map(|&x| x as usize).collect(),
+        None => (0..lam.len()).collect(),
+    };
+    assert_eq!(rows.len(), at.len(), "{c}: vm rows");
+    assert_eq!(at.last(), Some(&(lam.len() - 1)), "{c}: the nose row");
+    for (&i, row) in at.iter().zip(rows) {
         let d = worst(&pv.vm[i], &nums(row));
         assert!(d <= PV_GATE, "{c}: vm at point {i} off by {d:e}");
     }
@@ -93,6 +107,26 @@ fn pv_matches_matpower_case14() {
     pv_matches("case14");
 }
 
+#[test]
+fn pv_matches_matpower_case30() {
+    pv_matches("case30");
+}
+
+#[test]
+fn pv_matches_matpower_case57() {
+    pv_matches("case57");
+}
+
+#[test]
+fn pv_matches_matpower_case118() {
+    pv_matches("case118");
+}
+
+#[test]
+fn pv_matches_matpower_case300() {
+    pv_matches("case300");
+}
+
 fn qv_matches(c: &str) -> f64 {
     let g = &golden(c)["qv"];
     let bus = format!("bus-{}", g["bus"].as_i64().unwrap());
@@ -107,7 +141,9 @@ fn qv_matches(c: &str) -> f64 {
         .min_by(|&a, &b| qv.q_mvar[a].total_cmp(&qv.q_mvar[b]))
         .unwrap();
     assert_eq!((qv.q_min_mvar, qv.v_at_q_min), (qv.q_mvar[lo], qv.v[lo]));
-    assert!(qv.min_found && lo > 0);
+    // the Q minimum is inside the sweep, or at its lowest voltage and not found (case30, case118, case300)
+    assert_eq!(qv.min_found, lo > 0, "{c}");
+    assert_eq!(lo > 0, matches!(c, "case9" | "case14" | "case57"), "{c}");
     worst(&qv.q_mvar, &nums(&g["q_mvar"]))
 }
 
@@ -121,6 +157,30 @@ fn qv_matches_matpower_case9() {
 fn qv_matches_matpower_case14() {
     let d = qv_matches("case14");
     assert!(d <= QV_GATE, "case14: q_mvar off by {d:e}");
+}
+
+#[test]
+fn qv_matches_matpower_case30() {
+    let d = qv_matches("case30");
+    assert!(d <= QV_GATE, "case30: q_mvar off by {d:e}");
+}
+
+#[test]
+fn qv_matches_matpower_case57() {
+    let d = qv_matches("case57");
+    assert!(d <= QV_GATE, "case57: q_mvar off by {d:e}");
+}
+
+#[test]
+fn qv_matches_matpower_case118() {
+    let d = qv_matches("case118");
+    assert!(d <= QV_GATE, "case118: q_mvar off by {d:e}");
+}
+
+#[test]
+fn qv_matches_matpower_case300() {
+    let d = qv_matches("case300");
+    assert!(d <= QV_GATE, "case300: q_mvar off by {d:e}");
 }
 
 #[test]

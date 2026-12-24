@@ -1,8 +1,8 @@
 % DC OPF and MIPS goldens for tests/verify_mips.rs and tests/verify_opf.rs from MATPOWER 8.1 (legacy core). Run by
 % tools/golden-opf.sh in the ff-octave container: MATPOWER at /mp (read-only), the committed cases at /cases, output to /out.
 % OPF: rundcopf with MIPS on case9 and case14, case9 with one meshed branch rated below its flow (congested) and case9 with
-% an angle limit on one meshed branch. AC OPF: runopf (MIPS, opf.violation default) on case9 and case14, case9 with a
-% binding branch MVA limit, voltage limit, angle limit, Q and lower voltage limits, and with a dispatchable load and reactive power costs. MIPS: the problems of t_mips.m through mips and of t_qps_mips.m through qps_mips,
+% an angle limit on one meshed branch, and case30, case57, case118 and case300 as they are. AC OPF: runopf (MIPS, opf.violation default) on case9 and case14, case9 with a
+% binding branch MVA limit, voltage limit, angle limit, Q and lower voltage limits, and with a dispatchable load and reactive power costs, and on case30, case57, case118 and case300. MIPS: the problems of t_mips.m through mips and of t_qps_mips.m through qps_mips,
 % plus problems that reach the iteration limit and the step size limit.
 1;
 
@@ -302,6 +302,13 @@ r = runopf(m, mpopt);
 assert(r.success && r.gen(4, PG) < -1 && r.gen(4, PG) > -39);
 assert(abs(r.gen(4, QG) - r.gen(4, PG) / 2) < 1e-6);
 write_acopf('case9_load', r, '{"load_bus": 5, "pmin": -40, "qmin": -20, "price": 27, "qcost": [0.01, 0.5, 2]}');
+
+% The larger cases as PYPOWER ships them, DC and AC, no edits.
+for c = {'case30', 'case57', 'case118', 'case300'}
+  m = loadcase(sprintf('/cases/ff_%s.m', c{1}));
+  write_opf(c{1}, rundcopf(m, mpopt), 'null');
+  write_acopf(c{1}, runopf(m, mpopt), 'null');
+end
 
 p = {};
 [x, f, s, out, lam] = mips(@(x)f2(x), [-1.9; 2]);

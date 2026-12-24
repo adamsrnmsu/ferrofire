@@ -117,7 +117,7 @@ defines (field-device-spec.md, 3.1.1):
   any other word is a load error). A JSON number is the shortest that reads back as the same value, not six decimals, and a
   value JSON cannot hold (not finite) goes as `null`, which a receiver refuses. A key or endpoint the JSON lacks is a startup error naming it. The check runs after the federate has joined the broker (the federate is created from the JSON first), so start the broker first: with none running you wait about 20 s for "Unable to connect to broker" and never see the map error.
 - **Pace.** `realtime` sets the HELICS realtime flag whatever the JSON says, so the device cannot run ahead of the wall clock and,
-  being time-regulating, the physics cannot be granted past an RTU's next request. `rt_lag`, `rt_lead` come from the JSON; the shipped
+  being time-regulating, the physics cannot be granted past an RTU's next request (unless the physics is real time too, see "A dead RTU"). `rt_lag`, `rt_lead` come from the JSON; the shipped
   examples set both to 0.2 and ferrofire logs the effective values at start. The period is the JSON's `period`, else
   `cycle-time / 1000` seconds. There is no end time: the device runs until SIGINT/SIGTERM (which finalize the federate), a federate
   error, or the federation closing. A missed grant is not replayed: one send pass, and a warning at most every 10 s.
@@ -139,8 +139,38 @@ defines (field-device-spec.md, 3.1.1):
 - **Several devices from one JSON.** `--helics-name NAME` and `--helics-broker ADDR` (and `--helics-lib`) rewrite `name` and the
   broker address in a private copy of a JSON config (not TOML), so ten devices can share one template; filter `sourcetargets` must
   then use names that survive the rename (global names, or one JSON per device).
-- **A stalled federate holds the others back.** HELICS does not tell peers that a federate left, and a stalled RTU holds the
-  physics; a clean stop finalizes the federate. There is no watchdog yet.
+- **A stalled federate holds the others back.** HELICS does not tell peers that a federate left, and a stalled or killed RTU
+  holds the physics. A clean stop finalizes the federate. ferrofire has no watchdog. See the next section.
+
+### A dead RTU: real time on the physics
+
+This is opt-in. Set these keys in the physics federate's JSON (`qa/bench/helics/physics-rt.json`):
+
+```json
+"realtime":true,"rt_lag":0.5,"rt_lead":0.2
+```
+
+HELICS then grants the physics a time when it is `rt_lag` late, even if an RTU has not asked for one. HELICS 3.6.1 also accepts
+the key `real_time`. Measured with `make helics` and longer runs by hand (HELICS 3.6.1, zmq core, one host):
+
+| physics JSON | rtu1 | physics clock | what rtu2 serves |
+|---|---|---|---|
+| `physics.json` | `kill -9` or SIGSTOP | stops, still stopped after 60 s, nothing in the broker log | stops |
+| `physics-rt.json` | SIGSTOP | 1.00 s per s | 1.00 s per s for 540 s, and its commands still arrive |
+| `physics-rt.json` | `kill -9` | 1.00 s per s | **stops after about 6 to 12 s, and its commands no longer arrive** |
+
+So this setting covers a stalled RTU. It does **not** cover a killed RTU: the physics runs on, but the other RTUs serve old values.
+The reason is not known. A restart of the whole federation is the way back.
+
+Other limits:
+
+- A run is not deterministic after a forced grant.
+- The dead RTU's last command stays in effect.
+- libhelics logs a `forced Granted Time` warning at every forced grant, here about 10 per second.
+- Do not use it with `<pace>latest</pace>`: the physics is then held to the wall clock.
+- The keys go in the JSON, so this needs the `config:` form.
+- A stalled RTU that runs again (SIGCONT, after 63 s, one run) rejoins. It serves the current clock and its commands reach the
+  physics again.
 
 ## Endpoints and filters
 

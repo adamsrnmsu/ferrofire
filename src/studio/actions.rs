@@ -215,7 +215,7 @@ pub(crate) fn load_source(s: &Source, dir: &Path) -> Result<Model, Issue> {
     load_source_as(s, dir, false)
 }
 
-/// `load_source` for a studio run: a diagram's plc inputs also carry force tags.
+/// `load_source` for a studio run: a diagram's plc variables also carry force tags.
 pub(crate) fn load_source_for_run(s: &Source, dir: &Path) -> Result<Model, Issue> {
     load_source_as(s, dir, true)
 }

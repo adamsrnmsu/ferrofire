@@ -1036,9 +1036,7 @@ mod tests {
     #[test]
     fn disarm_waits_for_a_device_that_is_down_but_not_for_ever() {
         // nothing listens: 3 outputs, 100 ms requests, so up to (3 + 2) x 100 ms
-        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = dead.local_addr().unwrap().port();
-        drop(dead);
+        let port = crate::test_ports::free_port();
         let points = (0..3)
             .map(|i| out(Table::Holding, i, Ty::U16, 0.0))
             .collect();

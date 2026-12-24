@@ -68,7 +68,7 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/import` | `{name, format, text}` (`py` or `m`) | `{rev, warnings}` |
 | `GET /api/bundles/{file}` | | the executable |
 | `POST /api/diagrams/{name}/run` | `{publish_ms?, hardware?}` | `{tags}`: starts a live run (see below; `hardware: true` drives the diagram's hardware blocks, see "Hardware mode"); 409 if it already runs or four are going, 422 `{error, issues}` if it does not load |
-| `POST /api/diagrams/{name}/run/writes` | `{writes: [{tag, value}]}` | `{refused: [{tag, reason}]}`; 404 if not running; a run's tag list also holds `<plc>.force.<var>` and `<plc>.forceval.<var>` for every `%I` variable of a plc block, declared only when compiled for a run (not by `tags`, `check`, `bundle` or `simulate`), see [Ladder logic](ladder.md) |
+| `POST /api/diagrams/{name}/run/writes` | `{writes: [{tag, value}]}` | `{refused: [{tag, reason}]}`; 404 if not running; a run's tag list also holds `<plc>.force.<var>` and `<plc>.forceval.<var>` for every variable of a plc block, declared only when compiled for a run (not by `tags`, `check`, `bundle` or `simulate`), see [Ladder logic](ladder.md) |
 | `POST /api/diagrams/{name}/run/disarm` | | `{}`: writes every hardware output its `safe` value and stops writing, the run goes on; 404 if not running |
 | `POST /api/diagrams/{name}/analyze/power` | `{n1?, budget_s?}` | the power report of the live run, plus `n1` when asked, see [Analyze: Power](#analyze-power) |
 | `POST /api/diagrams/{name}/analyze/fixes` | `{edits?, budget_s?}` | ranked fixes for each problem of the live power case, see [Analyze: Fix suggestions](#analyze-fix-suggestions) |
@@ -295,9 +295,11 @@ live. Keys and buttons stop at the dialog so Delete does not delete the block on
 of a branch can lie on top of each other (the one before a parallel and the first of its legs); a click takes the top
 one, the arrow keys reach both.
 
-While a run is live the same dialog forces inputs: click a contact to force it to the opposite of its reading, click a
-forced contact to flip the forced value, click the `F` beside it to release it, or press "Clear all forces"; a contact
-on a non-input says why it cannot be forced. The toolbar also has Import (a TC6 `.xml` file, one `import_tc6` op; on a
+While a run is live the same dialog forces variables: click a contact or coil to force it to the opposite of its reading,
+click a forced one to flip the forced value, click the `F` beside it to release it, or press "Clear all forces". A set or
+reset bit, a MOVE or MATH target while its box does not write, or a variable that no rung writes keeps the forced value
+after the release. The live panel counts the forces that
+are on and clears them all. A run that drives hardware takes no new force (see [Ladder logic](ladder.md)). The toolbar also has Import (a TC6 `.xml` file, one `import_tc6` op; on a
 refusal the dialog shows `<file> is outside the supported ladder subset: <importer message>` and nothing changes; a file
 with one LD pou replaces the program the dialog shows, which the block runs, and Undo restores it; a file with several
 opens the first and the status line says which program the block runs and how to switch) and Export (downloads `<program>.xml`). Import is off while a run
