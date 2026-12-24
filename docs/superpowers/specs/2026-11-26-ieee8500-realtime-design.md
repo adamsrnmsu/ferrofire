@@ -118,7 +118,7 @@ EMT, IEC 61850 Sampled Values, waveforms and hardware in the loop are out of sco
   - Below Vminpu, current falls linearly down to Vlowpu.
   - Constant impedance outside those limits.
   - The simpler flat version is wrong by 3e-3 to 1e-2 pu once loads fall below 0.88 (measured).
-- **Iteration cap:** 20 per step. Unfinished work carries to the next step, and the `converged` tag reads false until
+- **Iteration cap:** 30 per step (20 until 2026-12-24: 4 of 14,772 switch ticks of the 8500 need up to 26). Unfinished work carries to the next step, and the `converged` tag reads false until
   it finishes.
 - **Dead sections:** an isolated section with no source must not make the matrix singular. The builder chooses how:
   a tiny shunt as OpenDSS uses, or island detection that zeroes the section. Voltages there read 0.

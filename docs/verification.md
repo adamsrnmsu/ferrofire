@@ -255,8 +255,8 @@ off after control-chosen taps).
 | Capacitor and switch restamps | independent reference | every event against OpenDSS (worst 2.35e-4 pu) | run by hand |
 | Published tag derivation | independent reference | 367,792 tags against OpenDSS COM calls, 0 off | run by hand; per-event tags are not checked |
 | Reference solution used as oracle | trusted oracle | OpenDSS 0.7.0 at 1e-8, data pinned at dss-extensions/electricdss-tst 3b20839 | run by hand |
-| Time-dependent behaviour (dt, controls) | none | timing only, "pass rule NOT met" on the bench | none; controls are not modelled |
-| Performance prediction | regression pin | prediction 11.2 ms against a measured worst p99 of 10.6 ms (IEEE 8500, quiet host). The longest single tick was 12.9 to 17.3 ms in five runs. In the three runs that list the ticks, it was another tick each time | run by hand |
+| Time-dependent behaviour (dt, controls) | none | timing only; the bench meets its pass rule | none; controls are not modelled |
+| Performance prediction | regression pin | prediction 12.4 ms against a measured worst p99 of 10.6 ms (IEEE 8500, quiet host, iteration cap 30). The longest single tick was 12.9 to 17.3 ms in six runs. In the three runs that list the ticks, it was another tick each time | run by hand |
 
 ## Known differences
 

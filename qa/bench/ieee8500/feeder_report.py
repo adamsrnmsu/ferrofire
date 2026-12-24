@@ -34,15 +34,15 @@ for c in b["classes"]:
     L.append(f"| {c['name']} | {c['ticks']:,} | {f(c['p50_ms'], 3)} | {f(c['p99_ms'], 3)} | {f(c['max_ms'], 3)} | {c['non_converged']} | {c['bytes_per_publish']:,.0f} | {c['datagrams_per_publish']:,.1f} |")
 worst = max(c["max_ms"] for c in b["classes"] if c["name"] != "cold")
 p99 = max(c["p99_ms"] for c in b["classes"] if c["name"] != "cold")
-L += ["", f"- Most iterations of one solve step: {b['max_iterations']} (cap 20). Largest lag a real-time engine would build up over all ticks in order: {f(b['lag_ms'], 3)} ms.",
+L += ["", f"- Most iterations of one solve step: {b['max_iterations']} (cap 30). Largest lag a real-time engine would build up over all ticks in order: {f(b['lag_ms'], 3)} ms.",
       f"- **Pass rule: {'met' if b['pass'] else 'NOT met'}.**"]
 if not b["pass"]:
     bad = [c["name"] for c in b["classes"] if not (c["max_ms"] < dt * 0.5 and c["p99_ms"] < dt * 0.25 and (c["name"] == "cold" or c["non_converged"] == 0))]
     miss = ", ".join(f"{c['name']} p99 {f(c['p99_ms'])} ms" for c in b["classes"] if c["p99_ms"] >= dt * 0.25)
     L.append(f"  Failing classes: {', '.join(bad)}. Misses against p99 {f(dt * 0.25)} ms: {miss or 'none'}; worst non-cold max {f(worst, 1)} ms against {f(dt * 0.5)} ms. A miss is reported as measured; moving the solve to a worker thread is phase 7's first step.")
-    L.append("  A non-converged tick is a solve step that hit the 20-iteration cap: it carries on from where it stopped on the next tick (`converged` false meanwhile), so it is a late answer, not a wrong one.")
+    L.append("  A non-converged tick is a solve step that hit the 30-iteration cap: it carries on from where it stopped on the next tick (`converged` false meanwhile), so it is a late answer, not a wrong one.")
 L += ["", "## ahead-of-time prediction (`ferrofire check data/models/ieee8500.yaml`)", "", "```", check, "```", "",
-      f"Measured worst p99 of the non-cold classes: {f(p99, 1)} ms. The prediction is one refactor (the dead-section search is not in it, and costs little) + 20 iterations + one derive + one "
+      f"Measured worst p99 of the non-cold classes: {f(p99, 1)} ms. The prediction is one refactor (the dead-section search is not in it, and costs little) + 30 iterations + one derive + one "
       "publish tick. It says what a busy tick costs and is not an upper bound, so it is compared with p99 and not with "
       f"the longest tick ({f(worst, 1)} ms here), which host jitter moves from run to run.", ""]
 pm = re.search(r"predicted worst tick ([0-9.]+) ms", check)
