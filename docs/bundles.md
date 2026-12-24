@@ -7,7 +7,7 @@ command line that goes with them.
 ## What is in the file
 
 The file is the ferrofire executable followed by the model, and by any case files the model names (a power-flow `case` file, for
-example). A trailer at the end holds the payload's length and its SHA-256 checksum. At start the executable reads the trailer. If the
+example). For a diagram, that is the file of its [`feeder` block](studio.md#feeder-block). A trailer at the end holds the payload's length and its SHA-256 checksum. At start the executable reads the trailer. If the
 length or checksum does not hold it refuses to run, so a damaged copy never runs a partial model.
 
 At start the bundled model is written to a temporary folder named `ferrofire-bundle-<checksum>`, and the provider runs from there. It is

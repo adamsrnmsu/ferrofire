@@ -253,7 +253,7 @@ const fn block(
     }
 }
 
-static REGISTRY: [BlockType; 53] = [
+static REGISTRY: [BlockType; 54] = [
     BlockType {
         name: "constant",
         group: "signal",
@@ -523,6 +523,18 @@ static REGISTRY: [BlockType; 53] = [
         "A load on a bus, with real and reactive power.",
         &[T, opt_in("p"), opt_in("q"), out("p"), out("q")],
         &[opt_const("p_mw"), opt_const("q_mvar")],
+    ),
+    block(
+        "feeder",
+        "power",
+        "An unbalanced distribution feeder read from a feeder file; it publishes the feeder's own tags and has no ports.",
+        &[],
+        &[
+            spec("file", true, ParamKind::Text),
+            opt_const("vmin"),
+            opt_const("vmax"),
+            opt_const("max_interval"),
+        ],
     ),
     block(
         "system_frequency",
@@ -1293,6 +1305,7 @@ fn empty_doc(d: &Diagram) -> Doc {
         kinds: vec![],
         edges: vec![],
         driven: vec![],
+        feeder_block: None,
     }
 }
 

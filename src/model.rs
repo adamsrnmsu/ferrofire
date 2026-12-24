@@ -268,7 +268,7 @@ struct PointDef {
     expr: Option<Src>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PowerDef {
     case: Option<String>,
@@ -376,6 +376,10 @@ struct Doc {
     /// Version 2 only: each edge contact's memory.
     #[serde(skip)]
     edges: Vec<EdgeMem>,
+    /// Version 2 only: the diagram's `feeder` block. Its tags are known only from its file, so they are published
+    /// after `publish_order`.
+    #[serde(skip)]
+    feeder_block: Option<String>,
 }
 fn one() -> usize {
     1
@@ -1020,13 +1024,19 @@ fn build_power(
     let Some(pd) = &doc.power else {
         return Ok(None);
     };
+    // a feeder diagram's errors name its block, so the canvas can mark it
+    let at = |e: String| match &doc.feeder_block {
+        Some(id) => format!("block {id}: {e}"),
+        None => e,
+    };
     let p = match &pd.feeder {
-        Some(f) => power_feeder(pd, f, dir)?,
+        Some(f) => power_feeder(pd, f, dir).map_err(at)?,
         None => power_balanced(pd, dir)?,
     };
     let slots = (0..p.n_tags())
         .map(|i| syms.add(p.tag_name(i), "power tag"))
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<_, _>>()
+        .map_err(at)?;
     let island_slots = (p.island_symbols().iter())
         .map(|n| syms.add(n, "island symbol"))
         .collect::<Result<_, _>>()?;
@@ -1274,14 +1284,22 @@ fn build_published(
         };
         published.push((n.clone(), o.ty, s));
     }
-    if let Some(p) = power {
-        for (i, &s) in p.slots.iter().enumerate() {
-            published.push((p.pw.tag_name(i).to_string(), p.pw.tag_kind(i), s));
-        }
-    }
+    let tags = power.into_iter().flat_map(|p| {
+        (p.slots.iter().enumerate())
+            .map(|(i, &s)| (p.pw.tag_name(i).to_string(), p.pw.tag_kind(i), s))
+    });
     match &doc.publish_order {
-        Some(order) => reorder(published, order),
-        None => Ok(published),
+        Some(order) if doc.feeder_block.is_some() => {
+            Ok(reorder(published, order)?.into_iter().chain(tags).collect())
+        }
+        Some(order) => {
+            published.extend(tags);
+            reorder(published, order)
+        }
+        None => {
+            published.extend(tags);
+            Ok(published)
+        }
     }
 }
 

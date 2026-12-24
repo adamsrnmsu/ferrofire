@@ -125,7 +125,7 @@ Devices are driven only by `ferrofire run` (add `--no-hardware` to leave them al
 
 ## Feeder models
 
-`power: {feeder: PATH}` runs an unbalanced distribution feeder exported by `tools/dss-export` (OpenDSS, used at authoring time only) in pybennu's OpenDSS tag names. It is exclusive with `case` and `inline`, and none of `islands`, `dc_fallback`, `enforce_q_lims`, `ramp` or `tags` applies.
+`power: {feeder: PATH}` runs an unbalanced distribution feeder exported by `tools/dss-export` (OpenDSS, used at authoring time only) in pybennu's OpenDSS tag names. It is exclusive with `case` and `inline`, and none of `islands`, `dc_fallback`, `enforce_q_lims`, `ramp` or `tags` applies. A block diagram does the same with the [`feeder` block](studio.md#feeder-block).
 
 `power.vmin` and `power.vmax` set the voltage limits in per unit for the feeder report in Studio. Each key is optional. The defaults are ANSI C84.1 Range A: `vmin` 0.95 and `vmax` 1.05. Both must be finite after the defaults fill in, and `0 < vmin < vmax`. A balanced case refuses both keys, because it uses the VMIN and VMAX of each bus.
 

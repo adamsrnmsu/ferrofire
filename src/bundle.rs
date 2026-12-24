@@ -87,13 +87,15 @@ fn place(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
     })
 }
 
+/// Whether `name` is a relative path of plain components only (no `..`, no `.`, not absolute, not empty).
+pub(crate) fn plain_relative(name: &str) -> bool {
+    !name.is_empty()
+        && (Path::new(name).components()).all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
 /// A relative path that stays under its directory.
 fn safe_name(name: &str) -> Result<(), String> {
-    let p = Path::new(name);
-    let plain = p
-        .components()
-        .all(|c| matches!(c, std::path::Component::Normal(_)));
-    if name.is_empty() || !plain {
+    if !plain_relative(name) {
         return Err(format!(
             "bundle: `{name}` is not a relative path inside the model's directory"
         ));
@@ -101,8 +103,12 @@ fn safe_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `power: case:` and `power: feeder:` names in a v1 model; a v2 diagram has none.
+/// The files a model names: `power: case:` and `power: feeder:` of a v1 model, the `feeder` block's `file` of a diagram.
 fn case_files(yaml: &str) -> Result<Vec<String>, String> {
+    // a v1 model does not parse as a diagram
+    if let Ok(d) = crate::model::diagram::parse(yaml) {
+        return Ok(feeder_files(&d));
+    }
     #[derive(serde::Deserialize)]
     struct Power {
         case: Option<String>,
@@ -119,6 +125,17 @@ fn case_files(yaml: &str) -> Result<Vec<String>, String> {
         .flat_map(|p| [p.case, p.feeder])
         .flatten()
         .collect())
+}
+
+fn feeder_files(d: &crate::model::diagram::Diagram) -> Vec<String> {
+    use crate::model::diagram::Param;
+    (d.blocks.iter())
+        .filter(|b| b.ty == "feeder" && !b.disabled)
+        .filter_map(|b| match b.params.get("file") {
+            Some(Param::Text(f)) => Some(f.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn le_u64(b: &[u8]) -> u64 {

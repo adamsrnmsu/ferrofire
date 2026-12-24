@@ -1342,3 +1342,132 @@ fn rejects_bad_vessels() {
     let e = err(&doc(&[v(ok), c("c")].join(","), &w("c.out", "v.open3")));
     assert!(e.contains("v.open3") && e.contains("no port"), "{e}");
 }
+
+// ---- the feeder block ---------------------------------------------------------------------------------------------
+
+/// A folder holding the committed IEEE 13 feeder file as `ieee13.feeder.json`, beside the `ieee13` template model.
+fn feeder_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("diagram-feeder-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let t = ferrofire::templates::find("ieee13").unwrap();
+    ferrofire::templates::write_to(&t, "ieee13", &dir).unwrap();
+    let fx = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/feeder/ieee13.feeder.json");
+    std::fs::copy(fx, dir.join("ieee13.feeder.json")).unwrap();
+    dir
+}
+
+fn feeder(id: &str, extra: &str) -> String {
+    format!("{{id: {id}, type: feeder, params: {{file: ieee13.feeder.json{extra}}}}}")
+}
+
+/// Every published tag with its kind and value.
+fn everything(m: &Model) -> Vec<(String, String, Value)> {
+    let tags: Vec<_> = m
+        .tags()
+        .map(|(n, k)| (n.to_string(), format!("{k:?}")))
+        .collect();
+    (tags.into_iter())
+        .map(|(n, k)| {
+            let v = m.get(&n).unwrap();
+            (n, k, v)
+        })
+        .collect()
+}
+
+#[test]
+fn a_feeder_diagram_publishes_what_the_template_model_publishes() {
+    let dir = feeder_dir("same");
+    let v1 = std::fs::read_to_string(dir.join("ieee13.yaml")).unwrap();
+    let mut a = Model::load_in(&v1, Some(&dir)).unwrap();
+    let v2 = doc(&feeder("f", ""), "").replace("dt: 0.1", "dt: 0.05");
+    let mut b = Model::load_in(&v2, Some(&dir)).unwrap();
+    assert!(a.tags().count() > 100);
+    assert_eq!(everything(&a), everything(&b));
+    let open = [("branch_671692.active".to_string(), Value::Binary(false))];
+    for m in [&mut a, &mut b] {
+        assert!(m.apply_writes(&open).is_empty());
+        for _ in 0..40 {
+            m.step(0.05);
+        }
+    }
+    assert_eq!(a.get("bus_692.voltage_mag_p1"), Some(Value::Analog(0.0)));
+    assert_eq!(everything(&a), everything(&b));
+}
+
+#[test]
+fn a_feeder_diagram_solves_again_after_max_interval() {
+    let dir = feeder_dir("interval");
+    let iterations_after = |extra: &str| {
+        let mut m = Model::load_in(&doc(&feeder("f", extra), ""), Some(&dir)).unwrap();
+        let open = [("branch_671692.active".to_string(), Value::Binary(false))];
+        assert!(m.apply_writes(&open).is_empty());
+        m.step(0.1);
+        let first = m.iterations().unwrap();
+        (0..20).for_each(|_| m.step(0.1));
+        (first, m.iterations().unwrap())
+    };
+    // the periodic solve starts from a solved state, so it takes fewer iterations than the solve after the write
+    let (first, last) = iterations_after("");
+    assert!(last < first, "{first} {last}");
+    let (first, last) = iterations_after(", max_interval: 100");
+    assert_eq!(last, first);
+}
+
+#[test]
+fn a_feeder_diagrams_output_blocks_come_before_the_feeder_tags() {
+    let dir = feeder_dir("order");
+    let blocks = [c("k"), y("o", "one"), feeder("f", "")].join(",");
+    let yaml = doc(&blocks, &w("k.out", "o.in"));
+    let m = Model::load_in(&yaml, Some(&dir)).unwrap();
+    let mut tags = m.tags().map(|t| t.0);
+    assert_eq!(tags.next(), Some("one"));
+    assert!(tags.next().unwrap().starts_with("bus_"));
+    // the internal port of the constant stays unpublished
+    assert!(m.tags().all(|t| t.0 != "k.out"));
+}
+
+#[test]
+fn a_feeder_diagram_is_refused_with_the_block_named() {
+    let dir = feeder_dir("bad");
+    let bad = |blocks: &str, words: &[&str]| {
+        let e = (Model::load_in(&doc(blocks, ""), Some(&dir)).err()).expect("should fail");
+        assert!(words.iter().all(|w| e.contains(w)), "{words:?}: {e}");
+    };
+    let at = |file: &str| format!("{{id: f, type: feeder, params: {{file: '{file}'}}}}");
+    bad(&at("gone.json"), &["block f:", "gone.json"]);
+    for file in ["../ieee13.feeder.json", "/etc/passwd", "a/../b.json", ""] {
+        bad(&at(file), &["block f:", "`file`", "relative path"]);
+    }
+    bad(
+        "{id: f, type: feeder}",
+        &["block f:", "missing required param `file`"],
+    );
+    bad(
+        &[feeder("f", ""), feeder("g", "")].join(","),
+        &["block g:", "`feeder`", "feeder block f"],
+    );
+    let bus = "{id: b, type: bus, params: {number: 1, type: slack}}".to_string();
+    bad(
+        &[bus, feeder("f", "")].join(","),
+        &["block b:", "`bus`", "feeder block f"],
+    );
+    bad(
+        &[feeder("f", ""), "{id: inv, type: inverter}".into()].join(","),
+        &["block inv:"],
+    );
+    bad(
+        &feeder("f", ", vmin: 1.1, vmax: 0.9"),
+        &["block f:", "vmin 1.1"],
+    );
+    let taken = [c("k"), y("o", "bus_634.voltage_mag_p1"), feeder("f", "")].join(",");
+    let e = Model::load_in(&doc(&taken, &w("k.out", "o.in")), Some(&dir)).err();
+    let e = e.expect("an output tag that a feeder tag takes");
+    assert!(e.starts_with("block f: power tag `bus_634."), "{e}");
+    // a disabled second feeder is left out
+    let off = feeder("g", "").replace("type: feeder", "type: feeder, disabled: true");
+    let two = doc(&[feeder("f", ""), off].join(","), "");
+    Model::load_in(&two, Some(&dir)).unwrap();
+}
