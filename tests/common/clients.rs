@@ -50,6 +50,15 @@ pub struct Device {
 }
 
 impl Device {
+    /// A device a test started itself, stopped on drop like one of `device`.
+    pub fn of(store: Store, stop: CancellationToken, thread: std::thread::JoinHandle<()>) -> Self {
+        Device {
+            store,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
     pub fn stop(&mut self) {
         self.stop.cancel();
         if let Some(t) = self.thread.take() {

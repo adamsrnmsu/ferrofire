@@ -48,6 +48,10 @@ describe("rangeApi", () => {
   it("test posts to the host, encoded", async () => {
     await rangeApi.test("a b");
     expect([calls[0]!.init.method, calls[0]!.url]).toEqual(["POST", "/api/range/a%20b/test"]);
+    await rangeApi.test("a b", true);
+    expect(calls[1]!.url).toBe("/api/range/a%20b/test?poll=true");
+    await rangeApi.test("a b", true, true);
+    expect(calls[2]!.url).toBe("/api/range/a%20b/test?poll=true&iec104=true");
   });
   it("sync gets /api/range/sync", async () => {
     await rangeApi.sync();

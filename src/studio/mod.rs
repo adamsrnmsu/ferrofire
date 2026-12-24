@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod assets;
+pub mod devices;
 pub mod http;
 pub mod lessons;
 pub mod mcp;
@@ -10,6 +11,7 @@ pub mod range_arm;
 pub mod range_http;
 pub mod range_live;
 pub mod range_points;
+pub mod range_poll;
 pub mod range_test;
 pub mod run;
 pub mod suggest;

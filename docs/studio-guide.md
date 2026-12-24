@@ -96,6 +96,18 @@ there; nothing else needs installing. [Bundles](bundles.md) explains what it hol
 Bundling needs a Linux base executable. On a Mac, start the studio with `--base-aarch64` and `--base-x86-64` pointing at binaries from a Linux
 [release archive](install.md#which-archive).
 
+## Generate RTU and FEP configs
+
+1. Press **Devices…** and then **+ RTU**.
+2. Pick its tags, or press **Add all published**.
+3. For a FEP, press **+ FEP** and tick the RTUs it polls.
+4. Press **Save**, then **Download all**.
+
+Start the provider, then each device with `ferrofire field-device --file <name>.xml`. The addresses in the files are for
+one machine, where each device needs its own **Listen** port. The dialog gives a new device a free one. For several
+machines, set **Listen**, **Address a FEP uses** and the two provider addresses. See
+[Devices](studio.md#devices).
+
 ## Field devices and faults
 
 The **industrial** palette group has a `sensor`, an `actuator` and a `belt`. Each publishes a writable fault tag
@@ -118,7 +130,7 @@ docker compose -f infra/deploy/range-demo/docker-compose.yml up -d
 1. Open `http://127.0.0.1:7654/?token=dev` and press `Range` in the header. The providers and field devices appear as nodes. Other hosts of the topology are not drawn: a line under the graph counts them. Each node shows `not connected`.
 2. Press `Connect`. Studio now polls the provider. A node that answers shows `ok`. A host that Studio cannot reach shows `unreachable from Studio`.
 3. Click a node. The Sync tab lists what differs between the field device config and the provider. Drift counts also show on the node.
-4. Open the Test tab and press `Run test`. Studio connects, queries, reads every tag and asks the device for its status. It writes nothing.
+4. Open the Test tab and press `Run test`. Studio connects, queries, reads every tag and asks the device for its status. It writes nothing. On a device with DNP3 or BACnet it also polls those ports as a master, which can cost a one-master device its other session. IEC 104 ports are polled only when you tick `Also poll IEC 104`, because the other master then stops getting reports: see [the master poll](studio.md#the-master-poll).
 5. Write a tag from a terminal on a field device:
 
    ```sh

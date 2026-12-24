@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
+pub mod devices;
 mod fluid;
 mod freq;
 mod hw;
@@ -19,6 +20,7 @@ mod power;
 mod signal;
 pub mod tc6;
 
+pub use devices::{Device, DeviceKind, DevicePoint};
 pub use hw::PointParam;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,6 +41,9 @@ pub struct Diagram {
     /// Ladder programs by name; a `plc` block names one in its `program` param.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub programs: BTreeMap<String, ladder::Program>,
+    /// The RTUs and FEPs Studio writes a `config.xml` for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<devices::Device>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

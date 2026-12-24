@@ -233,7 +233,7 @@ describe("Test tab", () => {
   };
   it("a pass shows a summary and one card for each step in run order, with endpoints one for each line", async () => {
     await open(pass);
-    expect(h.api).toHaveBeenCalledWith("POST", "/api/range/rtu-1/test");
+    expect(h.api).toHaveBeenCalledWith("POST", "/api/range/rtu-1/test?poll=true");
     expect(host.querySelector("[aria-label='Test summary']")!.textContent).toContain("4 of 4 checks passed.");
     expect([...host.querySelectorAll("section h3")].map((x) => x.textContent)).toEqual(["Studio reaches the device", "The provider answers QUERY", "Every configured tag is served", "The device reports its status"]);
     expect(host.querySelectorAll("section")[0]!.textContent).toContain("Pass");
@@ -272,6 +272,33 @@ describe("Test tab", () => {
     expect(li[1]).toContain("refused");
     expect(li[1]).toContain("3 ms");
     expect(host.textContent).toContain("The endpoint refuses the connection");
+  });
+  it("says a poll can cost another master its session, and shows one card for each polled port with its points", async () => {
+    const poll = (title: string, endpoint: string) => step({ step: "poll", title, endpoint, status: "fail", kind: "poll_bad", summary: "1 of 2 points ok", items: [{ tag: "var_x (analog-input 0)", error: "bad: the master read 1, the control port says 2" }] });
+    await open(result(poll("DNP3 master poll", "tcp://a:20000"), poll("IEC 104 master poll", "tcp://a:2404")));
+    expect(host.textContent).toContain("A device with room for one master may refuse this session or drop its other master.");
+    expect([...host.querySelectorAll("section h3")].map((x) => x.textContent)).toEqual(["DNP3 master poll", "IEC 104 master poll"]);
+    expect(host.textContent).toContain("The protocol port serves another value");
+    expect(host.textContent).toContain("bad: the master read 1, the control port says 2");
+    // a point is not a provider element: no group heading repeats it
+    expect(host.textContent).not.toContain("1 field");
+  });
+  it("polls IEC 104 only when its box is ticked, and shows no box for a host without it", async () => {
+    await open(pass);
+    expect(host.querySelector("input[type=checkbox]")).toBeNull();
+    const n = on.range!.nodes.find((x) => x.host === "rtu-1")!;
+    const before = n.endpoints.protocols;
+    n.endpoints.protocols = [["iec60870-5-104", "tcp://a:2404"]];
+    try {
+      await draw(on, undefined);
+      const box = host.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+      expect([box.checked, box.closest("label")!.textContent!.trim()]).toEqual([false, "Also poll IEC 104"]);
+      await act(async () => box.click());
+      await press("Run again");
+      expect(h.api).toHaveBeenLastCalledWith("POST", "/api/range/rtu-1/test?poll=true&iec104=true");
+    } finally {
+      n.endpoints.protocols = before;
+    }
   });
   it("Open the Sync tab leads to the Sync tab for missing tags", async () => {
     await open(fail);

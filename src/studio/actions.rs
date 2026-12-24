@@ -103,7 +103,29 @@ pub fn validate(d: &Diagram, dir: &Path) -> Vec<Issue> {
             message: format!("program `{n}` is not used by any plc block"),
             severity: Some("warning"),
         });
-    load(d, dir).err().into_iter().chain(unused).collect()
+    let (failed, devices) = match load(d, dir) {
+        Ok(m) => (None, super::devices::problems(&m, &d.devices)),
+        Err(e) => (Some(e), vec![]),
+    };
+    let devices = devices.into_iter().map(|message| Issue {
+        block: None,
+        port: None,
+        message,
+        severity: Some("warning"),
+    });
+    failed.into_iter().chain(unused).chain(devices).collect()
+}
+
+/// The tags of `d` an RTU can serve.
+pub fn device_tags(d: &Diagram, dir: &Path) -> Result<Vec<TagInfo>, Issue> {
+    let m = load(d, dir)?;
+    Ok(super::devices::servable(&m, tags_of(&m)))
+}
+
+/// The `config.xml` of every RTU and FEP of `d`, by device name.
+pub fn device_configs(d: &Diagram, dir: &Path) -> Result<BTreeMap<String, String>, String> {
+    let m = load(d, dir).map_err(|e| e.message)?;
+    super::devices::configs(&m, &d.devices)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -797,7 +819,34 @@ impl Bases {
     }
 }
 
-/// Bundle `src`, the in-memory copy of `DIR/<name>.yaml` (a diagram or a run-only model), into `DIR/bundles/<name>-<arch>`. Errors name no path outside DIR: the server paths
+/// The configs of `src`'s devices; none for a run-only model or a diagram without devices, which then need not load here.
+fn configs_of(src: &Source, dir: &Path) -> Result<BTreeMap<String, String>, String> {
+    match src {
+        Source::Diagram(d) if !d.devices.is_empty() => device_configs(d, dir),
+        _ => Ok(BTreeMap::new()),
+    }
+}
+
+/// Put `DIR/bundles/<name>.<device>.xml` next to the provider, and remove those of devices that are gone.
+fn write_configs(name: &str, dir: &Path, configs: &BTreeMap<String, String>) -> Result<(), String> {
+    let out = dir.join("bundles");
+    let prefix = format!("{name}.");
+    let old = std::fs::read_dir(&out).map_err(|e| format!("bundles: {e}"))?;
+    for f in old.flatten() {
+        let file = f.file_name().to_string_lossy().into_owned();
+        if file.starts_with(&prefix) && file.ends_with(".xml") {
+            std::fs::remove_file(f.path()).map_err(|e| format!("bundles/{file}: {e}"))?;
+        }
+    }
+    for (device, xml) in configs {
+        let file = format!("{prefix}{device}.xml");
+        std::fs::write(out.join(&file), xml).map_err(|e| format!("bundles/{file}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Bundle `src`, the in-memory copy of `DIR/<name>.yaml` (a diagram or a run-only model), into `DIR/bundles/<name>-<arch>`,
+/// with the `config.xml` of its devices beside it. Errors name no path outside DIR: the server paths
 /// are replaced and the full text goes to stderr.
 pub fn bundle(
     name: &str,
@@ -816,7 +865,10 @@ pub fn bundle(
     let base = base
         .as_ref()
         .ok_or_else(|| format!("no base executable for {arch}: pass {flag}"))?;
-    bundle_to(name, &src.into().yaml(), dir, arch, base).map_err(|e| {
+    let src = src.into();
+    // a device that does not generate stops the bundle before anything is written
+    let configs = configs_of(&src, dir)?;
+    bundle_to(name, &src.yaml(), dir, arch, base).map_err(|e| {
         eprintln!("bundle {name}-{arch}: {e}");
         let out_dir = dir.join("bundles");
         // longest paths first, so a path inside DIR is not half-replaced
@@ -833,6 +885,7 @@ pub fn bundle(
             .iter()
             .fold(e, |e, (p, to)| e.replace(&*p.display().to_string(), to))
     })?;
+    write_configs(name, dir, &configs)?;
     Ok(dir.join("bundles").join(format!("{name}-{arch}")))
 }
 

@@ -258,5 +258,6 @@ pub fn import_case(case: &Case) -> Diagram {
         wires: out.wires,
         publish: None,
         programs: Default::default(),
+        devices: vec![],
     }
 }

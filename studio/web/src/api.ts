@@ -13,6 +13,21 @@ export interface Diagram {
   wires: Wire[];
   publish?: string[];
   programs?: Record<string, Program>;
+  devices?: Device[];
+}
+/** An RTU or FEP Studio writes a config.xml for (docs/studio.md, Devices). `at` is the stored point number. */
+export interface DevicePoint { tag: string; at?: number; min?: number; max?: number }
+export interface Device {
+  name: string;
+  kind: "rtu" | "fep";
+  protocol: string;
+  listen?: string;
+  address?: number;
+  host?: string;
+  server?: string;
+  publish?: string;
+  polls?: string[];
+  points?: DevicePoint[];
 }
 /** A ladder program as the server sends it (docs/ladder.md): variables and rungs, each rung a list of series elements. */
 export interface LadderVar { name: string; address?: string; type: "BOOL" | "INT"; init?: number; desc?: string }
@@ -47,6 +62,7 @@ export type Op =
   | { op: "connect"; from: string; to: string }
   | { op: "disconnect"; from: string; to: string }
   | { op: "set_program"; name: string; program: Program }
+  | { op: "set_devices"; devices: Device[] }
   | { op: "import_tc6"; xml: string; into?: string }
   | ({ op: "arrange" } & ArrangeReq);
 export interface TagInfo { tag: string; kind: "analog" | "binary"; writable: boolean; min: number | null; max: number | null; refused: string | null; modes?: string[] | null }
@@ -170,7 +186,14 @@ export function eventsUrl(): string {
 export async function download(url: string, filename: string): Promise<void> {
   const r = await fetch(url, { headers: authHeaders() });
   if (!r.ok) throw new ApiError(r.status, r.statusText || `HTTP ${r.status}`);
-  const href = URL.createObjectURL(await r.blob());
+  saveBlob(await r.blob(), filename);
+}
+
+/** Save `text` under `filename`. */
+export const saveText = (text: string, filename: string, type: string) => saveBlob(new Blob([text], { type }), filename);
+
+function saveBlob(blob: Blob, filename: string): void {
+  const href = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = href;
   a.download = filename;

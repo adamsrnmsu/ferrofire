@@ -8,17 +8,20 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::range_points::{self, Point};
+use super::range_poll::{self, Server};
 
 /// Largest file `load` reads, and largest config text a route takes.
 pub const MAX_FILE: u64 = 2 * 1024 * 1024;
 /// The simulators the SCEPTRE app knows. Another one is kept as a string and gets an info issue.
 const SIMULATORS: [&str; 4] = ["PyPower", "Simulink", "Ferrofire", "OpenDSS"];
 /// Protocol keys of a scenario host and their default ports.
-const PROTOCOLS: [(&str, u16); 5] = [
+const PROTOCOLS: [(&str, u16); 6] = [
     ("modbus", 502),
     ("dnp3", 20000),
     ("bacnet", 47808),
     ("iec104", 2404),
+    // the key the SCEPTRE app reads
+    ("iec60870-5-104", 2404),
     ("iec61850", 102),
 ];
 const PROVIDER_PORT: u16 = 5555;
@@ -77,6 +80,9 @@ pub struct NodeConfig {
     pub output_endpoint: Option<String>,
     /// `(element, endpoint)` of each `<comms>` child
     pub comms: Vec<(String, String)>,
+    /// The point maps of its protocol servers, for the poll.
+    #[serde(skip)]
+    pub servers: Vec<Server>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -279,7 +285,11 @@ fn parse_config(path: &str, xml: &str) -> Result<NodeConfig, String> {
                 .collect()
         })
         .unwrap_or_default();
+    let servers = child(fd, "comms")
+        .map(range_poll::servers)
+        .unwrap_or_default();
     Ok(NodeConfig {
+        servers,
         path: path.into(),
         tags,
         outputs,
@@ -781,6 +791,7 @@ fn gateway(
         .extend(cfg.rtus.iter().map(|r| (host.to_string(), r.host.clone())));
     let tags = crate::opc::translate::gateway_tags(&cfg);
     Some(NodeConfig {
+        servers: vec![],
         path: format!("{host}/opc_gateway.json"),
         tags: (tags.nodes.iter().map(|n| n.read.clone()))
             .chain(tags.status.into_iter().map(|s| s.1))

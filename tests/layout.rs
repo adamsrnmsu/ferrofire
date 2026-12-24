@@ -29,6 +29,7 @@ fn diag(blocks: &[(&str, &str)], wires: &[(&str, &str)]) -> Diagram {
             .collect(),
         publish: None,
         programs: Default::default(),
+        devices: vec![],
     }
 }
 

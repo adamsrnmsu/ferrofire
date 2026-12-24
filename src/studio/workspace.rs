@@ -5,8 +5,8 @@
 use super::actions::{self, PortInfo, Source};
 use crate::model::diagram::layout::{self, ArrangeRequest};
 use crate::model::diagram::{
-    block_ports, is_id, ladder::Program, parse, tc6, terminal_clash, to_yaml, Block, Diagram, Dir,
-    Param, Port, Wire,
+    block_ports, devices, is_id, ladder::Program, parse, tc6, terminal_clash, to_yaml, Block,
+    Device, Diagram, Dir, Param, Port, Wire,
 };
 use crate::templates::{self, Form, Template};
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,10 @@ pub enum Op {
         xml: String,
         #[serde(default)]
         into: Option<String>,
+    },
+    /// Replace the RTUs and FEPs. A point keeps the number it had; a new one gets the next free number.
+    SetDevices {
+        devices: Vec<Device>,
     },
 }
 
@@ -406,7 +410,8 @@ fn rename_block(d: &mut Diagram, id: &str, to: &str) -> Result<(), WsError> {
         .iter_mut()
         .for_each(|b| rename_params(b, id, to, &ports));
     rename_ends(d, id, to);
-    for t in d.publish.iter_mut().flatten() {
+    let listed = d.devices.iter_mut().flat_map(|x| &mut x.points);
+    for t in (d.publish.iter_mut().flatten()).chain(listed.map(|p| &mut p.tag)) {
         if let Some(new) = retag(t, id, to, &ports) {
             *t = new;
         }
@@ -499,6 +504,7 @@ fn apply(d: &mut Diagram, op: &Op) -> Result<Option<Vec<Moved>>, WsError> {
         Op::Arrange(req) => arrange(d, req).map(Some),
         Op::SetProgram { .. } | Op::ImportTc6 { .. } => program_op(d, op).map(|()| None),
         Op::SetDisabled { .. } | Op::RenameBlock { .. } => id_op(d, op).map(|()| None),
+        Op::SetDevices { devices } => set_devices(d, devices.clone()).map(|()| None),
         _ => block_op(d, op).map(|()| None),
     }
 }
@@ -603,12 +609,30 @@ fn try_edit(ws: &Shared, name: &str, base_rev: Option<u64>, ops: &[Op]) -> Resul
     ws.lock().unwrap().commit_edit(name, rev, d, moved)
 }
 
+fn set_devices(d: &mut Diagram, new: Vec<Device>) -> Result<(), WsError> {
+    let new = devices::number(new, &d.devices);
+    devices::check(&new).map_err(bad)?;
+    d.devices = new;
+    Ok(())
+}
+
 fn set_program(d: &mut Diagram, name: &str, p: Program) -> Result<(), WsError> {
     if !is_id(name) {
         return Err(bad(format!("bad program name `{name}`")));
     }
     d.programs.insert(name.into(), p);
     Ok(())
+}
+
+/// A new whole diagram, checked. Devices that differ from `old` are checked and numbered as `set_devices` would; the
+/// stored ones pass, so that Undo of another edit works on a hand-written list `set_devices` would refuse.
+fn checked(mut d: Diagram, old: Vec<Device>) -> Result<Diagram, WsError> {
+    check(&d)?;
+    if d.devices != old {
+        let new = std::mem::replace(&mut d.devices, old);
+        set_devices(&mut d, new)?;
+    }
+    Ok(d)
 }
 
 /// A whole diagram checked as ops would build it.
@@ -805,8 +829,9 @@ impl Workspace {
             wires: vec![],
             publish: None,
             programs: Default::default(),
+            devices: vec![],
         });
-        check(&d)?;
+        let d = checked(d, vec![])?;
         let rev = self.next_rev(name);
         self.commit(name, d, rev)
     }
@@ -937,8 +962,8 @@ impl Workspace {
         base_rev: Option<u64>,
         d: Diagram,
     ) -> Result<u64, WsError> {
-        let (_, rev) = self.current(name, base_rev)?;
-        check(&d)?;
+        let (old, rev) = self.current(name, base_rev)?;
+        let d = checked(d, old.devices)?;
         self.commit(name, d, rev + 1)
     }
 

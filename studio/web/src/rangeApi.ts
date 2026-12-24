@@ -49,7 +49,7 @@ export interface TestItem { tag: string; error: string }
 export interface TestHop { endpoint: string; status: "ok" | "refused" | "timeout" | "unreachable"; ms: number; error: string }
 /** One step of the read-only ladder. `kind` is why it failed (a key of the help texts); a step that did not run says why in `summary`. */
 export interface TestStep {
-  step: "reach" | "query" | "read_all" | "control";
+  step: "reach" | "query" | "read_all" | "control" | "poll";
   status: "pass" | "fail" | "not_run";
   title: string;
   endpoint: string | null;
@@ -98,5 +98,6 @@ export const rangeApi = {
   disarm: () => api<{ armed: boolean }>("DELETE", "/api/range/arm"),
   audit: () => api<{ lines: AuditLine[] }>("GET", "/api/range/audit"),
   testWrite: (host: string, tag: string) => api<SameValue>("POST", `/api/range/${enc(host)}/test/write`, { tag }),
-  test: (host: string) => api<TestResult>("POST", `/api/range/${enc(host)}/test`),
+  /** `poll` also reads each DNP3 and BACnet port as a master (`iec104`: IEC 104 ports too): a person's click only */
+  test: (host: string, poll = false, iec104 = false) => api<TestResult>("POST", `/api/range/${enc(host)}/test${poll ? `?poll=true${iec104 ? "&iec104=true" : ""}` : ""}`),
 };

@@ -785,7 +785,7 @@ async fn connect_without_a_range_is_404() {
 
 // ---- the read-only test ladder and the sync route --------------------------------------------------------------
 
-use ferrofire::studio::range_test::ladder;
+use ferrofire::studio::range_test::{ladder, Poll};
 
 /// A device `a`: reads x and y, writes z, serves dnp3 and a control port.
 fn dev() -> Range {
@@ -811,7 +811,7 @@ fn serve(f: &Fake, tags: &'static [&str], status: &'static str) {
 }
 
 fn steps(h: &RangeHub, r: &Range) -> Vec<(&'static str, bool)> {
-    ladder(h, r, "a")
+    ladder(h, r, "a", Poll::Off)
         .unwrap()
         .iter()
         .map(|s| (s.step, s.ok))
@@ -825,7 +825,7 @@ fn ladder_runs_every_step_that_has_its_inputs() {
     // a protocol port is closed: the provider and the control port are fine, so their steps still run
     f.closed.lock().unwrap().push("tcp://a:20000".into());
     let r = dev();
-    let s = ladder(&h, &r, "a").unwrap();
+    let s = ladder(&h, &r, "a", Poll::Off).unwrap();
     assert_eq!(s.len(), 4, "{s:?}");
     assert!(!s[0].ok && s[0].detail.contains("tcp://a:20000: connection refused"));
     assert_eq!((s[0].status, s[0].kind), ("fail", Some("refused")));
@@ -855,7 +855,7 @@ fn ladder_runs_every_step_that_has_its_inputs() {
     );
     // the provider fails QUERY: read_all has no tag list, the control port still answers
     f.on(REP, |_| Err("timeout".into()));
-    let s = ladder(&h, &r, "a").unwrap();
+    let s = ladder(&h, &r, "a", Poll::Off).unwrap();
     let got: Vec<_> = s.iter().map(|s| (s.step, s.status)).collect();
     assert_eq!(
         got,
@@ -878,7 +878,7 @@ fn a_provider_that_does_not_connect_leaves_its_steps_not_run() {
     let (h, f) = hub();
     serve(&f, &["x", "y", "z"], OK);
     f.closed.lock().unwrap().push(REP.into());
-    let s = ladder(&h, &dev(), "a").unwrap();
+    let s = ladder(&h, &dev(), "a", Poll::Off).unwrap();
     let got: Vec<_> = s.iter().map(|s| s.status).collect();
     assert_eq!(got, ["fail", "not_run", "not_run", "pass"]);
     assert!(s[1].summary.contains("did not accept a connection"));
@@ -890,14 +890,14 @@ fn a_provider_that_does_not_connect_leaves_its_steps_not_run() {
 fn ladder_reports_details_and_no_endpoint() {
     let (h, f) = hub();
     serve(&f, &["x", "y", "z"], OK);
-    let s = ladder(&h, &dev(), "a").unwrap();
+    let s = ladder(&h, &dev(), "a", Poll::Off).unwrap();
     let d: Vec<&str> = s.iter().map(|s| s.detail.as_str()).collect();
     assert_eq!(d, ["3 endpoints", "3 tags", "3 of 3 tags read", "cycle 3"]);
     let t: Vec<_> = s.iter().map(|s| s.title).collect();
     assert_eq!(t[0], "Studio reaches the device");
     assert_eq!(t[3], "The device reports its status");
     // the provider host: reach and query only
-    let p: Vec<_> = ladder(&h, &dev(), "prov")
+    let p: Vec<_> = ladder(&h, &dev(), "prov", Poll::Off)
         .unwrap()
         .iter()
         .map(|s| s.step)
@@ -907,11 +907,11 @@ fn ladder_reports_details_and_no_endpoint() {
     let mut r = dev();
     r.nodes
         .push(node("plain", "plain", Endpoints::default(), &[]));
-    let s = ladder(&h, &r, "plain").unwrap();
+    let s = ladder(&h, &r, "plain", Poll::Off).unwrap();
     assert_eq!(s.len(), 1);
     assert!(!s[0].ok && s[0].detail.contains("no endpoint"));
     assert_eq!(s[0].kind, Some("no_endpoint"));
-    assert!(ladder(&h, &r, "nope").is_none());
+    assert!(ladder(&h, &r, "nope", Poll::Off).is_none());
 }
 
 #[test]
@@ -922,7 +922,7 @@ fn read_all_lists_missing_and_non_numeric() {
         _ => Ok("ACK=x:1,y:abc,".into()),
     });
     f.on("tcp://a:1340", |_| Ok(OK.into()));
-    let s = ladder(&h, &dev(), "a").unwrap();
+    let s = ladder(&h, &dev(), "a", Poll::Off).unwrap();
     assert_eq!(s.len(), 4, "control still runs after a failed read_all");
     assert_eq!(s[2].step, "read_all");
     assert!(!s[2].ok);
@@ -946,12 +946,15 @@ fn control_step_needs_provider_ok() {
         &["x", "y", "z"],
         r#"ACK={"provider_ok":false,"cycle":9}"#,
     );
-    let s = ladder(&h, &dev(), "a").unwrap();
+    let s = ladder(&h, &dev(), "a", Poll::Off).unwrap();
     assert_eq!((s[3].step, s[3].ok), ("control", false));
     assert_eq!(s[3].detail, "the device cannot reach its provider");
     // the control port does not answer
     f.on("tcp://a:1340", |_| Err("timeout".into()));
-    assert_eq!(ladder(&h, &dev(), "a").unwrap()[3].detail, "timeout");
+    assert_eq!(
+        ladder(&h, &dev(), "a", Poll::Off).unwrap()[3].detail,
+        "timeout"
+    );
 }
 
 #[test]
@@ -1795,7 +1798,7 @@ fn a_gateway_ladder_is_reach_and_control_and_never_asks_the_provider() {
     let (h, f) = hub();
     serve(&f, &["x"], OK);
     let r = range(vec![gateway()]);
-    let s = ladder(&h, &r, "a").unwrap();
+    let s = ladder(&h, &r, "a", Poll::Off).unwrap();
     let got: Vec<_> = s.iter().map(|s| (s.step, s.status)).collect();
     assert_eq!(got, [("reach", "pass"), ("control", "pass")]);
     let hops: Vec<_> = s[0].endpoints.iter().map(|h| h.endpoint.as_str()).collect();

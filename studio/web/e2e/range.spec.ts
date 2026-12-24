@@ -163,7 +163,9 @@ test("a passing test shows a summary and one card for each step", async ({ page 
   await node(page, "e2e-fd").click();
   await page.getByRole("tab", { name: "Test" }).click();
   await page.getByRole("button", { name: "Run test" }).click();
+  // the fd of this range serves Modbus only: the click asks for a poll and no poll step comes
   await expect(page.getByLabel("Test summary")).toContainText("4 of 4 checks passed.");
+  await expect(page.getByRole("complementary", { name: "Range panel" })).toContainText("room for one master");
   for (const t of ["Studio reaches the device", "The provider answers QUERY", "Every configured tag is served", "The device reports its status"]) {
     await expect(page.getByRole("region", { name: t })).toContainText("Pass");
   }
