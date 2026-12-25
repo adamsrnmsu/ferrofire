@@ -54,7 +54,7 @@ MUTATE_TIMEOUT ?= 1200
 MUTATE_TEST = timeout -k 10 $(MUTATE_TIMEOUT) cargo test
 
 ANALYZE_CASES := case9 case14 case30 case57 case118 case300
-.PHONY: test-one vendored-test siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist opc-e2e bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bench-vol-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden golden-hw golden-pv-committed golden-analyze-committed golden-cpf-committed golden-opf-committed linux crap dry deny mutate mutate-changed fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu perf
+.PHONY: test-one vendored-test siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist opc-e2e bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bench-vol-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden golden-hw golden-pv-committed golden-analyze-committed golden-cpf-committed golden-opf-committed linux crap dry deny mutate mutate-changed fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu ieee-pes ieee34-fixture perf
 help:    # list targets
 	@grep -E '^[a-z0-9-]+:.*#' $(MAKEFILE_LIST) | sed -E 's/^([a-z0-9-]+):[^#]*#/\1\t/'
 src-free:   # fail fast while make mutate is rewriting src/
@@ -143,6 +143,13 @@ tamu: image src-free   # ACTIVSg200 vs its stored PowerWorld state (manual, not 
 	qa/bench/tamu/fetch.sh
 	$(IN) cargo test --test it_power verify_tamu:: -- --ignored --nocapture
 	(printf '# ACTIVSg200 against its stored PowerWorld state, %s\n\nCase: MATPOWER 8.1 data/case_ACTIVSg200.m (sha256 in qa/bench/tamu/fetch.sh); Birchfield et al., IEEE Trans. Power Syst. 32(4), 2017, doi 10.1109/TPWRS.2016.2616385. Test: tests/verify_tamu.rs. ferrofire solves from a flat start at tol 1e-10, taps and switched-shunt Bs as stored, area interchange not enforced.\n\n' "$$(date +%F)"; cat target/tamu/report.md) > docs/bench/results/tamu-activsg200-$$(date +%F).md
+IEEE_PES := https://cmte.ieee.org/pes-testfeeders/wp-content/uploads/sites/167/2017/08
+ieee-pes: image src-free   # the IEEE 13, 34 and 123 node feeders vs the solutions IEEE PES published (manual, not in check; fetches into target/ieee-pes, never committed: no licence stated; needs uv and, off macOS, LibreOffice) -> docs/bench/results/ieee-pes-<date>.md
+	mkdir -p target/ieee-pes
+	for n in 13 34 123; do test -f target/ieee-pes/feeder$$n.zip || curl -fsSL -o target/ieee-pes/feeder$$n.zip $(IEEE_PES)/feeder$$n.zip || exit 1; done
+	uv run --python 3.11 --with xlrd==2.0.1 python -I tests/golden/gen_ieee_pes.py target/ieee-pes target/ieee-pes
+	$(IN) cargo test --test it_power verify_ieee_pes:: -- --include-ignored --nocapture
+	(printf '# IEEE 13, 34 and 123 node feeders against the solutions IEEE PES published, %s\n\nWorst difference of each column. Data: feeder13.zip, feeder34.zip and feeder123.zip, https://cmte.ieee.org/pes-testfeeders/resources/ (sha256 in tests/golden/gen_ieee_pes.py; no licence stated, never committed). Test: tests/verify_ieee_pes.rs, which says what each network is.\n\n' "$$(date +%F)"; cat target/ieee-pes/report.md) > docs/bench/results/ieee-pes-$$(date +%F).md
 bench-report:   # tables, charts and docs/bench/transport-comparison.md from the raw results (needs uv)
 	uv run --with matplotlib python qa/bench/report.py
 charts:   # docs/img/charts/*.svg (+ CSVs) and docs/results.md from the committed raw results (needs uv)
@@ -196,6 +203,8 @@ helics: dut   # ferrofire run as a HELICS federate next to a Python controller f
 	sh qa/bench/helics/run.sh
 feeder-fixtures:   # regenerate tests/fixtures/feeder/{ieee13,ieee123}.{feeder,events}.json with OpenDSS in ff-physics:22.04 (tools/dss-export/README.md)
 	sh tools/dss-export/export.sh fixtures
+ieee34-fixture:   # regenerate tests/fixtures/feeder/ieee34.feeder.json with OpenDSS in ff-physics:22.04 (load model 1)
+	sh tools/dss-export/export34.sh
 ieee13-export:   # the IEEE 13-node feeder file (load model 1) into target/ieee13/ for the ieee13 template (git-ignored)
 	sh tools/dss-export/export.sh 13
 ieee123-export:   # the IEEE 123-node feeder file (load model 1) into target/ieee123/ for the ieee123 template (git-ignored)
