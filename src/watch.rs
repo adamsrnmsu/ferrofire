@@ -36,7 +36,8 @@ extern "C" fn on_stop(_: libc::c_int) {
 /// firmware, config, ladder file (`None` when the config names none or any of them is unreadable).
 type Hashes = (Option<String>, Option<String>, Option<String>);
 
-fn hex(b: &[u8]) -> String {
+/// The SHA-256 of `b` as lowercase hex.
+pub(crate) fn hex(b: &[u8]) -> String {
     Sha256::digest(b)
         .iter()
         .map(|b| format!("{b:02x}"))

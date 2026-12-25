@@ -59,6 +59,35 @@ test("the hidden-hosts note is a plain line: no box, and a node is clickable at 
   await node(page, "e2e-fd").click(); // no force: nothing covers it
 });
 
+test("a range of 200 hosts fits the view with no host on another", async ({ page }) => {
+  // generated: 2 providers, 150 field devices, 30 on the scada side, 18 others
+  const role = (i: number) => (i < 2 ? "provider" : i < 152 ? "fd-server" : i < 182 ? "hmi" : "plain");
+  await page.route("**/api/range", async (route) => {
+    const r = await route.fetch();
+    const j = await r.json();
+    const nodes = Array.from({ length: 200 }, (_, i) => ({ ...j.nodes[0], host: i === 2 ? "substation-north-feeder-protection-relay-000002" : `${role(i)}-${i}`, role: role(i) }));
+    const edges = nodes.slice(2, 152).map((n, i) => ({ from: n.host, to: nodes[i % 2]!.host, kind: "provider" }));
+    await route.fulfill({ response: r, json: { ...j, nodes, edges } });
+  });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openRange(page);
+  await expect(page.locator(".hnode")).toHaveCount(200);
+  const view = (await page.getByLabel("Range network").boundingBox())!;
+  await expect
+    .poll(async () => {
+      const b = await page.locator(".hnode").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
+      const outside = b.filter((r) => r.left < view.x || r.right > view.x + view.width || r.top < view.y || r.bottom > view.y + view.height).length;
+      const overlaps = b.filter((r, i) => b.slice(i + 1).some((q) => r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom)).length;
+      return { outside, overlaps };
+    })
+    .toEqual({ outside: 0, overlaps: 0 });
+  await page.screenshot({ path: "../../target/range-200.png" });
+  const width = async () => (await page.locator(".hnode").first().boundingBox())!.width;
+  const fitted = await width();
+  await page.getByRole("button", { name: "Zoom In" }).click();
+  await expect.poll(width).toBeGreaterThan(fitted);
+});
+
 test("the tag select in the Arm tab is light in the light theme", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await openRange(page);
@@ -380,6 +409,33 @@ test("a dropped event stream shows a banner, and it goes when the stream is back
   await expect(banner).toContainText("may be old");
   await page.evaluate(() => (window as unknown as { __es: EventSource[] }).__es[0]!.dispatchEvent(new Event("open")));
   await expect(banner).toHaveCount(0);
+});
+
+test("armed push of the config of e2e-fd: the device reports the new hash, and undo brings the old one back", async ({ page }) => {
+  await openRange(page);
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(node(page, "e2e-fd")).toContainText("ok");
+  await node(page, "e2e-fd").click();
+  await page.getByRole("tab", { name: "Arm" }).click();
+  await page.getByRole("button", { name: "Arm range writes" }).click();
+  const dlg = page.getByRole("dialog", { name: "Arm range writes" });
+  await dlg.getByRole("button", { name: "Check" }).click();
+  await expect(dlg.getByText("check passed")).toBeVisible();
+  await dlg.getByLabel("Type the range name").fill("e2e");
+  await dlg.getByRole("button", { name: "Arm", exact: true }).click();
+  await expect(page.getByRole("status", { name: "Range writes armed" })).toBeVisible();
+  await page.getByRole("tab", { name: "Sync" }).click();
+  const card = page.getByRole("region", { name: "Running config" });
+  await expect(card).toContainText("The device runs another config than the file.");
+  await page.getByRole("button", { name: "Push config" }).click();
+  await expect(page.getByRole("group", { name: "Confirm push" })).toContainText("/tmp/e2e/live/e2e-fd.xml");
+  await page.getByRole("button", { name: "Push to e2e-fd" }).click();
+  await expect(page.getByText("The device reports the new hash.")).toBeVisible({ timeout: 20_000 });
+  await expect(card).toContainText("The device runs the file that Studio has.");
+  await page.getByRole("button", { name: "Undo last push" }).click();
+  await page.getByRole("button", { name: "Undo on e2e-fd" }).click();
+  await expect(card).toContainText("The device runs another config than the file.", { timeout: 20_000 });
+  await expect(node(page, "e2e-fd")).toContainText("ok", { timeout: 20_000 });
 });
 
 // Last in the file: the write goes on to the start coil of e2e-fd and to the provider.

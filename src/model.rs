@@ -16,10 +16,12 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
+mod deps;
 pub mod diagram;
 mod explain;
 mod line;
 mod water;
+pub use deps::Deps;
 pub use explain::explain;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::range_points::{self, Point};
@@ -72,6 +72,9 @@ pub struct Endpoints {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct NodeConfig {
     pub path: String,
+    /// SHA-256 of the text as held. It stands for the file only in a range with no directory.
+    #[serde(skip)]
+    pub sha256: String,
     /// The `<input>` points (what the device reads from the provider).
     pub tags: Vec<String>,
     /// The `<output>` points (what the device writes to the provider).
@@ -83,6 +86,9 @@ pub struct NodeConfig {
     /// The point maps of its protocol servers, for the poll.
     #[serde(skip)]
     pub servers: Vec<Server>,
+    /// It has `<logic>` or a `<ladder>` program: it can write provider tags that no operator wrote.
+    #[serde(skip)]
+    pub control_logic: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -114,6 +120,16 @@ pub struct Range {
     pub edges: Vec<REdge>,
     pub issues: Vec<Issue>,
     pub reach: Reach,
+    /// What depends on what in the model of the provider, when the range directory has it.
+    #[serde(skip)]
+    pub deps: Option<std::sync::Arc<crate::model::Deps>>,
+    /// The directory `load` read; `None` for a range from text (a POST).
+    #[serde(skip)]
+    pub dir: Option<PathBuf>,
+    /// Host -> the file a push writes: `push:` of `<dir>/range.yaml`, made absolute. Only `load` fills it, so a range
+    /// from a POST never has one: no request can name a path.
+    #[serde(skip)]
+    pub push: BTreeMap<String, PathBuf>,
 }
 
 // ---- the files -------------------------------------------------------------------------------------------------
@@ -223,7 +239,7 @@ fn parse_doc(text: &str) -> Result<Doc, String> {
     serde_saphyr::from_str(text).map_err(|e| e.to_string())
 }
 
-fn name_ok(host: &str) -> bool {
+pub(super) fn name_ok(host: &str) -> bool {
     !host.starts_with('.')
         && !host.is_empty()
         && host
@@ -289,8 +305,11 @@ fn parse_config(path: &str, xml: &str) -> Result<NodeConfig, String> {
         .map(range_poll::servers)
         .unwrap_or_default();
     Ok(NodeConfig {
+        control_logic: text(child(fd, "logic")).is_some_and(|l| !l.is_empty())
+            || child(fd, "ladder").is_some(),
         servers,
         path: path.into(),
+        sha256: crate::watch::hex(xml.as_bytes()),
         tags,
         outputs,
         input_endpoint,
@@ -419,6 +438,9 @@ fn load_with(
         edges,
         issues: cx.issues,
         reach: reach.clone(),
+        deps: None,
+        dir: None,
+        push: BTreeMap::new(),
     }
 }
 
@@ -834,7 +856,93 @@ pub fn load(dir: &Path) -> Range {
             c.path = p.clone();
         }
     }
+    provider_model(dir, &sc.1, &mut r);
+    r.dir = Some(dir.to_path_buf());
+    r.push = push_paths(dir, &mut r);
     r
+}
+
+#[derive(Default, Deserialize)]
+struct PushDoc {
+    #[serde(default)]
+    push: BTreeMap<String, PathBuf>,
+}
+
+/// The `push:` map of `<dir>/range.yaml`, for the field devices of `r`; a relative path is relative to `dir`. What it
+/// cannot use becomes a range issue.
+fn push_paths(dir: &Path, r: &mut Range) -> BTreeMap<String, PathBuf> {
+    let text = read_small(&dir.join("range.yaml")).unwrap_or_default();
+    let doc = serde_saphyr::from_str::<Option<PushDoc>>(&text);
+    let doc = doc.unwrap_or_else(|e| {
+        r.issues.push(Issue {
+            severity: "warn",
+            host: None,
+            msg: format!("range.yaml: push: {e}"),
+        });
+        None
+    });
+    let mut out = BTreeMap::new();
+    for (h, p) in doc.unwrap_or_default().push {
+        let is_fd = |n: &RNode| matches!(n.role.as_str(), "fd-server" | "fd-client");
+        if !r.nodes.iter().any(|n| n.host == h && is_fd(n)) {
+            r.issues.push(Issue {
+                severity: "warn",
+                host: Some(h),
+                msg: "range.yaml: push: not a field device, ignored".into(),
+            });
+        } else if let Ok(p) = std::path::absolute(dir.join(p)) {
+            out.insert(h, p);
+        }
+    }
+    out
+}
+
+/// The model the scenario gives the provider (`model:`, a phenix path), read by its file name from `<dir>/injects`. A
+/// POSTed range reads none: a model can name files of the Studio host.
+fn provider_model(dir: &Path, sc: &Doc, r: &mut Range) {
+    let Some((host, _)) = super::range_live::provider_of(r) else {
+        return;
+    };
+    let mut hosts = sc.spec.apps.iter().flat_map(|a| &a.hosts);
+    let src = hosts
+        .find(|h| h.hostname == host)
+        .and_then(|h| text_of(&h.metadata, "model"));
+    let Some(name) = src.and_then(|s| Path::new(s).file_name()) else {
+        return;
+    };
+    // device logic writes tags back to the provider, past anything the model can show
+    if let Some(device) = logic_device(sc, r) {
+        r.issues.push(Issue {
+            severity: "info",
+            host: Some(device),
+            msg: "control logic; the moved tags are listed by time only".into(),
+        });
+        return;
+    }
+    let injects = dir.join("injects");
+    let model = read_small(&injects.join(name))
+        .and_then(|y| crate::model::Model::load_in(&y, Some(&injects)));
+    match model {
+        Ok(m) => r.deps = Some(std::sync::Arc::new(m.deps())),
+        Err(e) => r.issues.push(Issue {
+            severity: "info",
+            host: Some(host.to_string()),
+            msg: format!("model: {e}; the moved tags are listed by time only"),
+        }),
+    }
+}
+
+/// A host with control logic: `logic` in the scenario (the SCEPTRE app puts it in the config), or in its config.
+fn logic_device(sc: &Doc, r: &Range) -> Option<String> {
+    let mut hosts = sc.spec.apps.iter().flat_map(|a| &a.hosts);
+    let of_scenario = hosts.find(|h| h.metadata.contains_key("logic"));
+    let of_config = || {
+        let mut nodes = r.nodes.iter();
+        nodes.find(|n| n.config.as_ref().is_some_and(|c| c.control_logic))
+    };
+    of_scenario
+        .map(|h| h.hostname.clone())
+        .or_else(|| of_config().map(|n| n.host.clone()))
 }
 
 fn bad(msg: String) -> Range {
@@ -848,8 +956,9 @@ fn bad(msg: String) -> Range {
     }
 }
 
-fn read_small(p: &Path) -> Result<String, String> {
-    let big = std::fs::metadata(p).map_err(|e| e.to_string())?.len() > MAX_FILE;
+pub(super) fn read_small(p: &Path) -> Result<String, String> {
+    let meta = std::fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let big = meta.len() > MAX_FILE;
     match big {
         true => Err(format!("{}: file is over 2 MiB", p.display())),
         false => std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display())),

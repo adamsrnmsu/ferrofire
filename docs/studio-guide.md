@@ -76,7 +76,7 @@ tag…** to create one. Every gesture is stored at once.
 
 ![The lessons panel](img/studio/lessons-panel.png)
 
-Choose **Lessons** in the top bar. There are five lessons, from one tank to the quadruple-tank process, a navigation lock, and tripping a
+Choose **Lessons** in the top bar. There are six lessons, from one tank to the quadruple-tank process, a navigation lock, and tripping a
 generator on the IEEE 9-bus grid. Pick one and choose **Start**: it makes a diagram called `lesson-<name>` for you to build in. Each
 step says what to do and why, and:
 
@@ -143,8 +143,18 @@ docker compose -f infra/deploy/range-demo/docker-compose.yml up -d
    Select a tag, press `w`, type a value and press `y`. Studio shows the write in the feed in about one second. It then lists the tags that moved.
 
 To try the same-value test, open the Arm tab and press `Arm range writes`. Pick the hosts, press `Check`, type the range name and press `Arm`.
-A red bar counts down the arming time. The test reads one tag and writes the same value back. Studio never sets a new value.
+A red bar counts down the arming time. The test reads one tag and writes the same value back. The test never sets a new value.
 Arming ends at once with `Disarm`, or after 15 minutes at most. Stop the demo with `docker compose -f infra/deploy/range-demo/docker-compose.yml down`.
+
+To push a changed config to a field device, the range directory must name the file that `ferrofire watch` watches
+(`push:` in `range.yaml`, see [Push a config](studio.md#push-a-config); the demo names none):
+
+1. Edit the config file of the device in the range directory: `<host>/config.xml` if the host has one, else
+   `injects/override/<host>_config.xml`.
+2. Press `Connect` and arm the host.
+3. Open the Sync tab of the host. The `Running config` card says that the device runs another config.
+4. Press `Push config`, read the confirm and press `Push to <host>`. The device restarts and the card shows the new hash.
+5. If the device does not come back, press `Undo last push`.
 
 An `acked` write means that the provider took it into its queue. The feed shows `applied` only when another tag moved after it.
 For the rules and the routes, see [Range](studio.md#range) in the reference.

@@ -36,7 +36,7 @@ the checks at the end. A lesson that was not run is not finished.
    steps and `assert` for behaviour. Give each a `text` the learner can read, `blocks` to highlight, and the `source`
    key for any cited number.
 8. **Register it.** Add the lesson to `TABLE` in `src/lessons.rs` (an `include_str!` of its `lesson.yaml`), add its name
-   to `five_lessons_ship` in `tests/lessons.rs` (rename it if the count changes), and add it to the Lessons
+   to `six_lessons_ship` in `tests/lessons.rs` (rename it if the count changes), and add it to the Lessons
    table in `docs/studio.md` (`studio_md_lists_every_lesson` enforces this). A lesson directory missing from `TABLE` fails
    `every_lesson_directory_is_registered`.
 9. **Run it.** `ferrofire lesson check <name>` replays the reference through every step and prints each check.

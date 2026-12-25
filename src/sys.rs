@@ -31,6 +31,15 @@ pub fn getuid() -> u32 {
     unsafe { libc::getuid() }
 }
 
+/// access(2) with `W_OK`: whether this process may create and rename files in `dir`.
+pub fn writable(dir: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(dir.as_os_str().as_bytes()).is_ok_and(|c| {
+        // SAFETY: `c` is a NUL-terminated path that lives for the call.
+        unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
+    })
+}
+
 /// Classic double fork: returns in the grandchild only (parents `exit(0)`, not `_exit`, so coverage flushes).
 /// Invariant: call before any threads exist, since fork copies only the calling thread.
 pub fn double_fork_detach() {

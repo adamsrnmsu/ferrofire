@@ -12,7 +12,9 @@ pub mod range_http;
 pub mod range_live;
 pub mod range_points;
 pub mod range_poll;
+pub mod range_push;
 pub mod range_test;
+mod range_tunnel;
 pub mod run;
 pub mod suggest;
 #[cfg(feature = "elastic")]
@@ -81,6 +83,21 @@ pub enum RangeCmd {
         /// Also compare the field device tags with the provider at this REP endpoint
         #[arg(long)]
         server: Option<String>,
+    },
+    /// Open `mm cc tunnel` to every TCP endpoint of the range and write the `reach` map of `<dir>/range.yaml`
+    Tunnel {
+        /// The range directory
+        #[arg(long)]
+        dir: PathBuf,
+        /// The minimega namespace of the experiment
+        #[arg(long)]
+        namespace: String,
+        /// The address of the minimega host, as Studio reaches it
+        #[arg(long)]
+        host_ip: std::net::IpAddr,
+        /// The first port to listen on at the minimega host; each tunnel takes the next one
+        #[arg(long, default_value_t = 42000, value_parser = clap::value_parser!(u16).range(1..))]
+        base_port: u16,
     },
 }
 
@@ -173,6 +190,19 @@ pub fn run(args: StudioArgs) -> Result<(), String> {
         } else {
             Ok(())
         };
+    }
+    if let Some(StudioCmd::Range {
+        cmd:
+            RangeCmd::Tunnel {
+                dir,
+                namespace,
+                host_ip,
+                base_port,
+            },
+    }) = &args.sub
+    {
+        let out = &mut std::io::stdout();
+        return range_tunnel::run(dir, namespace, *host_ip, *base_port, out);
     }
     let st = state(&args)?;
     let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;

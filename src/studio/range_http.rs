@@ -1,10 +1,12 @@
 //! The range routes (`/api/range`), the shared report that the CLI and MCP use, and the in-memory range.
-//! Read-only: nothing here opens a socket except `provider_query`, which the `studio range check --server` command calls.
+//! Apart from the hub, only `provider_query` opens a socket here (`studio range check --server`). The routes that write
+//! (the same-value test, the config push and its undo) need an arm record.
 
 use super::http::{blocking, body, refuse, ApiErr, AppState, Res};
-use super::range::{self, Issue, Item, Query, Range, Reach};
+use super::range::{self, Issue, Item, NodeConfig, Query, RNode, Range, Reach};
 use super::range_arm::{round_trip, same, ArmGate, Claim, Outcome};
-use super::range_live::{provider_of, RangeHub};
+use super::range_live::{provider_of, RangeHub, IN_FLIGHT};
+use super::range_push::{self, Target, Undos};
 use super::range_test::{ladder, Poll};
 use axum::body::Bytes;
 use axum::extract::{Path as UrlPath, Query as Params, State};
@@ -16,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 
 /// The range Studio holds, and the directory it came from (so `reload` can read it again).
@@ -25,6 +28,8 @@ pub struct RangeState {
     cur: Mutex<Option<Arc<Range>>>,
     pub hub: Arc<RangeHub>,
     pub arm: Arc<ArmGate>,
+    /// What this Studio run pushed and can undo, by host.
+    undo: Arc<Undos>,
     /// A POSTed range may name loopback addresses (`--range-allow-loopback`): tests and port-forward demos.
     allow_loopback: bool,
 }
@@ -113,6 +118,7 @@ pub fn view(r: &Range, hub: &RangeHub) -> Value {
         .filter(|(h, _)| has(h))
         .collect::<BTreeMap<_, _>>());
     v["hidden"] = json!(other.len());
+    v["push_hosts"] = json!(r.push.keys().collect::<Vec<_>>());
     v["connected"] = json!(hub.connected());
     v
 }
@@ -209,6 +215,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/range/arm", get(arm_status).post(arm).delete(disarm))
         .route("/api/range/audit", get(audit))
         .route("/api/range/{host}/test/write", post(test_write))
+        .route("/api/range/{host}/push", post(push_config))
+        .route("/api/range/{host}/push/undo", post(undo_config))
 }
 
 fn no_range() -> ApiErr {
@@ -307,13 +315,97 @@ async fn reload(State(st): State<AppState>) -> Res {
     keep(&st, r)
 }
 
+/// Whether a field device runs the config file Studio has for it.
+#[derive(Serialize)]
+struct Running {
+    /// `same`, `different` or `unknown`
+    state: &'static str,
+    /// why the state is `unknown`
+    why: Option<String>,
+    file_sha256: Option<String>,
+    device_sha256: Option<String>,
+    /// where a push writes, when `range.yaml` names a path
+    push: Option<Target>,
+    /// a push of this Studio run can be undone
+    undo: bool,
+}
+
+fn running(file: Result<String, String>, device: Result<String, String>) -> Running {
+    let (state, why) = match (&file, &device) {
+        (Ok(f), Ok(d)) if f == d => ("same", None),
+        (Ok(_), Ok(_)) => ("different", None),
+        (Err(e), _) | (_, Err(e)) => ("unknown", Some(e.clone())),
+    };
+    Running {
+        state,
+        why,
+        file_sha256: file.ok(),
+        device_sha256: device.ok(),
+        push: None,
+        undo: false,
+    }
+}
+
+/// The hash of the config file as it is now. A range with a directory reads it again each time, and a failed read is
+/// an error: the held text would say `same` after the file went away.
+fn file_sha256(r: &Range, c: &NodeConfig) -> Result<String, String> {
+    match &r.dir {
+        Some(d) => range::read_small(&d.join(&c.path)).map(|x| crate::watch::hex(x.as_bytes())),
+        None => Ok(c.sha256.clone()),
+    }
+}
+
+/// The hash the running device reports in `STATUS`.
+fn device_sha256(hub: &RangeHub, r: &Range, n: &RNode) -> Result<String, String> {
+    if !hub.connected() {
+        return Err("Studio is not connected".into());
+    }
+    let ep = n.endpoints.control.as_deref();
+    let status = hub.status(r, ep.ok_or("the host has no control endpoint")?)?;
+    let sha = status["config_sha256"].as_str();
+    let hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+    sha.filter(|s| s.len() == 64 && s.bytes().all(hex))
+        .map(String::from)
+        .ok_or_else(|| "the device does not report a config hash".into())
+}
+
+/// `Running` for each field device with a config. The devices are asked in parallel: a dead one costs one timeout.
+fn running_configs(hub: &RangeHub, r: &Range) -> BTreeMap<String, Running> {
+    let fds: Vec<(&RNode, &NodeConfig)> = (r.nodes.iter())
+        .filter(|n| matches!(n.role.as_str(), "fd-server" | "fd-client"))
+        .filter_map(|n| Some((n, n.config.as_ref()?)))
+        .collect();
+    let (next, out) = (AtomicUsize::new(0), Mutex::new(BTreeMap::new()));
+    std::thread::scope(|s| {
+        for _ in 0..IN_FLIGHT.min(fds.len()) {
+            s.spawn(|| {
+                while let Some((n, c)) = fds.get(next.fetch_add(1, SeqCst)) {
+                    let one = running(file_sha256(r, c), device_sha256(hub, r, n));
+                    out.lock().unwrap().insert(n.host.clone(), one);
+                }
+            });
+        }
+    });
+    out.into_inner().unwrap()
+}
+
 /// The sync diff for all nodes, grouped by severity. With Studio connected it asks the provider (`QUERY=`) for its tags;
-/// without that, or when the provider does not answer, only the endpoint drift is known and `live` is false.
+/// without that, or when the provider does not answer, only the endpoint drift is known and `live` is false. `configs`
+/// compares the config each field device runs (`STATUS`) with its file.
 async fn sync(State(st): State<AppState>) -> Res {
     let r = st.range.get().ok_or_else(no_range)?;
-    let hub = st.range.hub.clone();
+    let (hub, undos) = (st.range.hub.clone(), st.range.undo.clone());
     let asked = r.clone();
-    let q = blocking(move || hub.connected().then(|| provider_tags(&hub, &asked))).await?;
+    let (q, configs) = blocking(move || {
+        let q = hub.connected().then(|| provider_tags(&hub, &asked));
+        let mut configs = running_configs(&hub, &asked);
+        for (host, c) in &mut configs {
+            c.push = asked.push.get(host).map(|p| range_push::target(p));
+            c.undo = undos.lock().unwrap().contains_key(host);
+        }
+        (q, configs)
+    })
+    .await?;
     let (q, why) = match q {
         None => (None, None),
         Some(Ok(q)) => (Some(q), None),
@@ -326,6 +418,7 @@ async fn sync(State(st): State<AppState>) -> Res {
     }
     Ok(Json(json!({
         "live": q.is_some(), "provider_error": why, "error": rep.error, "issues": rep.issues, "groups": groups,
+        "configs": configs,
     })))
 }
 
@@ -436,7 +529,7 @@ struct WriteReq {
     tag: String,
 }
 
-/// The same-value round trip, the only write Studio can send: READ v0, WRITE tag=v0, READ again. It needs an arm record
+/// The same-value round trip, the only write Studio sends to a provider: READ v0, WRITE tag=v0, READ again. It needs an arm record
 /// that names the host (403 otherwise), and it goes only to the provider of the range. Every answer has an audit line.
 /// `ok` says the provider acked the write and the value reads the same. An ack means queued: the answer has `proves: "ack"`,
 /// because the provider applies the queue at its next tick, so the second read cannot show an applied write.
@@ -508,6 +601,51 @@ fn check_write_gate(st: &AppState, host: &str, tag: &str) -> Result<(), ApiErr> 
             "Studio opens no socket before Connect: press Connect first",
         )),
     }
+}
+
+#[derive(Deserialize)]
+struct PushReq {
+    /// SHA-256 of the file as the person saw it
+    #[serde(default)]
+    sha256: String,
+}
+
+/// Write the host's config file to its push path. Needs an arm record that names the host.
+async fn push_config(st: State<AppState>, UrlPath(host): UrlPath<String>, b: Bytes) -> Res {
+    change_config(st, host, b, true).await
+}
+
+/// Put back the file the last push replaced. Needs an arm record that names the host.
+async fn undo_config(st: State<AppState>, UrlPath(host): UrlPath<String>, b: Bytes) -> Res {
+    change_config(st, host, b, false).await
+}
+
+/// 404 for an unknown host, then the arm gate (403), then Connect (409): each of the last two leaves an audit line.
+async fn change_config(State(st): State<AppState>, host: String, b: Bytes, push: bool) -> Res {
+    let r = st.range.get().ok_or_else(no_range)?;
+    if !r.nodes.iter().any(|n| n.host == host) {
+        return Err(refuse(StatusCode::NOT_FOUND, "the range has no such host"));
+    }
+    check_push_gate(&st, &r, &host)?;
+    let sha = match push {
+        true => Some(body::<PushReq>(&b)?.sha256),
+        false => None,
+    };
+    let (gate, undos, h) = (st.range.arm.clone(), st.range.undo.clone(), host.clone());
+    let done = blocking(move || range_push::run(&r, &gate, &undos, &h, sha.as_deref())).await?;
+    let sha256 = done.map_err(|(s, e)| refuse(s, &e))?;
+    Ok(Json(json!({ "host": host, "sha256": sha256 })))
+}
+
+/// `check_write_gate` for a push or an undo: here the 409 leaves an audit line too.
+fn check_push_gate(st: &AppState, r: &Range, host: &str) -> Result<(), ApiErr> {
+    let target = (r.push.get(host)).map_or(String::new(), |p| p.display().to_string());
+    check_write_gate(st, host, &target).inspect_err(|e| {
+        if e.0 == StatusCode::CONFLICT {
+            let why = "refused: Studio is not connected";
+            let _ = (st.range.arm).audit("studio", host, std::slice::from_ref(&target), why);
+        }
+    })
 }
 
 /// The audit points and result text of one round trip.

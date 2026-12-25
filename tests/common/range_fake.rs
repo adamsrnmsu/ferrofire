@@ -130,6 +130,19 @@ pub fn app(
     ferrofire::studio::http::AppState,
     std::path::PathBuf,
 ) {
+    app_at(f, name, std::path::Path::new(SOAP))
+}
+
+/// `app` with the range of another directory.
+pub fn app_at(
+    f: &Arc<Fake>,
+    name: &str,
+    range: &std::path::Path,
+) -> (
+    axum::Router,
+    ferrofire::studio::http::AppState,
+    std::path::PathBuf,
+) {
     use clap::Parser;
     #[derive(Parser)]
     struct W {
@@ -143,7 +156,7 @@ pub fn app(
     let mut st = ferrofire::studio::state(&a).unwrap();
     let hub = Arc::new(RangeHub::new(Arc::new(FakeNet(f.clone()))));
     st.range = Arc::new(
-        ferrofire::studio::range_http::RangeState::open(std::path::Path::new(SOAP))
+        ferrofire::studio::range_http::RangeState::open(range)
             .unwrap()
             .with_hub(hub)
             .with_audit(d.join("range-audit.jsonl")),

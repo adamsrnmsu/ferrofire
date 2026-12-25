@@ -66,6 +66,12 @@ describe("WriteFeed", () => {
     const rows = [...el.querySelectorAll("ul ul li")].map((l) => l.textContent);
     expect(rows).toEqual(["pump.flow 12 -> 18.4 · +1.2 s"]);
   });
+  it("says by time only when no model tied the tags to the write", async () => {
+    const m = { tag: "bus.v", before: 1, after: 2, dt_ms: 500, rel: 0.5 };
+    await draw(createElement(WriteFeed, { writes: [row({ seq: 2, state: "acked", moved: [{ ...m, by_time: true }] }), row({ state: "acked", moved: [m] })], onFocus: () => {} }));
+    expect([...host.querySelectorAll(".moved p")].map((p) => p.textContent)).toEqual(["Moved after the write (by time only)", "Moved after the write"]);
+  });
+
   it("a tag that moved on many polls is one row: first before, last after, delay of the last", () => {
     const at = (after: number, dt_ms: number) => ({ tag: "branch-1_242-245.current", before: after - 0.123456, after, dt_ms, rel: 0.5 });
     expect(movedRows([at(1.123456789, 700), { tag: "b.x", before: 1, after: 2, dt_ms: 800, rel: 0.5 }, at(2.5, 1200)])).toEqual([

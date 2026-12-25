@@ -12,6 +12,7 @@ import { rangeInitial, rangeReducer, type RangeState } from "./rangeStore";
 
 // React Flow needs a real layout engine (the build and the e2e tests cover it): this stand-in draws each node with its type
 vi.mock("@xyflow/react", () => ({
+  Controls: () => null,
   Handle: () => null,
   Panel: (p: { children: unknown }) => p.children,
   Position: { Left: "left", Right: "right" },

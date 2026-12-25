@@ -79,6 +79,11 @@ impl Cached {
         }
     }
 
+    /// The expression, to read which slots it uses.
+    pub fn node(&self) -> &Node {
+        &self.node
+    }
+
     pub fn eval_in(&mut self, v: &[f64], memo: &mut IslandMemo) -> f64 {
         if let Some(vars) = &self.vars {
             let same = vars

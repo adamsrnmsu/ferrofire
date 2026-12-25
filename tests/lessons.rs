@@ -742,7 +742,7 @@ fn a_run_only_lesson_refuses_ops_and_structural_checks_are_red_on_a_model() {
 }
 
 #[test]
-fn five_lessons_ship() {
+fn six_lessons_ship() {
     let mut names: Vec<String> = lessons::all().iter().map(|l| l.name.clone()).collect();
     names.sort();
     assert_eq!(
@@ -750,6 +750,7 @@ fn five_lessons_ship() {
         [
             "banshee-feeder-1",
             "ieee9-gen3-trip",
+            "kundur-tie-line",
             "lock-fill-and-empty",
             "pump-station-trip",
             "tank-to-quadruple"

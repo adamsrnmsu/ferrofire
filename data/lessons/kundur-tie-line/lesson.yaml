@@ -1,0 +1,129 @@
+# Lesson 6: open one circuit of the tie in the Kundur two-area system (the kundur-two-area template).
+# The template is a load flow only, so every step is `kind: observe`: the start is the template untouched, the learner
+# runs, reads and writes one tag. Nothing here claims anything about frequency, oscillation or stability: the model has
+# no inertia, governors or exciters.
+# What was read: the template manifest and diagram, tests/golden/committed/kundur_two_area.m (the case data, loads,
+# areas and line data), kundur_two_area.json (the book's printed values and the Dynawo run) and tests/verify_power.rs.
+# The book itself was not read for this lesson. The comparison with the book's printed values covers buses 1 to 4
+# (voltages, angles, unit powers) and the 400 MW total. The angles of buses 2 to 4 differ from print: 10.433, -6.885,
+# -17.074 computed (Dynawo agrees) against 10.5, -6.8, -17.0 printed. The bus 8
+# voltage and the flow on each line are not book numbers. The numbers with the line open are computed by ferrofire on
+# this case and are not published anywhere we read.
+# The check button makes its own run with its own writes, so a check does not depend on what the learner wrote.
+name: kundur-tie-line
+title: Open a tie line in the Kundur two-area system
+goal: >-
+  Two areas of a grid are joined by two long lines side by side. Area 1 sends power to area 2 over them. Run the power
+  flow, see the transfer, open one of the lines, watch what the other line, the voltages and the angles do, then close
+  it again.
+start:
+  kind: template
+  template: kundur-two-area
+sources:
+  case:
+    cite: "P. Kundur, Power System Stability and Control, McGraw-Hill 1994, Example 12.6, data as tabulated on Colib, Kundur two-area system (M. Franke, Fraunhofer IEE), as shipped in the kundur-two-area template"
+    locator: "data/templates/kundur-two-area/template.yaml source; tests/golden/committed/kundur_two_area.m; printed values in tests/golden/committed/kundur_two_area.json"
+    licence: "model: MIT (this repository); case data: CC-BY-4.0"
+  run:
+    cite: "ferrofire load flow of the kundur-two-area template (this repository)"
+    locator: "this lesson's checks, run by ferrofire lesson check; a computed run, not a published number"
+    licence: "MIT (this repository)"
+steps:
+  - title: Run the power flow
+    kind: observe
+    say: >-
+      Run the system. It has two areas. Area 1 is on the left, with the generators at buses 1 and 2 and a 967 MW load at
+      bus 7. Area 2 is on the right, with the generators at buses 3 and 4 and a 1767 MW load at bus 9. Read the power of
+      each generator: generator-1_bus-1.mw to generator-1_bus-4.mw. Each makes about 700 MW. So area 1 makes much more
+      than its load uses, and area 2 makes less than its load uses.
+    show: []
+    checks:
+      - text: Generator 1, the slack unit, makes 700 MW
+        source: case
+        assert: {simulate: {seconds: 5}, tag: generator-1_bus-1.mw, stat: final, op: approx, value: 700, tol: 0.5}
+      - text: Generator 3 makes 719 MW
+        source: case
+        assert: {simulate: {seconds: 5}, tag: generator-1_bus-3.mw, stat: final, op: approx, value: 719, tol: 0.5}
+    hints:
+      - Look for the tags that end in .mw.
+      - There is one for each generator bus, from generator-1_bus-1.mw to generator-1_bus-4.mw.
+      - "Generators 1 to 4 read 700, 700, 719 and 700 MW."
+    learn: >-
+      A power flow finds one steady state where every bus balances. One generator bus, the slack, makes whatever the
+      others do not. Here it is bus 1.
+  - title: See the transfer between the areas
+    kind: observe
+    say: >-
+      The two areas are joined through bus 8. Two equal lines run side by side from bus 7 to bus 8, and two more from
+      bus 8 to bus 9. Read the power that goes into each line at bus 7: branch-1_7-8.source_mw and
+      branch-2_7-8.source_mw. Each carries about 200 MW, so area 1 sends about 400 MW to area 2.
+    show: []
+    checks:
+      - text: The first line from bus 7 to bus 8 carries 200 MW
+        source: run
+        assert: {simulate: {seconds: 5}, tag: branch-1_7-8.source_mw, stat: final, op: approx, value: 200.2, tol: 0.5}
+      - text: The second line carries the same
+        source: run
+        assert: {simulate: {seconds: 5}, tag: branch-2_7-8.source_mw, stat: final, op: approx, value: 200.2, tol: 0.5}
+    hints:
+      - Look for the branch tags between bus 7 and bus 8.
+      - branch-1_7-8 and branch-2_7-8 are the two lines. Read source_mw on each.
+      - "Both read about 200 MW. Together that is 400 MW."
+    learn: >-
+      Lines that are equal and side by side share the power equally. The 400 MW is what area 1 has left after its own
+      load and the losses.
+  - title: Open one tie line
+    kind: observe
+    say: >-
+      First note bus-3.angle (about -6.9 degrees) and bus-8.voltage (about 0.949 pu). Then write
+      branch-1_7-8.active = false. This opens the first line. The open line carries nothing, so the other line carries
+      all of it, about 419 MW. Bus 1 stays at 20.2 degrees, and bus 3 falls to about -29.5 degrees, so the angle between
+      them grows from about 27 to about 50 degrees. Bus 8 sags to about 0.872 pu, under the 0.9 pu lower limit in the
+      case. The slack generator now makes about 722 MW, because the losses went up.
+    show: []
+    checks:
+      - text: The open line carries nothing
+        source: run
+        assert: {simulate: {seconds: 5, writes: [{t: 1, tag: branch-1_7-8.active, value: false}]}, tag: branch-1_7-8.source_mw, stat: final, op: approx, value: 0, tol: 0.001}
+      - text: The other line now carries about 419 MW
+        source: run
+        assert: {simulate: {seconds: 5, writes: [{t: 1, tag: branch-1_7-8.active, value: false}]}, tag: branch-2_7-8.source_mw, stat: final, op: approx, value: 419.3, tol: 0.5}
+      - text: Bus 3 is now at about -29.5 degrees
+        source: run
+        assert: {simulate: {seconds: 5, writes: [{t: 1, tag: branch-1_7-8.active, value: false}]}, tag: bus-3.angle, stat: final, op: approx, value: -29.5, tol: 0.05}
+      - text: Bus 8 sags to about 0.872 pu
+        source: run
+        assert: {simulate: {seconds: 5, writes: [{t: 1, tag: branch-1_7-8.active, value: false}]}, tag: bus-8.voltage, stat: final, op: approx, value: 0.872, tol: 0.001}
+      - text: The slack generator makes about 722 MW
+        source: run
+        assert: {simulate: {seconds: 5, writes: [{t: 1, tag: branch-1_7-8.active, value: false}]}, tag: generator-1_bus-1.mw, stat: final, op: approx, value: 722.4, tol: 0.5}
+    hints:
+      - You change one tag, and it opens a line.
+      - The tag is the active tag of the first line from bus 7 to bus 8.
+      - "Write false to branch-1_7-8.active, then read branch-2_7-8.source_mw, bus-3.angle and bus-8.voltage."
+    learn: >-
+      With one line instead of two, the path between the areas has more impedance. To move about the same power, the
+      angle across it must be larger. More current in one line also costs more voltage and more losses. This model gives
+      only the new steady state. It cannot say how the system gets there.
+  - title: Close the line again
+    kind: observe
+    say: >-
+      Write branch-1_7-8.active = true. The two lines share the transfer again, about 200 MW each. Bus 3 goes back to
+      about -6.9 degrees and bus 8 to about 0.949 pu.
+    show: []
+    checks:
+      - text: The first line carries 200 MW again
+        source: run
+        assert: {simulate: {seconds: 5, writes: [{t: 1, tag: branch-1_7-8.active, value: false}, {t: 3, tag: branch-1_7-8.active, value: true}]}, tag: branch-1_7-8.source_mw, stat: final, op: approx, value: 200.2, tol: 0.5}
+      - text: Bus 3 is back at about -6.9 degrees
+        source: run
+        assert: {simulate: {seconds: 5, writes: [{t: 1, tag: branch-1_7-8.active, value: false}, {t: 3, tag: branch-1_7-8.active, value: true}]}, tag: bus-3.angle, stat: final, op: approx, value: -6.88, tol: 0.05}
+      - text: Bus 8 is back at about 0.949 pu
+        source: run
+        assert: {simulate: {seconds: 5, writes: [{t: 1, tag: branch-1_7-8.active, value: false}, {t: 3, tag: branch-1_7-8.active, value: true}]}, tag: bus-8.voltage, stat: final, op: approx, value: 0.949, tol: 0.001}
+    hints:
+      - Undo the one write you made.
+      - It is the same tag as in the last step.
+      - "Write true to branch-1_7-8.active."
+    learn: >-
+      A load flow has no memory. The same switches and the same loads give the same answer as before.

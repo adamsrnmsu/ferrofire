@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rangeLayout } from "./rangeLayout";
+import { COL, ROW, rangeLayout } from "./rangeLayout";
 
 const n = (host: string, role: string) => ({ host, role });
 const nodes = [n("prov", "provider"), n("rtu-1", "fd-server"), n("rtu-2", "fd-server"), n("fep", "fep"), n("scada", "scada-server"), n("hmi", "hmi"), n("r1", "plain")];
@@ -33,5 +33,21 @@ describe("rangeLayout", () => {
   it("sends an unknown role to the last column", () => {
     const p = rangeLayout([n("a", "provider"), n("x", "weird")]);
     expect(p.x!.x).toBeGreaterThan(p.a!.x);
+  });
+  it("wraps a large range into columns by role: no overlap, stable order", () => {
+    const roles = (i: number) => (i < 4 ? "provider" : i < 160 ? "fd-server" : i < 180 ? "hmi" : "plain");
+    const big = Array.from({ length: 200 }, (_, i) => n(`h-${i}`, roles(i)));
+    const p = rangeLayout(big);
+    expect(new Set(Object.values(p).map((q) => `${q.x},${q.y}`)).size).toBe(200);
+    const xs = (role: string) => big.filter((h) => h.role === role).map((h) => p[h.host]!.x);
+    const order = ["provider", "fd-server", "hmi", "plain"];
+    for (let i = 1; i < order.length; i++) expect(Math.min(...xs(order[i]!))).toBeGreaterThan(Math.max(...xs(order[i - 1]!)));
+    const w = Math.max(...Object.values(p).map((q) => q.x)) + COL;
+    const h = Math.max(...Object.values(p).map((q) => q.y)) + ROW;
+    expect(w).toBeGreaterThan(h);
+    // h-9 is above h-10, and in a wrapped group the order of the input does not matter
+    expect(p["h-10"]!.y - p["h-9"]!.y).toBe(ROW);
+    const q = rangeLayout([...big].reverse());
+    for (const x of big.filter((m) => m.role === "fd-server")) expect(q[x.host]).toEqual(p[x.host]);
   });
 });
