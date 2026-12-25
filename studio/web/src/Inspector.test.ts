@@ -181,3 +181,21 @@ describe("text in a number field", () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 });
+
+describe("a list of entries", () => {
+  it.each(["Points", "Channels"])("a %s param is shown as text and cannot be edited", async (kind) => {
+    const base = h.api.getMockImplementation()!;
+    h.api.mockImplementation(async (m: string, p: string) => {
+      if (p === "/api/blocks") return [{ ...spec(0), params: [{ name: "list", required: true, kind }] }];
+      const r = await base(m, p);
+      if (r.diagram) r.diagram.blocks[0].params = { list: [{ ch: 1, max: 5 }, { ch: 2, max: 6 }] };
+      return r;
+    });
+    await draw(undefined, 0);
+    await act(() => store.open("a"));
+    await draw("b1", 0);
+    const el = host.querySelector<HTMLInputElement>('[aria-label="list"]')!;
+    expect(el.value).toBe('{"ch":1,"max":5}, {"ch":2,"max":6}');
+    expect(el.readOnly).toBe(true);
+  });
+});

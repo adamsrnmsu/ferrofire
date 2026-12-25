@@ -84,7 +84,7 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/analyze/scenarios` | `{edits, tags?, seconds?}` | base, scenario and change of the live power case, or two offline traces, see [Analyze: Scenarios](#analyze-scenarios) |
 | `GET /api/diagrams/{name}/analyze/scenarios` | | `{scenarios: [{edits}]}`, the saved list, empty when there is no file, see [Analyze: Scenarios](#analyze-scenarios); 422 if the file does not parse or has a bad edit |
 | `PUT /api/diagrams/{name}/analyze/scenarios` | `{scenarios: [{edits}]}` | the list as saved; 400 if a scenario has no edit or an edit is not valid, an empty list removes the file |
-| `POST /api/diagrams/{name}/hardware/check` | | `{devices: [{block, endpoint, ok, error?, outputs: [{port, safe}], watchdog, inputs: [{port, value}]}]}`: connects to each hardware block's device and polls it once; writes nothing |
+| `POST /api/diagrams/{name}/hardware/check` | | `{devices: [{block, endpoint, ok, note?, error?, outputs: [{port, safe}], watchdog, inputs: [{port, value}]}]}`: connects to each hardware block's device and polls it once; writes nothing. A `sel_ams` only has its port opened, and `note` says so |
 | `GET /api/diagrams/{name}/run` | | the latest run event; 404 if not running |
 | `DELETE /api/diagrams/{name}/run` | | `{}`; 404 if not running |
 | `GET /api/runs` | | `[name]` of the diagrams that are running |
@@ -795,13 +795,13 @@ it in a release build and checks the p99 step time stays under 1 ms (a manual ga
 
 The `industrial` palette group is the field-device layer between a controller and the process. Its blocks lower onto
 the same engine as the signal blocks (`ode` and `follow` states), plus the seeded `gauss(seed, n)` expression function
-and the `modes:` list on input tags. A sensor, actuator and belt each publish a writable **fault tag** `<id>.fault` (see Faults below).
+and the `modes:` list on input tags. A sensor, actuator and belt each have a writable **fault tag** `<id>.fault` (see Faults below).
 
 | Block | Ports | Params (default) | Behaviour |
 |---|---|---|---|
-| `sensor` | in `in`; out `out`, `ok` | `min`, `max` (required, `min < max`), `gain` (1), `offset` (0), `t` (no lag), `step` (no quantising), `noise` (`none`; `jitter` or `gaussian`), `amplitude` (0, only with noise), `seed` (0), `drift_rate` ((max - min) / 100 per s), `init` (`min`, the lag start) | per step, in this order: `c = gain * in + offset`; a first-order lag of time constant `t` from `init`; plus noise; rounded to the nearest `step`; clamped to `[min, max]`; then the fault mode. `ok` is 1 while the mode is `ok` |
-| `actuator` | in `cmd`, `powered` (optional); out `position`, `error`, `at_limit`, `ok` | `min` (0), `max` (1), `stroke_s` (10, time to travel the full span), `deadband` (0), `init` (`min`) | `position` moves toward `clamp(cmd, min, max)` at `(max - min) / stroke_s` per second, and ignores a command within `deadband` of the position (except one at an end of travel, which is always reached); `powered` low stops it mid-travel (as for `valve`). `error` is the clamped command minus the position, `at_limit` is 1 at either end, `ok` is 1 while the mode is `ok`. Modes `ok stuck fail_min fail_max`: `stuck` stays put, the others drive to an end at the normal rate |
-| `belt` | in `run`, `feed` (optional); out `speed`, `travel`, `eye`, `exit`, `count_in`, `count_out`, `on_belt`, `blocked`, `jammed`, `tripped` | `length` (m), `max_speed` (m/s) required; `accel_s` (2), `max_items` (64, 1 to 4096), `pitch` (`length / max_items`), `eye_window` (`pitch`), `slip` (0.5, 0 to 1) | `speed` follows `clamp(run, 0, 1) * max_speed` at `max_speed / accel_s` per second; `travel` is its integral. Each rising edge of `feed` through 0.5 puts one item on (a `feed` held high is one item); it leaves when `travel` has moved `length` since then. `eye` is 1 while an item is within `eye_window` of the end, `exit` 1 on a step in which one left, `blocked` 1 on a step in which a put was refused (belt full or items closer than `pitch`). `jammed` is 1 while the mode is `jam` and `run` is above 0, `tripped` 1 while the mode is `overload`. Modes `ok jam slip overload`: `jam` ramps the speed to 0 while `run` stays on; `slip` ramps it to `1 - slip` times the demand (`speed`, `travel` and the items move at that speed); `overload` is a drive trip: the speed ramps to 0 and `tripped` stays 1, whatever `run` does, until the mode is written back to `ok`. With `jam` and `overload`, items stay where they are and resume in order |
+| `sensor` | in `in`; out `out`, `ok`, `fault` | `min`, `max` (required, `min < max`), `gain` (1), `offset` (0), `t` (no lag), `step` (no quantising), `noise` (`none`; `jitter` or `gaussian`), `amplitude` (0, only with noise), `seed` (0), `drift_rate` ((max - min) / 100 per s), `init` (`min`, the lag start) | per step, in this order: `c = gain * in + offset`; a first-order lag of time constant `t` from `init`; plus noise; rounded to the nearest `step`; clamped to `[min, max]`; then the fault mode. `ok` is 1 while the mode is `ok` |
+| `actuator` | in `cmd`, `powered` (optional); out `position`, `error`, `at_limit`, `ok`, `fault` | `min` (0), `max` (1), `stroke_s` (10, time to travel the full span), `deadband` (0), `init` (`min`) | `position` moves toward `clamp(cmd, min, max)` at `(max - min) / stroke_s` per second, and ignores a command within `deadband` of the position (except one at an end of travel, which is always reached); `powered` low stops it mid-travel (as for `valve`). `error` is the clamped command minus the position, `at_limit` is 1 at either end, `ok` is 1 while the mode is `ok`. Modes `ok stuck fail_min fail_max`: `stuck` stays put, the others drive to an end at the normal rate |
+| `belt` | in `run`, `feed` (optional); out `speed`, `travel`, `eye`, `exit`, `count_in`, `count_out`, `on_belt`, `blocked`, `jammed`, `tripped`, `fault` | `length` (m), `max_speed` (m/s) required; `accel_s` (2), `max_items` (64, 1 to 4096), `pitch` (`length / max_items`), `eye_window` (`pitch`), `slip` (0.5, 0 to 1) | `speed` follows `clamp(run, 0, 1) * max_speed` at `max_speed / accel_s` per second; `travel` is its integral. Each rising edge of `feed` through 0.5 puts one item on (a `feed` held high is one item); it leaves when `travel` has moved `length` since then. `eye` is 1 while an item is within `eye_window` of the end, `exit` 1 on a step in which one left, `blocked` 1 on a step in which a put was refused (belt full or items closer than `pitch`). `jammed` is 1 while the mode is `jam` and `run` is above 0, `tripped` 1 while the mode is `overload`. Modes `ok jam slip overload`: `jam` ramps the speed to 0 while `run` stays on; `slip` ramps it to `1 - slip` times the demand (`speed`, `travel` and the items move at that speed); `overload` is a drive trip: the speed ramps to 0 and `tripped` stays 1, whatever `run` does, until the mode is written back to `ok`. With `jam` and `overload`, items stay where they are and resume in order |
 | `motor` | in `run`, `speed_set` (optional, 1), `voltage` (optional, per unit), `trip` (optional); out `speed`, `running`, `tripped` | `start_s` (10), `stop_s` (10), `min_speed` (0), `max_speed` (1), `v_min` (0.9), `eta` (1) | a motor or a variable speed drive, see below |
 
 The **motor** is also the variable speed drive: wire `speed_set` for a drive, leave it open for a fixed speed motor.
@@ -849,9 +849,21 @@ shows the mode name as a red badge on its top edge.
 (`ferrofire probe write sens.fault=2`, the same write the Modbus and DNP3 front ends send), range checked, without an
 `input` block; tested for the probe and, end to end, for Modbus (`tests/it_fd/fd_fault.rs`: a field device maps a holding
 register to `sens.fault` and `valve.fault`, a client writes a mode, the provider's sensor and actuator outputs follow).
-A DNP3 analog output reaches the provider through the same device write path, but has no test of its own. The tag is not
-listed in `QUERY` and the provider does not publish it, because the tag list stays the published outputs so every
-existing model's tag query is unchanged; a Modbus read of the register returns the device's own copy of the last write. An input without `modes:` is still refused.
+DNP3 analog outputs are tested in the same file. An input without `modes:` is still refused.
+
+**Reading a fault tag back.** By default the provider does not publish `<id>.fault`, and `QUERY` does not list it. A
+field device then reads back its own copy of the last write. To read the provider's mode, publish the tag: wire the
+device block's `fault` port to an `output` block with the same tag.
+
+```yaml
+  - {id: sf, type: output, params: {tag: sens.fault}}
+wires:
+  - {from: sens.fault, to: sf.in}
+```
+
+If the diagram has a `publish` list, add `sens.fault` to it. A field device must then list `sens.fault` in its
+`<input>` (to read it) and in its `<output>` (to write it). Studio writes both into the `config.xml` of a device that has
+the point. The Modbus holding register and the DNP3 analog output status then follow a mode that another client wrote.
 
 Write by name where a write is parsed from text: the run writes API takes `"jam"` for `belt1.fault` (a refusal lists
 the modes), and `ferrofire check --write belt1.fault=jam@40`. Every Studio write takes the name: run writes, simulate
@@ -860,13 +872,13 @@ lists the mode names.
 
 ## Hardware blocks
 
-The `hardware` palette group lowers onto the model's `hardware:` key (docs/hil.md part 2): each block is one Modbus TCP
-device named by the block id, and each point is the symbol `id.point`. A point read from the device (`dir: in`) is an
+The `hardware` palette group lowers onto the model's `hardware:` key (docs/hil.md part 2): each block is one device named
+by the block id. All but `sel_ams` are Modbus TCP devices, and each point is the symbol `id.point`. A point read from the device (`dir: in`) is an
 **output** port of the block, a point written to it (`dir: out`) an **input** port; every block also has output ports `ok`
 (1 while the device answers) and `age_ms` (time since the last answer). An input port nobody drives is optional: its point
 is left out of the device, so the device keeps whatever it holds. Nothing opens a socket in `simulate`, `check`, `explain`
 or an MCP run: the diagram only drives hardware when `ferrofire run` is started with it (or a studio run armed in Hardware
-mode), and until then every `in` port reads its `initial`. Two blocks on one endpoint and unit id are refused (compared as written, with case and `localhost` folded to 127.0.0.1; a
+mode), and until then every `in` port reads its `initial`. Two Modbus blocks on one endpoint and unit id are refused (compared as written, with case and `localhost` folded to 127.0.0.1; a
 host name and its IP address are not seen as one device), as are two points with one name in a block.
 
 | Block | Ports | Params (default) |
@@ -874,6 +886,7 @@ host name and its IP address are not seen as one device), as are two points with
 | `modbus_device` | out `ok`, `age_ms`, and one port per point | `endpoint` (required, `host:port`, `tcp://` allowed), `unit_id` (1), `period_ms` (20), `watchdog` (0; 1 rewrites every output at least every 250 ms), `points` (required) |
 | `labjack_t4` | out `ok`, `age_ms`, `ain0`..`ain3`; in `dac0`, `dac1`; `fio4`..`fio7` out by default, in when `fioN_dir: out` | `endpoint` (required), `unit_id` (1), `period_ms` (20), `fio4_dir`..`fio7_dir` (`in`) |
 | `arduino_modbus` | out `ok`, `age_ms`, `a0`..`a3` (volts), `d2`..`d5`; in `dac0` (volts), `d6`..`d9` | `endpoint` (required), `period_ms` (20); unit id 1, watchdog always on |
+| `sel_ams` | out `ok`, `age_ms`; for each listed channel in `ch<N>_mag`, `ch<N>_ang` (degrees), `ch<N>_freq` (Hz) | `endpoint` (required, serial port path), `baud` (9600), `channels` (required) |
 
 A `points` entry is `{name, address, table, type, order, dir, initial, safe, min, max}`: `name` (a lowercase id, not `ok` or `age_ms`) and
 `address` are required; `table` is `coil`, `discrete`, `holding` (default) or `input`; `type` is `bit` (default on a coil or
@@ -886,6 +899,15 @@ Unit id 0 is accepted, but a device may not answer it. The presets fix the maps:
 2, 4, 6, DAC0 and DAC1 float32 at 1000 and 1002, FIO4..7 uint16 at 2004..2007; the UNO Q's A0..A3 are float32 input registers
 at 0, 2, 4, 6, DAC0 a float32 holding register at 1000, D2..D5 discrete inputs at 2002..2005 and D6..D9 coils at 2006..2009.
 
+A `sel_ams` block drives a SEL Adaptive Multichannel Source (AMS). It was tested against a simulated AMS only. For this
+block `ok` is 1 when the port is open and the setup is written. It does not show that an AMS listens. `age_ms` is the time
+since the last bytes from the AMS (since the start before the first ones). Each entry of
+`channels` is `{ch, scale, max}`, and all three are required. `ch` is 1 to 12. `scale` is raw counts per unit of `mag`, and
+`mag` is held to `0..max`. Measure the scale with the relay disconnected, because a wrong value puts the wrong voltage on the
+relay. An input with no wire reads 0 for magnitude, 0 for angle and 60 for frequency, so every listed channel is sent. Two
+`sel_ams` blocks with the same `endpoint` string are refused. The inspector shows `channels` (and the `points` of a device block)
+read only. Edit them in the diagram YAML or with the `set_params` op. See [SEL AMS](hil.md#sel-ams).
+
 ### Hardware mode
 
 Only a studio page that was walked through the arm steps drives hardware. `POST .../run` with `hardware: true` opens the
@@ -895,7 +917,8 @@ whatever was asked.
 
 The editor shows a **Hardware mode** button for a diagram that has a hardware block, off on every page load and again
 whenever a run ends. Turning it on opens four steps: a warning; the devices (block, endpoint, the outputs and their `safe`
-values, watchdog); the result of `hardware/check` (what each device answered, or why it did not); a confirm, which stays
+values, watchdog); the result of `hardware/check` (what each device answered, or why it did not; a `sel_ams` shows "port
+opened, AMS not asked", because the check writes nothing to it, or "port not opened"); a confirm, which stays
 disabled until the check has come back. Cancel leaves the mode off. With it on, Run live starts an armed run and a red
 **HARDWARE LIVE** banner with a **Disarm** button stays up. Disarm (`POST .../run/disarm`) writes every output its `safe`
 value, waits until they are written (30 s at most; a device that is down gets them when it is back) and stops writing, but

@@ -6,6 +6,7 @@ use super::ladder::{Backing, Ladder};
 use super::logic::Logic;
 use super::proto::{self, Runner, Start};
 use super::store::{Layout, Store};
+use super::unread;
 use crate::hint::show;
 use crate::model::{Kind, Value};
 use roxmltree::Node;
@@ -52,6 +53,8 @@ impl Opts {
 pub struct Tags {
     pub(super) kinds: HashMap<String, Kind>,
     pub(super) internal: Vec<(String, Value)>,
+    /// Tags a module feeds that no `<tag>` element of its own names (see `unread`).
+    pub(super) fed: Vec<String>,
 }
 
 impl Tags {
@@ -253,6 +256,8 @@ pub struct Config {
     pub helics: Option<super::helics::HelicsCfg>,
     /// The endpoint of the control port (`--control`); `None`: no control port.
     pub control: Option<String>,
+    /// `<control reopen="true"/>`: the control port takes `REOPEN=`.
+    pub reopen: bool,
 }
 
 /// The generator closes `<modbus-client>` with `</modbus-tcp-client>`; stock's parser lets it pass and roxmltree does not.
@@ -363,40 +368,31 @@ fn point_layout(
     (layout, ids)
 }
 
-/// The warning for a device with `<helics>`: points a protocol mapping marks `<writable>` that no `<output>` and no `<command>` lists.
-/// A write to one is queued and never acked (the provider never hears of it, unless the device also has an `<output>`, which sends
-/// it too). Only a `<point>` element with `<writable>true</writable>` is seen; a writable mapping in any other shape gets no warning.
-/// `None` when there is none, or the device has no `<helics>`.
-fn unowned_writable(fd: Node, layout: &Layout, helics: bool) -> Option<String> {
-    let owned: std::collections::HashSet<_> = layout
-        .points
-        .iter()
-        .filter(|(_, _, o)| o.is_some())
-        .map(|(n, _, _)| n)
-        .collect();
-    let mut points: Vec<&String> = fd
-        .descendants()
-        .filter(|n| n.has_tag_name("point") && flag(*n, "writable", false).is_ok_and(|w| w))
-        .filter_map(|n| text(n, "tag"))
-        .filter_map(|tag| layout.external.iter().find(|(t, _)| *t == tag))
-        .map(|(_, p)| p)
-        .filter(|p| !owned.contains(p))
-        .collect();
-    points.sort();
-    points.dedup();
-    let list: Vec<String> = points.iter().map(|p| format!("`{}`", show(p))).collect();
-    (helics && !list.is_empty()).then(|| {
-        format!(
-            "writable points in no <output> and no <command>, a write to them is never sent on: {}",
-            list.join(", ")
-        )
-    })
-}
-
-fn warn_unowned(fd: Node, layout: &Layout, helics: bool) {
-    if let Some(m) = unowned_writable(fd, layout, helics) {
-        tracing::warn!("{m}");
+/// Say which writable tags nothing uses, and hand the store the list for its first-write lines. A `<ladder>` whose program
+/// was not loaded (`parse` without a directory) says nothing: what it uses is not known.
+fn unread_tags(
+    fd: Node,
+    layout: &Layout,
+    (logic, spec, ladder): (&Logic, &Option<LadderSpec>, &Option<Ladder>),
+    fed: &[String],
+    outputs: bool,
+) -> unread::Unread {
+    if spec.is_some() && ladder.is_none() {
+        return Default::default();
     }
+    let mut used = logic.tags();
+    used.extend(fed.iter().map(String::as_str));
+    used.extend(
+        ladder
+            .iter()
+            .flat_map(|l| &l.bridge)
+            .map(|b| b.tag.as_str()),
+    );
+    let unread = unread::find(fd, layout, &used, outputs);
+    for w in unread::warnings(fd, &unread) {
+        tracing::warn!("{w}");
+    }
+    unread
 }
 
 /// The device's `<logic>`, its cycle time in ms, and its `<ladder>` shape and program (see `load_ladder`).
@@ -432,6 +428,18 @@ fn load_ladder(
     };
     let ladder = spec.as_ref().zip(base).map(load).transpose()?;
     Ok((spec, ladder))
+}
+
+/// The `reopen` attribute of `<control>`: off unless the config says `true`.
+fn reopen_allowed(fd: Node) -> Result<bool, ConfigError> {
+    match child(fd, "control").and_then(|c| c.attribute("reopen")) {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(v) => Err(ConfigError(format!(
+            "<control reopen> `{}` is not true or false",
+            show(v)
+        ))),
+    }
 }
 
 /// `<cycle-time>` in ms: 1000 when absent or 0.
@@ -521,15 +529,18 @@ impl Config {
         let (mut layout, ids) = point_layout(&inputs, &outputs, helics.as_ref());
         let mut tags = Tags::default();
         add_tags(fd, &ids, &mut tags, &mut layout, opts)?;
-        warn_unowned(fd, &layout, helics.is_some());
         let modules = start_comms(fd, &mut tags, opts, registry)?;
         layout.internal.extend(tags.internal.iter().cloned());
         let at = (&inputs[..], &outputs[..], &layout);
         let (logic, cycle_ms, (ladder_spec, ladder)) = programs(fd, base, &tags, at, opts)?;
+        let uses = (&logic, &ladder_spec, &ladder);
+        let unread = unread_tags(fd, &layout, uses, &tags.fed, !outputs.is_empty());
+        let store = Store::new(layout);
+        store.watch_unread(unread);
         Ok(Config {
             name: require(fd, "name")?,
             cycle_ms,
-            store: Store::new(layout),
+            store,
             logic,
             ladder_spec,
             ladder,
@@ -547,6 +558,7 @@ impl Config {
             modules,
             helics,
             control: None,
+            reopen: reopen_allowed(fd)?,
         })
     }
 }
@@ -816,6 +828,17 @@ mod tests {
             .contains("<cycle-time> `fast` is not a valid number"));
         let c = parse("<field-device><name>root</name></field-device>").unwrap();
         assert_eq!(c.name, "root");
+    }
+
+    #[test]
+    fn reopen_is_off_unless_the_control_element_says_true() {
+        let reopen = |body: &str| parse(&device(body)).map(|c| c.reopen);
+        for off in ["", "<control/>", "<control reopen=\"false\"/>"] {
+            assert!(!reopen(off).unwrap(), "{off}");
+        }
+        assert!(reopen("<control reopen=\"true\"/>").unwrap());
+        assert!(err(reopen("<control reopen=\"yes\"/>"))
+            .contains("<control reopen> `yes` is not true or false"));
     }
 
     #[test]
@@ -1268,56 +1291,6 @@ mod tests {
         assert_eq!(c.store.pending_owned(1).len(), 1);
         assert!(c.store.pending_owned(0).is_empty());
         assert_eq!(c.helics.unwrap().commands.len(), 2);
-    }
-
-    #[cfg(feature = "helics")]
-    #[test]
-    fn unowned_writable_points_get_one_load_warning() {
-        let d = scratch("unowned");
-        let xml = device(
-            "<output><endpoint>e</endpoint><analog><id>O</id><name>o</name></analog></output>\
-             <input><endpoint>i</endpoint><analog><id>I</id><name>in</name></analog></input>\
-             <helics><config>rtu.json</config>\
-             <command><endpoint>a</endpoint><analog><id>C</id><name>c1</name></analog></command>\
-             <subscribe><analog><id>S</id><name>s</name></analog></subscribe></helics>\
-             <tags>\
-             <external-tag><name>to</name><io>O</io><type>analog</type></external-tag>\
-             <external-tag><name>ti</name><io>I</io><type>analog</type></external-tag>\
-             <external-tag><name>tc</name><io>C</io><type>analog</type></external-tag>\
-             <external-tag><name>ts</name><io>S</io><type>analog</type></external-tag>\
-             <external-tag><name>ts2</name><io>S</io><type>analog</type></external-tag></tags>\
-             <mods><point><tag>to</tag><writable>true</writable></point>\
-             <point><tag>ti</tag><writable>true</writable></point>\
-             <point><tag>tc</tag><writable>true</writable></point>\
-             <point><tag>ts</tag><writable>true</writable></point>\
-             <point><tag>ts2</tag><writable>false</writable></point>\
-             <point><tag>ghost</tag><writable>true</writable></point></mods>",
-        );
-        let doc = roxmltree::Document::parse(&xml).unwrap();
-        let fd = device_of(doc.root_element()).unwrap();
-        let c = Config::parse_in(&xml, &d, fake::REGISTRY, &Opts::default()).unwrap();
-        let h = c.helics.as_ref();
-        assert!(h.is_some());
-        let (mut layout, ids) = point_layout(
-            &sections(fd, "input").unwrap(),
-            &sections(fd, "output").unwrap(),
-            h,
-        );
-        add_tags(
-            fd,
-            &ids,
-            &mut Tags::default(),
-            &mut layout,
-            &Opts::default(),
-        )
-        .unwrap();
-        let m = unowned_writable(fd, &layout, true).unwrap();
-        assert!(
-            m.contains("`in`, `s`") && !m.contains("`o`") && !m.contains("c1"),
-            "{m}"
-        );
-        assert!(!m.contains("ghost"), "{m}");
-        assert_eq!(unowned_writable(fd, &layout, false), None); // no <helics>: today's behaviour, no warning
     }
 
     #[cfg(feature = "helics")]

@@ -385,6 +385,10 @@ impl Module for Rtu {
             "iec61850-rtu",
         ));
         let plan = plan(node, tags, opts, &log)?;
+        if let Plan::Std(streams) = &plan {
+            let fed = streams.iter().flat_map(|s| &s.map);
+            tags.fed.extend(fed.map(|(_, tag, _)| tag.clone()));
+        }
         Ok(Rtu {
             interface,
             log,
@@ -693,6 +697,43 @@ mod tests {
             writes(&feed(&mut rx, &p.set("bi", 1.0))),
             [("mirror".to_string(), Datum::Binary(true))]
         );
+    }
+
+    #[test]
+    fn a_tag_an_int_addr_feeds_is_in_use() {
+        let path = std::env::temp_dir().join(format!("ff-goose-used-{}.scd", std::process::id()));
+        let file = scd(&ext_ref("Ind1", " daName=\"stVal\"", " intAddr=\"mirror\""));
+        std::fs::write(&path, file).unwrap();
+        let tags: String = ["mirror", "lost"]
+            .iter()
+            .map(|n| format!("<internal-tag><name>{n}</name><status>false</status></internal-tag>"))
+            .collect();
+        let xml = format!(
+            "<field-device><name>d</name><tags>{tags}</tags><comms><iec61850-rtu><name>r</name><interface>lo</interface>\
+             <event-logging>/dev/null</event-logging><ied-name>RTU1</ied-name><configuration-file>{}</configuration-file>\
+             </iec61850-rtu></comms></field-device>",
+            path.display()
+        );
+        let buf = Buf::default();
+        let to = buf.clone();
+        let sub = tracing_subscriber::fmt()
+            .with_writer(move || to.clone())
+            .finish();
+        tracing::subscriber::with_default(sub, || {
+            let c = crate::fd::config::Config::parse(
+                &xml,
+                super::super::super::REGISTRY,
+                &Opts::default(),
+            );
+            let store = c.unwrap().store;
+            for tag in ["mirror", "lost"] {
+                store.write(tag, crate::model::Value::Binary(true)).unwrap();
+            }
+        });
+        std::fs::remove_file(&path).unwrap();
+        let log = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("first write to `lost`"), "{log}");
+        assert!(!log.contains("first write to `mirror`"), "{log}");
     }
 
     #[test]

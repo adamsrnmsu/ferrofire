@@ -91,7 +91,7 @@ describe("HardwareDialog", () => {
     expect(onConfirm).not.toHaveBeenCalled();
     await act(async () => answer(t4));
     expect(button("Confirm").disabled).toBe(false);
-    expect(host.textContent).toContain("did not answer");
+    expect(host.textContent).toContain("failed the check");
     await click("Confirm");
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
@@ -106,6 +106,29 @@ describe("HardwareDialog", () => {
     expect(host.textContent).toContain("Check failed");
     await click("Next");
     expect(button("Confirm").disabled).toBe(true);
+  });
+});
+
+describe("HardwareDialog with a SEL AMS", () => {
+  it("shows the check's note in place of answered", async () => {
+    const ams = { block: "src", endpoint: "/dev/ttyUSB0", ok: true, note: "port opened, AMS not asked", outputs: [], watchdog: false, inputs: [] };
+    await render(createElement(HardwareDialog, { name: "d", onConfirm() {}, onCancel() {}, check: async () => ({ devices: [ams] }) }));
+    await click("Next");
+    await click("Next");
+    const row = host.querySelector('[aria-label="Check src"]')!.textContent!;
+    expect(row).toContain("port opened, AMS not asked");
+    expect(row).not.toContain("answered");
+  });
+
+  it("does not say no answer when the port did not open", async () => {
+    const ams = { block: "src", endpoint: "/dev/ttyUSB0", ok: false, note: "port not opened", error: "no such device", outputs: [], watchdog: false, inputs: [] };
+    await render(createElement(HardwareDialog, { name: "d", onConfirm() {}, onCancel() {}, check: async () => ({ devices: [ams] }) }));
+    await click("Next");
+    await click("Next");
+    const row = host.querySelector('[aria-label="Check src"]')!.textContent!;
+    expect(row).toContain("port not opened");
+    expect(row).toContain("no such device");
+    expect(row).not.toContain("no answer");
   });
 });
 

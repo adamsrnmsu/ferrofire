@@ -11,7 +11,8 @@ const VOCAB: Record<string, string> = { noise: "none, jitter or gaussian" };
 /** `Num` params that validation reads as literals, so no expression either (`literal` in ibr.rs, `check_belt` in industrial.rs). */
 const LITERAL = new Set(["soc_min", "soc_max", "rrpwr", "rrpwr_dn", "length", "pitch", "eye_window"]);
 
-const shown = (v: Param | undefined) => (v === undefined ? "" : Array.isArray(v) ? v.join(", ") : String(v));
+const shown = (v: Param | undefined) =>
+  v === undefined ? "" : Array.isArray(v) ? v.map((x) => (typeof x === "object" ? JSON.stringify(x) : x)).join(", ") : String(v);
 
 /** `names`: what an expression may refer to, from /api/suggest; shown as the input's suggestions. */
 function ParamRow({ spec, value, commit, o, block, hidden }: { spec: ParamSpec; value: Param | undefined; commit(text: string): void; o: Open; block: string; hidden?: boolean }) {
@@ -52,6 +53,7 @@ function ParamRow({ spec, value, commit, o, block, hidden }: { spec: ParamSpec; 
           title={VOCAB[spec.name]}
           list={names.length ? `names-${block}-${spec.name}` : undefined}
           value={text}
+          readOnly={spec.kind === "Points" || spec.kind === "Channels"}
           onChange={(e) => setText(e.target.value)}
           onBlur={done}
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}

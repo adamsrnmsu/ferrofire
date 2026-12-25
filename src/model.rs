@@ -213,7 +213,7 @@ struct OutDef {
     units: Option<String>,
 }
 
-/// A hardware device as the model YAML writes it: `points` keyed by name.
+/// A hardware device as the model YAML writes it: exactly one of `points` (Modbus, keyed by name) and `ams` (a SEL AMS).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HwDef {
@@ -229,7 +229,34 @@ struct HwDef {
     watchdog: bool,
     #[serde(default = "yes")]
     reconnect_on_stop: bool,
-    points: Ordered<PointDef>,
+    points: Option<Ordered<PointDef>>,
+    ams: Option<AmsDef>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AmsDef {
+    #[serde(default = "baud_default")]
+    baud: u32,
+    /// Keyed by channel number, 1 to 12.
+    channels: Ordered<ChannelDef>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChannelDef {
+    /// Raw counts per unit of `mag`. No default: a wrong one puts the wrong voltage on a relay.
+    scale: f64,
+    /// `mag` is held to `0..max`.
+    max: f64,
+    mag: Src,
+    /// Degrees, default 0.
+    ang: Option<Src>,
+    /// Hz, default 60.
+    freq: Option<Src>,
+}
+fn baud_default() -> u32 {
+    9600
 }
 fn yes() -> bool {
     true
@@ -730,12 +757,22 @@ fn hw_spec(d: &HwDef) -> Result<(DeviceSpec, Vec<String>), String> {
             d.name
         ));
     }
-    let (mut points, mut exprs) = (vec![], vec![]);
-    for (name, p) in &d.points.0 {
-        let (point, expr) = hw_point(&d.name, name, p)?;
-        points.push(point);
-        exprs.extend(expr);
-    }
+    let (points, exprs, ams) = match (&d.points, &d.ams) {
+        (Some(p), None) => {
+            let (points, exprs) = modbus_points(&d.name, p)?;
+            (points, exprs, None)
+        }
+        (None, Some(a)) => {
+            let (points, exprs, ams) = ams_points(d, a)?;
+            (points, exprs, Some(ams))
+        }
+        _ => {
+            return Err(format!(
+                "hardware {}: give exactly one of `points` and `ams`",
+                d.name
+            ))
+        }
+    };
     let spec = DeviceSpec {
         name: d.name.clone(),
         endpoint: d.endpoint.clone(),
@@ -745,8 +782,107 @@ fn hw_spec(d: &HwDef) -> Result<(DeviceSpec, Vec<String>), String> {
         watchdog: d.watchdog,
         reconnect_on_stop: d.reconnect_on_stop,
         points,
+        ams,
     };
     Ok((spec, exprs))
+}
+
+fn modbus_points(
+    dev: &str,
+    defs: &Ordered<PointDef>,
+) -> Result<(Vec<hw::Point>, Vec<String>), String> {
+    let (mut points, mut exprs) = (vec![], vec![]);
+    for (name, p) in &defs.0 {
+        let (point, expr) = hw_point(dev, name, p)?;
+        points.push(point);
+        exprs.extend(expr);
+    }
+    Ok((points, exprs))
+}
+
+/// The channel number `key` of an AMS entry, refused outside 1 to 12 or when `seen` already.
+fn ams_channel(at: &str, key: &str, seen: &[hw::AmsChannel]) -> Result<u8, String> {
+    let ch = key.parse().ok().filter(|n| (1..=12).contains(n));
+    let ch = ch.ok_or_else(|| format!("{at}: channel {key} is not 1 to 12"))?;
+    if seen.iter().any(|c| c.ch == ch) {
+        return Err(format!("{at}: channel {ch} is listed twice"));
+    }
+    Ok(ch)
+}
+
+/// What an AMS entry as a whole must have.
+fn ams_entry(d: &HwDef, a: &AmsDef) -> Result<(), &'static str> {
+    if !cfg!(feature = "proto-serial") {
+        return Err("`ams` needs a serial port: built without proto-serial");
+    }
+    if d.watchdog || d.unit_id != 1 {
+        return Err("`ams` has no watchdog and no unit_id");
+    }
+    if a.baud == 0 || a.channels.0.is_empty() {
+        return Err("`ams` needs a baud above 0 and at least one channel");
+    }
+    Ok(())
+}
+
+/// The `out` points `chN_mag`, `chN_ang`, `chN_freq` of a channel and their expressions.
+fn channel_points(ch: u8, c: &ChannelDef) -> [(hw::Point, String); 3] {
+    let or = |s: &Option<Src>, d: &str| s.as_ref().map_or_else(|| d.to_string(), Src::text);
+    [
+        ("mag", 0.0, Some((0.0, c.max)), c.mag.text()),
+        ("ang", 0.0, None, or(&c.ang, "0")),
+        ("freq", 60.0, None, or(&c.freq, "60")),
+    ]
+    .map(|(part, safe, limit, expr)| {
+        let point = hw::Point {
+            name: format!("ch{ch}_{part}"),
+            // the table, address, type and order are Modbus's: an AMS has none
+            table: hw::Table::Holding,
+            address: 0,
+            ty: hw::Ty::F32,
+            order: hw::WordOrder::Big,
+            dir: hw::Dir::Out,
+            initial: 0.0,
+            safe,
+            limit,
+        };
+        (point, expr)
+    })
+}
+
+/// The points of each channel of an AMS entry, their expressions, and the link.
+fn ams_points(d: &HwDef, a: &AmsDef) -> Result<(Vec<hw::Point>, Vec<String>, hw::Ams), String> {
+    let at = format!("hardware {}", d.name);
+    ams_entry(d, a).map_err(|e| format!("{at}: {e}"))?;
+    let (mut points, mut exprs, mut channels) = (vec![], vec![], vec![]);
+    for (key, c) in &a.channels.0 {
+        let ch = ams_channel(&at, key, &channels)?;
+        let fits = c.scale > 0.0 && c.max > 0.0 && c.max * c.scale <= f64::from(u32::MAX);
+        if !fits {
+            return Err(format!(
+                "{at}: channel {ch}: scale and max must be above 0, and max * scale at most {}",
+                u32::MAX
+            ));
+        }
+        channels.push(hw::AmsChannel { ch, scale: c.scale });
+        for (point, expr) in channel_points(ch, c) {
+            points.push(point);
+            exprs.push(expr);
+        }
+    }
+    let ams = hw::Ams {
+        baud: a.baud,
+        channels,
+    };
+    Ok((points, exprs, ams))
+}
+
+/// Whether an earlier AMS entry names the same port (the exact string: paths are case sensitive).
+fn port_taken(devs: &[Hw], spec: &DeviceSpec) -> bool {
+    let ams = |s: &DeviceSpec| s.ams.is_some();
+    ams(spec)
+        && devs
+            .iter()
+            .any(|h| ams(&h.spec) && h.spec.endpoint == spec.endpoint)
 }
 
 /// Slots for every device's points (`dev.point`), `dev.ok` and `dev.age_ms`; an `In` point starts at its `initial`.
@@ -759,6 +895,12 @@ fn declare_hardware(
     for d in &doc.hardware {
         let (spec, exprs) = hw_spec(d)?;
         let name = &spec.name;
+        if port_taken(&devs, &spec) {
+            return Err(format!(
+                "hardware {name}: another `ams` entry has the endpoint {}",
+                spec.endpoint
+            ));
+        }
         let ok = syms.add(&format!("{name}.ok"), "hardware symbol")?;
         let age = syms.add(&format!("{name}.age_ms"), "hardware symbol")?;
         let (mut ins, mut outs) = (vec![], vec![]);

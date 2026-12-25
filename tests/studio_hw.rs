@@ -109,6 +109,7 @@ async fn hardware_check_writes_nothing() {
     let ain0 = (d["inputs"].as_array().unwrap().iter()).find(|i| i["port"] == "ain0");
     assert_eq!(ain0.unwrap()["value"], 1.5, "{d}");
     assert!(d.get("error").is_none());
+    assert!(d.get("note").is_none(), "a Modbus device did answer");
     assert_eq!(fake.writes(), 0, "a check is a read");
     // a device that is not there: not ok, with the reason, and the check itself succeeds
     let gone = FakeT4::start();

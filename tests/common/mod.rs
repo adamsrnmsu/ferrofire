@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 pub mod clients;
+pub mod dnp3;
 #[cfg(feature = "elastic")]
 pub mod es;
 pub mod fake_labjack;

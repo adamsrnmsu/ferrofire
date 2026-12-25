@@ -292,8 +292,8 @@ fn registry_has_industrial_sensor() {
     let s = registry().iter().find(|t| t.name == "sensor").unwrap();
     assert_eq!(s.group, "industrial");
     let ports: Vec<_> = s.ports.iter().map(|p| p.name).collect();
-    assert_eq!(ports, ["in", "out", "ok"]);
-    assert_eq!(registry().len(), 54);
+    assert_eq!(ports, ["in", "out", "ok", "fault"]);
+    assert_eq!(registry().len(), 55);
 }
 
 #[test]
@@ -567,7 +567,7 @@ fn registry_has_industrial_actuator() {
     let ports: Vec<_> = a.ports.iter().map(|p| p.name).collect();
     assert_eq!(
         ports,
-        ["cmd", "powered", "position", "error", "at_limit", "ok"]
+        ["cmd", "powered", "position", "error", "at_limit", "ok", "fault"]
     );
 }
 
@@ -914,10 +914,11 @@ fn registry_has_industrial_belt() {
             "on_belt",
             "blocked",
             "jammed",
-            "tripped"
+            "tripped",
+            "fault"
         ]
     );
-    assert_eq!(registry().len(), 54);
+    assert_eq!(registry().len(), 55);
 }
 
 #[test]

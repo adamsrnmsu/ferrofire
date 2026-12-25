@@ -583,8 +583,11 @@ pub struct HwInput {
 pub struct HwDevice {
     pub block: String,
     pub endpoint: String,
-    /// The device answered a poll.
+    /// The device answered a poll; for a SEL AMS, its port opened.
     pub ok: bool,
+    /// What `ok` stands for when it is not an answer from the device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub outputs: Vec<HwOutput>,
@@ -606,6 +609,10 @@ pub fn hardware_check(d: &Diagram, dir: &Path) -> Result<Vec<HwDevice>, RunError
                 block: spec.name.clone(),
                 endpoint: spec.endpoint.clone(),
                 ok: polled.is_ok(),
+                note: spec.ams.is_some().then_some(match polled {
+                    Ok(_) => "port opened, AMS not asked",
+                    Err(_) => "port not opened",
+                }),
                 error: polled.as_ref().err().cloned(),
                 outputs: (spec.points.iter().filter(|p| named(HwDir::Out, p)))
                     .map(|p| HwOutput {

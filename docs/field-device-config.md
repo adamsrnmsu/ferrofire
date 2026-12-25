@@ -167,7 +167,7 @@ The port speaks the same request and reply format as the `<command-interface>` o
 `WRITE=`, with or without a comma after the value. `ferrofire probe write` works against this port with one `tag=value`.
 A second tag in the same `WRITE=` is not written. Send one `probe write` for each tag.
 It lists every tag of the device. A `WRITE=` goes into the write queue like a write from Modbus. It reaches the provider in the
-next scan cycle. Four more verbs exist:
+next scan cycle. Five more verbs exist:
 
 - `STATUS` replies `ACK=` and a JSON object: `name`, `cycle` (scan cycles done), `provider_ok`, `queued` (writes that wait for
   the provider), `tags` and `uptime_ms`. `provider_ok` is false when the last request to the provider got no reply. A device that
@@ -179,6 +179,8 @@ next scan cycle. Four more verbs exist:
 - `VIA=<client>;` in front of any command sets the `via` of a write. The value `tui` is the only label the port takes. Any other
   text, and no label, gives `control`. Both prefixes can come together, each once, in any order: `VIA=tui;BY=ann;WRITE=sp:80`. The control port has no
   authentication, so `via` is advisory: any peer can send `VIA=tui`.
+- `REOPEN=<name>;<key>=<value>;...` moves a Modbus client connection to new settings. See
+  [Reopen a connection](#reopen-a-connection).
 - `ferrofire top --write` and the field device must be the same version. An older device does not know `VIA=` and `BY=`, and it answers `Unknown command type` to the write.
 
 Each entry of the log has `seq`, `t_ms` (Unix time in milliseconds), `by`, `via`, `tag`, `value`, `state` and `reason`. The `via`
@@ -195,6 +197,55 @@ is `tui` or `control` for the control port, `modbus` or `dnp3` for a write from 
 ferrofire field-device --file lock-rtu.xml --control
 ```
 
+### Reopen a connection
+
+`REOPEN=` changes the line settings of one `<modbus-connection>` while the device runs. It closes that connection and connects
+again. It is off unless the config turns it on, because the control port has no password. Anyone who can reach the port can
+then point the client at another device.
+
+```xml
+<field-device>
+  <control reopen="true"/>
+  <comms>
+    <modbus-client>
+      <modbus-connection>
+        <name>plc</name>
+        <endpoint>/dev/ttyUSB0</endpoint>
+        ...
+```
+
+The request is one line. The connection name comes first, then each setting as `key=value`, separated by `;`:
+
+```
+REOPEN=plc;endpoint=/dev/ttyUSB1;baud=19200;parity=even;stop-bits=1;framing=rtu
+```
+
+- The keys are `endpoint`, `baud`, `parity`, `stop-bits` and `framing`. No other key is taken, and each comes at most once.
+  A key that you leave out keeps its value. `REOPEN=plc` alone closes and opens the connection.
+- The values are checked like the config keys of the same names. `framing=rtu` needs a serial endpoint and a `<unit-id>` from
+  1 to 247 in the config.
+- A new `endpoint` is `tcp://host:port`, or a serial device under `/dev`: `/dev/tty*`, `/dev/cu.*`, `/dev/pts/*` or
+  `/dev/serial/*`, with no `.` or `..` in the path. If the path exists, it must be a character device. The config itself takes
+  other paths, such as a link in `/tmp`. Such a path can stay, but `REOPEN=` cannot set it.
+  The allowed names include consoles and terminals, such as `/dev/tty1` or another session at `/dev/pts/3`. A peer can
+  make the device open one and write Modbus requests to it.
+- `BY=<name>;` can go in front.
+
+The reply is one of these:
+
+| Reply | Meaning |
+|---|---|
+| `ACK=Reopened plc: connected` | The new settings are in use and the connection is open. A serial port that opens does not show that a device answers. |
+| `ACK=Reopened plc: not connected` | The new settings are in use and the connection did not open. The client tries again as it does for any lost connection. |
+| `ERR=<reason>` | Nothing changed. |
+
+In `fep` mode, a connection that was down can wait up to 30 s before its next poll, after either `ACK` reply. Its
+`<status-tag>` changes only at that poll.
+
+The device logs one warning line for each `REOPEN=`, refused ones too, with the request and the label. A request over 1024 bytes is
+refused and not logged. The new settings last
+until the device stops. The config file does not change. Server endpoints and DNP3 and IEC 104 clients cannot be reopened.
+
 ## On a real range
 
 The example uses unicast addresses on `127.0.0.1` so that it runs anywhere. A range uses the provider's defaults instead:
@@ -205,6 +256,47 @@ The example uses unicast addresses on `127.0.0.1` so that it runs anywhere. A ra
 
 Other protocols are other children of `<comms>`: see [Protocols](protocols.md) for each one's elements. A device can serve more than
 one protocol at once, but only one server of each kind.
+
+## A write that nothing uses
+
+A SCADA client can write a tag that the device does nothing with. A tag is in use when at least one of these is true:
+
+- An `<output>` or a HELICS `<command>` lists its point.
+- A `<logic>` line reads or assigns it, or a `<ladder>` variable is wired to it.
+- A client module (`<modbus-client>`, `<dnp3-client>`, `<iec60870-5-104-client>`, `<bacnet-client>`, `<scpi-client>`) or
+  `<iec61850-rtu>` names it. With `<ied-name>`, the RTU names its tags in the `intAddr` of the file's `ExtRef`s.
+
+Serving a tag does not count as use. An IEC 61850 server reports every point that it maps, and publishes it with GOOSE when
+`<goose>` is set. MQTT publishes the tags that it maps. A peer can act on a tag that the device calls unused.
+
+For any other tag the device accepts the write as usual. This is what the stock device does. What becomes of the value
+depends on the tag:
+
+| Tag | What happens to a write |
+|---|---|
+| `<internal-tag>` | The value stays in the device. It is a memory point: a later read gives the written value. |
+| `<external-tag>` whose point no `<output>` lists, on a device with an `<output>` | The first `<output>` that the provider answers sends it, with `ACK=` or `ERR=`. The other outputs do not. |
+| `<external-tag>` whose point no `<output>` lists, on a device with no `<output>` | The write stays in the queue. It is never sent, and a read does not give the written value. |
+
+The device tells you about these tags in two places:
+
+- At start it logs one warning for each row of the table that has writable tags, so two at most. The warning names
+  the writable tags of that row. A writable tag is one that a `<comms>` element maps for writes, such as a `<coil>`, a `<binary-output>` or a `<point>` with `<writable>true</writable>`.
+  The warning is not an error under `--strict`.
+- At the first write to each such tag it logs one line, for example
+  ``Warn: first write to `setpoint`: no <output>, <command>, <logic>, <ladder> or client uses it; the write stays in the field device``.
+  This also covers a write from the control port and from an external module.
+
+No protocol gets a new error for such a write. Modbus, DNP3, IEC 60870-5-104, BACnet, OPC UA, IEC 61850, ICCP, MQTT, SCPI and
+the control port all answer as they do for any other tag. A write to a point that the protocol does not make writable is still
+refused, as before.
+
+On a device with no `<output>`, a write to an `<external-tag>` that only `<logic>` or `<ladder>` reads is never sent. They do
+not see the written value, and the device gives no warning for it.
+
+The device does not read the `<config>` of an `<external-module>` that has its own point format. So the start warning and the
+first-write line can name tags that such a module uses. After a ladder program reload, the list of tags in use stays the one
+from the start.
 
 ## When it does not start
 

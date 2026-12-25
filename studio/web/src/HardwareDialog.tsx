@@ -75,7 +75,8 @@ export function HardwareDialog({ name, onConfirm, onCancel, check = checkHardwar
           {failure && <p className="err">Check failed: {failure}</p>}
           {devices.map((d) => (
             <div key={d.block} className="dev" aria-label={`Check ${d.block}`}>
-              <b>{d.block}</b> {d.ok ? <span className="pill ok">answered</span> : <span className="pill warn">no answer</span>}
+              <b>{d.block}</b>{" "}
+              {d.ok ? <span className={d.note ? "rolepill" : "pill ok"}>{d.note ?? "answered"}</span> : <span className="pill warn">{d.note ?? "no answer"}</span>}
               {!d.ok && <div className="err">{d.error ?? "no answer"}</div>}
               {d.ok && <div className="mono">{d.inputs.map((i) => `${i.port}=${i.value}`).join("  ")}</div>}
             </div>
@@ -88,7 +89,7 @@ export function HardwareDialog({ name, onConfirm, onCancel, check = checkHardwar
       {step === 3 && (
         <p>
           {devices.some((d) => !d.ok)
-            ? "Some devices did not answer; the run connects to them as they come up and writes then. "
+            ? "Some devices failed the check; the run connects to them as they come up and writes then. "
             : ""}
           Arm: the run starts with its outputs live, and a banner stays up until you Disarm or stop.
         </p>

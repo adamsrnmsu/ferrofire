@@ -7,6 +7,9 @@
 //! false, inputs hold, and the thread reconnects after 1, 2, 4 ... 30 s, writing every output again once it is back. `disarm`
 //! and dropping the `Device` write every output's `safe` value.
 
+#[cfg(feature = "proto-serial")]
+mod ams;
+
 use super::{decode, encode, limit, DeviceSpec, Dir, Point, Table};
 use crate::hint::lock;
 use std::io::{Read, Write};
@@ -48,6 +51,51 @@ struct Shared {
     cv: Condvar,
 }
 
+impl Shared {
+    /// `stop`, `disarm` and `disarmed`.
+    fn flags(&self) -> (bool, bool, bool) {
+        let st = lock(&self.st);
+        (st.stop, st.disarm, st.disarmed)
+    }
+
+    /// Sleep until `until`, or until a stop, or (`on_disarm`) a disarm that still has to be written.
+    fn pause(&self, until: Instant, on_disarm: bool) {
+        let mut st = lock(&self.st);
+        while !st.stop && !(on_disarm && st.disarm && !st.disarmed) {
+            let Some(left) = until.checked_duration_since(Instant::now()) else {
+                return;
+            };
+            st = self
+                .cv
+                .wait_timeout(st, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+}
+
+/// How long a disarm waits for the device to take the safe values.
+fn disarm_wait(spec: &DeviceSpec, n_out: usize) -> Duration {
+    match &spec.ams {
+        // 2 s for a connect, then 14 lines of 210 bits (12 channels, `AT`, one already on its way)
+        Some(a) => {
+            Duration::from_secs(2) + Duration::from_secs_f64(14.0 * 210.0 / f64::from(a.baud))
+        }
+        None => Duration::from_millis(spec.timeout_ms) * (n_out as u32 + 2),
+    }
+}
+
+/// The I/O thread of `spec`'s kind of link.
+fn start(spec: DeviceSpec, sh: Arc<Shared>) -> JoinHandle<()> {
+    #[cfg(feature = "proto-serial")]
+    if let Some(a) = spec.ams.clone() {
+        let w = ams::Worker::new(spec, a, sh);
+        return std::thread::spawn(move || w.run());
+    }
+    let w = Worker::new(spec, sh);
+    std::thread::spawn(move || w.run())
+}
+
 pub struct Device {
     sh: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
@@ -76,10 +124,8 @@ impl Device {
             }),
             cv: Condvar::new(),
         });
-        let timeout = Duration::from_millis(spec.timeout_ms);
-        let disarm_wait = timeout * (n_out as u32 + 2);
-        let w = Worker::new(spec, sh.clone());
-        let thread = std::thread::spawn(move || w.run());
+        let disarm_wait = disarm_wait(&spec, n_out);
+        let thread = start(spec, sh.clone());
         Device {
             sh,
             thread: Some(thread),
@@ -145,8 +191,12 @@ impl Drop for Device {
 }
 
 /// Connect to the device and read each `In` point once, in order: a look at the device that writes nothing. Whatever stops
-/// it (no connection, no answer, a refused read) comes back as the reason.
+/// it (no connection, no answer, a refused read) comes back as the reason. A SEL AMS only has its port opened.
 pub fn probe(spec: &DeviceSpec) -> Result<Vec<f64>, String> {
+    #[cfg(feature = "proto-serial")]
+    if let Some(a) = &spec.ams {
+        return ams::open(spec, a).map(|_| vec![]);
+    }
     let timeout = Duration::from_millis(spec.timeout_ms);
     let ins: Vec<&Point> = spec.points.iter().filter(|p| p.dir == Dir::In).collect();
     let mut c = Conn::open(&spec.endpoint, spec.unit_id, timeout)?;
@@ -406,10 +456,7 @@ impl Worker {
     fn run(mut self) {
         let mut next_poll = Instant::now();
         loop {
-            let (stop, disarm, disarmed) = {
-                let st = lock(&self.sh.st);
-                (st.stop, st.disarm, st.disarmed)
-            };
+            let (stop, disarm, disarmed) = self.sh.flags();
             if stop {
                 if !disarmed {
                     self.write_safe();
@@ -431,7 +478,7 @@ impl Worker {
             }
             let period = Duration::from_millis(self.spec.period_ms);
             next_poll = self.poll_when_due(cycle, next_poll, period);
-            self.pause(self.wake_at(next_poll), true);
+            self.sh.pause(self.wake_at(next_poll), true);
         }
     }
 
@@ -453,25 +500,9 @@ impl Worker {
         rewrite.map_or(next_poll, |r| r.min(next_poll))
     }
 
-    /// Sleep until `until`, or until a stop, or (`connected`) a disarm that still has to be written.
-    fn pause(&self, until: Instant, connected: bool) {
-        let mut st = lock(&self.sh.st);
-        while !st.stop && !(connected && st.disarm && !st.disarmed) {
-            let Some(left) = until.checked_duration_since(Instant::now()) else {
-                return;
-            };
-            st = self
-                .sh
-                .cv
-                .wait_timeout(st, left)
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
-        }
-    }
-
     /// Wait out the backoff (returns at once when it is over, or on a stop), then try to connect.
     fn reconnect(&mut self) {
-        self.pause(self.retry_at, false);
+        self.sh.pause(self.retry_at, false);
         self.connect();
     }
 
@@ -902,6 +933,7 @@ mod tests {
             watchdog: false,
             reconnect_on_stop: true,
             points,
+            ams: None,
         }
     }
 
@@ -1114,7 +1146,7 @@ mod tests {
         let w = worker(&stub, vec![out(Table::Holding, 0, Ty::U16, 0.0)]);
         let timed = |w: &Worker, connected: bool| {
             let t0 = Instant::now();
-            w.pause(t0 + MS(300), connected);
+            w.sh.pause(t0 + MS(300), connected);
             t0.elapsed()
         };
         assert!(timed(&w, true) >= MS(290), "nothing to wake it");
