@@ -58,10 +58,15 @@ fn solve(c: &Case, q_lims: bool) -> Case {
     s.case
 }
 
-/// Pd, Qd and Pg moved by up to +-0.005 (half the file's 0.01 MW step; the file prints loads and gen outputs to two decimals), single fixed seed (one draw, not a spread).
-fn rounded_noise(c: &Case) -> Case {
+/// Seeds of the input-rounding draws: 12345 is the one draw of the 2026-11-29 results, 1 to 19 show the spread around it.
+const SEEDS: [u64; 20] = [
+    12345, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+];
+
+/// Pd, Qd and Pg moved by up to +-0.005 (half the file's 0.01 MW step; the file prints loads and gen outputs to two decimals), one draw per `seed`.
+fn rounded_noise(c: &Case, seed: u64) -> Case {
     let mut c = c.clone();
-    let mut x = 12345u64;
+    let mut x = seed;
     let mut u = || {
         x = x
             .wrapping_mul(6364136223846793005)
@@ -77,8 +82,8 @@ fn rounded_noise(c: &Case) -> Case {
 
 const COLS: [&str; 4] = ["VM (pu)", "VA (deg)", "PG (MW)", "QG (MVAr)"];
 /// Gates, with Q limits enforced (what PowerWorld ran). Measured 2026-11-29: VM 1.4e-5, VA 9.3e-4, PG 2.9e-2, QG 6.2e-3, so about
-/// 10x each. The same gap is what 0.005 MW of input rounding alone moves the solution (printed beside it); the file prints Vm
-/// to 1e-7 and Va to 1e-6 deg, so the match is to 4 to 5 digits short of the print precision, consistent with the two-decimal inputs (one draw moves the solve by more than the gap: consistent, not proven).
+/// 10x each. 0.005 MW of input rounding alone moves the solution by the same order (spread over `SEEDS` printed beside it); the file prints Vm
+/// to 1e-7 and Va to 1e-6 deg, so the match is to 4 to 5 digits short of the print precision, consistent with the two-decimal inputs (in every column some draws move the solve by more than the gap and, except in VA, some by less: consistent, not proven).
 const GATES: [f64; 4] = [1.4e-4, 1e-2, 0.3, 0.07];
 
 #[test]
@@ -88,13 +93,24 @@ fn activsg200_matches_its_stored_powerworld_state() {
     let f = flat(&stored);
     let on = solve(&f, true);
     let off = solve(&f, false);
-    let noise = solve(&flat(&rounded_noise(&stored)), true);
-    let (g_on, g_off, g_noise) = (gaps(&on, &stored), gaps(&off, &stored), gaps(&noise, &on));
-    let mut md = String::from("| column | Q limits on: worst gap | gate | row | Q limits off: worst gap | 0.005 MW input noise moves the solve by |\n|---|---|---|---|---|---|\n");
+    let (g_on, g_off) = (gaps(&on, &stored), gaps(&off, &stored));
+    let g_noise = SEEDS.map(|seed| {
+        let s = solve(&flat(&rounded_noise(&stored, seed)), true);
+        let (moved, gap) = (gaps(&s, &on).map(|g| g.0), gaps(&s, &stored).map(|g| g.0));
+        println!("seed {seed}: VM, VA, PG, QG moved by {moved:?}, gap to the stored state {gap:?}");
+        (moved, gap)
+    });
+    let mut md = format!("| column | Q limits on: worst gap | gate | row | Q limits off: worst gap | 0.005 MW input noise moves the solve by, min to max of {} seeds | seeds that move it by the gap or more | seeds whose own gap to the stored state is inside the gate |\n|---|---|---|---|---|---|---|---|\n", SEEDS.len());
+    let (n, mut noise_max) = (SEEDS.len(), [0.0; 4]);
     for i in 0..4 {
+        let col = g_noise.map(|(moved, _)| moved[i]);
+        let min = col.iter().copied().fold(f64::INFINITY, f64::min);
+        noise_max[i] = col.iter().copied().fold(0.0, f64::max);
+        let reach = col.iter().filter(|&&m| m >= g_on[i].0).count();
+        let inside = g_noise.iter().filter(|(_, gap)| gap[i] < GATES[i]).count();
         md += &format!(
-            "| {} | {:.3e} | {:.1e} | {} | {:.3e} | {:.3e} |\n",
-            COLS[i], g_on[i].0, GATES[i], g_on[i].1, g_off[i].0, g_noise[i].0
+            "| {} | {:.3e} | {:.1e} | {} | {:.3e} | {:.3e} to {:.3e} | {reach} of {n} | {inside} of {n} |\n",
+            COLS[i], g_on[i].0, GATES[i], g_on[i].1, g_off[i].0, min, noise_max[i]
         );
     }
     println!("{md}");
@@ -121,6 +137,14 @@ fn activsg200_matches_its_stored_powerworld_state() {
             g_on[i].0,
             GATES[i],
             g_on[i].1
+        );
+        // The docs call the gap consistent with the file's rounding: some draw must move the solve by at least the gap.
+        assert!(
+            noise_max[i] >= g_on[i].0,
+            "{}: no seed moves the solve by the gap {:.3e} (max {:.3e})",
+            COLS[i],
+            g_on[i].0,
+            noise_max[i]
         );
     }
 }

@@ -1028,12 +1028,12 @@ fn over(params: &str, ins: &[(&str, f64)], pset: f64) -> Model {
 
 #[test]
 fn frequency_watt_edge_and_beyond() {
-    // 20 MW load, 8 MW from the inverter: the unit at 13 MW is about 1 MW high, so the island runs fast
+    // 20 MW load, 8 MW from the inverter: the unit at 14 MW is about 2 MW high, so the island runs fast
     let fw = |extra: &str| {
         over(
             &format!("mbase: 20, fw_db_hz: 0.036, fw_k: 0.05{extra}"),
             &[("p_set", 8.0)],
-            13.0,
+            14.0,
         )
     };
     let m = fw("");
@@ -1042,7 +1042,7 @@ fn frequency_watt_edge_and_beyond() {
     near(hz, peek(&m, "g1.hz"), 1e-9);
     near(
         peek(&m, "x.p"),
-        8.0 - 8.0 * (hz - 60.036) / (60.0 * 0.05),
+        8.0 - 20.0 * (hz - 60.036) / (60.0 * 0.05),
         1e-3,
     );
     // within the deadband nothing changes
@@ -1073,14 +1073,19 @@ fn frequency_watt_edge_and_beyond() {
     );
     assert!(peek(&m, "x.hz") < 59.9);
     near(peek(&m, "x.p"), 8.0, 1e-3);
-    // a charging (negative) target is left alone even when the island runs fast
+    // a charging (negative) target charges more, by the same share of the rating
     let m = over(
         "mbase: 20, fw_db_hz: 0.036, fw_k: 0.05",
         &[("p_set", -3.0)],
         40.0,
     );
-    assert!(peek(&m, "x.hz") > 60.2);
-    near(peek(&m, "x.p"), -3.0, 1e-3);
+    let hz = peek(&m, "x.hz");
+    assert!(hz > 60.2, "{hz}");
+    near(
+        peek(&m, "x.p"),
+        -3.0 - 20.0 * (hz - 60.036) / (60.0 * 0.05),
+        1e-3,
+    );
     // no system_frequency block: hz reads 60, so frequency-watt never acts
     let blocks = "{id: x, type: inverter, params: {mbase: 20, fw_db_hz: 0.036, fw_k: 0.05}}, \
                   {id: gp, type: constant, params: {value: 13}}, {id: c, type: constant, params: {value: 8}}";
@@ -1093,11 +1098,36 @@ fn frequency_watt_edge_and_beyond() {
     near(peek(&m, "x.p"), 8.0, 1e-3);
 }
 
+/// IEEE 1547-2018 droop is per unit of the rating: the MW cut depends on the frequency and `mbase`, not on the output.
+#[test]
+fn frequency_watt_scales_by_the_rating_at_partial_output() {
+    for (pset, unit) in [(10.0, 11.0), (5.0, 16.0)] {
+        // over frequency, from half and from a quarter of the 20 MVA rating
+        let m = over("mbase: 20, fw_k: 0.05", &[("p_set", pset)], unit);
+        let hz = peek(&m, "x.hz");
+        assert!(hz > 60.1, "{hz}");
+        near(
+            peek(&m, "x.p"),
+            pset - 20.0 * (hz - 60.036) / (60.0 * 0.05),
+            1e-3,
+        );
+        // under frequency, the same slope upwards
+        let m = over("mbase: 20, uf_k: 0.05", &[("p_set", pset)], unit - 4.0);
+        let hz = peek(&m, "x.hz");
+        assert!(hz < 59.9, "{hz}");
+        near(
+            peek(&m, "x.p"),
+            pset + 20.0 * (59.964 - hz) / (60.0 * 0.05),
+            1e-3,
+        );
+    }
+}
+
 const UF: &str = "mbase: 20, uf_db_hz: 0.036, uf_k: 0.05";
 
-/// The closed form of the under-frequency target from the pre-event `p`.
+/// The closed form of the under-frequency target from the pre-event `p`, at `mbase` 20.
 fn raised(p: f64, hz: f64, db: f64, k: f64) -> f64 {
-    p + p.abs() * (60.0 - db - hz) / (60.0 * k)
+    p + 20.0 * (60.0 - db - hz) / (60.0 * k)
 }
 
 #[test]
@@ -1158,8 +1188,14 @@ fn under_frequency_needs_headroom() {
     near(peek(&m, "x.p"), 8.0, 1e-3);
     let m = over("mbase: 6, pmax: 2, uf_k: 0.001", &[("p_set", 5.0)], 5.0);
     near(peek(&m, "x.p"), 6.0, 1e-3);
-    // nothing to scale from: a target of 0 stays 0
+    // an idle battery (a target of 0) responds; a DC source with nothing to give cannot
     let m = over(UF, &[("p_set", 0.0)], 13.0);
+    near(
+        peek(&m, "x.p"),
+        raised(0.0, peek(&m, "x.hz"), 0.036, 0.05),
+        1e-3,
+    );
+    let m = over(UF, &[("p_dc", 0.0)], 13.0);
     near(peek(&m, "x.p"), 0.0, 1e-9);
 }
 
@@ -1172,8 +1208,8 @@ fn under_frequency_turns_a_charging_battery_around() {
         (peek(&m, "x.p"), peek(&m, "x.hz"))
     };
     // a shallow droop: it still charges, but less
-    let (p, hz) = run(0.2, 4.0);
-    near(p, raised(-3.0, hz, 0.036, 0.2), 1e-3);
+    let (p, hz) = run(2.0, 4.0);
+    near(p, raised(-3.0, hz, 0.036, 2.0), 1e-3);
     assert!(p > -3.0 && p < 0.0, "{p}");
     // a steep one: it discharges
     let (p, hz) = run(0.005, 40.0);
@@ -1238,7 +1274,7 @@ fn split_island_follows_its_own_hz() {
     assert!(hz > 60.0);
     near(
         peek(&m, "inv.p"),
-        20.0 * (1.0 - (hz - 60.0) / (60.0 * 0.05)),
+        20.0 - 50.0 * (hz - 60.0) / (60.0 * 0.05),
         0.05,
     );
 }
