@@ -1,6 +1,6 @@
 # Templates
 
-Eleven starter models, each with a manifest naming its source, licence and what to try first (`data/templates/<name>/template.yaml` in the repository).
+Thirteen starter models, each with a manifest naming its source, licence and what to try first (`data/templates/<name>/template.yaml` in the repository).
 They ship inside the binary; data whose terms are unclear is fetched, never bundled.
 
 | Template | Category | Form | Title | Data |
@@ -8,6 +8,7 @@ They ship inside the binary; data whose terms are unclear is fetched, never bund
 | `ieee9` | power | diagram | IEEE 9-bus grid (WSCC) | in the binary |
 | `ieee14` | power | diagram | IEEE 14-bus grid | in the binary |
 | `kundur-two-area` | power | diagram | Kundur two-area system | in the binary |
+| `wind-collector` | power | diagram | Wind farm collector network | in the binary |
 | `ieee13` | power | run-only | IEEE 13-node feeder | fetched: `make ieee13-export` |
 | `ieee123` | power | run-only | IEEE 123-node feeder | fetched: `make ieee123-export` |
 | `ieee8500` | power | run-only | IEEE 8500-node feeder | fetched: `make ieee8500-export` |
@@ -15,6 +16,7 @@ They ship inside the binary; data whose terms are unclear is fetched, never bund
 | `waterway` | water | run-only | Waterway lock | in the binary |
 | `lock-and-dam` | water | diagram | Lock and dam with a powered grid | in the binary |
 | `pump-station` | water | run-only | Pump station on a 3-bus feeder | in the binary |
+| `water-network` | water | diagram | Water distribution network | in the binary |
 | `quadruple-tank` | industrial | diagram | Quadruple-tank process | in the binary |
 
 **Form.** A *diagram* template opens in [Studio](studio.md) as a block diagram you can edit. A *run-only* template is a plain YAML model (see [Model format](model-format.md)): you work with its tags and plots and the command line, and there is no canvas.
@@ -24,6 +26,7 @@ They ship inside the binary; data whose terms are unclear is fetched, never bund
 - `ieee9`: <https://github.com/rwl/PYPOWER/blob/master/pypower/case9.py>. Licence: model: MIT (this repository); case data: no explicit licence found (unverified).
 - `ieee14`: <https://github.com/MATPOWER/matpower/blob/master/data/case14.m>. Licence: model: MIT (this repository); case data: no explicit licence found (unverified); attribution kept.
 - `kundur-two-area`: <https://colib.net/testCases/kundur_two_area_system/>. Kundur, Example 12.6. Licence: model: MIT (this repository); case data: CC-BY-4.0 as tabulated on Colib (M. Franke, Fraunhofer IEE).
+- `wind-collector`: <https://github.com/adamsrnmsu/ferrofire>. Licence: MIT.
 - `ieee13`: <https://github.com/dss-extensions/electricdss-tst>. Licence: repository code BSD-3 (EPRI, DSS-Extensions); no licence found for the IEEE data itself (unverified): fetched, not bundled.
 - `ieee123`: <https://github.com/dss-extensions/electricdss-tst>. Licence: repository code BSD-3 (EPRI, DSS-Extensions); no licence found for the IEEE data itself (unverified): fetched, not bundled.
 - `ieee8500`: <https://github.com/dss-extensions/electricdss-tst>. Licence: repository code BSD-3 (EPRI, DSS-Extensions); no licence found for the IEEE data itself (unverified): fetched, not bundled.
@@ -31,6 +34,7 @@ They ship inside the binary; data whose terms are unclear is fetched, never bund
 - `waterway`: <https://github.com/adamsrnmsu/ferrofire>. Licence: MIT.
 - `lock-and-dam`: <https://github.com/adamsrnmsu/ferrofire>. Licence: MIT.
 - `pump-station`: <https://github.com/adamsrnmsu/ferrofire>. Licence: MIT.
+- `water-network`: <https://github.com/adamsrnmsu/ferrofire>. Licence: MIT.
 - `quadruple-tank`: <https://doi.org/10.1109/87.845876>. Licence: equations and parameter values from the paper, cited; no code taken.
 
 Load one with any of:
@@ -46,6 +50,8 @@ Studio refuses to run a model over 50,000 tags (the 8500 has 367,942); use `ferr
 
 The `kundur-two-area` template is a load flow only. It has no machine data, so it has no frequency or oscillation dynamics.
 
-Not here yet: EPANET Net1, which needs a pressurized pipe network solver.
+The `water-network` template is a small [pipe network](studio.md#water-blocks) of our own. All its numbers are chosen, not measured.
+
+Not here yet: EPANET Net1. The pipe network solver is here, but the template needs EPANET's `Net1.inp`.
 
 The template API and the Studio dialog are described in [Studio](studio.md#templates). Guided lessons that use these models are listed under [Lessons](studio.md#lessons).

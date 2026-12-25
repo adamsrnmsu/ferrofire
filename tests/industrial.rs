@@ -293,7 +293,7 @@ fn registry_has_industrial_sensor() {
     assert_eq!(s.group, "industrial");
     let ports: Vec<_> = s.ports.iter().map(|p| p.name).collect();
     assert_eq!(ports, ["in", "out", "ok", "fault"]);
-    assert_eq!(registry().len(), 55);
+    assert_eq!(registry().len(), 58);
 }
 
 #[test]
@@ -918,7 +918,7 @@ fn registry_has_industrial_belt() {
             "fault"
         ]
     );
-    assert_eq!(registry().len(), 55);
+    assert_eq!(registry().len(), 58);
 }
 
 #[test]

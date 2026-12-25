@@ -4,7 +4,8 @@
 
 use super::freq::{opt, out, out_as};
 use super::{
-    end, num, num_text, signal, Block, Diagram, Dir, Doc, Drivers, Param, Port, PortKind, Wire,
+    end, num, num_text, pipes, signal, Block, Diagram, Dir, Doc, Drivers, Param, Port, PortKind,
+    Wire,
 };
 use crate::model::{Barrier, BodyDef, BodyInit, Kind, Src};
 use std::collections::HashMap;
@@ -37,12 +38,14 @@ pub(super) fn is_fluid(ty: &str) -> bool {
             | "miter_gate"
             | "vessel"
             | "dosing"
+            | "junction"
+            | "pipe"
     )
 }
 
-/// Tanks and reservoirs hold the water; every other fluid block is a link between two of them.
-fn is_node(ty: &str) -> bool {
-    matches!(ty, "tank" | "reservoir")
+/// Tanks and reservoirs hold the water and junctions join pipes; every other fluid block is a link between two of them.
+pub(super) fn is_node(ty: &str) -> bool {
+    matches!(ty, "tank" | "reservoir" | "junction")
 }
 
 /// Links join two nodes; a vessel has no fluid terminals and a dosing block only one, so neither is a link.
@@ -51,7 +54,8 @@ fn is_link(ty: &str) -> bool {
 }
 
 /// The params of each block type that must be positive.
-const POSITIVE: [(&str, &[&str]); 9] = [
+const POSITIVE: [(&str, &[&str]); 10] = [
+    ("pipe", &["length", "diameter", "c"]),
     ("dosing", &["max_rate"]),
     ("tank", &["area", "depth"]),
     ("valve", &["cv", "stroke_s"]),
@@ -155,6 +159,14 @@ fn fluid_ends<'a>(d: &'a Diagram, w: &Wire) -> Result<Option<[(&'a Block, String
     Ok((fluid(&ap) && fluid(&bp)).then_some([(a, an), (b, bn)]))
 }
 
+/// Why nodes `a` and `b` cannot be wired to each other.
+fn two_nodes(a: &Block, b: &Block) -> &'static str {
+    match a.ty == "junction" || b.ty == "junction" {
+        true => "joins two nodes; wire a pipe between them",
+        false => "joins two tanks or reservoirs; wire a valve, gate, weir or turbine between them",
+    }
+}
+
 /// Each link terminal `block.port` -> the node it is wired to, from the diagram's fluid wires.
 fn wire_nodes(d: &Diagram) -> Result<HashMap<String, &Block>, String> {
     let mut node: HashMap<String, &Block> = HashMap::new();
@@ -164,9 +176,7 @@ fn wire_nodes(d: &Diagram) -> Result<HashMap<String, &Block>, String> {
         };
         let err = |m: &str| Err(format!("wire {} -> {}: {m}", w.from, w.to));
         let (n, link, port) = match (is_node(&a.ty), is_node(&b.ty)) {
-            (true, true) => return err(
-                "joins two tanks or reservoirs; wire a valve, gate, weir or turbine between them",
-            ),
+            (true, true) => return err(two_nodes(a, b)),
             (false, false) => return err("joins two links; wire each end to a tank or reservoir"),
             (true, false) => (a, b, bn),
             (false, true) => (b, a, an),
@@ -209,6 +219,11 @@ impl<'a> Hyd<'a> {
             }
         }
         Ok(hyd)
+    }
+
+    /// Whether the pipe network solves the flow of link `b`.
+    fn solved(&self, b: &Block) -> bool {
+        pipes::solved(b, &|b, p| self.at(b, p))
     }
 
     /// The node wired to terminal `port` of link `b`.
@@ -299,7 +314,7 @@ fn gate_slope(cd: f64, width: f64, max_open: f64) -> f64 {
 }
 
 /// `k` of a pump's curve `H = shutoff_head * n^2 - k * Q^2`, through its rated point at `n = 1`.
-fn pump_k(b: &Block) -> f64 {
+pub(super) fn pump_k(b: &Block) -> f64 {
     let n = |k| num(b, k).expect("validated");
     (n("shutoff_head") - n("rated_head")) / (n("rated_flow") * n("rated_flow"))
 }
@@ -332,6 +347,8 @@ fn check_stability(d: &Diagram, hyd: &Hyd) -> Result<(), String> {
             .flat_map(|p| hyd.links(d, t, p).map(move |l| (l, *p)))
             // a weir or spillway ignores the head below it, so only its upstream tank feels it
             .filter(|(l, p)| *p == "a" || !matches!(l.ty.as_str(), "weir" | "spillway_gate"))
+            // a solved link cannot blow up: its head loss steepens as the flow grows
+            .filter(|(l, _)| !hyd.solved(l))
             .map(|(l, _)| slope(l, hyd))
             .sum();
         let area = num(t, "area").expect("validated");
@@ -494,6 +511,14 @@ fn reservoir(drv: &Drivers, r: &Block, doc: &mut Doc) -> Result<(), String> {
     Ok(())
 }
 
+/// A pump's or valve's `flow`: the solver's on a junction, else `e`.
+fn flow_out(hyd: &Hyd, b: &Block, doc: &mut Doc, e: String) {
+    match hyd.solved(b) {
+        true => pipes::republish(b, "flow", doc),
+        false => out(doc, b, "flow", e),
+    }
+}
+
 fn valve(hyd: &Hyd, drv: &Drivers, v: &Block, doc: &mut Doc) {
     let rate = format!("1 / {}", opt(v, "stroke_s", 60.0));
     let rate = powered(drv, v, rate);
@@ -507,7 +532,7 @@ fn valve(hyd: &Hyd, drv: &Drivers, v: &Block, doc: &mut Doc) {
         sq(&hyd.dh(v)),
         hyd.out_ok(v)
     );
-    out(doc, v, "flow", flow);
+    flow_out(hyd, v, doc, flow);
 }
 
 /// The efficiency of the `motor` block wired straight into pump `p`'s `speed`, else 1.
@@ -532,7 +557,7 @@ fn pump(d: &Diagram, hyd: &Hyd, drv: &Drivers, p: &Block, doc: &mut Doc) {
         pump_k(p),
         has(hyd.at(p, "a"))
     );
-    out(doc, p, "flow", flow);
+    flow_out(hyd, p, doc, flow);
     let power = format!(
         "{RHO:?} * {G:?} * {}.flow * max(-{dh}, 0) / ({} * {:?}) / 1e6",
         p.id,
@@ -681,6 +706,8 @@ fn link(d: &Diagram, hyd: &Hyd, drv: &Drivers, b: &Block, doc: &mut Doc) {
 
 pub(super) fn lower(d: &Diagram, drv: &Drivers, doc: &mut Doc) -> Result<(), String> {
     let hyd = Hyd::new(d)?;
+    let links = d.blocks.iter().filter(|b| is_link(&b.ty));
+    doc.water = pipes::check(d, drv, links, |l, port| hyd.at(l, port))?;
     check_stability(d, &hyd)?;
     // chlorine is tracked only with a dosing block, so every other diagram lowers as before
     let dosed =
@@ -688,10 +715,19 @@ pub(super) fn lower(d: &Diagram, drv: &Drivers, doc: &mut Doc) -> Result<(), Str
     for b in d.blocks.iter().filter(|b| is_fluid(&b.ty)) {
         match b.ty.as_str() {
             "tank" => tank(d, &hyd, drv, b, dosed, doc),
-            "dosing" => dosing(drv, b, doc),
             "reservoir" => reservoir(drv, b, doc)?,
-            _ => link(d, &hyd, drv, b, doc),
+            _ => other(d, &hyd, drv, b, doc),
         }
     }
     Ok(())
+}
+
+/// Lower a block that is neither a tank nor a reservoir.
+fn other(d: &Diagram, hyd: &Hyd, drv: &Drivers, b: &Block, doc: &mut Doc) {
+    match b.ty.as_str() {
+        "dosing" => dosing(drv, b, doc),
+        "junction" => pipes::junction(b, doc),
+        "pipe" => pipes::republish(b, "flow", doc),
+        _ => link(d, hyd, drv, b, doc),
+    }
 }

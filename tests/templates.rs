@@ -1019,10 +1019,10 @@ fn banshee_feeder1_has_19_buses_and_18_branches() {
 }
 
 #[test]
-fn eleven_templates_ship() {
+fn thirteen_templates_ship() {
     let mut names: Vec<String> = all().into_iter().map(|t| t.manifest.name).collect();
     names.sort();
-    let mut want = "ieee9 ieee14 ieee13 ieee123 ieee8500 waterway lock-and-dam pump-station quadruple-tank banshee-feeder1 kundur-two-area"
+    let mut want = "ieee9 ieee14 ieee13 ieee123 ieee8500 waterway lock-and-dam pump-station quadruple-tank banshee-feeder1 kundur-two-area wind-collector water-network"
         .split(' ')
         .map(String::from)
         .collect::<Vec<_>>();
@@ -1110,4 +1110,84 @@ fn load_error_adds_the_hint_only_for_a_template_with_missing_data() {
         load_error("boom".into(), "version: 1\n", p),
         format!("{p}: boom")
     );
+}
+
+// ---- wind-collector (chosen numbers; wake closed form of tests/ibr.rs) ----
+
+/// MW of one turbine of the template at free wind `v` with `n` turbines in front (deficits 0.180502 and 0.201006).
+fn collector_turbine(v: f64, n: usize) -> f64 {
+    let v = v * (1.0 - [0.0, 0.180502, 0.201006][n]);
+    2.0 * ((v.min(12.0).powi(3) - 27.0) / (1728.0 - 27.0)).max(0.0)
+}
+
+#[test]
+fn wind_collector_clock_reads_the_wind_table_and_the_grid_takes_the_turbines() {
+    let (mut m, _) = load("wind-collector");
+    // 1 h per 10 s: at 45 s the hour is 4.5, halfway from 7 m/s at hour 3 to 6 m/s at hour 6
+    run(&mut m, 45.0);
+    assert!((analog(&m, "env.hour") - 4.5).abs() < 0.02);
+    assert!((analog(&m, "env.v") - 6.5).abs() < 0.01);
+    // past one day the clock runs on and the wind holds, so the inverter lags settle
+    run(&mut m, 215.0);
+    assert!(analog(&m, "env.hour") > 24.9);
+    assert!((analog(&m, "env.v") - 8.0).abs() < 1e-9);
+    let mut sum = 0.0;
+    for s in ["a", "b"] {
+        for n in 0..3 {
+            let p = analog(&m, &format!("{s}{}.p", n + 1));
+            let want = collector_turbine(8.0, n);
+            assert!((p - want).abs() < 1e-5, "{s}{}: {p} vs {want}", n + 1);
+            sum += p;
+        }
+    }
+    let loss = sum + analog(&m, "grid.p");
+    assert!(loss > 0.0 && loss < 0.01 * sum, "loss {loss} of {sum}");
+}
+
+#[test]
+fn water_network_balances_at_every_junction_and_cycles_its_pump() {
+    let (mut m, _) = load("water-network");
+    let peek = |m: &Model, n: &str| m.peek(n).unwrap_or_else(|| panic!("no symbol {n}"));
+    // junction, the links into it, the links out of it, its base demand (m3/s)
+    let junctions: [(&[&str], &[&str], f64); 6] = [
+        (&["pump"], &["p12", "p14"], 0.0),
+        (&["p12"], &["p23", "valve"], 0.01),
+        (&["p23"], &["p3t", "p36"], 0.008),
+        (&["p14"], &["p45"], 0.012),
+        (&["p45", "valve"], &["p56"], 0.015),
+        (&["p36", "p56"], &[], 0.01),
+    ];
+    let (mut low, mut high) = (f64::MAX, f64::MIN);
+    let (mut on, mut switches) = (true, 0);
+    for step in 0..(240.0 / m.dt).round() as usize {
+        m.step(m.dt);
+        let factor = analog(&m, "demand.factor");
+        for (i, (into, out, base)) in junctions.iter().enumerate() {
+            let sum =
+                |ids: &[&str]| -> f64 { ids.iter().map(|l| peek(&m, &format!("{l}.flow"))).sum() };
+            let off = sum(into) - sum(out) - base * factor;
+            // the demand is read in the same solve, so it is the published factor's
+            assert!(off.abs() < 1e-6, "step {step} j{}: {off}", i + 1);
+        }
+        let level = analog(&m, "tank.level");
+        (low, high) = (low.min(level), high.max(level));
+        let now = peek(&m, "pump.flow") > 0.0;
+        switches += usize::from(now != on);
+        on = now;
+    }
+    assert!(low > 1.5 && high < 4.0, "level {low}..{high}");
+    assert!(high - low > 1.0, "level {low}..{high}");
+    assert!(switches >= 2, "{switches}");
+}
+
+#[test]
+fn water_network_closing_the_valve_lowers_the_pressure_at_j5() {
+    let (mut m, _) = load("water-network");
+    run(&mut m, 60.0);
+    let open = analog(&m, "j5.pressure");
+    let (mut shut, _) = load("water-network");
+    write(&mut shut, "valve.open", 0.0);
+    run(&mut shut, 60.0);
+    assert!(analog(&shut, "j5.pressure") < open - 0.1, "{open}");
+    assert_eq!(shut.peek("valve.flow"), Some(0.0));
 }

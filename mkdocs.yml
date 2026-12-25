@@ -137,5 +137,6 @@ nav:
           - Field-device channels: bench/field-device-channels.md
           - Maximum publish rate: bench/max-rate.md
           - C++ provider: bench/cpp-provider.md
+          - Real-time EMT spike: bench/emt.md
   - Development:
       - Development: development.md

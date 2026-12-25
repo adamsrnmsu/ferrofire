@@ -16,9 +16,12 @@ pub mod import;
 mod industrial;
 pub mod ladder;
 pub mod layout;
+mod pipes;
 mod power;
 mod signal;
+mod solar;
 pub mod tc6;
+mod wecc;
 
 pub use devices::{Device, DeviceKind, DevicePoint};
 pub use hw::{ChannelParam, PointParam};
@@ -256,7 +259,7 @@ const fn block(
     }
 }
 
-static REGISTRY: [BlockType; 55] = [
+static REGISTRY: [BlockType; 58] = [
     BlockType {
         name: "constant",
         group: "signal",
@@ -602,6 +605,11 @@ static REGISTRY: [BlockType; 55] = [
             req_num("cut_out"),
             spec("curve_v", false, ParamKind::List),
             spec("curve_p", false, ParamKind::List),
+            opt_const("upstream"),
+            opt_const("spacing_m"),
+            opt_const("rotor_m"),
+            opt_const("ct"),
+            opt_const("wake_k"),
         ],
     ),
     block(
@@ -626,9 +634,33 @@ static REGISTRY: [BlockType; 55] = [
         ],
     ),
     block(
+        "sun",
+        "ibr",
+        "The sun's position from place, day and hour, and the irradiance on a tilted panel (an estimate).",
+        &[
+            port("hour", Dir::In),
+            opt_in("dni"),
+            opt_in("dhi"),
+            out("g"),
+            out("cos_zenith"),
+            out("cos_aoi"),
+            out("dni"),
+            out("dhi"),
+        ],
+        &[
+            req_const("lat"),
+            req_const("lon"),
+            req_const("day"),
+            opt_const("utc_offset"),
+            opt_const("tilt"),
+            opt_const("azimuth"),
+            opt_const("albedo"),
+        ],
+    ),
+    block(
         "inverter",
         "ibr",
-        "An inverter that injects P and Q on a bus from a DC source or a set point, within its MVA limit (`mode: forming` has no MVA limit).",
+        "An inverter that injects P and Q on a bus from a DC source or a set point, within its MVA limit (`mode: wecc` limits the current instead, `mode: forming` has no limit).",
         &[
             T,
             opt_in("p_dc"),
@@ -666,6 +698,30 @@ static REGISTRY: [BlockType; 55] = [
             opt_const("h_v"),
             opt_const("droop"),
             opt_const("v_set"),
+            opt_const("imax"),
+            opt_const("trv"),
+            opt_const("tpord"),
+            opt_const("vdip"),
+            opt_const("vup"),
+            opt_const("kqv"),
+            opt_const("dbd1"),
+            opt_const("dbd2"),
+            opt_const("iqh1"),
+            opt_const("iql1"),
+            opt_const("vref0"),
+            opt_const("dpmax"),
+            opt_const("dpmin"),
+            opt_const("kp"),
+            opt_const("ki"),
+            opt_const("kc"),
+            opt_const("vref"),
+            opt_const("dbd"),
+            opt_const("tfltr"),
+            opt_const("vfrz"),
+            opt_const("ddn"),
+            opt_const("dup"),
+            opt_const("fdbd1"),
+            opt_const("fdbd2"),
         ],
     ),
     block(
@@ -696,9 +752,23 @@ static REGISTRY: [BlockType; 55] = [
         &[opt_const("head"), opt_const("chlorine")],
     ),
     block(
+        "junction",
+        "water",
+        "A node of a pipe network, with a demand drawn from it; its head is solved with the flows in the pipes.",
+        &[fluid("w"), opt_in("demand"), out("head"), out("pressure")],
+        &[opt_const("elev"), opt_const("demand")],
+    ),
+    block(
+        "pipe",
+        "water",
+        "A pressurized pipe with Hazen-Williams head loss; its flow is positive from a to b.",
+        &[fluid("a"), fluid("b"), out("flow")],
+        &[req_const("length"), req_const("diameter"), req_const("c")],
+    ),
+    block(
         "valve",
         "water",
-        "A motorised valve between two tanks; it strokes toward its command while powered.",
+        "A motorised valve between two nodes; it strokes toward its command while powered.",
         &[
             fluid("a"),
             fluid("b"),
@@ -1315,6 +1385,7 @@ fn empty_doc(d: &Diagram) -> Doc {
         lines: Ordered::default(),
         outputs: Ordered::default(),
         power: None,
+        water: None,
         publish_order: None,
         helics: None,
         hardware: vec![],

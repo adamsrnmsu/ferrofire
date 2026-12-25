@@ -1,0 +1,11 @@
+# make emt-bench ARGS="--threads 1 --nodes 2384 --steps 1200000"
+# before: 2026-12-25 06:05:59 -0700
+# mac load averages: 6.03 4.79 5.15
+# containers running: 0
+| threads | nodes per thread | total nodes | p50 us | p99 us | p99.9 us | max us | overruns | steps |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 2384 | 2384 | 21.5 | 34.3 | 53.9 | 1991.9 | 2349 | 1200000 |
+# exit 0
+# after: 2026-12-25 06:07:00 -0700
+# mac load averages: 2.85 4.10 4.86
+# containers running: 0

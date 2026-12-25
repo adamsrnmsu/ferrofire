@@ -1,0 +1,18 @@
+name: wind-collector
+title: Wind farm collector network
+category: power
+form: diagram
+description: >-
+  Six 2 MW turbines in two rows of three on a 34.5 kV collector, one step-up transformer and a 138 kV grid. The second
+  and third turbine of each row stand in the wake of those in front. A clock runs one day in 4 minutes through a 24 hour
+  wind series. The clock does not wrap: after one simulated day the wind stays at the last value. All line, transformer,
+  curve and wind numbers are chosen, not measured.
+source:
+  citation: "Written for this repository; line, transformer, power curve and wind numbers are chosen, no downloaded data."
+  url: https://github.com/adamsrnmsu/ferrofire
+  licence: MIT
+try_first:
+  - "Plot env.v, a1.p, a2.p and a3.p and watch the waked turbines make less than the front one as the wind changes."
+  - "Compare minus grid.p (negative means the grid takes power) with the sum of the six turbine powers: the shortfall is the loss in the lines and transformer."
+files:
+  - {from: wind-collector.yaml, as: "{name}.yaml"}

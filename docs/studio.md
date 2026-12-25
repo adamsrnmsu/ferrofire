@@ -13,7 +13,7 @@ The browser editor is built from `studio/web` (`make web`, Node on the host) and
 `cargo build`. A binary built without it serves a short notice at `GET /` instead. The release binaries have the editor built in.
 
 The editor has, in one place: a block canvas with live runs, a ladder-logic editor ([Ladder logic](ladder.md)), a hardware mode,
-eleven starter [templates](templates.md), five guided [lessons](#lessons) with a tutor, and suggestions. Each is described under its own
+thirteen starter [templates](templates.md), five guided [lessons](#lessons) with a tutor, and suggestions. Each is described under its own
 heading below. The API table in this page lists the core routes; the lessons, suggest and tutor routes are under their headings.
 
 A diagram can also be run live: the model steps in real time on the server and its values stream over the same event
@@ -386,14 +386,15 @@ The `feeder` block (power group) runs an unbalanced distribution feeder from a f
 ## IBR blocks
 
 The `ibr` palette group (inverter-based resources). `pv` and `wind_turbine` are closed-form expressions with no state;
-`battery` has one state of charge; `inverter` has two lagged states (P, Q). Powers are MW; the DC wire is an ordinary signal wire carrying MW.
+`sun` has no state either; `battery` has one state of charge; `inverter` has two lagged states (P, Q), or four in `mode: wecc` (`ip`, `iq`, `vf`, `pord`; the plant voltage loop adds `vflt`, `qflt` and, with `ki`, `qi`). Powers are MW; the DC wire is an ordinary signal wire carrying MW.
 
 | Block | Ports | Params |
 |---|---|---|
 | `pv` | in `g` (W/m2), `t_cell` or `t_amb` (degC, optional); out `p_dc`, `p_avail` (same number), `status` | `kwp` (kW), `gamma` (-0.004 per degC), `noct` (45) |
-| `wind_turbine` | in `v` (m/s); out `p_dc`, `p_avail` (same number), `status` | `cut_in`, `rated_speed`, `p_rated_mw`, `cut_out`; or `curve_v` and `curve_p` with `cut_out` |
+| `wind_turbine` | in `v` (m/s); out `p_dc`, `p_avail` (same number), `status` | `cut_in`, `rated_speed`, `p_rated_mw`, `cut_out`; or `curve_v` and `curve_p` with `cut_out`; optional wake: `upstream`, `spacing_m`, `rotor_m`, `ct`, `wake_k` (0.075); literal numbers |
 | `battery` | in `p` (MW, discharge positive); out `soc` (0 to 1), `p_dis_avail`, `p_chg_avail` (MW), `status` | `e_mwh`, `p_dis_max_mw`, `p_chg_max_mw`, `eta_rt` (0.9), `soc_min` (0), `soc_max` (1), `soc_init` (0.5) |
-| `inverter` | terminal `t` (a `pq` bus; `pv` or `slack` when forming); in `p_dc`, `p_set`, `p_hi`, `p_lo`, `q_set`, `enable` (all optional); out `p`, `q`, `p_avail`, `p_curt`, `status`, `hz`, `v` | `mbase` (MVA), `pmax` (1), `pmin` (-1), `qmax` (1), `qmin` (-1) in pu of `mbase`, `tg` (0.02 s), `priority` (`p`), `dc_limit` (`lagged`), `rrpwr`, `rrpwr_dn` (pu of `mbase` per s; numbers, not expressions), `vv_v`, `vv_q`, `fw_db_hz`, `fw_k`, `uf_db_hz`, `uf_k`, `mode` (`following`), and for `mode: forming` `h_v` (s), `droop` (0.05), `v_set` (1.0) |
+| `sun` | in `hour` (local standard time, h), `dni`, `dhi` (W/m2, optional); out `g`, `dni`, `dhi` (W/m2), `cos_zenith`, `cos_aoi` | `lat`, `lon` (degrees, north and east positive), `day` (1 to 366), `utc_offset` (0 h), `tilt` (0), `azimuth` (180), `albedo` (0.25); literal numbers |
+| `inverter` | terminal `t` (a `pq` bus; `pv` or `slack` when forming); in `p_dc`, `p_set`, `p_hi`, `p_lo`, `q_set`, `enable` (all optional); out `p`, `q`, `p_avail`, `p_curt`, `status`, `hz`, `v` | `mbase` (MVA), `pmax` (1), `pmin` (-1), `qmax` (1), `qmin` (-1) in pu of `mbase`, `tg` (0.02 s), `priority` (`p`), `dc_limit` (`lagged`), `rrpwr`, `rrpwr_dn` (pu of `mbase` per s; numbers, not expressions), `vv_v`, `vv_q`, `fw_db_hz`, `fw_k`, `uf_db_hz`, `uf_k`, `mode` (`following`, `forming` or `wecc`; see [WECC-style control mode](#wecc-style-control-mode) for its params), and for `mode: forming` `h_v` (s), `droop` (0.05), `v_set` (1.0) |
 
 `pv`: `p_dc = kwp/1000 * (G/1000) * (1 + gamma * (Tcell - 25))`, with `G` and the temperature factor each floored at
 0. `Tcell` is `t_cell` if wired, else `t_amb + (noct - 20) / 800 * G`, else 25. `status` is 1 while `G > 0`. `gamma`
@@ -405,6 +406,30 @@ The `ibr` palette group (inverter-based resources). `pv` and `wind_turbine` are 
 held up to `cut_out`. `status` is 1 from `cut_in` (the first table point) up to `cut_out`. Example: cut-in 3, rated 12,
 `p_rated_mw` 3, 7.5 m/s gives 3 * (421.875 - 27) / (1728 - 27) = 0.6964 MW.
 
+Wake: `upstream` (1 to 50) says how many turbines stand in a row in front of this one, `spacing_m` apart. It needs
+`rotor_m` (rotor diameter, m) and `ct` (thrust coefficient, above 0 and below 1). The block then uses `v * f` in place
+of `v`, in the curve or table and in `status`:
+
+```
+d(x) = (1 - sqrt(1 - ct)) / (1 + 2 * wake_k * x / rotor_m)^2
+f = 1 - sqrt(sum for j = 1..upstream of d(j * spacing_m)^2), at least 0
+```
+
+`d` is the Jensen (Park) deficit (equation 24 of <https://arxiv.org/abs/1702.00166>). The deficits add as the root of
+the sum of squares (Katic; Table 1 of <https://arxiv.org/abs/2011.00894>). `wake_k` 0.075 is the WAsP value for land.
+WAsP recommends 0.04 as a lower limit offshore (<https://wasp.dtu.dk/software/wasp/wake-effect-model>). Example: `ct`
+0.8, 5 rotor diameters apart, one turbine in front gives `f` = 0.819498, two give 0.798994.
+
+Weather as a time series: wire a `constant` 1 into an `integrator` (`k` = 1/3600 counts hours in real time, a larger
+`k` runs faster) and feed it to a `lookup1d` whose `x` is hours and `y` is the series; paste the CSV columns into `x`
+and `y`. The ends are held, so after the last point the value stays. Each point adds one branch to the expression, so
+this is not for a year of hourly data. The `wind-collector` [template](templates.md) does this for one day of wind.
+
+Limits: all turbines in the row have the same `rotor_m` and `ct`. There is no wind direction, partial wake overlap,
+`Ct` curve, turbulence or wake delay. The factor is constant, so it applies also when the turbines in front are cut
+out. A waked turbine then keeps producing above the free-stream cut-out speed: with `ct` 0.8 and one turbine in front,
+27 m/s reads as 22.1 m/s, under a `cut_out` of 25, while the turbine in front has stopped.
+
 `battery`: `soc' = -(p / eta_d if p > 0, else p * eta_c) / (e_mwh * 3600)`, time in seconds, `eta_c = eta_d =
 sqrt(eta_rt)`; the state is hard-clamped to `[soc_min, soc_max]` (numbers, not expressions). `p_dis_avail =
 clamp((soc - soc_min) * e_mwh * 3600 * eta_d / dt, 0, p_dis_max_mw)` and `p_chg_avail = clamp((soc_max - soc) * e_mwh *
@@ -413,7 +438,35 @@ limit. `status` is 1 while either is above 0. A default `soc_init` of 0.5 is pul
 the limits exclude it. Pairing with an inverter: `p_dis_avail` to `p_hi`, `-p_chg_avail` to `p_lo`, the inverter's `p`
 back to the battery's `p`. Example: 100 MWh, `eta_rt` 0.81, 10 MW charged for an hour from 0.5 reads 0.59.
 
-`inverter`: grid-following and with no inertia, unless `mode: forming` (see [Grid-forming inverter](#grid-forming-inverter)). This section is about `following`. It needs `p_dc` (from a `pv` or `wind_turbine`) or `p_set` (MW, discharge
+`sun` gives the irradiance on a panel. Wire `g` to `pv.g`. It is an estimate: no clouds, no refraction, no shading
+and no tracker.
+
+```
+gamma = 2*pi/365 * (day - 1 + (hour - 12)/24)
+eqtime = 229.18*(0.000075 + 0.001868 cos gamma - 0.032077 sin gamma - 0.014615 cos 2gamma - 0.040849 sin 2gamma)
+decl = 0.006918 - 0.399912 cos gamma + 0.070257 sin gamma - 0.006758 cos 2gamma + 0.000907 sin 2gamma
+       - 0.002697 cos 3gamma + 0.00148 sin 3gamma
+w = (hour*60 + eqtime + 4*lon - 60*utc_offset)/4 - 180
+cos_zenith = sin lat sin decl + cos lat cos decl cos w
+s = azimuth - 180, b = tilt
+cos_aoi = sin decl sin lat cos b - sin decl cos lat sin b cos s + cos decl cos lat cos b cos w
+          + cos decl sin lat sin b cos s cos w + cos decl sin b sin s sin w
+g = dni * max(cos_aoi, 0) + dhi*(1 + cos b)/2 + albedo*(dni*cos_zenith + dhi)*(1 - cos b)/2
+```
+
+`eqtime` is in minutes, `decl` in radians and `w` in degrees. `azimuth` is a compass bearing, so 180 faces south.
+`tilt` 0 is flat. With no `dni` wire, `dni` is a clear sky, `1353 * 0.7^(AM^0.678)` with `AM = 1 / cos_zenith`. With no
+`dhi` wire, `dhi` is a tenth of the `dni` output. A negative wired value reads 0. At night (`cos_zenith` at or below 0)
+`g` is 0 and a clear sky `dni` is 0. The `dni` and `dhi` outputs still show wired values. To move the sun, wire a
+`constant` 1 into an `integrator` with `k` 1/3600 and `init` at the start hour, and wire that to `hour`.
+
+The sun angles are from the NOAA "General Solar Position Calculations"
+(<https://gml.noaa.gov/grad/solcalc/solareqns.PDF>). The incidence angle is the form of Duffie and Beckman. The clear
+sky is from pveducation.org (Air Mass), and the sky and ground terms are the isotropic model of pvlib. On the NREL SPA
+example the zenith and incidence angles are within 0.4 degrees of SPA. The clear sky values are rough near sunrise and
+sunset.
+
+`inverter`: grid-following and with no inertia, unless `mode: forming` (see [Grid-forming inverter](#grid-forming-inverter)). `mode: wecc` is grid-following too, with its own control (see [WECC-style control mode](#wecc-style-control-mode)). This section is about `following`. It needs `p_dc` (from a `pv` or `wind_turbine`) or `p_set` (MW, discharge
 positive); `p_dc` with `p_hi` or `p_lo` is refused. P target: with `p_dc`, `p_dc` floored at 0, or `min(p_set, p_dc)`
 floored at 0 (a curtailment command); `p_set` alone is clamped to `[p_lo, p_hi]` (wired from a battery) or, unwired,
 `[pmin, pmax] * mbase`. Q target: `q_set` (0 unwired, Mvar injecting positive) clamped to `[qmin, qmax] * mbase`. Then
@@ -482,9 +535,84 @@ block is wired to them; `<battery>.soc`; `<pv>.p_dc` and `<wind_turbine>.p_dc`.
 positive) each behind an inverter, two more inputs to try curtailment (`pv.cap`, a MW cap wired to the solar inverter's
 `p_set`, default 6 so nothing is held back; `wind.en`, 1 on and 0 trips the wind inverter), a 4 MW town load and a `system_frequency` block, with `output` blocks republishing
 every inverter's P, Q, `p_avail`, `p_curt` and `status` and the battery's SOC. At `env.g` 1000, `env.t_cell` 25 and `env.v` 12 the
-solar inverter reads 5 MW and the wind inverter 3 MW. Not modelled: the WECC generic models (no REGC/REEC/REPC claim is
-made; names only align), a DC bus voltage or DC-side losses, weather or wake models, battery ageing or
+solar inverter reads 5 MW and the wind inverter 3 MW. Not modelled: the WECC generic models as such (`mode: wecc` shows part of
+their behavior and is not a validated WECC model; no result is compared with a WECC tool), a DC bus voltage or DC-side losses, cloud models, wake effects of
+wind direction, partial overlap, a `Ct` curve, turbulence or delay, battery ageing or
 thermal behaviour, converter losses beyond `eta_rt`, unbalanced detail.
+
+### WECC-style control mode
+
+`mode: wecc` gives the inverter a current control in the style of the REEC_A and REGC_A renewable models, at the time
+scale that one power flow per step can show. It is not a validated WECC model. No result of it is compared with a WECC
+tool. The equations are our reading of secondary sources. The ports, the power sources (`p_dc` or `p_set`), the `pq` bus
+rule and the outputs are those of `following`.
+
+All params of this table are literal numbers. The names were not checked against the WECC documents, so they are
+**unverified**. Defaults from another tool (ANDES) or our own choice are not WECC values.
+
+| Param | Default | Meaning |
+|---|---|---|
+| `imax` | 1.0 | current limit, pu of `mbase` |
+| `trv`, `tpord` | 0.02 s | lag of the measured voltage and of the power order |
+| `vdip`, `vup` | 0.8, 1.2 | a voltage outside this range is a dip |
+| `dbd1`, `dbd2` | -0.02, 0.02 | dead band of the voltage error in a dip |
+| `kqv` | 1 | reactive current per pu of voltage error in a dip |
+| `iqh1`, `iql1` | 999, -999 | limits of that reactive current, pu |
+| `vref0` | 1.0 | voltage reference of the dip injection |
+| `dpmax`, `dpmin` | 999, -999 | rate limits of the power order, pu per second |
+
+Also used: `mbase`, `pmax`, `pmin`, `qmax`, `qmin` (`qmax` and `qmin` are literal numbers in this mode), `tg`, `priority`, `dc_limit` and
+`rrpwr`. Here `rrpwr` limits only a rising active current, in pu of current per second.
+
+States `ip` and `iq` are currents in pu of `mbase`. `iq` is positive when it injects reactive power. `v` is the bus
+voltage of the last solve. `live` means `v` is 0.01 pu or more and `enable` is not 0. `Pref` is the P target of
+`following` divided by `mbase`. `Qref = clamp(q_set / mbase, qmin, qmax)`. Every lag is at least twice the diagram step.
+
+- `vf` follows `v` with the lag `trv`. `dip` is `vf < vdip` or `vf > vup`.
+- `pord` follows `Pref` (0 when not live) with the lag `tpord`, at a rate inside `[dpmin, dpmax]`. A live dip freezes it.
+- `ipcmd = pord / max(vf, 0.01)`. `iqcmd = Qref / max(vf, 0.01)`. In a dip,
+  `clamp(kqv * deadband(vref0 - vf, dbd1, dbd2), iql1, iqh1)` is added to `iqcmd`.
+- The dead band is the offset form: `deadband(x, lo, hi) = max(x - hi, 0) + min(x - lo, 0)`.
+- The current limit: `priority: p` keeps `ip` (cut to `imax`) and limits `|iq|` to `sqrt(imax^2 - ip^2)`; `priority: q`
+  is the mirror.
+- `ip` and `iq` follow their commands (0 when not live) with the lag `tg`. `rrpwr` bounds a rise of `ip`.
+- The limit acts again on the lagged pair. Then `p = ip * v * mbase` and `q = iq * v * mbase`, and `dc_limit: instant`
+  cuts `p` to `p_avail`. Both read 0 when not live.
+
+`vf` is seeded from the initial solve of the case, which comes before any diagram input is applied. So an input that moves
+the voltage a lot at t = 0 can start as a dip. The `v` read is one step old, so a large `kqv` on a weak bus can
+oscillate. A dip that does not clear keeps `pord` frozen.
+
+The plant part is in the style of REPC_A. It sits in the same block, on the bus voltage and the Q of this inverter only.
+The voltage loop is on when `kp` or `ki` is given. The frequency droop is on when `ddn` or `dup` is given. With none of
+the four, the inverter is as above.
+
+| Param | Default | Meaning |
+|---|---|---|
+| `kp`, `ki` | 0, 0 | proportional and integral gain of the voltage loop |
+| `kc` | 0 | reactive droop: pu of voltage per pu of Q |
+| `vref` | 1.0 | plant voltage reference, pu |
+| `dbd` | 0 | half width of the dead band of the voltage error, pu |
+| `tfltr` | 0.02 s | lag of the measured voltage and Q of the plant |
+| `vfrz` | 0.8 | below this voltage the integral is frozen, pu |
+| `ddn`, `dup` | 0, 0 | frequency droop gain for high and low frequency, pu of power per pu of frequency |
+| `fdbd1`, `fdbd2` | 0, 0 | edges of the frequency dead band, pu of frequency; `fdbd1` is 0 or less |
+
+- `e = vref - (vflt + kc * qflt)`, with `vflt` and `qflt` the voltage and `q / mbase` behind `tfltr`. The dead band
+  `deadband(e, -dbd, dbd)` then applies.
+- `qi` follows `ki * e`, stays inside `[qmin, qmax]`, and is frozen while `v < vfrz` or not live.
+- `Qref = clamp(q_set / mbase + kp * e + qi, qmin, qmax)`.
+- `ef = (f0 - hz) / f0` and `dP = ddn * min(ef - fdbd1, 0) + dup * max(ef - fdbd2, 0)`. The P target plus `dP` stays
+  inside the limits of the P target. So a curtailed plant can rise, and a plant at its full DC power cannot.
+  `hz` and `f0` come from the `system_frequency` block. Without it the droop does nothing.
+
+The `v` read is one step old, so a large `kp` on a weak bus can oscillate.
+
+Left out: the inner control loops (PLL, current loops, the REEC Q and V PI loops, constant power factor), the REGC_A low
+and high voltage current management, the REEC_A VDL tables and dip timers, the other parts of REPC_A (line drop
+compensation, plant Q control, lead-lag, error limits, the active power PI, a remote bus, several inverters under one
+controller), and the other generic models. Refused with `mode: wecc`: `vv_v`, `vv_q`, `fw_db_hz`, `fw_k`, `uf_db_hz`, `uf_k`, `rrpwr_dn`, `h_v`,
+`droop` and `v_set`.
 
 ### Grid-forming inverter
 
@@ -519,8 +647,10 @@ stays off because the grid is solved. It comes back when a unit does.
 
 For a black start, set `enable` to 0, open the breaker, then set `enable` to 1. The island takes its load in one step.
 
-Refused with `mode: forming`: `q_set`, `qmax`, `qmin`, `priority`, `rrpwr`, `rrpwr_dn`, `vv_v`, `vv_q`, `fw_db_hz`, `fw_k`,
-`uf_db_hz` and `uf_k`. `h_v` is required, and `mbase` must be a number.
+Refused with `mode: forming`: `q_set`, `qmax`, `qmin`, `priority`, `rrpwr`, `rrpwr_dn`, `dc_limit`, `vv_v`, `vv_q`, `fw_db_hz`, `fw_k`,
+`uf_db_hz`, `uf_k`, and the `mode: wecc` params `imax`, `trv`, `tpord`, `vdip`, `vup`, `kqv`, `dbd1`, `dbd2`, `iqh1`, `iql1`,
+`vref0`, `dpmax`, `dpmin`, `kp`, `ki`, `kc`, `vref`, `dbd`, `tfltr`, `vfrz`, `ddn`, `dup`, `fdbd1` and `fdbd2`. `h_v`
+is required, and `mbase` must be a number.
 
 What it is not: there are no current or MVA limit dynamics (Q and `p` have no limit), no PLL, no EMT and no fault current.
 The Analyze tools see a generator row. Do not read the short circuit result for it as the fault current of an inverter.
@@ -577,8 +707,8 @@ The set (sources and licences are in [templates](templates.md) and each `data/te
 
 | Category | Diagram | Run-only model |
 |---|---|---|
-| power | `ieee9`, `ieee14`, `banshee-feeder1`, `kundur-two-area` | `ieee13`, `ieee123`, `ieee8500` (data fetched: `make ieee13-export` and so on) |
-| water | `lock-and-dam` | `waterway`, `pump-station` |
+| power | `ieee9`, `ieee14`, `banshee-feeder1`, `kundur-two-area`, `wind-collector` | `ieee13`, `ieee123`, `ieee8500` (data fetched: `make ieee13-export` and so on) |
+| water | `lock-and-dam`, `water-network` | `waterway`, `pump-station` |
 | industrial | `quadruple-tank` | |
 
 ## Lesson files
@@ -721,9 +851,11 @@ off until a key is set.
 
 ## Water blocks
 
-The `water` palette group lowers onto the same engine as the signal blocks: nothing in the model language is new. A
-**fluid** terminal wires only to another fluid terminal, and one end must be a node (`tank`, `reservoir`), the other a
-link (every other water block). Each link terminal `a`, `b` reaches exactly one node; a node's `w` takes any number of
+The `water` palette group lowers onto the same engine as the signal blocks. The exception is a pipe network (`junction`,
+`pipe`, and a `pump` or `valve` on a junction): the engine solves it, and the version 1 model language cannot express it
+(see Pipe networks below). A
+**fluid** terminal wires only to another fluid terminal, and one end must be a node (`tank`, `reservoir`, `junction`),
+the other a link (every other water block). Each link terminal `a`, `b` reaches exactly one node; a node's `w` takes any number of
 links; a link whose two ends reach the same node is refused. Units are m, m², m³/s, s and MW.
 
 Heads: a tank's head is `elev + level`, a reservoir's is its `head`. `dh = ha - hb`; positive flow runs `a` to `b`.
@@ -736,7 +868,9 @@ link never draws from a dry tank (`level > 0` on its source end), so a tank stop
 | `tank` | fluid `w`; in `inflow` (optional); out `level`, `head`, `full`, `chlorine` (with dosing only) | `area`, `depth`, `init` (required), `elev` (0), `decay` (0, 1/h) | `level' = (inflow + flows in - flows out) / area`, kept in `[0, depth]`; `full = level >= depth - 0.01` |
 | `reservoir` | fluid `w`; in `head` (optional); out `head` | `head` (required unless the input is wired), `chlorine` (0, mg/L) | fixed head and concentration, never changed by flows |
 | `dosing` | fluid `w` (a tank); in `dose` (g/s), `enable` (optional); out `rate` (g/s), `total` (g) | `max_rate` (required, g/s) | `rate = clamp(dose, 0, max_rate)` while `enable` is true or unwired, else 0; see Chlorine below |
-| `valve` | fluid `a`, `b`; in `cmd` (0-1), `powered` (optional); out `position`, `flow` | `cv` (required), `stroke_s` (60), `init` (0) | `position` follows `clamp(cmd, 0, 1)` at `1/stroke_s` while powered; `flow = cv * position * sq(dh)` |
+| `junction` | fluid `w`; in `demand` (optional, m3/s); out `head`, `pressure` | `elev` (0), `demand` (0, m3/s) | a node of a pipe network; the input replaces the param; a negative demand is an inflow; `pressure = head - elev` (m); see Pipe networks below |
+| `pipe` | fluid `a`, `b`; out `flow` | `length`, `diameter` (m), `c` (all required) | Hazen-Williams head loss; `flow` is positive from `a` to `b` |
+| `valve` | fluid `a`, `b`; in `cmd` (0-1), `powered` (optional); out `position`, `flow` | `cv` (required), `stroke_s` (60), `init` (0) | `position` follows `clamp(cmd, 0, 1)` at `1/stroke_s` while powered; `flow = cv * position * sq(dh)`; on a junction, see Pipe networks below |
 | `pump` | fluid `a` (suction), `b` (discharge); in `speed` (per unit); out `flow`, `p_mw`, `running`, `status` | `shutoff_head`, `rated_head`, `rated_flow` (required, `rated_head < shutoff_head`), `eta` (0.8) | see Pump and motor below |
 | `spillway_gate` | fluid `a`, `b`; in `cmd` (0-1), `powered`; out `opening`, `flow` | `width`, `max_open`, `crest` (required), `cd` (0.61), `stroke_s` (300), `init` (0, metres) | `opening` follows `cmd * max_open` at `max_open/stroke_s`; `flow = min(weir, orifice)` with `h = ha - crest`, `x = opening`: `weir` is the weir block law at its default `cw`, `orifice = cd * width * x * sqrt(2g) * sqp(max(h - x / 2, x / 2))`. Low water runs free over the sill; see [water-coefficients](water-coefficients.md) |
 | `weir` | fluid `a`, `b`; out `flow`, `overtopping` | `length`, `crest` (required), `cw` (1.6197 = 0.95 * (2/3) * sqrt(2g/3)) | `flow = cw * length * (ha - crest) * sqp(ha - crest)` ([sources](water-coefficients.md)); `overtopping = flow > 0` |
@@ -747,17 +881,58 @@ link never draws from a dry tank (`level > 0` on its source end), so a tank stop
 An unwired `powered` means always powered; a false one freezes the actuator where it stands. The state ports (`level`,
 `position`, `opening`, `x`) can be published with an `output` block of the same tag.
 
-**Pump and motor.** A pump lifts water from `a` to `b`. With `n` the `speed` input (a negative speed counts as 0),
-`H = hb - ha` the head it lifts against and `k = (shutoff_head - rated_head) / rated_flow^2`, its curve is
-`H = shutoff_head * n^2 - k * Q^2`, so `flow = sqp(shutoff_head * n^2 - H) / sqrt(k)`. `rated_head` and `rated_flow`
-are one point of the curve at `n = 1`. The check valve passes nothing from `b` to `a`. A stopped pump still passes a
-gravity flow from `a` to `b` when `ha > hb`. A dry source tank gives no flow. The step that empties a tank can take up
-to one step of flow more than the tank held, as with every link.
+**Pipe networks.** `junction` and `pipe` blocks make a pressurized network with `reservoir` and `tank` blocks. Loops
+work. A `pump` or `valve` with an end on a junction is part of the network. Between two tanks or reservoirs, a `pump` or
+`valve` works as in the table above. The junction heads and link flows are solved together by the global gradient
+algorithm (Todini and Pilati). This is the method that EPANET uses.
+
+- The head loss of a pipe is `h = r q |q|^0.852`, with `r = 10.667 * length / (c^1.852 * diameter^4.871)`. `length` and
+  `diameter` are in m, `q` is in m3/s and `c` is the Hazen-Williams coefficient. The constant 10.667 is the US form
+  `4.727` (ft, cfs) converted. The 4.727 comes from memory of the EPANET 2.2 manual and is **unverified**. Where
+  `dh/dq` would be below 1e-2 s/m2, the loss is a straight line from zero. This is near zero flow, but for a short, wide
+  pipe it includes ordinary flows: up to about 0.3 m3/s at `length` 10, `diameter` 1 and `c` 120.
+- A pump in the network follows `h(a) - h(b) = k q |q| - shutoff_head * n^2`, with `n` and `k` as in Pump and motor
+  below. Its check valve closes it if it would run from `b` to `a`, and the next solve tries it open again. A stopped
+  pump passes nothing, also when `a` is higher than `b`. A pump with no demand behind it stays open, and the head at `b`
+  is the head at `a` plus `shutoff_head * n^2`.
+- A valve in the network follows `h(a) - h(b) = q |q| / (cv * position)^2`. It is closed when `position` is 1e-6 or
+  less. A valve that is almost closed, with a demand behind it, gives very large negative pressures. Just above 1e-6 the
+  solve can also find no solution.
+- The least `dh/dq` of 1e-2 s/m2 is also the limit for a pump and a valve.
+- The network is solved at load, after a write and at the end of each step. The flows then stay the same for the next
+  step, so a tank on a pipe moves by explicit Euler. `substeps` does not change this.
+- A tank on a pipe, or on a pump or valve in the network, has no stability check. A step that is too long makes the
+  level flicker about its end value. The flicker can be large on a short, wide pipe with a small tank. A tank that
+  reaches full spills, as before. Make `dt` shorter.
+- A tank gives water to the network only if it holds enough for the whole step: the net flow out of it through network
+  links is at most `level * area / dt`. If not, its outlet link with the largest flow closes, until this is true. So the
+  network does not create water at an empty tank. A tank with a supply that is smaller than the demand fills for some
+  steps and then delivers for one step. A tank with no supply can keep less than one step of water. The `inflow` input
+  counts only after it is in the tank. A `weir` or other link on the same tank is not part of this limit.
+- Mass is not conserved at an empty tank in two cases. A `weir` or other link draws the tank while the network also
+  draws it. Or a solve fails on a running model, and the kept network flows go on draining the tank.
+- The solve stops when the flow changes are small against the sum of all flows. One very large flow can therefore leave
+  small pipes less accurate.
+- A junction with no open path to a tank or reservoir is dry: `head = elev`, `pressure` reads 0, the flows of its links
+  are 0 and its demand is not met. All other junctions always get their demand, and a negative pressure is published
+  as it is.
+- If the solve finds no solution after 100 iterations, a model does not load. A running model keeps the last values and
+  logs one warning.
+- A `weir`, `spillway_gate`, `turbine` or `miter_gate` cannot be wired to a junction. `dosing` does not work in a
+  diagram with a pipe or junction.
+- There are no minor losses, no time patterns and no water hammer.
+
+**Pump and motor.** A pump lifts water from `a` to `b`. With `n` the `speed` input (a negative speed counts as 0), `H =
+hb - ha` the head it lifts against and `k = (shutoff_head - rated_head) / rated_flow^2`, its curve is `H = shutoff_head
+* n^2 - k * Q^2`, so `flow = sqp(shutoff_head * n^2 - H) / sqrt(k)`. `rated_head` and `rated_flow` are one point of the
+curve at `n = 1`. For a pump on a junction, see Pipe networks above. Between tanks or reservoirs, the check valve passes
+nothing from `b` to `a`. A stopped pump still passes a gravity flow from `a` to `b` when `ha > hb`. A dry source tank
+gives no flow. The step that empties a tank can take up to one step of flow more than the tank held, as with every link.
 `p_mw = 1000 * 9.81 * flow * max(H, 0) / (eta * motor eta) / 1e6`. The motor efficiency counts when a `motor` block is
-wired straight into `speed`, else it is 1. Both are constants. The model has no power draw at zero flow, so a real
-pump at shutoff draws more than this one. `running` is `n > 0`. `status` is 0 stopped, 1 pumping, 2 running with no
-flow. Wire `p_mw` to the `p` input of a `load` to put the pump on the grid. The default `eta` of 0.8 is the assumption
-of the `pump-station` template, not a sourced figure.
+wired straight into `speed`, else it is 1. Both are constants. The model has no power draw at zero flow, so a real pump
+at shutoff draws more than this one. `running` is `n > 0`. `status` is 0 stopped, 1 pumping, 2 running with no flow.
+Wire `p_mw` to the `p` input of a `load` to put the pump on the grid. The default `eta` of 0.8 is the assumption of the
+`pump-station` template, not a sourced figure.
 
 **Chlorine.** A `dosing` block turns on chlorine in the whole diagram. Without one, no tank has a `chlorine` value
 and a model compiles as before. Each tank is well mixed and holds a mass in g (`<tank>.chlorine_mass`).
@@ -769,7 +944,7 @@ times m3/s is g/s.
 
 Limits of the model:
 
-- There are no pipes, so there is no transport delay. Mixing inside a tank is instant.
+- There is no transport delay, and `dosing` does not work with pipes. Mixing inside a tank is instant.
 - There are no by-products, no chlorine demand of the water and no effect of temperature or pH. `decay` is one constant.
 - The mixing volume is never less than 1 cm of depth. A tank that is almost dry reads low, and chlorine dosed into a dry
   tank reads as if it were in 1 cm of water.
@@ -784,9 +959,11 @@ Limits of the model:
 0.1`, turbine `q_max / sqrt(h_rated * 0.01)`, pump `1 / (sqrt(k) * 0.1)`, spillway the larger of `cd * width * max_open * sqrt(2g) / 0.1` and its free-flow weir
 `1.6197 * width * max(1.5 * sqrt(r), 0.2)` with `r = max_open * max(1, cd * sqrt(2g) / 1.6197)`, weir
 `cw * length * max(1.5 * sqrt(max(over, 0.01)), 2 * sqrt(0.01))` with `over = elev + depth - crest` of its upstream tank). A tank needs `dt / substeps * sum(k) / area < 1`
-over the links touching it (a weir or spillway only counts on its upstream tank; reservoirs are never checked). A model
+over the links touching it (a weir or spillway only counts on its upstream tank; pipes and reservoirs are never checked). A model
 below the bound is refused at load, for example `tank chamber needs substeps >= 4 at dt 0.1 (has 1)`; set `substeps`
 in the diagram.
+
+**Example.** The `water-network` [template](templates.md) is a looped pipe network with a pump, a tank and a valve.
 
 **Example.** `data/models/lock-and-dam.yaml` is the whole plant: a river into an upper pool, a spillway gate, a weir and a
 turbine to the lower pool, a lock with two miter gates, two valves and a vessel, and a 3-bus grid where the turbine's

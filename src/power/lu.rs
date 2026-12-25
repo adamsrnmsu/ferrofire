@@ -350,6 +350,12 @@ pub fn lu_solve_csc(a: &Csc, b: Vec<f64>) -> Result<Vec<f64>, String> {
     csc_solve(a, b, 1e-13)
 }
 
+/// `lu_solve_csc` that refuses only a zero pivot: a pipe network's matrix is positive definite, and a long thin pipe
+/// beside short wide ones has true pivots far below 1e-13 of its largest entry.
+pub fn lu_solve_csc_exact(a: &Csc, b: Vec<f64>) -> Result<Vec<f64>, String> {
+    csc_solve(a, b, 0.0)
+}
+
 #[inline]
 fn csc_solve(c: &Csc, b: Vec<f64>, tol: f64) -> Result<Vec<f64>, String> {
     Ok(refactor_tol(&cached_order(c), c, tol)?.solve(b))

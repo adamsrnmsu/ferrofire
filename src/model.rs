@@ -19,6 +19,7 @@ use std::path::Path;
 pub mod diagram;
 mod explain;
 mod line;
+mod water;
 pub use explain::explain;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -379,6 +380,9 @@ struct Doc {
     #[serde(default)]
     outputs: Ordered<OutDef>,
     power: Option<PowerDef>,
+    /// Version 2 only: the pipe network of the diagram's `junction` and `pipe` blocks.
+    #[serde(skip)]
+    water: Option<water::Def>,
     /// Hardware devices the run exchanges values with (docs: README, `hardware:`); opened only by `Model::enable_hardware`.
     #[serde(default)]
     hardware: Vec<HwDef>,
@@ -523,6 +527,7 @@ pub struct Model {
     /// Index into `published` by tag name.
     by_name: HashMap<String, usize>,
     power: Option<PowerRt>,
+    water: Option<water::Rt>,
     /// (generator index in the power case, slot of its angle state in degrees), applied after each step's states.
     island_angles: Vec<(usize, usize)>,
     /// A power tag was written since the model values were last synced from the power state (see `apply_writes`).
@@ -1030,8 +1035,18 @@ fn declare_lines(doc: &Doc, syms: &mut Syms) -> Result<Vec<[usize; 7]>, String> 
     Ok(slots)
 }
 
-/// Only outputs with an `expr` own a slot; the rest republish the input/state/param of that name.
+/// The junction heads and pipe flows of the pipe network.
+fn declare_water(doc: &Doc, syms: &mut Syms) -> Result<(), String> {
+    for name in doc.water.iter().flat_map(water::Def::symbols) {
+        syms.add(&name, "water symbol")?;
+    }
+    Ok(())
+}
+
+/// Only outputs with an `expr` own a slot; the rest republish the input/state/param of that name, or a symbol of the
+/// pipe network, declared here first.
 fn declare_outputs(doc: &Doc, syms: &mut Syms) -> Result<Vec<Option<usize>>, String> {
+    declare_water(doc, syms)?;
     doc.outputs
         .0
         .iter()
@@ -1367,6 +1382,15 @@ fn compile_outputs(doc: &Doc, decl: &Decl, syms: &Syms) -> Result<Vec<(usize, Ca
         .collect())
 }
 
+type Solved = (Vec<(usize, Cached)>, Option<water::Rt>);
+
+/// What `settle` runs: the expression outputs and the pipe network.
+fn compile_solved(doc: &Doc, decl: &Decl, syms: &Syms) -> Result<Solved, String> {
+    let new = |d| water::Rt::new(d, &syms.map, |e, ctx| comp(syms, e, ctx));
+    let water = doc.water.as_ref().map(new).transpose()?;
+    Ok((compile_outputs(doc, decl, syms)?, water))
+}
+
 /// Refused write tags: the wire-driven ones plus each slack unit's `mw` (the solver sets it).
 fn refusals(doc: &Doc, power: Option<&PowerRt>) -> Vec<(String, String)> {
     let slack = power.iter().flat_map(|p| p.pw.slack_mw_tags()).map(|tag| {
@@ -1491,10 +1515,10 @@ impl Model {
         let decl = declare(&doc, &mut syms)?;
         let power = build_power(&doc, dir, &mut syms)?;
         let mut m = Model::compile(&doc, decl, power, &syms)?;
-        m.eval();
+        m.settle(m.dt)?;
         m.seed(&doc, &syms)?;
         m.power_update();
-        m.eval();
+        m.settle(m.dt)?;
         check_helics(&m)?;
         Ok(m)
     }
@@ -1505,7 +1529,7 @@ impl Model {
             self.v[syms.map[s]] = comp(syms, e, &format!("state {s} init"))?.eval(&self.v);
         }
         if !doc.seeds.is_empty() {
-            self.eval();
+            self.settle(self.dt)?;
         }
         Ok(())
     }
@@ -1521,7 +1545,7 @@ impl Model {
         let (odes, towards, bounds) = compile_states(doc, &decl.states, syms, &mut v)?;
         let resets = compile_resets(doc, syms)?;
         let (bodies, lines) = compile_motion(doc, &decl, syms, &mut v)?;
-        let eval_order = compile_outputs(doc, &decl, syms)?;
+        let (eval_order, water) = compile_solved(doc, &decl, syms)?;
         let power = build_runtime(power, doc, syms, &mut v)?;
         let published = build_published(doc, &decl.outs, syms, power.as_ref())?;
         let driven = refusals(doc, power.as_ref());
@@ -1560,6 +1584,7 @@ impl Model {
                 .collect(),
             published,
             power,
+            water,
             island_angles,
             power_written: false,
             driven,
@@ -1590,7 +1615,8 @@ impl Model {
         for (held, var) in fresh {
             self.v[held] = bit(self.v[var] != 0.0);
         }
-        self.eval();
+        // the pipe network is solved again: `old`'s heads and flows are only the starting point
+        self.settle_or_keep(self.dt);
         Ok(())
     }
 
@@ -1724,6 +1750,25 @@ impl Model {
         }
     }
 
+    /// `eval`, then the water solve and a second `eval` when the model has a pipe network.
+    fn settle(&mut self, dt: f64) -> Result<(), String> {
+        self.eval();
+        if let Some(w) = &self.water {
+            w.solve(&mut self.v, dt)?;
+            self.eval();
+        }
+        Ok(())
+    }
+
+    /// `settle` on a running model, where a network with no solution keeps its last values.
+    fn settle_or_keep(&mut self, dt: f64) {
+        self.eval();
+        if let Some(w) = self.water.as_mut() {
+            w.solve_or_keep(&mut self.v, dt);
+            self.eval();
+        }
+    }
+
     fn wire(&self, k: Kind, x: f64) -> Value {
         if k == Kind::Binary {
             Value::Binary(x != 0.0)
@@ -1774,7 +1819,7 @@ impl Model {
                     p.sync(&mut self.v);
                 }
             }
-            self.eval();
+            self.settle_or_keep(self.dt);
         }
         rejected
     }
@@ -2051,7 +2096,7 @@ impl Model {
         self.lines_exit();
         self.feed_island_angles();
         self.time += dt;
-        self.eval();
+        self.settle_or_keep(dt);
         self.hardware_out();
     }
 
