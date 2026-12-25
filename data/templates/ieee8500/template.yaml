@@ -3,7 +3,7 @@ title: IEEE 8500-node feeder
 category: power
 form: model
 description: >-
-  The IEEE 8500-node test feeder (367,921 tags) solved natively on the sparse LU, as a run-only model. Studio refuses to
+  The IEEE 8500-node test feeder (367,942 tags) solved natively on the sparse LU, as a run-only model. Studio refuses to
   stream a model this large; run it with `ferrofire run` or `ferrofire top`. All its loads are model 1, so this is the
   stock case. The feeder data is fetched, not bundled: `make ieee8500-export` (about a minute, needs network and
   docker) writes target/ieee8500/ieee8500.feeder.json; copy it next to the model as {name}.feeder.json. The model also

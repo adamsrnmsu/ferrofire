@@ -180,6 +180,7 @@ fn report(dt: f64, name: &str, max: f64, p99: f64, nc: usize) -> Report {
         lag_ms: 0.0,
         refused_writes: vec![],
         max_iterations: None,
+        controls: false,
     }
 }
 
@@ -387,18 +388,42 @@ fn bench_writable_scan_is_linear() {
 #[test]
 fn prediction_lines_warn_above_a_quarter_of_dt() {
     use ferrofire::bench::prediction_lines;
-    let l = prediction_lines(7.0, 0.04);
+    let l = prediction_lines(7.0, 0.04, false);
     assert_eq!(l, ["Info: predicted worst tick 7.0 ms (18% of dt 0.04)"]);
     // exactly 25% is not above it
-    let l = prediction_lines(10.0, 0.04);
+    let l = prediction_lines(10.0, 0.04, false);
     assert_eq!(l, ["Info: predicted worst tick 10.0 ms (25% of dt 0.04)"]);
-    let l = prediction_lines(10.04, 0.04);
+    let l = prediction_lines(10.04, 0.04, false);
     assert_eq!(l.len(), 2);
     assert_eq!(l[0], "Info: predicted worst tick 10.0 ms (25% of dt 0.04)");
     assert_eq!(
         l[1],
         "Warn: predicted worst tick 10.0 ms is above 25% of dt 0.04; run ferrofire bench"
     );
+    // with controls the limit is 30%
+    assert_eq!(prediction_lines(12.0, 0.04, true).len(), 1);
+    assert_eq!(
+        prediction_lines(12.04, 0.04, true)[1],
+        "Warn: predicted worst tick 12.0 ms is above 30% of dt 0.04; run ferrofire bench"
+    );
+}
+
+#[test]
+fn a_report_with_controls_has_a_longer_p99_limit_and_the_same_max() {
+    let with = |max, p99| Report {
+        controls: true,
+        ..report(100.0, "steady", max, p99, 0)
+    };
+    assert!(passes(&with(49.0, 29.0)));
+    assert!(!passes(&with(49.0, 30.0)));
+    assert!(!passes(&with(50.0, 29.0)));
+    assert!(!passes(&report(100.0, "steady", 49.0, 29.0, 0)));
+    assert!(table(&with(49.0, 29.0)).contains("p99 < 30% of dt"));
+    assert!(table(&report(100.0, "steady", 49.0, 29.0, 0)).contains("p99 < 25% of dt"));
+    // a report from before the field has no controls
+    let mut old = serde_json::to_value(with(49.0, 29.0)).unwrap();
+    old.as_object_mut().unwrap().remove("controls");
+    assert!(!serde_json::from_value::<Report>(old).unwrap().controls);
 }
 
 #[test]

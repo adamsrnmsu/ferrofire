@@ -630,7 +630,7 @@ fn ieee8500_template_runs_with_exported_data() {
     let text = std::fs::read_to_string(dir.join("ieee8500.yaml")).unwrap();
     let mut m = Model::load_in(&text, Some(&dir)).unwrap();
     run(&mut m, 1.0);
-    assert_eq!(m.tags().count(), 367_921);
+    assert_eq!(m.tags().count(), 367_942);
 }
 
 #[test]

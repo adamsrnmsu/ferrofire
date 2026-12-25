@@ -42,7 +42,7 @@ Load one with any of:
 
 The three feeder templates need their data fetched before they run: `make ieee13-export ieee123-export ieee8500-export`
 (these need Docker and the `ff-physics:22.04` image, which you build from `qa/bench/physics/Dockerfile` in the repository; see `qa/bench/physics/README.md`). Creating the template works without the data: it writes the model and prints the command to run.
-Studio refuses to run a model over 50,000 tags (the 8500 has 367,921); use `ferrofire run` or `ferrofire top`.
+Studio refuses to run a model over 50,000 tags (the 8500 has 367,942); use `ferrofire run` or `ferrofire top`.
 
 The `kundur-two-area` template is a load flow only. It has no machine data, so it has no frequency or oscillation dynamics.
 

@@ -160,7 +160,30 @@ Each channel makes the model symbols `name.ch1_mag`, `name.ch1_ang` and `name.ch
 
 `power.vmin` and `power.vmax` set the voltage limits in per unit for the feeder report in Studio. Each key is optional. The defaults are ANSI C84.1 Range A: `vmin` 0.95 and `vmax` 1.05. Both must be finite after the defaults fill in, and `0 < vmin < vmax`. A balanced case refuses both keys, because it uses the VMIN and VMAX of each bus.
 
-`data/models/ieee8500.yaml` is the IEEE 8500 feeder: dt 50 ms, slices every step, and the full set of 367,921 tags (pybennu's 367,792 numeric fields plus 129 switch `active_p*` tags) spread over 2 s. `ferrofire bundle` carries the feeder file like a case file. The 8500 data is fetched by `qa/bench/ieee8500/fetch.sh` and never committed. To run the 8500 gate and its report, see [Development](development.md#the-ieee-8500-gate).
+`data/models/ieee8500.yaml` is the IEEE 8500 feeder: dt 50 ms, slices every step, and the full set of 367,942 tags (pybennu's 367,792 numeric fields, 129 switch `active_p*` tags and 21 `auto` tags) spread over 2 s. `ferrofire bundle` carries the feeder file like a case file. The 8500 data is fetched by `qa/bench/ieee8500/fetch.sh` and never committed. To run the 8500 gate and its report, see [Development](development.md#the-ieee-8500-gate).
+
+### Regulator and capacitor controls
+
+A feeder file can have two optional sections, `reg_controls` and `cap_controls`. `tools/dss-export` writes them from the OpenDSS RegControl and CapControl elements. The controls run in time mode on the model clock, as OpenDSS does with `controlmode=time`.
+
+- A file without these sections has no controls. Its taps and capacitors move only on a write.
+- Each control adds a binary tag, `transformer_<name>.auto` or `shunt_<name>.auto`. It starts at 1.
+- A write to the tap or to the capacitor `active` tag sets `auto` to 0 and applies the value. Any write does this, also a write of the present value.
+- A write of 1 to `auto` in manual gives control back. The delay starts again. In auto, a write of 1 changes nothing, so a master can write it on every poll.
+- The dead time of a capacitor starts when it opens. A write of 0 to a capacitor that is open does not start it again.
+- A control on a dead section holds its position and drops its timers.
+
+A regulator steps one tap after `delay`, then one tap each `tapdelay`, while the voltage is outside `vreg` plus or minus half of `band`. As in OpenDSS, a step that already waits on `tapdelay` is not cancelled when the voltage comes back into the band. It moves the tap only if the voltage is out of the band again at that time. A tap at its limit starts no timer, but a timer that runs stays, so a reversal can act at the next `tapdelay`.
+
+A capacitor switches on the kvar settings, with the optional voltage override, after `delay` or `delayoff`. A close that starts inside `deadtime` waits for the rest of the dead time and then `delay`.
+
+A step where a timer is due first solves the writes of that step, from a protocol or from `power.drive`. The control reads that solution, so a load change or an open switch in the same step can still drop the timer. Then the due controls act and the step is solved again, as in OpenDSS.
+
+A feeder with controls is solved to a tolerance of 1e-7, not 1e-4, with at most 100 iterations in one solve, not 30. A control compares a voltage with a band edge, so a voltage that is closer to the edge than the solver error can cross it at a different time than in OpenDSS. In an earlier trial, four IEEE 8500 schedules with large load steps every few seconds were run. Those schedules are not in the repository. At 1e-5 and 20 iterations, two of them ended two tap positions from OpenDSS. At 1e-7 and 200 iterations, all four matched. The tolerance and the limit changed together. The six IEEE 8500 schedules in the tests also match at 1e-5 with 100 iterations. At 1e-5 with 20 iterations, four of the six stop on a step that does not converge. A feeder without controls keeps 1e-4 and 30.
+
+The higher limit costs time, so `ferrofire bench` allows a feeder with controls a p99 step time of 30% of dt, not 25% (see [Tools](tools.md#check-bench-and-explain-knowing-ahead-of-time)).
+
+Not modelled: line-drop compensation, remote regulated buses, reverse power, inverse time, `vlimit`, delta regulator windings, and capacitor control types other than `kvar`. The exporter prints a warning for each. The IEEE 13 and 123 regulators use line-drop compensation, so `make ieee13-export` and `make ieee123-export` write no controls. The IEEE 8500 export has 12 regulator controls and 9 capacitor controls.
 
 ## Health tags
 

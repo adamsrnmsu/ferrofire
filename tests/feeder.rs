@@ -7,6 +7,7 @@ use ferrofire::power::lu::{lu_solve_csc, Csc};
 use ferrofire::power::Snap;
 use num_complex::Complex64 as C;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -460,7 +461,7 @@ fn converge(net: &mut Network) -> usize {
     while !net.converged() {
         calls += 1;
         assert!(calls < 200, "no convergence");
-        assert!(net.solve_step() <= ITER_CAP);
+        assert!(net.solve_step() <= net.cap);
     }
     calls
 }
@@ -857,18 +858,21 @@ fn angle_gap(a: f64, b: f64) -> f64 {
     d.min(360.0 - d)
 }
 
-/// Every tag in the file's reference against `fd`: values within `max(1e-4 |ref|, 1e-3)`, angles within 0.01 degree
-/// where the magnitude is above 1e-6. Returns the number of tags checked and the first few misses.
-fn tag_misses(fd: &Feeder, f: &FeederFile) -> (usize, Vec<String>) {
+/// Every tag of `want` (the file's reference, or an event's) against `fd`: values within `max(1e-4 |ref|, 1e-3)`,
+/// angles within 0.01 degree where the magnitude is above 1e-6. Returns the misses.
+fn tag_misses(fd: &Feeder, refs: &BTreeMap<String, f64>) -> Vec<String> {
     let mut bad = vec![];
-    for (name, &want) in &f.reference.tags {
+    for (name, &want) in refs {
         let Some(i) = fd.tag_index(name) else {
             bad.push(format!("{name} is missing"));
             continue;
         };
         let got = fd.get(i);
         let ok = if name.contains("_ang_") {
-            let mag = f.reference.tags[&name.replacen("_ang_", "_mag_", 1)];
+            // a sample may hold an angle without its magnitude: ours then stands in
+            let mag_name = name.replacen("_ang_", "_mag_", 1);
+            let mag = (refs.get(&mag_name).copied())
+                .unwrap_or_else(|| fd.get(fd.tag_index(&mag_name).unwrap()));
             // A current under 1e-3 A already passes the value rule as 0, so its angle is noise (plan, Task 4).
             let floor = if name.contains("current_ang_") {
                 1e-3
@@ -883,16 +887,18 @@ fn tag_misses(fd: &Feeder, f: &FeederFile) -> (usize, Vec<String>) {
             bad.push(format!("{name}: {got} against OpenDSS {want}"));
         }
     }
-    (f.reference.tags.len(), bad)
+    bad
 }
 
-/// The tags added to pybennu's scheme: `active_p1` to `_p3` on every switch line.
+/// The tags added to pybennu's scheme: `active_p1` to `_p3` on every switch line and `auto` for every control.
 fn extra_tags(f: &FeederFile) -> usize {
     3 * f
         .elements
         .iter()
         .filter(|e| e.class == ferrofire::power::feeder::file::Class::Line && e.switch)
         .count()
+        + f.reg_controls.len()
+        + f.cap_controls.len()
 }
 
 #[test]
@@ -900,7 +906,8 @@ fn tags_match_opendss_13_123() {
     for name in ["ieee13", "ieee123"] {
         let f = load(name);
         let fd = solved(f.clone());
-        let (n, bad) = tag_misses(&fd, &f);
+        let n = f.reference.tags.len();
+        let bad = tag_misses(&fd, &f.reference.tags);
         assert!(
             bad.is_empty(),
             "{name}: {} of {n} off, e.g. {:?}",
@@ -938,7 +945,7 @@ fn assert_tag_counts(name: &str, f: &FeederFile, fd: &Feeder) {
             assert_eq!(fd.tag_index(tag), Some(i));
             assert_eq!(
                 fd.tag_kind(i),
-                if field.starts_with("active") {
+                if field.starts_with("active") || field == "auto" {
                     Kind::Binary
                 } else {
                     Kind::Analog
@@ -960,7 +967,7 @@ fn assert_tag_counts(name: &str, f: &FeederFile, fd: &Feeder) {
         let want = [
             ("bus", f.buses.len() * 6),
             ("load", loads * 25),
-            ("shunt", count(Capacitor) * 26),
+            ("shunt", count(Capacitor) * 26 + f.cap_controls.len()),
             (
                 "branch",
                 count(Line) * 52
@@ -970,7 +977,10 @@ fn assert_tag_counts(name: &str, f: &FeederFile, fd: &Feeder) {
                         .filter(|e| e.class == Line && e.switch)
                         .count(),
             ),
-            ("transformer", count(Transformer) * 73),
+            (
+                "transformer",
+                count(Transformer) * 73 + f.reg_controls.len(),
+            ),
         ];
         assert_eq!(
             per.into_iter().collect::<Vec<_>>(),
@@ -1215,7 +1225,8 @@ fn tags_match_opendss_8500() {
         t.push(s.elapsed().as_secs_f64() * 1e3);
     }
     t.sort_by(f64::total_cmp);
-    let (n, bad) = tag_misses(&fd, &f);
+    let n = f.reference.tags.len();
+    let bad = tag_misses(&fd, &f.reference.tags);
     println!(
         "8500: {} tags, derive p50 {:.1} ms, {} off",
         fd.n_tags(),
@@ -1281,15 +1292,60 @@ fn event_class(name: &str) -> &str {
     }
 }
 
+/// The reference tags of each event of `events.json`'s neighbour `event-tags.json`: the feeder file's reference for every
+/// name of its `tags` (a sample; without it, every tag), with the event's `changed` values by position in those names.
+fn event_tags(path: &Path, f: &FeederFile, evs: &[Value]) -> Vec<BTreeMap<String, f64>> {
+    let v: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(v["format"], "ferrofire-feeder-event-tags");
+    let names: Vec<String> = match v.get("tags") {
+        Some(t) => serde_json::from_value(t.clone()).unwrap(),
+        None => f.reference.tags.keys().cloned().collect(),
+    };
+    assert!(!names.is_empty());
+    let base: BTreeMap<String, f64> = (names.iter())
+        .map(|n| (n.clone(), f.reference.tags[n]))
+        .collect();
+    let rows = v["events"].as_array().unwrap();
+    assert_eq!(rows.len(), evs.len());
+    (rows.iter().zip(evs))
+        .map(|(row, ev)| {
+            assert_eq!(row["name"], ev["name"]);
+            let changed: BTreeMap<String, f64> =
+                serde_json::from_value(row["changed"].clone()).unwrap();
+            assert!(!changed.is_empty(), "{}", ev["name"]);
+            let mut want = base.clone();
+            for (i, x) in changed {
+                want.insert(names[i.parse::<usize>().unwrap()].clone(), x);
+            }
+            want
+        })
+        .collect()
+}
+
+/// The only per-event tags allowed past `tag_misses`, both on the IEEE 123 and both angles within 0.03 degree (measured
+/// at most 0.023): the 1.8 mA no-load current into line l60, and floating bus 61s's phase 1 with sw6's phase 1 open.
+fn known_angle_gap(event: &str, tag: &str) -> bool {
+    let floating = [
+        "bus_61s.voltage_ang_p1",
+        "branch_sw6.voltage_ang_dst_p1",
+        "transformer_xfm1.voltage_ang_wdg1_p1",
+    ];
+    tag.starts_with("branch_l60.current_ang_src_")
+        || (event == "switch phase 1 open sw6" && floating.contains(&tag))
+}
+
 /// Every panel event, from the base state: its writes in one tick, solved to convergence, every node within 1e-3 pu of
-/// OpenDSS; then the writes undone and the base is back. Per class: the worst error and the iterations of the event.
-fn events_match(name: &str, f: &FeederFile, evs: &[Value]) {
+/// OpenDSS and every tag of `tags` as `tag_misses` allows; then the writes undone and the base is back. Per class: the
+/// worst voltage error and the iterations of the event.
+fn events_match(name: &str, f: &FeederFile, evs: &[Value], tags: &[BTreeMap<String, f64>]) {
     assert!(evs.len() > 10);
+    assert_eq!(tags.len(), evs.len());
+    let mut bad = vec![];
     let mut fd = Feeder::new(f.clone()).unwrap();
     settle_calls(&mut fd);
     let mut per = std::collections::BTreeMap::<String, (f64, usize, usize)>::new();
     let mut times = vec![];
-    for ev in evs {
+    for (ev, want_tags) in evs.iter().zip(tags) {
         let ev_name = ev["name"].as_str().unwrap();
         let mut undo = vec![];
         for key in ["pre", "writes"] {
@@ -1305,6 +1361,16 @@ fn events_match(name: &str, f: &FeederFile, evs: &[Value]) {
         let want: Vec<[f64; 2]> = serde_json::from_value(ev["v"].clone()).unwrap();
         let err = worst_feeder(&fd, f, &want);
         assert!(err < 1e-3, "{name} {ev_name}: {err}");
+        // currents through switch lines need the solve well past the stopping rule, as for the base tags
+        (0..30).for_each(|_| {
+            fd.net.solve_step();
+        });
+        fd.derive();
+        let mut want_tags = want_tags.clone();
+        want_tags
+            .retain(|t, w| !(known_angle_gap(ev_name, t) && angle_gap(tag(&fd, t), *w) <= 0.03));
+        let off = tag_misses(&fd, &want_tags);
+        bad.extend(off.into_iter().map(|m| format!("{ev_name}: {m}")));
         let c = per
             .entry(event_class(ev_name).to_string())
             .or_insert((0.0, usize::MAX, 0));
@@ -1316,6 +1382,12 @@ fn events_match(name: &str, f: &FeederFile, evs: &[Value]) {
         let back = worst_feeder(&fd, f, &f.reference.v);
         assert!(back < 1e-3, "{name} {ev_name}: the base is back to {back}");
     }
+    assert!(
+        bad.is_empty(),
+        "{name}: {} tags off, e.g. {:#?}",
+        bad.len(),
+        &bad[..bad.len().min(20)]
+    );
     times.sort_by(f64::total_cmp);
     eprintln!(
         "{name}: refactor + solve to converged per event: p50 {:.1} ms, max {:.1} ms",
@@ -1330,7 +1402,10 @@ fn events_match(name: &str, f: &FeederFile, evs: &[Value]) {
 #[test]
 fn events_match_opendss_13_123() {
     for name in ["ieee13", "ieee123"] {
-        events_match(name, &load(name), &events(name));
+        let (f, evs) = (load(name), events(name));
+        let path = fixture(name).with_file_name(format!("{name}.event-tags.json"));
+        let tags = event_tags(&path, &f, &evs);
+        events_match(name, &f, &evs, &tags);
     }
 }
 
@@ -1339,8 +1414,10 @@ fn events_match_opendss_13_123() {
 fn events_match_opendss_8500() {
     let f = load8500();
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/ieee8500/ieee8500.events.json");
-    let v: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
-    events_match("ieee8500", &f, v["events"].as_array().unwrap());
+    let v: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+    let evs = v["events"].as_array().unwrap();
+    let tags = event_tags(&p.with_file_name("ieee8500.event-tags.json"), &f, evs);
+    events_match("ieee8500", &f, evs, &tags);
 }
 
 #[test]
@@ -2364,4 +2441,465 @@ fn power_vmin_on_a_balanced_case_is_refused() {
             "{key}: {e}"
         );
     }
+}
+
+// ---- the controls, against OpenDSS in time mode (tools/dss-export/timeseries.py) ----
+
+/// `feeder` with the control sections of an OpenDSS run, and that run.
+fn controlled(feeder: &Path, run: &Path, tag: &str) -> (Feeder, Value) {
+    let bytes = std::fs::read(run).unwrap_or_else(|e| panic!("{}: {e}", run.display()));
+    let run: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut f: Value = serde_json::from_slice(&std::fs::read(feeder).unwrap()).unwrap();
+    for key in ["reg_controls", "cap_controls"] {
+        f[key] = run[key].clone();
+    }
+    let path = std::env::temp_dir().join(format!("ff-controls-{tag}-{}.json", std::process::id()));
+    std::fs::write(&path, serde_json::to_vec(&f).unwrap()).unwrap();
+    let fd = Feeder::new(read(&path).unwrap_or_else(|e| panic!("{e}"))).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    (fd, run)
+}
+
+/// Run the feeder through the run's load steps as `Model::step` does, and hold it to the acceptance: every tap within
+/// one position of OpenDSS at every step, every change the same one on the same step as OpenDSS, equal final states.
+/// `after` writes after `advance`, as `power.drive` does; a protocol's writes come before it.
+fn assert_follows(mut fd: Feeder, run: &Value, after: bool) {
+    let dt = run["dt"].as_f64().unwrap();
+    let steps = run["steps"].as_u64().unwrap();
+    let initial = run["initial"].as_object().unwrap();
+    let index = |fd: &Feeder, t: &str| fd.tag_index(t).unwrap_or_else(|| panic!("no tag {t}"));
+    let rows = |key: &str| -> Vec<(u64, String, f64)> {
+        serde_json::from_value(run[key].clone()).unwrap()
+    };
+    let (writes, want) = (rows("writes"), rows("changes"));
+    let tags: Vec<(&String, usize)> = initial.keys().map(|t| (t, index(&fd, t))).collect();
+    let mut theirs: Vec<f64> = initial.values().map(|v| v.as_f64().unwrap()).collect();
+    let mut mine = theirs.clone();
+    let mut got: Vec<(u64, String, f64)> = vec![];
+    let (mut w, mut c, mut worst_tap) = (0, 0, 0.0f64);
+    for k in 0..=steps {
+        let mut dirty = k == 0;
+        if after && k > 0 {
+            dirty |= fd.advance(dt);
+        }
+        while w < writes.len() && writes[w].0 == k {
+            dirty = true;
+            fd.set(index(&fd, &writes[w].1), writes[w].2);
+            w += 1;
+        }
+        if !after && k > 0 {
+            dirty |= fd.advance(dt);
+        }
+        if dirty {
+            fd.solve().unwrap();
+        }
+        while k == 0 && !fd.net.converged() {
+            fd.solve().unwrap();
+        }
+        assert!(fd.net.converged(), "step {k} did not converge");
+        while c < want.len() && want[c].0 == k {
+            theirs[tags.iter().position(|t| *t.0 == want[c].1).unwrap()] = want[c].2;
+            c += 1;
+        }
+        for (n, &(t, i)) in tags.iter().enumerate() {
+            let now = fd.get(i);
+            if (now - mine[n]).abs() > 1e-6 {
+                got.push((k, t.clone(), now));
+                mine[n] = now;
+            }
+            if t.contains(".tap_") {
+                let (lo, hi) = fd.limits(i);
+                assert!(lo < hi);
+                let apart = (now - theirs[n]).abs() / 0.00625;
+                assert!(
+                    apart < 1.0 + 1e-3,
+                    "step {k}: {t} {now} against OpenDSS {}",
+                    theirs[n]
+                );
+                worst_tap = worst_tap.max(apart);
+            }
+        }
+    }
+    for &(t, _) in &tags {
+        let of = |all: &[(u64, String, f64)]| -> Vec<(u64, f64)> {
+            all.iter()
+                .filter(|r| r.1 == *t)
+                .map(|r| (r.0, r.2))
+                .collect()
+        };
+        let (a, b) = (of(&got), of(&want));
+        assert_eq!(
+            a.len(),
+            b.len(),
+            "{t}: ferrofire {a:?} against OpenDSS {b:?}"
+        );
+        for (a, b) in a.iter().zip(&b) {
+            assert!(
+                (a.1 - b.1).abs() < 1e-6 && a.0 == b.0,
+                "{t}: {a:?} against OpenDSS {b:?}"
+            );
+        }
+    }
+    for (n, t) in tags.iter().enumerate() {
+        assert!(
+            (mine[n] - theirs[n]).abs() < 1e-6,
+            "{}: final {} against {}",
+            t.0,
+            mine[n],
+            theirs[n]
+        );
+    }
+    println!(
+        "{}: {steps} steps of {dt} s, {} changes, worst tap gap {worst_tap:.2}",
+        run["scenario"],
+        got.len()
+    );
+}
+
+#[test]
+fn controls_follow_opendss_time_mode_13_123() {
+    let runs = [
+        ("ieee13", "ieee13"),
+        ("ieee13", "ieee13-due"),
+        ("ieee123", "ieee123"),
+        ("ieee123", "ieee123-due"),
+        ("ieee123", "ieee123-dense"),
+    ];
+    for (name, scenario) in runs {
+        let run = fixture(name).with_file_name(format!("{scenario}.controls.json"));
+        for after in [false, true] {
+            let (fd, run) = controlled(&fixture(name), &run, scenario);
+            assert_follows(fd, &run, after);
+        }
+    }
+}
+
+#[test]
+#[ignore = "manual: make ieee8500 (needs make ieee8500-export)"]
+fn controls_follow_opendss_time_mode_8500() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/ieee8500");
+    let runs = ["", "-limit", "-dense1", "-dense2", "-dense3", "-dense4"];
+    for name in runs.map(|s| format!("ieee8500{s}")) {
+        let run = p.join(format!("{name}.controls.json"));
+        for after in [false, true] {
+            let (fd, run) = controlled(&p.join("ieee8500.feeder.json"), &run, &name);
+            assert_follows(fd, &run, after);
+        }
+    }
+}
+
+#[test]
+fn a_model_is_controlled_only_with_control_sections() {
+    let dir = std::env::temp_dir().join(format!("ff-controlled-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = fixture("ieee13").with_file_name("ieee13.controls.json");
+    let run: Value = serde_json::from_slice(&std::fs::read(run).unwrap()).unwrap();
+    let mut f: Value = serde_json::from_slice(&std::fs::read(fixture("ieee13")).unwrap()).unwrap();
+    let yaml = "version: 1\ndt: 0.1\npower: { feeder: f.json }\n";
+    for want in [false, true] {
+        std::fs::write(dir.join("f.json"), serde_json::to_vec(&f).unwrap()).unwrap();
+        let m = Model::load_in(yaml, Some(&dir)).unwrap();
+        assert_eq!(m.controlled(), want);
+        f["cap_controls"] = run["cap_controls"].clone();
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    // a balanced grid has none either
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models/ieee9.yaml");
+    assert!(!ferrofire::bennu::load_model(Some(path))
+        .unwrap()
+        .controlled());
+}
+
+/// IEEE 13 with the controls of its OpenDSS run, solved at time 0.
+fn controlled13(tag: &str) -> Feeder {
+    let run = fixture("ieee13").with_file_name("ieee13.controls.json");
+    let mut fd = controlled(&fixture("ieee13"), &run, tag).0;
+    settle(&mut fd);
+    fd.solve().unwrap();
+    fd
+}
+
+/// `seconds` of the run loop, in steps of 1 s.
+fn run_for(fd: &mut Feeder, seconds: usize) {
+    for _ in 0..seconds {
+        if fd.advance(1.0) {
+            fd.solve().unwrap();
+        }
+    }
+}
+
+fn tag_of(fd: &Feeder, name: &str) -> usize {
+    fd.tag_index(name)
+        .unwrap_or_else(|| panic!("no tag {name}"))
+}
+
+fn value(fd: &Feeder, name: &str) -> f64 {
+    fd.get(tag_of(fd, name))
+}
+
+fn write(fd: &mut Feeder, name: &str, x: f64) {
+    fd.set(tag_of(fd, name), x);
+    fd.solve().unwrap();
+}
+
+const TAP: &str = "transformer_reg1.tap_setting_wdg2";
+const AUTO: &str = "transformer_reg1.auto";
+
+#[test]
+fn a_file_without_control_sections_has_no_auto_tags_and_moves_nothing() {
+    let mut fd = solved(load("ieee13"));
+    assert!((0..fd.n_tags()).all(|i| !fd.tag_name(i).ends_with(".auto")));
+    let tap = value(&fd, TAP);
+    write(&mut fd, "load_671.active", 0.0);
+    run_for(&mut fd, 400);
+    assert_eq!(value(&fd, TAP), tap);
+}
+
+#[test]
+fn a_write_takes_a_control_to_manual_and_auto_takes_it_back() {
+    let mut fd = controlled13("manual");
+    let auto = tag_of(&fd, AUTO);
+    assert_eq!(
+        (fd.get(auto), fd.tag_kind(auto), fd.writable(auto)),
+        (1.0, Kind::Binary, true)
+    );
+    assert_eq!(value(&fd, "shunt_cap1.auto"), 1.0);
+    // without line-drop compensation the base taps are above the 122 V band: auto steps them down
+    let base = value(&fd, TAP);
+    write(&mut fd, TAP, base);
+    assert_eq!(
+        value(&fd, AUTO),
+        0.0,
+        "a write of the present tap is still a write"
+    );
+    assert_eq!(
+        value(&fd, "transformer_reg2.auto"),
+        1.0,
+        "only its own control"
+    );
+    let other = value(&fd, "transformer_reg2.tap_setting_wdg2");
+    run_for(&mut fd, 60);
+    assert_eq!(value(&fd, TAP), base, "manual holds");
+    assert!(value(&fd, "transformer_reg2.tap_setting_wdg2") < other);
+    write(&mut fd, AUTO, 1.0);
+    run_for(&mut fd, 14);
+    assert_eq!(value(&fd, TAP), base, "the delay starts again");
+    run_for(&mut fd, 2);
+    assert!(value(&fd, TAP) < base);
+    write(&mut fd, AUTO, 0.0);
+    let held = value(&fd, TAP);
+    run_for(&mut fd, 60);
+    assert_eq!(value(&fd, TAP), held, "auto written 0 drops the timers");
+}
+
+#[test]
+fn a_repeated_auto_write_does_not_restart_the_delay() {
+    let mut fd = controlled13("auto-poll");
+    let base = value(&fd, TAP);
+    for _ in 0..16 {
+        write(&mut fd, AUTO, 1.0);
+        run_for(&mut fd, 1);
+    }
+    assert!(
+        value(&fd, TAP) < base,
+        "a master writes auto = 1 each second"
+    );
+}
+
+#[test]
+fn a_capacitor_the_operator_opened_waits_out_its_dead_time_in_auto() {
+    let mut fd = controlled13("cap");
+    // c1: on above 100 kvar, delay 30 s, dead time 60 s
+    write(&mut fd, "shunt_cap1.active", 0.0);
+    assert_eq!(value(&fd, "shunt_cap1.auto"), 0.0);
+    run_for(&mut fd, 200);
+    assert_eq!(value(&fd, "shunt_cap1.active"), 0.0, "manual holds");
+    // c2 opened long ago: a write to c1 must not restart its dead time (delay 40 s, dead time 90 s)
+    write(&mut fd, "shunt_cap2.active", 0.0);
+    run_for(&mut fd, 200);
+    write(&mut fd, "shunt_cap1.active", 1.0);
+    write(&mut fd, "shunt_cap1.active", 0.0);
+    write(&mut fd, "shunt_cap2.auto", 1.0);
+    run_for(&mut fd, 41);
+    assert_eq!(
+        value(&fd, "shunt_cap2.active"),
+        1.0,
+        "c2 waits its delay alone"
+    );
+    write(&mut fd, "shunt_cap1.active", 1.0);
+    write(&mut fd, "shunt_cap1.active", 0.0); // opened now: the dead time runs from here
+    run_for(&mut fd, 30);
+    write(&mut fd, "shunt_cap1.active", 0.0); // open already: the dead time does not start over
+    write(&mut fd, "shunt_cap1.auto", 1.0);
+    run_for(&mut fd, 59);
+    assert_eq!(value(&fd, "shunt_cap1.active"), 0.0);
+    run_for(&mut fd, 2);
+    assert_eq!(value(&fd, "shunt_cap1.active"), 1.0);
+}
+
+#[test]
+fn a_control_on_a_dead_section_holds_and_starts_its_delay_again() {
+    let mut fd = controlled13("dead");
+    let tap = value(&fd, TAP);
+    run_for(&mut fd, 10); // armed, 5 s to go
+                          // the substation transformer feeds every regulator: open it and every section behind it is dead
+    write(&mut fd, "transformer_sub.active", 0.0);
+    run_for(&mut fd, 300);
+    assert_eq!(value(&fd, TAP), tap, "the tap holds");
+    assert_eq!(value(&fd, "shunt_cap1.active"), 1.0);
+    assert_eq!(value(&fd, AUTO), 1.0);
+    write(&mut fd, "transformer_sub.active", 1.0);
+    settle(&mut fd);
+    fd.solve().unwrap();
+    run_for(&mut fd, 14);
+    assert_eq!(value(&fd, TAP), tap, "the timer was dropped");
+    run_for(&mut fd, 2);
+    assert!(value(&fd, TAP) < tap);
+}
+
+#[test]
+fn bad_control_sections_are_refused() {
+    let run: Value = serde_json::from_slice(
+        &std::fs::read(fixture("ieee13").with_file_name("ieee13.controls.json")).unwrap(),
+    )
+    .unwrap();
+    // no delay at all is a delay: it loads
+    let zero = edited("control-zero", |f| {
+        f["cap_controls"] = run["cap_controls"].clone();
+        f["cap_controls"][0]["delay"] = json!(0.0);
+    });
+    assert!(read(&zero).is_ok());
+    std::fs::remove_file(zero).unwrap();
+    // nor is no tap change, a regulator that holds, or a monitored transformer of one winding refused
+    let low = edited("control-low", |f| {
+        f["reg_controls"] = run["reg_controls"].clone();
+        f["reg_controls"][0]["maxtapchange"] = json!(0);
+        f["cap_controls"] = run["cap_controls"].clone();
+        f["cap_controls"][0]["element"] = json!("transformer.sub");
+        let mut elements = f["elements"].as_array_mut().unwrap().iter_mut();
+        let sub = elements.find(|e| e["class"] == "transformer" && e["name"] == "sub");
+        sub.unwrap()["static"]["num_windings"] = json!(1);
+    });
+    read(&low).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::remove_file(low).unwrap();
+    let cases: [(&str, &str, &str, Value); 14] = [
+        // the class counts: there is a line of this name, and no transformer
+        (
+            "cap_controls",
+            "element",
+            "no enabled line or transformer",
+            json!("transformer.692675"),
+        ),
+        (
+            "reg_controls",
+            "transformer",
+            "no regulator on winding 2",
+            json!("sub"),
+        ),
+        ("cap_controls", "terminal", "no terminal 0", json!(0)),
+        ("cap_controls", "ptphase", "phase 0", json!(0)),
+        (
+            "reg_controls",
+            "winding",
+            "no regulator on winding 1",
+            json!(1),
+        ),
+        ("reg_controls", "vreg", "must be positive", json!(0.0)),
+        ("reg_controls", "tapdelay", "delays", json!(-1.0)),
+        ("reg_controls", "maxtapchange", "0 or more", json!(-1)),
+        (
+            "reg_controls",
+            "ptphase",
+            "no terminal 2, phase 3",
+            json!(3),
+        ),
+        (
+            "cap_controls",
+            "capacitor",
+            "no enabled capacitor",
+            json!("nope"),
+        ),
+        (
+            "cap_controls",
+            "element",
+            "no enabled line or transformer",
+            json!("line.nope"),
+        ),
+        ("cap_controls", "terminal", "no terminal 3", json!(3)),
+        ("cap_controls", "ptratio", "ptratio above 0", json!(0.0)),
+        ("cap_controls", "deadtime", "delays", json!(-1.0)),
+    ];
+    for (section, key, want, bad) in cases {
+        assert_refused(&format!("control-{key}"), want, |f| {
+            f["reg_controls"] = run["reg_controls"].clone();
+            f["cap_controls"] = run["cap_controls"].clone();
+            f[section][0][key] = bad;
+        });
+    }
+    // a control must not close a capacitor the file has out of service
+    assert_refused("control-disabled", "no enabled capacitor", |f| {
+        f["cap_controls"] = run["cap_controls"].clone();
+        let cap = f["cap_controls"][0]["capacitor"].clone();
+        for e in f["elements"].as_array_mut().unwrap() {
+            if e["class"] == "capacitor" && e["name"] == cap {
+                e["enabled"] = json!(false);
+            }
+        }
+    });
+    let path = edited("control-twice", |f| {
+        let first = run["cap_controls"][0].clone();
+        f["cap_controls"] = json!([first, first]);
+    });
+    let err = Feeder::new(read(&path).unwrap()).err().unwrap();
+    assert!(err.contains("shunt_cap1 has two controls"), "{err}");
+}
+
+/// The conductors of a terminal are the element's nodes over its windings, not over two.
+#[test]
+fn a_control_phase_is_checked_against_the_windings_of_its_transformer() {
+    let run: Value = serde_json::from_slice(
+        &std::fs::read(fixture("ieee13").with_file_name("ieee13.controls.json")).unwrap(),
+    )
+    .unwrap();
+    // 4 nodes over 4 windings are 1 conductor a winding: phase 2 of winding 1 would be a node of winding 2
+    assert_refused("control-windings", "no terminal 1, phase 2", |f| {
+        f["cap_controls"] = run["cap_controls"].clone();
+        let c = &mut f["cap_controls"][0];
+        c["element"] = json!("transformer.reg1");
+        (c["terminal"], c["ptphase"]) = (json!(1), json!(2));
+        let mut elements = f["elements"].as_array_mut().unwrap().iter_mut();
+        let reg = elements.find(|e| e["class"] == "transformer" && e["name"] == "reg1");
+        reg.unwrap()["static"]["num_windings"] = json!(4);
+    });
+}
+
+/// OpenDSS names are unique in a class only: a line called as the capacitor must not be the one its control switches.
+#[test]
+fn a_control_finds_its_capacitor_and_line_by_class() {
+    let path = edited("control-names", |f| {
+        let run = fixture("ieee13").with_file_name("ieee13.controls.json");
+        let run: Value = serde_json::from_slice(&std::fs::read(run).unwrap()).unwrap();
+        f["cap_controls"] = run["cap_controls"].clone();
+        let cap = f["cap_controls"][0]["capacitor"].clone();
+        let line = f["cap_controls"][0]["element"].as_str().unwrap()[5..].to_string();
+        for e in f["elements"].as_array_mut().unwrap() {
+            if e["class"] == "line" && e["name"] == line.as_str() {
+                e["name"] = cap.clone();
+            }
+        }
+        f["cap_controls"][0]["element"] = json!(format!("line.{}", cap.as_str().unwrap()));
+        f["cap_controls"][0]["delay"] = json!(0.0);
+        // over its limit at any voltage: it opens at once
+        f["cap_controls"][0]["volt_override"] = json!(true);
+        f["cap_controls"][0]["vmin"] = json!(0.0);
+        f["cap_controls"][0]["vmax"] = json!(1.0);
+        f["cap_controls"][0]["delayoff"] = json!(0.0);
+    });
+    let mut fd = Feeder::new(read(&path).unwrap()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    settle(&mut fd);
+    fd.solve().unwrap();
+    run_for(&mut fd, 5);
+    assert_eq!(value(&fd, "shunt_cap1.active"), 0.0);
+    assert_eq!(value(&fd, "shunt_cap1.current_mag_p1"), 0.0, "it is open");
 }

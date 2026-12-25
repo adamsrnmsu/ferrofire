@@ -178,13 +178,16 @@ and back), `swing` (every writable analog together, 10 ticks and back) and `load
 tag named `load*` switched off together for 10 ticks and back, the large load swing). A class with nothing to write is left out;
 tags a wire drives are listed under `refused writes`. It prints p50, p99 and max per class, the datagram size and the
 largest lag a real-time engine would have built up, and exits 1 unless **max < 50% of dt, p99 < 25% of dt and no
-non-converged step outside cold start**. Run it on the machine the range will run on: the report names the host.
+non-converged step outside cold start**. A feeder with regulator or capacitor controls has one other limit: **p99 < 30%
+of dt** (15 ms at a 50 ms step), because it is solved to a tighter tolerance (see [Model format](model-format.md#regulator-and-capacitor-controls)).
+The max limit and the converged rule are the same. Run it on the machine the range will run on: the report names the host.
 A model with `publish_full_rate` or `publish_slices` is benched as `run` publishes it (the full set spread, the slices every tick).
 
 `check` also predicts a feeder model's worst tick on the host, before anything runs:
 it times one refactor, one solver iteration, one derive and one publish tick (the slices and one full-set share) and prints
-`Info: predicted worst tick X ms (P% of dt D)`, plus a `Warn:` above 25% of dt. The worst tick is `refactor + 30 * iteration +
-derive + publish`: a typical busy tick, not an upper bound (it leaves out a dead-section search and restamps), so it can sit below the
+`Info: predicted worst tick X ms (P% of dt D)`, plus a `Warn:` above the p99 limit of the bench (25% of dt, or 30% with controls). The worst tick is `refactor + 30 * iteration +
+derive + publish`: a typical busy tick, not an upper bound (it leaves out a dead-section search, restamps and the second
+solve of a step where a control acts, and it counts 30 iterations also with controls), so it can sit below the
 measured worst; `ferrofire bench` measures that.
 
 ## Log

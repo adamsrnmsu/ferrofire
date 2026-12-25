@@ -332,6 +332,7 @@ fn bundle_carries_bench_and_warns_on_another_host() {
         lag_ms: 0.0,
         refused_writes: vec![],
         max_iterations: None,
+        controls: false,
     };
     let rp = d.join("report.json");
     std::fs::write(&rp, serde_json::to_vec(&r).unwrap()).unwrap();

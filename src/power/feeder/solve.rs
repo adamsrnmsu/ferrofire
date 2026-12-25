@@ -10,6 +10,13 @@ use num_complex::Complex64 as C;
 /// IEEE 8500 needs 26.
 pub const ITER_CAP: usize = 30;
 pub const TOL: f64 = 1e-4;
+/// `TOL` for a feeder with controls: they compare a voltage with a band edge, and the error `TOL` leaves can move the
+/// crossing by seconds (8500, `vreg4_b`, 2 s), and over many load steps end taps apart.
+/// No schedule in the repo needs it: all six of `tests/feeder.rs` also match at 1e-5 with `CONTROL_ITER_CAP`.
+pub const CONTROL_TOL: f64 = 1e-7;
+/// `ITER_CAP` for a feeder with controls. At `CONTROL_TOL` the 8500 reached 50 in one solve step (`ferrofire bench`,
+/// 2026-12-24) and 37 in the OpenDSS schedules of `tests/feeder.rs`; twice the larger.
+pub const CONTROL_ITER_CAP: usize = 100;
 
 /// One complex entry `(i, j)` of a stamp: `rc` its conductor pair inside the element, `pq` where its real expansion sits
 /// in the Csc values (column `2j` from `p`, column `2j + 1` from `q`, two rows each).
@@ -69,6 +76,9 @@ pub struct Network {
     isrc: Vec<f64>,
     v: Vec<C>,
     converged: bool,
+    /// The stopping rule of `solve_step`: `TOL` and `ITER_CAP`, or `CONTROL_TOL` and `CONTROL_ITER_CAP`.
+    pub tol: f64,
+    pub cap: usize,
     dirty: bool,
     refactors: u64,
 }
@@ -239,6 +249,8 @@ impl Network {
             isrc: vec![0.0; 2 * n],
             v: (0..n).map(|i| flat(&f.nodes[i], f.node_kv[i])).collect(),
             converged: false,
+            tol: TOL,
+            cap: ITER_CAP,
             dirty: true,
             refactors: 0,
         };
@@ -388,18 +400,18 @@ impl Network {
         err
     }
 
-    /// From the current `V`, at most `ITER_CAP` iterations; stops under `TOL`. Returns the iterations used and sets
+    /// From the current `V`, at most `cap` iterations; stops under `tol`. Returns the iterations used and sets
     /// `converged`. A step that hits the cap carries on from where it stopped on the next call. Restamps must be
     /// `commit`ted first.
     pub fn solve_step(&mut self) -> usize {
-        for k in 1..=ITER_CAP {
-            if self.iterate() < TOL {
+        for k in 1..=self.cap {
+            if self.iterate() < self.tol {
                 self.converged = true;
                 return k;
             }
         }
         self.converged = false;
-        ITER_CAP
+        self.cap
     }
 
     pub fn voltages(&self) -> &[C] {

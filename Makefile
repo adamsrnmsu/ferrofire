@@ -54,7 +54,7 @@ MUTATE_TIMEOUT ?= 1200
 MUTATE_TEST = timeout -k 10 $(MUTATE_TIMEOUT) cargo test
 
 ANALYZE_CASES := case9 case14 case30 case57 case118 case300
-.PHONY: test-one vendored-test siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist opc-e2e bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bench-vol-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden golden-hw golden-pv-committed golden-analyze-committed golden-cpf-committed golden-opf-committed linux crap dry deny mutate mutate-changed fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu ieee-pes ieee34-fixture perf
+.PHONY: test-one vendored-test siren-check feeder-fixtures ieee13-export ieee123-export ieee8500-export ieee8500-baseline ieee8500 ieee8500-states helics physics dut netns differential diff-dnp3 diff-modbus diff-udp diff-serial diff-serial-mismatch testpeers conformance conformance-selftest src-free help wireshark zeek-iccp zeek-iccp-coexist opc-e2e bench bench-report bench-dg bench-dg-report bench-control bench-fdmicro bench-maxrate bench-maxrate-control modbac-image modbac-test bench-vol-test bacnet-peer charts image rtu-image rtu-image-smoke fmt fmt-check lint test golden golden-hw golden-pv-committed golden-analyze-committed golden-cpf-committed golden-opf-committed linux crap dry deny mutate mutate-changed fuzz fuzz-smoke fuzz-smoke-ci check clean web web-check web-e2e e2e-up e2e-down gallery docs lock-and-dam-bench hil-arduino hil-arduino-fake tamu ieee-pes ieee34-fixture perf
 help:    # list targets
 	@grep -E '^[a-z0-9-]+:.*#' $(MAKEFILE_LIST) | sed -E 's/^([a-z0-9-]+):[^#]*#/\1\t/'
 src-free:   # fail fast while make mutate is rewriting src/
@@ -201,7 +201,7 @@ conformance: dut   # acceptance harness for one protocol vs the stock oracle: ma
 	$(TP) qa/conformance/run.sh $(PROTO)
 helics: dut   # ferrofire run as a HELICS federate next to a Python controller federate (qa/bench/helics, ww-7mw.4); needs the ff-physics image
 	sh qa/bench/helics/run.sh
-feeder-fixtures:   # regenerate tests/fixtures/feeder/{ieee13,ieee123}.{feeder,events}.json with OpenDSS in ff-physics:22.04 (tools/dss-export/README.md)
+feeder-fixtures:   # regenerate tests/fixtures/feeder/{ieee13,ieee123}.{feeder,events,event-tags,controls}.json with OpenDSS in ff-physics:22.04 (tools/dss-export/README.md)
 	sh tools/dss-export/export.sh fixtures
 ieee34-fixture:   # regenerate tests/fixtures/feeder/ieee34.feeder.json with OpenDSS in ff-physics:22.04 (load model 1)
 	sh tools/dss-export/export34.sh
@@ -209,13 +209,15 @@ ieee13-export:   # the IEEE 13-node feeder file (load model 1) into target/ieee1
 	sh tools/dss-export/export.sh 13
 ieee123-export:   # the IEEE 123-node feeder file (load model 1) into target/ieee123/ for the ieee123 template (git-ignored)
 	sh tools/dss-export/export.sh 123
-ieee8500-export:   # the IEEE 8500 feeder and events files into target/ieee8500/ (git-ignored; about a minute)
+ieee8500-export:   # the IEEE 8500 feeder and events files into target/ieee8500/ (git-ignored; several minutes)
 	sh tools/dss-export/export.sh 8500
 ieee8500: image src-free ieee8500-export   # the IEEE 8500 as a ferrofire model: the #[ignore] 8500 tests, ferrofire check and bench data/models/ieee8500.yaml --seconds 30 -> docs/bench/results/ieee8500-feeder.md (manual gate, not CI; needs make ieee8500-baseline's json for the side by side)
 	uv run --python 3.11 --with 'numpy<2' --with 'scipy<1.14' python -I tests/golden/gen_lu.py --feeder target/ieee8500/ieee8500.feeder.json target/ieee8500/lu.json
 	sh qa/bench/ieee8500/feeder.sh
 ieee8500-baseline:   # bennu's OpenDSS provider on the IEEE 8500: solve and publish times, bytes, tags (qa/bench/ieee8500/README.md); SECONDS_RUN=60 for a smoke run
 	sh qa/bench/ieee8500/run.sh
+ieee8500-states: image src-free ieee8500-export   # the 8500 in three states (stock-controls OpenDSS, the fixture, ferrofire with controls on) -> docs/bench/results/ieee8500-states-<date>.md (manual, not CI)
+	sh qa/bench/ieee8500/states.sh
 physics: src-free   # bennu's OpenDSS and HELICS providers drive our field device and stock's, same registers (ww-82n; qa/bench/physics/README.md)
 	$(INR) cargo build --release --bin ferrofire
 	$(call PUBLISH,release/ferrofire)
