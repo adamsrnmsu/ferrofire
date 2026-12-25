@@ -429,25 +429,31 @@ Grid response. `hz` is `f0 * (1 + dw)` of the island the inverter's bus is in (`
 whose island speeds the generators drive), 60 with no such block. Volt-var: `vv_v` (4 strictly increasing voltages, pu of bus
 nominal) and `vv_q` (Q as a fraction of `mbase`, injecting positive) give `q = mbase * pwl(v)`, linear between points and
 the end values held outside them; it is added to `q_set` before the `[qmin, qmax]` clamp and is off when the curves are
-absent. Frequency-watt is on when `fw_db_hz` (0.036) or `fw_k` (0.05) is given: for `hz > f0 + fw_db_hz` a positive P
-target falls to `P_pre * (1 - (hz - f0 - fw_db_hz) / (f0 * fw_k))`, floored at 0 for a DC source and at `p_lo` for a
-set-point-only one; at or below the edge and for a charging (negative) target nothing changes. WECC `ddn` is about
-1/`fw_k` pu.
+absent. Frequency-watt is on when `fw_db_hz` (0.036) or `fw_k` (0.05) is given: for `hz > f0 + fw_db_hz` the P
+target falls to `P_pre - mbase * (hz - f0 - fw_db_hz) / (f0 * fw_k)`, floored at 0 for a DC source and at `p_lo`, else
+`pmin * mbase`, for a set-point-only one; at or below the edge nothing changes. The cut is a share of the rating
+`mbase`, not of the present output: `mbase` 10 at 60.336 Hz cuts 1 MW from 10 MW and from 5 MW alike. A
+set-point-only inverter can therefore go from discharge to charge, and a charging one charges more; give `pmin: 0` to
+one that cannot absorb. WECC `ddn` is about 1/`fw_k` pu.
 
 Under-frequency response is off unless `uf_db_hz` (0.036) or `uf_k` (0.05) is given. For `hz < f0 - uf_db_hz` the P
-target rises to `P_pre + |P_pre| * (f0 - uf_db_hz - hz) / (f0 * uf_k)`. It rises no higher than what is available. With
+target rises to `P_pre + mbase * (f0 - uf_db_hz - hz) / (f0 * uf_k)`. It rises no higher than what is available. With
 `p_dc` wired that is `p_avail`, so only a curtailed plant (`p_set` below `p_dc`) can rise. With no `p_dc` it is `p_hi`,
 else `pmax * mbase`. Wire `p_hi` from the battery `p_dis_avail` so that the state of charge limits the rise. A charging
-battery first charges less, then discharges. A target of 0 stays 0, so an idle battery does not respond. The ramp and the
-MVA limit act after it. The base is `P_pre`, the same as for over-frequency. This form is not verified against IEEE
-1547-2018.
+battery first charges less, then discharges, and an idle one (a target of 0) discharges. The ramp and the MVA limit act
+after it. The base is `mbase`, the same as for over-frequency.
 
 Ramp: `rrpwr` limits dP/dt up to that many pu of `mbase` per second, `rrpwr_dn` (default `rrpwr`) down; P only, inside
 the `tg` lag. Both must be literal numbers. Order: volt-var Q, frequency-watt P, ramp, MVA limit.
 
-Sources: IEEE 1547-2018 clauses 5.3 (volt-var, Table 8) and 5.4 (frequency-droop, Table 24) and the WECC REGC_A/REEC_A
-parameter documents were not reachable from the build host, so the curve points above (Cat B 0.92/+0.44, 0.98/0, 1.02/0,
-1.08/-0.44; deadband 0.036 Hz, droop 0.05) and the `Tg` and `Rrpwr` names are from memory and **unverified**.
+The frequency-watt base (power per unit of the rating) and the deadband 0.036 Hz and droop 0.05 follow IEEE 1547-2018
+clause 6.5.2.7 as reproduced in AESO's draft "DER Primary Frequency Response" (2025), section 5.3, and NREL 88609, and
+as coded in EPRI's OpenDER 2.1.3 (`frequency_droop.py`); the standard's own text was not read. Two differences: `P_pre`
+is the present target, not the output frozen when the frequency leaves the deadband, and the base is `mbase`, since the
+block has no separate active power rating.
+
+Sources: IEEE 1547-2018 clause 5.3 (volt-var, Table 8) and the WECC REGC_A/REEC_A parameter documents were not
+reachable from the build host, so the curve points above (Cat B 0.92/+0.44, 0.98/0, 1.02/0, 1.08/-0.44) and the `Tg` and `Rrpwr` names are from memory and **unverified**.
 
 Injection rule (a deliberate deviation from the design's one load row per inverter, so that diagrams without an
 inverter publish unchanged bytes): the bus has one load device, `load-1_bus-N`, so its `mw` and `mvar` are driven as the bus's own load (its `load` block, else 0) less every
