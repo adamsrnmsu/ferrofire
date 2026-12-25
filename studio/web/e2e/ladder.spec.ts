@@ -115,10 +115,32 @@ test("build the seal-in rung and a timer rung by clicking, from an empty program
   }
   // the preset edits in place
   await slot("r1.0").click();
-  await page.getByLabel("Preset ms").fill("3000");
-  await page.getByLabel("Preset ms").press("Enter");
+  await page.getByLabel("Preset (ms or TIME tag)").fill("3000");
+  await page.getByLabel("Preset (ms or TIME tag)").press("Enter");
   await expect.poll(async () => ((await program(request, "e2e-ladder")) as typeof want).rungs[1]![0]).toEqual({ timer: "TON", instance: "t1", preset_ms: 3000 });
   await request.delete("/api/diagrams/e2e-ladder", { headers: json });
+});
+
+test("type a rung as Instruction List, apply it, the drawing shows it", async ({ page, request }) => {
+  await plcDiagram(request, "e2e-ladder-il");
+  const vars = [{ name: "start", type: "BOOL" }, { name: "lamp", type: "BOOL" }];
+  const set = await request.post("/api/diagrams/e2e-ladder-il/ops", { headers: json, data: { ops: [{ op: "set_program", name: "main", program: { vars, rungs: [] } }] } });
+  expect(set.ok(), await set.text()).toBeTruthy();
+  await openLadder(page, "e2e-ladder-il");
+  const svg = page.getByRole("img", { name: "Ladder diagram" });
+  await page.getByText("Advanced: Instruction List").click();
+  const il = page.locator("details", { hasText: "Advanced: Instruction List" });
+  await il.getByLabel("Instruction List").fill("LD start\nST lamp");
+  // drawn while typed, nothing saved yet
+  await expect(svg.getByRole("img", { name: /coil lamp/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add rung", exact: true })).toBeDisabled();
+  expect(await program(request, "e2e-ladder-il")).toEqual({ vars, rungs: [] });
+  await il.getByRole("button", { name: "Apply" }).click();
+  await expect.poll(() => program(request, "e2e-ladder-il")).toEqual({ vars, rungs: [[{ contact: "start" }, { coil: "lamp" }]] });
+  await expect(il.getByLabel("Instruction List")).toHaveValue("RUNG\nLD start\nST lamp");
+  await expect(page.getByRole("button", { name: "Add rung", exact: true })).toBeEnabled();
+  await expect(svg.getByRole("img", { name: /coil lamp/ })).toBeVisible();
+  await removeDiagram(request, "e2e-ladder-il");
 });
 
 test("force an input mid-run: F shows and the coil lights; clear it", async ({ page, request }) => {
@@ -241,4 +263,48 @@ test("edit a rung during a run, apply it, and the new rung acts", async ({ page,
   await expect(dialog.locator("ellipse.coilbody.on")).toHaveCount(1);
   await page.screenshot({ path: "../../target/shots/online-applied-1280.png" });
   await stopRun(request, "e2e-online");
+});
+
+test("write Structured Text, see a type error at its line, fix it and Apply", async ({ page, request }) => {
+  await plcDiagram(request, "e2e-st");
+  await openLadder(page, "e2e-st");
+  await page.getByRole("button", { name: "Write as Structured Text" }).click();
+  const box = page.getByRole("textbox", { name: "Structured Text" });
+  await expect(box).toHaveValue(/^PROGRAM main/);
+  const good = await box.inputValue();
+  expect(await programIssues(request, "e2e-st")).toEqual([]); // the template needs no wire
+  const apply = page.getByRole("dialog").getByRole("button", { name: "Apply", exact: true }).first();
+
+  await box.fill(good.replace("motor := start;", "motor := 1;"));
+  await apply.click();
+  await expect(page.getByRole("alert")).toContainText("line 6, column");
+  await expect(page.locator(".st-gutter .bad")).toHaveText("6");
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue(/motor := 1;/);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    expect((await new AxeBuilder({ page }).include(".dialog.ladder").analyze()).violations).toEqual([]);
+    await page.screenshot({ path: `test-results/st-error-${scheme}.png` });
+  }
+
+  const fixed = good.replace("motor := start;", "motor := NOT start;");
+  await box.fill(fixed);
+  await apply.click();
+  await expect(page.getByRole("alert")).toBeHidden();
+  await expect(apply).toBeDisabled();
+  expect(await program(request, "e2e-st")).toMatchObject({ rungs: [], st: fixed });
+  expect(await programIssues(request, "e2e-st")).toEqual([]);
+
+  // a run reports the block's variables, which the table shows
+  const started = await request.post("/api/diagrams/e2e-st/run", { headers: json, data: {} });
+  expect(started.ok(), await started.text()).toBeTruthy();
+  // the run swaps the Inspector (and the dialog it opened) for the live panel
+  await page.getByRole("button", { name: "View ladder plc1" }).click();
+  const row = page.getByRole("table", { name: "Program values" }).getByRole("row", { name: "motor 1" });
+  await expect(row).toBeVisible();
+  // the Inspector's table rules must not stretch this one
+  const table = page.getByRole("table", { name: "Program values" });
+  expect((await table.boundingBox())!.width).toBeLessThan(300);
+  await page.screenshot({ path: "test-results/st-run.png" });
+  await stopRun(request, "e2e-st");
 });

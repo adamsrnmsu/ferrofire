@@ -5,8 +5,9 @@
 use super::actions::{self, PortInfo, Source};
 use crate::model::diagram::layout::{self, ArrangeRequest};
 use crate::model::diagram::{
-    block_ports, devices, is_id, ladder::Program, parse, tc6, terminal_clash, to_yaml, Block,
-    Device, Diagram, Dir, Param, Port, Wire,
+    block_ports, devices, is_id,
+    ladder::{self, Program},
+    parse, tc6, terminal_clash, to_yaml, Block, Device, Diagram, Dir, Param, Port, Wire,
 };
 use crate::templates::{self, Form, Template};
 use serde::{Deserialize, Serialize};
@@ -620,6 +621,7 @@ fn set_program(d: &mut Diagram, name: &str, p: Program) -> Result<(), WsError> {
     if !is_id(name) {
         return Err(bad(format!("bad program name `{name}`")));
     }
+    ladder::check_st(&p).map_err(|e| bad(format!("{name}: {e}")))?;
     d.programs.insert(name.into(), p);
     Ok(())
 }
@@ -647,6 +649,9 @@ fn check(d: &Diagram) -> Result<(), WsError> {
     };
     for b in &d.blocks {
         add_block(&mut t, b.clone())?;
+    }
+    for (name, p) in &d.programs {
+        ladder::check_st(p).map_err(|e| bad(format!("{name}: {e}")))?;
     }
     (d.wires.iter()).try_for_each(|w| connect(&mut t, &w.from, &w.to))
 }

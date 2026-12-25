@@ -4,9 +4,10 @@
 use super::config::{ConfigError, LadderSpec, Tags};
 use super::store::{same, Store};
 use crate::hint::show;
-use crate::model::diagram::ladder::{ext_ports, solo_model, Program, VarType};
+use crate::model::diagram::ladder::{ext_ports, is_st, solo_model, Program, VarType};
 use crate::model::diagram::{tc6, Dir, Port};
 use crate::model::{Kind, Model, Value};
+use serde::de::IgnoredAny;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -70,16 +71,25 @@ pub fn parse_file(text: &str) -> Result<Vec<(Option<String>, Program)>, String> 
     };
     let map = serde_saphyr::from_str::<Wrapped>(text)
         .map(|w| w.programs)
-        .or_else(|_| serde_saphyr::from_str::<BTreeMap<String, Program>>(text))
-        .map_err(|e| format!("not a ladder program: {first}; nor a map of programs: {e}"))?;
-    Ok(map.into_iter().map(|(n, p)| (Some(n), p)).collect())
+        .or_else(|_| serde_saphyr::from_str::<BTreeMap<String, Program>>(text));
+    match map {
+        Ok(map) => Ok(map.into_iter().map(|(n, p)| (Some(n), p)).collect()),
+        // after the parsers, so that a `{...}` of JSON is never skipped as an ST pragma; the load checks the text
+        Err(_) if is_st(text) => Ok(vec![(None, Program::from_st(text.into()))]),
+        Err(e) => Err(format!(
+            "not a ladder program: {first}; nor a map of programs: {e}"
+        )),
+    }
 }
 
-/// A file read while its writer still works on it can lack its end. XML and JSON (`{`) then do not parse; block YAML cut
-/// at the end of a line does, as a shorter program, so its last line must be the YAML end marker `...`.
+/// A file read while its writer still works on it can lack its end. XML, JSON (`{`) and ST (no `END_PROGRAM`) then do
+/// not parse; block YAML cut at the end of a line does, as a shorter program, so its last line must be the YAML end
+/// marker `...`.
 fn whole(text: &str) -> Result<(), String> {
     let text = text.trim_start_matches('\u{feff}').trim();
-    match text.starts_with(['<', '{']) || text.lines().last() == Some("...") {
+    // a YAML map can look like ST (a key `program a`); `parse_file` reads it as YAML, so it needs the marker
+    let st = is_st(text) && serde_saphyr::from_str::<BTreeMap<String, IgnoredAny>>(text).is_err();
+    match st || text.starts_with(['<', '{']) || text.lines().last() == Some("...") {
         true => Ok(()),
         false => Err(
             "the last line of a YAML program must be `...` to load it into a running device, \
@@ -258,10 +268,10 @@ fn bind(
         let mapped = spec.map.iter().find(|(n, _)| *n == var);
         let tag = mapped.map_or(var.clone(), |(_, t)| t.clone());
         let ty = p.vars.iter().find(|v| v.name == var).map(|v| v.ty);
-        let kind = if ty == Some(VarType::Int) {
-            Kind::Analog
-        } else {
+        let kind = if ty == Some(VarType::Bool) {
             Kind::Binary
+        } else {
+            Kind::Analog
         };
         match tags.kind(&tag) {
             None => {
@@ -954,11 +964,221 @@ wires:
     }
 
     #[test]
+    fn real_pair_on_analog_tags_matches_the_plc_block() {
+        let prog = "vars: [{name: a, address: '%ID0', type: REAL}, {name: b, address: '%QD0', type: REAL}]\nrungs: [[{math: MUL, a: a, b: 1.5, to: b}]]";
+        let d = dir("real", &[("p.yaml", prog.as_bytes())]);
+        let load = |t: &Tags| {
+            Ladder::load(
+                &spec("p.yaml", None, &[]),
+                &d,
+                t,
+                &Backing::default(),
+                &[],
+                100,
+            )
+        };
+        let e = load(&tags(&[("a", Kind::Analog), ("b", Kind::Binary)])).err();
+        let e = e.expect("binary tag").to_string();
+        assert!(e.contains("is Analog but tag `b` is Binary"), "{e}");
+        let mut l = load(&tags(&[("a", Kind::Analog), ("b", Kind::Analog)])).unwrap();
+        let s = local(&[("a", Value::Analog(0.0)), ("b", Value::Analog(7.0))]);
+        let mut m = solo_model(&parse_file(prog).unwrap().remove(0).1, 0.1).unwrap();
+        for x in [2.5, -0.125, 1e9] {
+            put(&s, "a", Value::Analog(x));
+            m.apply_writes(&[("a".into(), Value::Analog(x))]);
+            scan(&mut l, &s);
+            m.step(0.1);
+            m.step(0.1);
+            assert_eq!(s.get("b"), Some(Value::Analog(x * 1.5)));
+            assert_eq!(m.get("b"), s.get("b"), "{x}");
+        }
+    }
+
+    #[test]
     fn an_unwired_tag_is_skipped() {
         let (mut l, _) = tank_ladder(3000, 500, "unwired");
         let s = local(&[("start", b(true))]); // no stop/high/motor/alarm in this store
         l.scan(&s);
         assert_eq!(s.get("motor"), None);
+    }
+
+    // ---- Structured Text ----
+
+    /// `TANK` with a 3 s preset, as ST.
+    const TANK_ST: &str = "(* tank *)
+// start/stop with an alarm
+{attribute 'x'}
+Program tank
+VAR
+  start AT %IX0.0 : BOOL;
+  stop AT %IX0.1 : BOOL;
+  high AT %IX0.2 : BOOL;
+  motor AT %QX0.0 : BOOL;
+  alarm AT %QX0.1 : BOOL;
+  t1 : TON;
+END_VAR
+motor := (start OR motor) AND NOT stop;
+t1(IN := high, PT := T#3s);
+alarm := t1.Q;
+END_PROGRAM
+";
+
+    fn load_tank(d: &Path, file: &str, program: Option<&str>) -> Ladder {
+        let t = tank_tags().into_iter().map(|(n, _)| (n, Kind::Binary));
+        let t = tags(&t.collect::<Vec<_>>());
+        load(d, &spec(file, program, &[]), &t).unwrap()
+    }
+
+    /// The `.st` file, and the same text as JSON and YAML `{st:}`, against the plc block of the rungs. 500 ms cycle.
+    #[test]
+    fn st_seal_in_matches_the_plc_block_scan_for_scan() {
+        let json = serde_json::json!({ "st": TANK_ST }).to_string();
+        let yaml: String = TANK_ST.lines().map(|l| format!("      {l}\n")).collect();
+        let yaml = format!("programs:\n  program:\n    st: |\n{yaml}");
+        let bom = format!("\u{feff}\r\n{}", TANK_ST.replace('\n', "\r\n"));
+        let d = dir(
+            "st-tank",
+            &[
+                ("p.st", bom.as_bytes()),
+                ("p.json", json.as_bytes()),
+                ("p.yaml", yaml.as_bytes()),
+            ],
+        );
+        for (file, program) in [("p.st", Some("any")), ("p.json", None), ("p.yaml", None)] {
+            let mut l = load_tank(&d, file, program);
+            let s = local(&tank_tags());
+            let mut m = reference(3000, 5, 0.1);
+            let mut on = 0;
+            for n in 0..30 {
+                for (t, v) in [("start", n == 2), ("stop", n == 20), ("high", n >= 8)] {
+                    put(&s, t, b(v));
+                    m.apply_writes(&[(t.into(), b(v))]);
+                }
+                scan(&mut l, &s);
+                m.step(0.1);
+                let want = (m.get("motor"), m.get("alarm"));
+                assert_eq!((s.get("motor"), s.get("alarm")), want, "{file} scan {n}");
+                on += usize::from(want == (Some(b(true)), Some(b(true))));
+                for _ in 0..4 {
+                    m.step(0.1);
+                }
+            }
+            assert_eq!(on, 6, "scans 14 to 19");
+        }
+    }
+
+    /// A map whose program is named `program` is YAML, not ST, also with a space before the colon.
+    #[test]
+    fn a_yaml_map_key_program_is_not_st() {
+        let body: String = SEAL.lines().map(|l| format!("  {l}\n")).collect();
+        for key in ["program:", "Program :"] {
+            let text = format!("{key}\n{body}");
+            assert!(!is_st(&text), "{key}");
+            assert!(whole(&text).is_err(), "{key}: it still needs `...`");
+            let all = parse_file(&text).unwrap();
+            assert_eq!(all[0].1.st, None);
+        }
+        // the sniff alone takes this key for ST, the YAML readers go first
+        let text = format!("program a:\n{body}");
+        assert_eq!(
+            parse_file(&text).unwrap()[0].0.as_deref(),
+            Some("program a")
+        );
+        assert!(whole(&text).is_err(), "it still needs `...`");
+    }
+
+    #[test]
+    fn st_is_sniffed_by_its_first_word() {
+        for t in [
+            "PROGRAM p",
+            "(* a *) {b} // c\n  program\tp",
+            "{a} (* PROGRAM p",
+        ] {
+            assert!(is_st(t), "{t}");
+        }
+        for t in [
+            "PROGRAMS p",
+            "PROGRAM",
+            "{\"st\": ",
+            "// PROGRAM p",
+            "vars: []",
+            "\u{e9}\u{e9}\u{e9}\u{e9} x",
+        ] {
+            assert!(!is_st(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn st_load_errors_name_the_file_line_and_column() {
+        let bad = TANK_ST.replace("alarm := t1.Q;", "alarm := ghost;");
+        let d = dir("st-bad", &[("p.st", bad.as_bytes())]);
+        let e = err(load(&d, &spec("p.st", None, &[]), &seal_tags()));
+        assert!(
+            e.contains("p.st") && e.contains("line 15, column 10") && e.contains("ghost"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn st_unclosed_comment_is_reported_as_st() {
+        let bad = format!("(* head\n{}", TANK_ST.replace("*)", ""));
+        let d = dir("st-comment", &[("p.st", bad.as_bytes())]);
+        let e = err(load(&d, &spec("p.st", None, &[]), &seal_tags()));
+        assert!(
+            e.contains("p.st") && e.contains("line 1, column 1: `*)` is missing"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn st_type_mismatch_with_a_tag_is_refused() {
+        let d = dir("st-kind", &[("p.st", TANK_ST.as_bytes())]);
+        let t = tags(
+            &tank_tags()
+                .into_iter()
+                .map(|(n, _)| match n {
+                    "high" => (n, Kind::Analog),
+                    _ => (n, Kind::Binary),
+                })
+                .collect::<Vec<_>>(),
+        );
+        let e = err(load(&d, &spec("p.st", None, &[]), &t));
+        assert!(
+            e.contains("`high` is Binary but tag `high` is Analog"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn st_reload_keeps_the_timer_and_refuses_a_cut_file() {
+        let d = dir("st-reload", &[("p.st", TANK_ST.as_bytes())]);
+        let mut l = load_tank(&d, "p.st", None);
+        let s = local(&tank_tags());
+        put(&s, "high", b(true));
+        for _ in 0..4 {
+            scan(&mut l, &s);
+        }
+        let v2 = format!(
+            "{}CONFIGURATION c\nEND_CONFIGURATION\n",
+            TANK_ST.replace("alarm := t1.Q;", "alarm := t1.Q;\nmotor := high;")
+        );
+        // cut in the statements, before END_PROGRAM and inside the CONFIGURATION
+        for end in ["motor := high;", "END_PROG", "CONFIGURATION c\n"] {
+            let cut = &v2[..v2.find(end).unwrap() + end.len()];
+            std::fs::write(d.join("p.st"), cut).unwrap();
+            let e = l.reload().unwrap_err();
+            assert!(e.contains("p.st") && e.contains("line "), "{end}: {e}");
+        }
+        scan(&mut l, &s);
+        assert_eq!(s.get("motor"), Some(b(false)), "the old program runs on");
+        std::fs::write(d.join("p.st"), v2).unwrap();
+        l.reload().unwrap();
+        // 5 true scans so far; the TON fires on the 7th, so it kept its time
+        scan(&mut l, &s);
+        assert_eq!(s.get("alarm"), Some(b(false)));
+        assert_eq!(s.get("motor"), Some(b(true)), "the new program runs");
+        scan(&mut l, &s);
+        assert_eq!(s.get("alarm"), Some(b(true)));
     }
 
     #[test]

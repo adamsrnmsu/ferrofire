@@ -66,7 +66,7 @@ export function TagPicker({ program, role, onPick, onNew, onCancel }: {
 
 function NewTag({ program, role, name, onNew, onCancel }: { program: Program; role: string; name: string; onNew(v: LadderVar): string | undefined; onCancel(): void }) {
   const [n, setN] = useState(name);
-  const [ty, setTy] = useState<"BOOL" | "INT">("BOOL");
+  const [ty, setTy] = useState<LadderVar["type"]>("BOOL");
   const [kind, setKind] = useState<Kind>(role === "contact" ? "in" : "out");
   const [desc, setDesc] = useState("");
   const [edited, setEdited] = useState<string>();
@@ -84,9 +84,11 @@ function NewTag({ program, role, name, onNew, onCancel }: { program: Program; ro
       </label>
       <label>
         Type{" "}
-        <select aria-label="Type" className="in" value={ty} onChange={(e) => (setTy(e.target.value as "BOOL" | "INT"), setEdited(undefined))}>
+        <select aria-label="Type" className="in" value={ty} onChange={(e) => (setTy(e.target.value as LadderVar["type"]), setEdited(undefined))}>
           <option>BOOL</option>
           <option>INT</option>
+          <option>REAL</option>
+          <option>TIME</option>
         </select>
       </label>
       <label>

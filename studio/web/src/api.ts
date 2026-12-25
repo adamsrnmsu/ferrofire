@@ -29,19 +29,20 @@ export interface Device {
   polls?: string[];
   points?: DevicePoint[];
 }
-/** A ladder program as the server sends it (docs/ladder.md): variables and rungs, each rung a list of series elements. */
-export interface LadderVar { name: string; address?: string; type: "BOOL" | "INT"; init?: number; desc?: string }
+/** A ladder program as the server sends it (docs/ladder.md): variables and rungs, each rung a list of series elements.
+ *  A Structured Text program has `st` and no rungs; the server derives its `vars`. */
+export interface LadderVar { name: string; address?: string; type: "BOOL" | "INT" | "REAL" | "TIME"; init?: number; desc?: string }
 export type Operand = number | string;
 export type Node =
   | { contact: string; nc?: boolean; edge?: "p" | "n" }
   | { coil: string; mode?: "normal" | "set" | "reset" }
-  | { timer: "TON" | "TOF" | "TP"; instance: string; preset_ms: number }
+  | { timer: "TON" | "TOF" | "TP"; instance: string; preset_ms: number | string }
   | { counter: "CTU" | "CTD"; instance: string; preset: number; reset?: string }
   | { compare: string; a: Operand; b: Operand }
   | { move: Operand; to: string }
   | { math: "ADD" | "SUB" | "MUL" | "DIV"; a: Operand; b: Operand; to: string }
   | { parallel: Node[][] };
-export interface Program { vars: LadderVar[]; rungs: Node[][] }
+export interface Program { vars: LadderVar[]; rungs: Node[][]; st?: string }
 export interface PortInfo { name: string; dir: "In" | "Out" | "Terminal"; kind: "Signal" | "Electrical" | "Fluid"; optional: boolean }
 export type Ports = Record<string, PortInfo[]>;
 export interface Issue { block: string | null; port: string | null; message: string; severity?: string }

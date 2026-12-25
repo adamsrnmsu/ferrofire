@@ -1,7 +1,8 @@
 //! Differential test: ladder timers, counters and edge contacts against firstscan (TwinCAT dialect, 10 ms scans).
 //! The fixtures in tests/fixtures/firstscan hold firstscan's per-scan Q and ET/CV for fixed inputs (see its README).
 //! Each scan must match, except the scans listed in `known_diff`, where the fixture records both values and the
-//! reason. A listed scan that no longer differs fails too, so the list cannot go stale.
+//! reason. A listed scan that no longer differs fails too, so the list cannot go stale. Each block also runs as a
+//! one-call Structured Text program against the same trace.
 use ferrofire::model::diagram::ladder::{solo_model, Program};
 use ferrofire::model::Value;
 use serde_json::Value as J;
@@ -47,9 +48,40 @@ fn rungs(f: &J) -> String {
     format!("[{rung}{move_}]")
 }
 
-fn run(f: &J) -> (Vec<i64>, Vec<i64>) {
-    let p: Program = serde_saphyr::from_str(&format!("vars: {VARS}\nrungs: {}", rungs(f))).unwrap();
-    let mut m = solo_model(&p, 0.01).unwrap();
+fn ladder(f: &J) -> Program {
+    serde_saphyr::from_str(&format!("vars: {VARS}\nrungs: {}", rungs(f))).unwrap()
+}
+
+/// The ST twin: one call on `a` (and `b`), Q to `q`, ET or CV to `v`. ET is a `TIME`, so there `v` is at `%QD0`.
+fn st(f: &J) -> Program {
+    let n = |k| f[k].as_f64().unwrap_or(0.0);
+    let block = f["block"].as_str().unwrap();
+    let (args, v_at, out) = match block {
+        "TON" | "TOF" | "TP" => (
+            format!("IN := a, PT := T#{}ms", n("pt")),
+            "%QD0 : TIME",
+            "v := t1.ET;",
+        ),
+        "CTU" => (
+            format!("CU := a, PV := {}, R := b", n("pv")),
+            "%QW0 : INT",
+            "v := t1.CV;",
+        ),
+        "CTD" => (
+            format!("CD := a, PV := {}, LD := b", n("pv")),
+            "%QW0 : INT",
+            "v := t1.CV;",
+        ),
+        _ => ("CLK := a".into(), "%QW0 : INT", ""),
+    };
+    Program::from_st(format!(
+        "PROGRAM p VAR a AT %IX0.0 : BOOL; b AT %IX0.1 : BOOL; q AT %QX0.0 : BOOL; v AT {v_at}; t1 : {block}; END_VAR
+t1({args}); q := t1.Q; {out} END_PROGRAM"
+    ))
+}
+
+fn run(f: &J, p: &Program) -> (Vec<i64>, Vec<i64>) {
+    let mut m = solo_model(p, 0.01).unwrap();
     let bit = |s: &str, i| Value::Binary(s.as_bytes().get(i) == Some(&b'1'));
     let (a, b) = (f["a"].as_str().unwrap(), f["b"].as_str().unwrap_or(""));
     let (mut q, mut v) = (vec![], vec![]);
@@ -70,7 +102,12 @@ fn run(f: &J) -> (Vec<i64>, Vec<i64>) {
 fn check(name: &str) {
     let text = std::fs::read_to_string(format!("tests/fixtures/firstscan/{name}.json")).unwrap();
     let f: J = serde_json::from_str(&text).unwrap();
-    let (q, v) = run(&f);
+    compare(name, &f, &ladder(&f));
+    compare(&format!("{name} (ST)"), &f, &st(&f));
+}
+
+fn compare(name: &str, f: &J, p: &Program) {
+    let (q, v) = run(f, p);
     let trig = f["block"].as_str().unwrap().ends_with("TRIG");
     let mut bad = vec![];
     for (field, got) in [("q", q), ("v", v)] {

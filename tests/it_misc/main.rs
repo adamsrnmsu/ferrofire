@@ -38,6 +38,8 @@ mod pump;
 mod robust;
 #[path = "../simulink.rs"]
 mod simulink;
+#[path = "../st.rs"]
+mod st;
 #[path = "../studio_workspace.rs"]
 mod studio_workspace;
 #[path = "../water.rs"]

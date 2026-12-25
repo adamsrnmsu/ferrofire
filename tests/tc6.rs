@@ -258,6 +258,36 @@ fn legs_from_the_rail_that_end_in_their_own_coils_are_separate_rungs() {
 }
 
 #[test]
+fn a_rung_that_starts_with_a_parallel_of_coil_legs_round_trips_as_one_rung() {
+    let p = prog(
+        "vars:\n  - {name: a, type: BOOL}\n  - {name: b, type: BOOL}\n  - {name: x, type: BOOL}\n  - {name: y, type: BOOL}\n  - {name: w, type: INT}\nrungs:\n  - - parallel: [[{contact: a}, {coil: x}], [{coil: y}], [{contact: b}, {move: w, to: w}]]\n  - - {contact: b}\n    - {coil: x}\n",
+    );
+    assert_eq!(one(&export("p", &p)), p);
+}
+
+#[test]
+fn one_right_rail_pin_joins_legs_and_separate_pins_do_not() {
+    let ld = |pins: &str| {
+        format!(
+            "{}{}{}{}{}<rightPowerRail localId=\"6\">{pins}</rightPowerRail>",
+            left(1, 0),
+            contact(2, "a", "1"),
+            coil(3, "x", "2"),
+            contact(4, "b", "1"),
+            coil(5, "y", "4")
+        )
+    };
+    let rungs = |pins: &str| one(&pou(BITS, &ld(pins))).rungs.len();
+    assert_eq!(rungs(&conns("3,5")), 1);
+    assert_eq!(rungs(&(conns("3") + &conns("5"))), 2);
+    // every pin is checked, not only the first
+    for bad in ["99", "x"] {
+        let e = import(&pou(BITS, &ld(&(conns("3") + &conns(bad))))).unwrap_err();
+        assert!(e.contains("refLocalId"), "{e}");
+    }
+}
+
+#[test]
 fn branches_order_by_their_first_element() {
     // branch [a, x] sits at document positions 2 and 4, branch [y] at 3: the first element decides, not the last.
     // Behind a contact so that the legs share an element rather than only the rail.
@@ -292,13 +322,11 @@ fn tc6_refuses_what_it_cannot_reduce() {
         "pou \"p\": rung at leftPowerRail localId 1 is not series/parallel reducible (localIds 2, 3, 4, 5, 6, 7)"
     );
 
-    let e = err(&pou(&var("m", "%MD0", "BOOL"), ""));
+    let e = err(&pou(&var("m", "%ML4", "BOOL"), ""));
     assert_eq!(
         e,
-        "pou \"p\": variable `m`: address `%MD0` is not supported"
+        "pou \"p\": variable `m`: address `%ML4` is not supported"
     );
-    let e = err(&pou(&var("m", "%ML4", "BOOL"), ""));
-    assert!(e.contains("`%ML4`"), "{e}");
 
     let bad = format!("{}<contact localId=\"2\" negated=\"false\" edge=\"sideways\">{}<variable>a</variable></contact>{}", left(1, 0), conns("1"), coil(3, "x", "2"));
     assert_eq!(
@@ -575,11 +603,19 @@ fn a_missing_or_odd_variable_is_refused() {
 
 #[test]
 fn variable_types_the_subset_lacks_are_refused() {
-    for ty in ["REAL", "STRING", "TOD", "TIME", "DINT", "WORD"] {
+    for ty in ["TOD", "DINT", "WORD"] {
         let e = err(&pou(&var("v", "", ty), ""));
         assert_eq!(
             e,
-            format!("pou \"p\": variable `v`: type {ty} is not supported (BOOL and INT only)"),
+            format!("pou \"p\": variable `v`: type {ty} is not supported (BOOL, INT, REAL and TIME only)"),
+            "{ty}"
+        );
+    }
+    for ty in ["STRING", "wstring", "WString"] {
+        let e = err(&pou(&var("v", "", ty), ""));
+        assert_eq!(
+            e,
+            "pou \"p\": variable `v`: type STRING is not supported: the simulation holds numbers only",
             "{ty}"
         );
     }
@@ -589,7 +625,7 @@ fn variable_types_the_subset_lacks_are_refused() {
     ));
     assert_eq!(
         e,
-        "pou \"p\": variable `v`: type MyFb is not supported (BOOL and INT only)"
+        "pou \"p\": variable `v`: type MyFb is not supported (BOOL, INT, REAL and TIME only)"
     );
     let e = err(&pou("<variable name=\"v\"/>", ""));
     assert_eq!(e, "pou \"p\": variable `v` has no type");
@@ -1437,6 +1473,71 @@ fn what_openplc_writes_that_the_subset_lacks_is_refused_clearly() {
     ));
     assert_eq!(
         e,
-        "pou \"p\": variable `Msg`: type string is not supported (BOOL and INT only)"
+        "pou \"p\": variable `Msg`: type STRING is not supported: the simulation holds numbers only"
     );
+}
+
+#[test]
+fn export_writes_real_and_time() {
+    let p = prog(
+        "vars: [{name: r, type: REAL, init: 2}, {name: d, type: TIME, init: 3000}, {name: n, type: INT, init: 4}, {name: q, type: BOOL}]
+rungs: [[{timer: TON, instance: t1, preset_ms: d}, {timer: TON, instance: t2, preset_ms: 250}, {coil: q}]]",
+    );
+    let xml = export("p", &p);
+    for want in [
+        "<type><REAL/></type><initialValue><simpleValue value=\"2.0\"/>",
+        "<type><TIME/></type><initialValue><simpleValue value=\"T#3000ms\"/>",
+        "<type><INT/></type><initialValue><simpleValue value=\"4\"/>",
+        "<expression>d</expression>",
+        "<expression>T#250ms</expression>",
+    ] {
+        assert!(xml.contains(want), "{want}\n{xml}");
+    }
+}
+
+#[test]
+fn real_and_time_round_trip_with_typed_literals() {
+    let p = prog(
+        "vars:
+  - {name: level, address: '%ID0', type: REAL, init: 2}
+  - {name: out, address: '%QD1', type: REAL}
+  - {name: delay, type: TIME, init: 3000}
+  - {name: sum, type: TIME}
+  - {name: k, type: INT}
+  - {name: q, type: BOOL}
+rungs:
+  - [{compare: '>', a: level, b: 2}, {timer: TON, instance: t1, preset_ms: delay}, {coil: q}]
+  - [{compare: '<', a: 10, b: delay}, {compare: '>', a: t1.ET, b: 5}, {coil: q}]
+  - [{move: 7, to: sum}, {move: 8, to: out}, {move: 9, to: k}]
+  - [{math: ADD, a: level, b: 11, to: sum}, {math: SUB, a: k, b: 12, to: out}]
+  - [{math: MUL, a: delay, b: 2, to: sum}, {math: DIV, a: level, b: 4, to: out}, {math: MUL, a: k, b: 3, to: sum}]
+",
+    );
+    let xml = export("p", &p);
+    let lits: Vec<_> = xml
+        .split("<expression>")
+        .skip(1)
+        .filter_map(|s| s.split('<').next())
+        .filter(|s| s.starts_with(|c: char| c.is_ascii_digit()) || s.starts_with("T#"))
+        .collect();
+    assert_eq!(
+        lits,
+        ["2.0", "T#10ms", "5", "T#7ms", "8.0", "9", "T#11ms", "12.0", "2", "4.0", "3"],
+        "{xml}"
+    );
+    assert_eq!(one(&xml), p);
+}
+
+#[test]
+fn a_time_literal_init_is_read_for_time_only() {
+    let init = |ty: &str| {
+        pou(&format!("<variable name=\"v\"><type><{ty}/></type><initialValue><simpleValue value=\"T#2s\"/></initialValue></variable>"), "")
+    };
+    assert_eq!(one(&init("TIME")).vars[0].init, Some(2000.0));
+    for ty in ["REAL", "INT"] {
+        assert_eq!(
+            err(&init(ty)),
+            "pou \"p\": variable `v`: initial value `T#2s` is not a number"
+        );
+    }
 }

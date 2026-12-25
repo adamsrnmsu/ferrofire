@@ -11,13 +11,76 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
-/// One ladder program: its variables and its rungs, top to bottom.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+mod st;
+
+/// One program: its variables and its rungs, top to bottom, or its Structured Text.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Program {
-    #[serde(deserialize_with = "vars_of")]
+    /// With `st`, what its `VAR` blocks declare (empty when they do not parse).
     pub vars: Vec<Var>,
     pub rungs: Vec<Rung>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub st: Option<String>,
+}
+
+impl Program {
+    /// A Structured Text program.
+    pub fn from_st(text: String) -> Program {
+        Program {
+            vars: st::declared(&text).unwrap_or_default(),
+            rungs: vec![],
+            st: Some(text),
+        }
+    }
+}
+
+/// `Program` as written: `vars` and `rungs` are required without `st`.
+#[derive(Deserialize)]
+#[serde(rename = "Program", deny_unknown_fields)]
+struct RawProgram {
+    #[serde(default, deserialize_with = "some_vars")]
+    vars: Option<Vec<Var>>,
+    #[serde(default, deserialize_with = "some_rungs")]
+    rungs: Option<Vec<Rung>>,
+    #[serde(default)]
+    st: Option<String>,
+}
+
+fn some_vars<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<Var>>, D::Error> {
+    vars_of(d).map(Some)
+}
+
+fn some_rungs<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<Rung>>, D::Error> {
+    Vec::deserialize(d).map(Some)
+}
+
+impl<'de> Deserialize<'de> for Program {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Program, D::Error> {
+        let raw = RawProgram::deserialize(d)?;
+        let Some(text) = raw.st else {
+            return Ok(Program {
+                vars: raw.vars.ok_or_else(|| de::Error::missing_field("vars"))?,
+                rungs: raw.rungs.ok_or_else(|| de::Error::missing_field("rungs"))?,
+                st: None,
+            });
+        };
+        match raw.rungs.is_some_and(|r| !r.is_empty()) {
+            true => Err(de::Error::custom(
+                "a program with `st` takes no rungs (`rungs` must be empty)",
+            )),
+            false => Ok(Program::from_st(text)),
+        }
+    }
+}
+
+/// A program file that is Structured Text and not JSON, YAML or XML.
+pub(crate) fn is_st(text: &str) -> bool {
+    st::is_program(text)
+}
+
+/// The errors of a Structured Text program (`line L, column C: ...`); a ladder program has none here.
+pub(crate) fn check_st(p: &Program) -> Result<(), String> {
+    p.st.as_deref().map_or(Ok(()), st::check)
 }
 
 /// The variables, with a parse error saying which one (by position) it is in.
@@ -57,12 +120,42 @@ pub struct Var {
     pub desc: Option<String>,
 }
 
+/// `REAL` is the engine's 64-bit float and `TIME` a number of milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 pub enum VarType {
     #[serde(rename = "BOOL")]
     Bool,
     #[serde(rename = "INT")]
     Int,
+    #[serde(rename = "REAL")]
+    Real,
+    #[serde(rename = "TIME")]
+    Time,
+}
+
+pub(super) const STRING_REFUSED: &str =
+    "type STRING is not supported: the simulation holds numbers only";
+
+impl TryFrom<String> for VarType {
+    type Error = String;
+    fn try_from(s: String) -> Result<Self, String> {
+        match s.as_str() {
+            "BOOL" => Ok(VarType::Bool),
+            "INT" => Ok(VarType::Int),
+            "REAL" => Ok(VarType::Real),
+            "TIME" => Ok(VarType::Time),
+            _ if ["STRING", "WSTRING"]
+                .iter()
+                .any(|t| s.eq_ignore_ascii_case(t)) =>
+            {
+                Err(STRING_REFUSED.into())
+            }
+            _ => Err(format!(
+                "type {s} is not supported (BOOL, INT, REAL or TIME)"
+            )),
+        }
+    }
 }
 
 /// A rung is a list of series elements.
@@ -250,7 +343,8 @@ pub struct Coil {
 pub struct Timer {
     pub timer: TimerKind,
     pub instance: String,
-    pub preset_ms: f64,
+    /// Milliseconds, or the name of a `TIME` variable.
+    pub preset_ms: Operand,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -310,19 +404,19 @@ fn digits(s: &str, max: u32) -> bool {
     s.bytes().all(|c| c.is_ascii_digit()) && s.parse::<u32>().is_ok_and(|n| n <= max)
 }
 
-/// Whether `tail` is in range for size letter `X` (bit `byte.bit`) or `W` (word).
+/// Whether `tail` is in range for size letter `X` (bit `byte.bit`), `W` (word) or `D` (double word).
 fn size(letter: u8, tail: &str) -> bool {
     match letter {
         b'X' => tail
             .split_once('.')
             .is_some_and(|(a, b)| digits(a, 127) && digits(b, 7)),
-        b'W' => digits(tail, 1023),
+        b'W' | b'D' => digits(tail, 1023),
         _ => false,
     }
 }
 
-/// `%IX0.0`-`%IX127.7`, `%QX` likewise, `%IW0`-`%IW1023`, `%QW` likewise; `%MX` and `%MW` are internal. Anything else
-/// (`%MD`, `%ML`, ...) is unsupported.
+/// `%IX0.0`-`%IX127.7`, `%QX` likewise, `%IW0`-`%IW1023`, `%QW`, `%ID` and `%QD` likewise; `%MX`, `%MW` and `%MD` are
+/// internal. Anything else (`%ML`, ...) is unsupported.
 fn place(addr: &str) -> Option<Place> {
     let rest = addr.strip_prefix('%')?;
     let (kind, tail) = (rest.as_bytes().get(..2)?, rest.get(2..)?);
@@ -360,7 +454,7 @@ pub fn ext_ports(p: &Program) -> Vec<(String, Port)> {
 }
 
 /// A model of one program alone: a `plc` block `plc` (`scan: 1`, program `main`), an `input` block per `%I` variable
-/// and an `output` block per `%Q` variable, each tagged with the variable's name (`BOOL` binary, `INT` analog, inputs
+/// and an `output` block per `%Q` variable, each tagged with the variable's name (`BOOL` binary, the other types analog, inputs
 /// default 0). Write the inputs with `Model::apply_writes`, read the outputs with `Model::get`; internal variables are
 /// not published. Errors are the load checks' text.
 pub fn solo_model(p: &Program, dt: f64) -> Result<crate::model::Model, String> {
@@ -384,8 +478,8 @@ pub fn solo_model(p: &Program, dt: f64) -> Result<crate::model::Model, String> {
     };
     for (name, port) in ext_ports(p) {
         let kind = match p.vars.iter().find(|v| v.name == name).map(|v| v.ty) {
-            Some(VarType::Int) => "analog",
-            _ => "binary",
+            Some(VarType::Bool) => "binary",
+            _ => "analog",
         };
         let (id, ty, wire) = if port.dir == Dir::In {
             (
@@ -449,24 +543,30 @@ fn walk<'a>(
 fn var_ok(v: &Var) -> Result<(), String> {
     if let Some(a) = v.address.as_deref().filter(|a| place(a).is_none()) {
         return Err(format!(
-            "address `{a}` is not supported (use %IX, %QX, %IW, %QW, %MX or %MW in range)"
+            "address `{a}` is not supported (use %IX, %QX, %IW, %QW, %ID, %QD, %MX, %MW or %MD in range)"
         ));
     }
-    if let Some(a) = v.address.as_deref() {
-        // `place` accepted it, so byte 2 is `X` or `W`
-        if (a.as_bytes()[2] == b'X') != (v.ty == VarType::Bool) {
-            return Err(format!(
-                "address `{a}` does not fit type {:?} (X is BOOL, W is INT)",
-                v.ty
-            ));
-        }
+    if let Some(a) = v.address.as_deref().filter(|a| !size_fits(a, v.ty)) {
+        return Err(format!(
+            "address `{a}` does not fit type {:?} (X is BOOL, W is INT, D is REAL or TIME)",
+            v.ty
+        ));
     }
     match v.init.filter(|&x| !init_fits(v.ty, x)) {
         Some(x) => Err(format!(
-            "init {x} is not a valid {:?} (BOOL 0 or 1, INT a whole number in -32768..32767)",
+            "init {x} is not a valid {:?} (BOOL 0 or 1, INT a whole number in -32768..32767, REAL and TIME finite)",
             v.ty
         )),
         None => Ok(()),
+    }
+}
+
+/// The size letter of `a`, an address `place` accepted, fits `ty`.
+fn size_fits(a: &str, ty: VarType) -> bool {
+    match a.as_bytes()[2] {
+        b'X' => ty == VarType::Bool,
+        b'W' => ty == VarType::Int,
+        _ => matches!(ty, VarType::Real | VarType::Time),
     }
 }
 
@@ -474,6 +574,7 @@ fn init_fits(ty: VarType, x: f64) -> bool {
     match ty {
         VarType::Bool => x == 0.0 || x == 1.0,
         VarType::Int => x.fract() == 0.0 && (-32768.0..=32767.0).contains(&x),
+        VarType::Real | VarType::Time => x.is_finite(),
     }
 }
 
@@ -482,6 +583,8 @@ struct Scope<'a> {
     vars: Vec<&'a str>,
     /// Variables at an `%I` address: read only.
     inputs: Vec<&'a str>,
+    /// Variables of type `TIME`: the ones a timer preset may name.
+    times: Vec<&'a str>,
     inst: BTreeMap<&'a str, bool>,
 }
 
@@ -557,6 +660,17 @@ impl<'a> Scope<'a> {
         }
     }
 
+    fn preset(&self, o: &Operand) -> Result<(), String> {
+        match o {
+            Operand::Num(x) => finite(*x),
+            Operand::Var(n) if !self.vars.contains(&n.as_str()) => Self::bad(n),
+            Operand::Var(n) if !self.times.contains(&n.as_str()) => {
+                Err(format!("preset `{n}` must be a TIME variable"))
+            }
+            Operand::Var(_) => Ok(()),
+        }
+    }
+
     fn compare(&self, c: &Compare) -> Result<(), String> {
         use super::signal::OPS;
         match OPS.contains(&c.compare.as_str()) {
@@ -580,7 +694,7 @@ impl<'a> Scope<'a> {
         match n {
             Node::Contact(c) => self.contact(c),
             Node::Coil(c) => self.write(&c.coil),
-            Node::Timer(t) => finite(t.preset_ms),
+            Node::Timer(t) => self.preset(&t.preset_ms),
             Node::Counter(c) => finite(c.preset)
                 .and(nonneg(c.preset))
                 .and(c.reset.as_deref().map_or(Ok(()), |r| self.read(r))),
@@ -626,10 +740,23 @@ pub(super) fn check(d: &Diagram, b: &Block) -> Result<(), String> {
         ));
     }
     let at = format!("{}.{name}", b.id);
+    match p.st {
+        Some(_) => check_st(p),
+        None => return check_rungs(p, &at),
+    }
+    .map_err(|e| format!("{at}: {e}"))
+}
+
+/// The variables and every rung of the ladder program `p` are valid.
+fn check_rungs(p: &Program, at: &str) -> Result<(), String> {
     let mut scope = Scope {
         vars: Scope::vars(p).map_err(|e| format!("{at}: {e}"))?,
         inputs: (p.vars.iter())
             .filter(|v| v.address.as_deref().and_then(place) == Some(Place::In))
+            .map(|v| v.name.as_str())
+            .collect(),
+        times: (p.vars.iter())
+            .filter(|v| v.ty == VarType::Time)
             .map(|v| v.name.as_str())
             .collect(),
         inst: BTreeMap::new(),
@@ -683,6 +810,10 @@ fn live_block(id: &str, p: &Program, out: &mut Vec<(String, String)>) {
         });
         live_power(id, rung, &format!("r{i}"), out);
     }
+    for (name, m) in p.st.as_deref().map(st::members).unwrap_or_default() {
+        let sym = format!("{id}.t.{name}.{}", m.to_lowercase());
+        out.push((format!("{id}.{name}.{m}"), sym));
+    }
 }
 
 /// The power key of each element of `rung` (paths below `base`) and of the elements in its legs.
@@ -713,11 +844,13 @@ fn rung_names(rungs: &[Rung]) -> Vec<String> {
     rungs.iter().map(name).collect()
 }
 
-/// A bit input latches as 0 or 1; a word input truncates toward zero and clamps to the INT range.
+/// A bit input latches as 0 or 1; a word input truncates toward zero and clamps to the INT range; `REAL` and `TIME`
+/// latch the value unchanged.
 fn latch(ty: VarType, sym: &str) -> String {
     match ty {
         VarType::Bool => format!("({sym} != 0)"),
         VarType::Int => format!("clamp(sign({sym}) * floor(abs({sym})), -32768, 32767)"),
+        VarType::Real | VarType::Time => sym.to_string(),
     }
 }
 
@@ -742,6 +875,8 @@ struct Scan<'a> {
     start: HashMap<String, String>,
     /// The name of the rung being solved in edge memory symbols (see `rung_names`).
     rung: String,
+    /// Structured Text: every assignment to a non-`BOOL` variable has the finite guard.
+    st: bool,
     doc: &'a mut Doc,
 }
 
@@ -839,14 +974,19 @@ impl<'a> Scan<'a> {
                 Node::Counter(c) => (&c.instance, &["cv", "q", "in"], format!("{:?}", c.counter)),
                 _ => return Ok(()),
             };
-            for k in members {
-                let key = format!("{i}.{k}");
-                self.kinds.insert(key.clone(), kind.clone());
-                self.cur.insert(key.clone(), format!("{}.t.{key}", self.id));
-                self.held.push(key);
-            }
+            self.register(i, members, &kind);
             Ok(())
         });
+    }
+
+    /// The members of the instance `i`, a box of `kind`, as they start a scan.
+    fn register(&mut self, i: &str, members: &[&str], kind: &str) {
+        for k in members {
+            let key = format!("{i}.{k}");
+            self.kinds.insert(key.clone(), kind.into());
+            self.cur.insert(key.clone(), format!("{}.t.{key}", self.id));
+            self.held.push(key);
+        }
     }
 
     /// One scan of `rungs`, top to bottom; errors name `at.rung N`.
@@ -861,6 +1001,14 @@ impl<'a> Scan<'a> {
                 .map_err(on)?;
         }
         Ok(())
+    }
+
+    /// One scan of the program `p`.
+    fn body(&mut self, p: &'a Program, at: &str) -> Result<(), String> {
+        match &p.st {
+            Some(text) => st::lower(self, text, at),
+            None => self.solve(&p.rungs, at),
+        }
     }
 
     /// Every timer and counter member keeps its end-of-scan value until the next scan instant.
@@ -883,7 +1031,12 @@ impl<'a> Scan<'a> {
         let i = &t.instance;
         let m = |s: &Self, k: &str| s.cur[&format!("{i}.{k}")].clone();
         let (acc, q) = (m(self, "acc"), m(self, "q"));
-        let (ms, pt) = (format!("{:?}", self.ms), format!("({:?})", t.preset_ms));
+        let ms = format!("{:?}", self.ms);
+        // `check` saw that a named preset is a variable
+        let pt = match &t.preset_ms {
+            Operand::Num(x) => format!("({x:?})"),
+            Operand::Var(n) => format!("({})", self.cur[n]),
+        };
         let (acc_next, q_next, lag) = match t.timer {
             // TON: counts while the input is true and clears when it drops; Q once the count after the edge scan reaches PT
             TimerKind::Ton => (
@@ -931,7 +1084,9 @@ impl<'a> Scan<'a> {
 
     /// `to` becomes `src` fitted to its type while the power `p` (and `guard`, if any) is true, else it keeps its
     /// value; the power passes through. A bit takes `src != 0`; a word truncates toward zero and wraps modulo 2^16
-    /// into -32768..32767 (as a C implementation does; IEC 61131-3 leaves overflow to the implementation: unverified).
+    /// into -32768..32767 (as a C implementation does; IEC 61131-3 leaves overflow to the implementation: unverified);
+    /// `REAL` and `TIME` take `src` as it is. In a program with such a variable, and in every ST program, a result that
+    /// is not finite leaves a destination other than a bit unchanged.
     fn assign(
         &mut self,
         to: &str,
@@ -941,14 +1096,21 @@ impl<'a> Scan<'a> {
     ) -> Result<String, String> {
         let old = self.read(to)?.to_string();
         let v = self.emit("val", src(self)?);
-        let fit = match self.tys[to] {
+        let ty = self.tys[to];
+        let fit = match ty {
             VarType::Bool => format!("({v} != 0)"),
             VarType::Int => {
                 let t = format!("(sign({v}) * floor(abs({v})))");
                 format!("((({t} + 32768) % 65536 + 65536) % 65536 - 32768)")
             }
+            VarType::Real | VarType::Time => v.clone(),
         };
-        let run = guard.map_or(format!("({p})"), |g| format!("(({p}) && {g})"));
+        // a stored NaN would stay until restart; programs of only bits and words lower as they always have
+        let floats =
+            self.st || (self.tys.values()).any(|t| matches!(t, VarType::Real | VarType::Time));
+        let finite = (floats && ty != VarType::Bool).then(|| format!("({v} - {v}) == 0"));
+        let run = (guard.into_iter().chain(finite))
+            .fold(format!("({p})"), |run, g| format!("({run} && {g})"));
         self.write(to, format!("({run} ? {fit} : {old})"));
         Ok(p.to_string())
     }
@@ -971,16 +1133,20 @@ impl<'a> Scan<'a> {
     /// to `PV` (`Q` at `PV`), reset wins and clears; CTD counts down to 0 (`Q` at 0), load wins and sets `PV`.
     /// A CTD with no `reset` is never loaded and stays at 0.
     fn counter(&mut self, c: &Counter, p: &str) -> Result<String, String> {
-        let i = &c.instance;
-        let m = |s: &Self, k: &str| s.cur[&format!("{i}.{k}")].clone();
-        let (cv, prev) = (m(self, "cv"), m(self, "in"));
-        let pv = format!("({:?})", c.preset);
         let flag = match &c.reset {
             Some(r) => format!("({} != 0)", self.read(r)?),
             None => "0".into(),
         };
+        Ok(self.count(c.counter, &c.instance, c.preset, flag, p))
+    }
+
+    /// `counter` with the reset (or load) flag as any expression.
+    fn count(&mut self, kind: CounterKind, i: &str, pv: f64, flag: String, p: &str) -> String {
+        let m = |s: &Self, k: &str| s.cur[&format!("{i}.{k}")].clone();
+        let (cv, prev) = (m(self, "cv"), m(self, "in"));
+        let pv = format!("({pv:?})");
         let rise = format!("(({p}) && {prev} == 0)");
-        let (cv_next, q_next) = match c.counter {
+        let (cv_next, q_next) = match kind {
             CounterKind::Ctu => (
                 format!("({flag} ? 0 : ({rise} ? min({cv} + 1, {pv}) : {cv}))"),
                 format!("CV >= {pv}"),
@@ -996,7 +1162,7 @@ impl<'a> Scan<'a> {
         for (k, sym) in [("cv", cv_sym), ("q", q_sym.clone()), ("in", prev_sym)] {
             self.cur.insert(format!("{i}.{k}"), sym);
         }
-        Ok(q_sym)
+        q_sym
     }
 
     /// An edge contact compares the variable with its value at the previous scan, held as `P.e.<path>` (0 at start, so
@@ -1143,6 +1309,7 @@ fn plc(
             .collect(),
         start: HashMap::new(),
         rung: String::new(),
+        st: p.st.is_some(),
         doc,
     };
     for v in &p.vars {
@@ -1156,7 +1323,7 @@ fn plc(
         };
         s.cur.insert(v.name.clone(), sym);
     }
-    s.solve(&p.rungs, at)?;
+    s.body(p, at)?;
     s.keep_boxes(&scan);
     for v in &p.vars {
         let place = v.address.as_deref().and_then(place);
@@ -1178,4 +1345,18 @@ fn plc(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // tested here: a model file with `.inf` is refused before it reaches the type check
+    #[test]
+    fn real_and_time_init_must_be_finite() {
+        for ty in [VarType::Real, VarType::Time] {
+            assert!(init_fits(ty, -2.5));
+            assert!(!init_fits(ty, f64::INFINITY) && !init_fits(ty, f64::NAN));
+        }
+    }
 }

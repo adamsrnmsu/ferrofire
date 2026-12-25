@@ -58,7 +58,7 @@ const sent = () => h.sent.map((o) => (o[0] as { program: Program }).program);
 const set = (p: Program, run = false) => {
   h.state = { open: { name: "d", rev: 1, diagram: { programs: { p } } }, run: run ? {} : undefined, runPrograms: run ? { p: structuredClone(p) } : undefined };
 };
-const mount = () => act(async () => root.render(createElement(Ladder, { name: "p", block: "plc1", onClose: () => {} })));
+const mount = (onClose = () => {}) => act(async () => root.render(createElement(Ladder, { name: "p", block: "plc1", onClose })));
 const app = () => host.querySelector<HTMLElement>('[role="application"]')!;
 const key = (k: string, init: KeyboardEventInit = {}) => act(async () => void app().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, ...init })));
 const click = (el: Element) => act(async () => void el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
@@ -103,6 +103,127 @@ describe("ladder dialog", () => {
     expect(labels).not.toContain("Rung 1, position 2");
     expect(labels.every((l) => l)).toBe(true);
     expect(app().getAttribute("aria-label")).toBe("Ladder editor");
+  });
+
+  it("shows the program as Instruction List, or why it cannot", async () => {
+    const box = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instruction List"]')!;
+    expect(box().value).toBe("RUNG\nLD start\nST motor");
+    expect(box().readOnly).toBe(false);
+    set({ vars, rungs: [[{ parallel: [[{ contact: "start" }]] }]] });
+    await mount();
+    expect(box().value).toBe("");
+    expect(box().readOnly).toBe(true);
+    expect(box().parentElement!.querySelector('[role="alert"]')!.textContent).toBe("rung 1: a parallel needs two legs or more");
+    expect(box().parentElement!.querySelector("button")).toBeNull();
+    expect(button("Delete").disabled).toBe(false);
+  });
+
+  describe("typed Instruction List", () => {
+    const box = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instruction List"]')!;
+    const enter = (t: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), t);
+        box().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const act_ = (name: string) => [...box().parentElement!.querySelectorAll("button")].find((b) => b.textContent === name)!;
+    const alert = () => box().parentElement!.querySelector('[role="alert"]')?.textContent;
+    const text = "RUNG\nLD start\nST motor";
+
+    it("redraws on typing and locks the drawing", async () => {
+      set(structuredClone(base), true);
+      h.state.run = { values: { "plc1.force.start": 0 }, ladder: { "plc1.start": 0 } };
+      await mount();
+      expect(host.querySelector(".forcehit")).not.toBeNull();
+      await enter("LD start\nAND stop\nST motor");
+      expect(at("r0.2").getAttribute("aria-label")).toContain("coil motor");
+      expect(host.querySelector(".forcehit")).toBeNull();
+      for (const b of ["Coil", "Delete", "Add rung", "Import"]) expect(button(b).disabled).toBe(true);
+      expect(button("Export").disabled).toBe(false);
+      expect(button("Clear all forces").disabled).toBe(false);
+      await click(at("r0.1"));
+      expect(host.querySelector(".ladder-props")).toBeNull();
+      await key("Delete");
+      expect(h.sent).toHaveLength(0);
+    });
+
+    it("an error keeps the last good drawing", async () => {
+      await enter("LD start\nAND stop\nST motor");
+      await enter("LD start\nAND nope\nST motor");
+      expect(alert()).toBe("line 2, column 5: `nope` is not a variable of this program");
+      expect(at("r0.1").getAttribute("aria-label")).toContain("contact stop");
+      expect(act_("Apply").disabled).toBe(true);
+    });
+
+    it("Apply sends one set_program, and Undo takes it back", async () => {
+      await enter("LD start\nAND stop\nST motor\nRUNG");
+      await click(act_("Apply"));
+      expect(sent()).toHaveLength(1);
+      expect(program().rungs).toEqual([[{ contact: "start" }, { contact: "stop" }, { coil: "motor" }], []]);
+      expect(button("Undo").disabled).toBe(false);
+      await click(button("Undo"));
+      expect(program()).toEqual(base);
+      expect(box().value).toBe(text);
+    });
+
+    it("a refused Apply keeps the text", async () => {
+      h.refuse = "no";
+      await enter("LD stop\nST motor");
+      await click(act_("Apply"));
+      expect(box().value).toBe("LD stop\nST motor");
+      expect(status()).toBe("no");
+    });
+
+    it("Apply of a comment sends nothing, drops it and frees the toolbar", async () => {
+      await enter(`(* note *)\n${text}`);
+      expect(button("Delete").disabled).toBe(true);
+      await click(act_("Apply"));
+      expect(h.sent).toHaveLength(0);
+      expect(box().value).toBe(text);
+      expect(button("Delete").disabled).toBe(false);
+    });
+
+    it("Revert brings back the printed text and drawing", async () => {
+      await enter("");
+      expect(status()).toContain("1 rung,");
+      expect(host.querySelector('[data-path="r0.1"]')).toBeNull();
+      await click(act_("Revert"));
+      expect(box().value).toBe(text);
+      expect(at("r0.1")).not.toBeNull();
+      expect(button("Delete").disabled).toBe(false);
+    });
+
+    it("a change of the variables only keeps the typed text and checks it again", async () => {
+      await enter("LD lamp\nST motor");
+      expect(alert()).toContain("`lamp` is not a variable");
+      program().vars.push({ name: "lamp", type: "BOOL" });
+      await mount();
+      expect(box().value).toBe("LD lamp\nST motor");
+      expect(alert()).toBeUndefined();
+      expect(at("r0.0").getAttribute("aria-label")).toContain("contact lamp");
+    });
+
+    it("a variable added in the JSON box keeps the dialog and the typed text", async () => {
+      const closed = vi.fn();
+      await mount(closed);
+      await enter("LD lamp\nST motor");
+      const json = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Program text"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(json, JSON.stringify({ ...base, vars: [...vars, { name: "lamp", type: "BOOL" }] }));
+        json.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await click([...json.parentElement!.querySelectorAll("button")].find((b) => b.textContent === "Apply")!);
+      await mount(closed);
+      expect(sent()).toHaveLength(1);
+      expect(closed).not.toHaveBeenCalled();
+      expect(box().value).toBe("LD lamp\nST motor");
+      expect(alert()).toBeUndefined();
+    });
+
+    it("a one-leg parallel leaves the toolbar on", async () => {
+      set({ vars, rungs: [[{ parallel: [[{ contact: "start" }]] }]] });
+      await mount();
+      expect(button("Delete").disabled).toBe(false);
+    });
   });
 
   it("slots in different legs have different labels", async () => {
@@ -207,6 +328,19 @@ describe("ladder dialog", () => {
     expect(sent()).toHaveLength(1);
     expect(program().vars.at(-1)).toEqual({ name: "lamp", address: "%QX0.1", type: "BOOL", desc: "Lamp lit" });
     expect(program().rungs[0]![0]).toEqual({ contact: "lamp" });
+  });
+
+  it("New tag declares a REAL on a %QD address", async () => {
+    await click(at("r0.s0"));
+    await click(button("NO contact"));
+    await type(combo(), "flow");
+    await click([...host.querySelectorAll('[role="option"]')].find((o) => o.textContent === "New tag…")!);
+    const f = (n: string) => host.querySelector<HTMLInputElement>(`[aria-label="${n}"]`)!;
+    await type(f("Type"), "REAL");
+    await type(f("Kind"), "out");
+    expect(f("Address").value).toBe("%QD0");
+    await click(button("Create tag"));
+    expect(program().vars.at(-1)).toEqual({ name: "flow", address: "%QD0", type: "REAL" });
   });
 
   it("a bad new tag shows why and sends nothing", async () => {
@@ -323,7 +457,7 @@ describe("ladder dialog", () => {
     set({ vars, rungs: [[{ timer: "TON", instance: "t1", preset_ms: 5 }, { compare: ">", a: "start", b: 2 }, { coil: "motor" }]] });
     await mount();
     await click(at("r0.0"));
-    const preset = host.querySelector<HTMLInputElement>('[aria-label="Preset ms"]')!;
+    const preset = host.querySelector<HTMLInputElement>('[aria-label="Preset (ms or TIME tag)"]')!;
     await type(preset, "250");
     await act(async () => void preset.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(program().rungs[0]![0]).toEqual({ timer: "TON", instance: "t1", preset_ms: 250 });
@@ -337,10 +471,10 @@ describe("ladder dialog", () => {
     expect(program().rungs[0]![1]).toEqual({ compare: "<=", a: "start", b: 9 });
     // a refused value shows why and leaves the program
     await click(at("r0.0"));
-    const again = host.querySelector<HTMLInputElement>('[aria-label="Preset ms"]')!;
+    const again = host.querySelector<HTMLInputElement>('[aria-label="Preset (ms or TIME tag)"]')!;
     await type(again, "abc");
     await act(async () => void again.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    expect(status()).toMatch(/finite/);
+    expect(status()).toMatch(/`abc` is not a variable/);
     expect(program().rungs[0]![0]).toEqual({ timer: "TON", instance: "t1", preset_ms: 250 });
   });
 
@@ -512,5 +646,146 @@ describe("ladder dialog", () => {
       expect(host.querySelector(".err")!.textContent).toBe("Not Found");
       expect(w.downloads).toEqual([]);
     });
+  });
+});
+
+describe("Structured Text", () => {
+  const st = "PROGRAM main\nVAR\n  motor AT %QX0.0 : BOOL;\nEND_VAR\nmotor := TRUE;\nEND_PROGRAM\n";
+  const box = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Structured Text"]')!;
+  const enter = (t: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), t);
+      box().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const act_ = (name: string) => [...box().closest(".dialog")!.querySelectorAll("button")].find((b) => b.textContent === name)!;
+  const open = async (p: Program = { vars: [vars[2]!], rungs: [], st }, run = false) => {
+    set(p, run);
+    await mount();
+  };
+  const importFile = async (name: string, content: string) => {
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Import file"]')!;
+    Object.defineProperty(input, "files", { value: [new File([content], name)], configurable: true });
+    await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+  };
+
+  it("shows the text with line numbers in place of the ladder tools, IL and drawing", async () => {
+    await open();
+    expect(box().value).toBe(st);
+    expect(host.querySelector(".st-gutter")!.children).toHaveLength(7);
+    expect(app()).toBeNull();
+    expect(host.querySelector('textarea[aria-label="Instruction List"]')).toBeNull();
+    expect(button("Coil")).toBeNull();
+    expect(act_("Write as Structured Text")).toBeUndefined();
+    expect(act_("Apply").disabled).toBe(true);
+    expect(host.querySelector("table")).toBeNull();
+  });
+
+  it("Apply sends one op and Undo takes it back", async () => {
+    await open();
+    const next = st.replace("TRUE", "FALSE");
+    await enter(next);
+    expect(button("Import").disabled).toBe(true);
+    await click(act_("Apply"));
+    expect(h.sent).toEqual([[{ op: "set_program", name: "p", program: { vars: [], rungs: [], st: next } }]]);
+    await click(button("Undo"));
+    expect(box().value).toBe(st);
+    await click(button("Redo"));
+    expect(box().value).toBe(next);
+  });
+
+  it("a refusal marks its line, puts the caret there and keeps the text", async () => {
+    await open();
+    const next = st.replace("motor := TRUE;", "motor := 1;");
+    await enter(next);
+    h.refuse = "p: line 5, column 10: cannot assign INT to BOOL variable `motor`";
+    await click(act_("Apply"));
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(h.refuse);
+    expect(host.querySelector(".st-gutter .bad")!.textContent).toBe("5");
+    expect(box().value).toBe(next);
+    expect(document.activeElement).toBe(box());
+    expect(box().selectionStart).toBe(next.indexOf("1;"));
+    await enter(st);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector(".st-gutter .bad")).toBeNull();
+  });
+
+  it("marks the line of a stored program with an error, from the block's issue", async () => {
+    set({ vars: [vars[2]!], rungs: [], st });
+    const message = "plc1.p: line 5, column 10: unknown variable";
+    Object.assign(h.state.open!, { issues: [{ block: "plc1", severity: "error", message }] });
+    await mount();
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(message);
+    expect(host.querySelector(".st-gutter .bad")!.textContent).toBe("5");
+    await enter("x");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("a press beside the box closes it, but not over typed text", async () => {
+    set({ vars: [vars[2]!], rungs: [], st });
+    const closed = vi.fn();
+    await mount(closed);
+    const beside = () => act(async () => void host.querySelector("dialog")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    await enter("x");
+    await beside();
+    expect(closed).not.toHaveBeenCalled();
+    await click(act_("Revert"));
+    await beside();
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  it("Revert brings back the stored text", async () => {
+    await open();
+    await enter("x");
+    await click(act_("Revert"));
+    expect(box().value).toBe(st);
+    expect(h.sent).toHaveLength(0);
+  });
+
+  it("an empty program offers a template; a ladder program keeps the drawing", async () => {
+    expect(act_2("Write as Structured Text")).toBeUndefined();
+    expect(app()).not.toBeNull();
+    await open({ vars: [], rungs: [] });
+    await click(act_2("Write as Structured Text")!);
+    expect(h.sent).toHaveLength(1);
+    expect(box().value).toMatch(/^PROGRAM main\n[^]*END_PROGRAM\n$/);
+    await click(button("Undo"));
+    expect(app()).not.toBeNull();
+  });
+  const act_2 = (name: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === name);
+
+  it("imports a .st file as this program and shows why one is refused", async () => {
+    await importFile("tank.st", st);
+    expect(h.sent).toEqual([[{ op: "set_program", name: "p", program: { vars: [], rungs: [], st } }]]);
+    expect(box().value).toBe(st);
+    expect(status()).toBe("Imported tank.st as p. Undo restores the old one.");
+    h.refuse = "p: line 1, column 1: no";
+    await importFile("bad.ST", "nope");
+    expect(host.textContent).toContain("bad.ST: p: line 1, column 1: no");
+    expect(box().value).toBe(st);
+  });
+
+  it("Export saves the text as <program>.st and never asks for TC6", async () => {
+    await open();
+    const url = vi.fn(() => "blob:x");
+    Object.assign(URL, { createObjectURL: url, revokeObjectURL: () => {} });
+    const names: string[] = [];
+    const press = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download);
+    });
+    await click(button("Export"));
+    press.mockRestore();
+    expect(names).toEqual(["p.st"]);
+    expect(w.downloads).toEqual([]);
+  });
+
+  it("a run shows the block's values, and none while edits wait", async () => {
+    set({ vars: [vars[2]!], rungs: [], st }, true);
+    h.state.run = { values: {}, ladder: { "plc1.motor": 1, "plc1.t1.ET": 250, "plc2.motor": 0 } };
+    await mount();
+    expect([...host.querySelectorAll("tbody tr")].map((r) => r.textContent)).toEqual(["motor1", "t1.ET250"]);
+    h.state.runPrograms = { p: {} };
+    await mount();
+    expect(host.querySelector("table")).toBeNull();
   });
 });

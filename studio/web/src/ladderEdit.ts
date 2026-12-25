@@ -21,15 +21,21 @@ const ID = /^[a-z][a-z0-9_]*$/;
 export const OPS = ["<", "<=", ">", ">=", "==", "!="];
 const MATH = ["ADD", "SUB", "MUL", "DIV"];
 
-/** `%IX0.0`-`%IX127.7`, `%IW0`-`%IW1023`, likewise Q and M: the letter I, Q or M, or undefined when unsupported. */
+/** `%IX0.0`-`%IX127.7`, `%IW0`-`%IW1023`, `%ID` likewise, and the same for Q and M: the letter I, Q or M, or undefined when unsupported. */
 function placeOf(a: string): "I" | "Q" | "M" | undefined {
-  const m = /^%([IQM])([XW])(.*)$/.exec(a);
+  const m = /^%([IQM])([XWD])(.*)$/.exec(a);
   if (!m) return undefined;
   const num = (s: string, max: number) => /^\d+$/.test(s) && Number(s) <= max;
   const [, k, size, tail] = m as unknown as [string, "I" | "Q" | "M", string, string];
   const [byte, bit] = tail.split(".");
   return (size === "X" ? tail.includes(".") && num(byte ?? "", 127) && num(bit ?? "", 7) : num(tail, 1023)) ? k : undefined;
 }
+type VarType = LadderVar["type"];
+const sizeLetter = (t: VarType) => (t === "BOOL" ? "X" : t === "INT" ? "W" : "D");
+/** The type as the server's messages spell it (`Real`). */
+const typeName = (t: VarType) => `${t[0]}${t.slice(1).toLowerCase()}`;
+const initFits = (t: VarType, x: number) =>
+  t === "BOOL" ? x === 0 || x === 1 : t === "INT" ? Number.isInteger(x) && x >= -32768 && x <= 32767 : Number.isFinite(x);
 const flat = (s: Series): Node[] => s.flatMap((n) => (isPar(n) ? n.parallel.flatMap(flat) : [n]));
 
 /** What the server's check would refuse in `p`, plus the shape rules of the textbook editor. Empty: nothing found. */
@@ -43,11 +49,11 @@ export function mirrorCheck(p: Program): string[] {
     else if (v.name === "pw") e("`pw` is reserved for the live power keys");
     names.add(v.name);
     if (v.address !== undefined) {
-      if (placeOf(v.address) === undefined) e(`address \`${v.address}\` is not supported (use %IX, %QX, %IW, %QW, %MX or %MW in range)`);
-      else if ((v.address[2] === "X") !== (v.type === "BOOL")) e(`address \`${v.address}\` does not fit type ${v.type} (X is BOOL, W is INT)`);
+      if (placeOf(v.address) === undefined) e(`address \`${v.address}\` is not supported (use %IX, %QX, %IW, %QW, %ID, %QD, %MX, %MW or %MD in range)`);
+      else if (v.address[2] !== sizeLetter(v.type)) e(`address \`${v.address}\` does not fit type ${typeName(v.type)} (X is BOOL, W is INT, D is REAL or TIME)`);
     }
-    if (v.init !== undefined && !(v.type === "BOOL" ? v.init === 0 || v.init === 1 : Number.isInteger(v.init) && v.init >= -32768 && v.init <= 32767))
-      e(`init ${v.init} is not a valid ${v.type}`);
+    if (v.init !== undefined && !initFits(v.type, v.init))
+      e(`init ${v.init} is not a valid ${typeName(v.type)} (BOOL 0 or 1, INT a whole number in -32768..32767, REAL and TIME finite)`);
   }
   const inputs = new Set(p.vars.filter((v) => v.address !== undefined && placeOf(v.address) === "I").map((v) => v.name));
   const inst = new Map<string, boolean>();
@@ -68,10 +74,16 @@ export function mirrorCheck(p: Program): string[] {
   const write = (n: string) => (inputs.has(n) ? `\`${n}\` is an input (%I) and cannot be written` : names.has(n) ? undefined : read(n) && `\`${n}\` is not a variable of this program`);
   const finite = (x: number) => (Number.isFinite(x) ? undefined : `${x} is not a finite number`);
   const operand = (o: Operand) => (typeof o === "number" ? finite(o) : read(o));
+  const times = new Set(p.vars.filter((v) => v.type === "TIME").map((v) => v.name));
+  const preset = (o: Operand) => {
+    if (typeof o === "number") return finite(o);
+    if (!names.has(o)) return `\`${o}\` is not a variable of this program`;
+    return times.has(o) ? undefined : `preset \`${o}\` must be a TIME variable`;
+  };
   const node = (n: Node): (string | undefined)[] => {
     if ("contact" in n) return [read(n.contact)];
     if ("coil" in n) return [write(n.coil)];
-    if ("timer" in n) return [finite(n.preset_ms)];
+    if ("timer" in n) return [preset(n.preset_ms)];
     if ("counter" in n) {
       const x = n.preset;
       return [finite(x), Number.isFinite(x) && !(Number.isInteger(x) && x >= 0 && x <= 32767) ? `counter preset ${x} must be a whole number in 0..32767` : undefined, n.reset === undefined ? undefined : read(n.reset)];
@@ -91,16 +103,24 @@ export function mirrorCheck(p: Program): string[] {
   return out;
 }
 
-/** Run a gesture; a program that gains a complaint `p` did not have is refused with that complaint. */
-function gesture(p: Program, f: () => Program): Edited {
+/** Run a gesture; a program that gains a complaint `p` did not have is refused with that complaint. Complaints equal in
+ * full are matched first; the rest without the rung number, so a rung added or removed above an old one is not new. */
+export function gesture(p: Program, f: () => Program): Edited {
   try {
     const q = f();
-    const left = mirrorCheck(p);
-    const added = mirrorCheck(q).filter((c) => {
-      const i = left.indexOf(c);
-      if (i >= 0) left.splice(i, 1);
-      return i < 0;
-    });
+    const bare = (c: string) => c.replace(/^Rung \d+: /, "");
+    /** The complaints of `from` that no complaint of `old` accounts for, one for one. */
+    const unmatched = (from: string[], old: string[], key: (c: string) => string) => {
+      const left = old.map(key);
+      const rest = from.filter((c) => {
+        const i = left.indexOf(key(c));
+        if (i >= 0) left.splice(i, 1);
+        return i < 0;
+      });
+      return { rest, left };
+    };
+    const full = unmatched(mirrorCheck(q), mirrorCheck(p), (c) => c);
+    const added = unmatched(full.rest, full.left.map(bare), bare).rest;
     return added[0] === undefined ? q : { error: added[0] };
   } catch (e) {
     if (e instanceof Refused) return { error: e.message };
@@ -263,11 +283,16 @@ function updateLeaf(p: Program, path: string, f: (n: Node) => Node): Program {
   return inSeries(p, w.rung, w.pairs, (s) => (s[w.i] === undefined ? fail("no such element") : s.map((n, i) => (i === w.i ? f(n) : n))));
 }
 
-export function setPreset(p: Program, path: string, v: number): Edited {
+/** A timer takes a number or a variable name (a numeric string is a number); a counter takes a number. */
+export function setPreset(p: Program, path: string, v: number | string): Edited {
   return gesture(p, () =>
     updateLeaf(p, path, (n) => {
-      if (!Number.isFinite(v)) fail(`${v} is not a finite number`);
-      return "timer" in n ? { ...n, preset_ms: v } : "counter" in n ? { ...n, preset: v } : fail("this element has no preset");
+      if ("timer" in n) {
+        if (typeof v === "string" && v.trim() === "") fail("a timer preset is a number or a TIME variable name");
+        return { ...n, preset_ms: Number.isFinite(Number(v)) ? Number(v) : v };
+      }
+      if (!("counter" in n)) return fail("this element has no preset");
+      return typeof v === "number" && Number.isFinite(v) ? { ...n, preset: v } : fail(`${v} is not a finite number`);
     }),
   );
 }
@@ -312,10 +337,10 @@ export function addVar(p: Program, v: LadderVar): Edited {
 
 // ---- proposals ----------------------------------------------------------------------------------------------------
 
-/** The next free `%IX`/`%QX` (BOOL, byte.bit) or `%IW`/`%QW` (INT, word) address; empty when the range is full. */
-export function proposeAddress(p: Program, ty: "BOOL" | "INT", dir: "in" | "out"): string {
+/** The next free `%IX`/`%QX` (BOOL, byte.bit), `%IW`/`%QW` (INT) or `%ID`/`%QD` (REAL, TIME) address; empty when full. */
+export function proposeAddress(p: Program, ty: VarType, dir: "in" | "out"): string {
   const used = new Set(p.vars.map((v) => v.address));
-  const prefix = `%${dir === "in" ? "I" : "Q"}${ty === "BOOL" ? "X" : "W"}`;
+  const prefix = `%${dir === "in" ? "I" : "Q"}${sizeLetter(ty)}`;
   for (let n = 0; n <= 1023; n++) {
     const a = ty === "BOOL" ? `${prefix}${n >> 3}.${n & 7}` : `${prefix}${n}`;
     if (!used.has(a)) return a;

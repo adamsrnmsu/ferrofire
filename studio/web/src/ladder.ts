@@ -97,7 +97,7 @@ function shape(n: Leaf): Shape {
   if ("contact" in n) return { kind: "contact", tag: n.contact, detail: [], nc: n.nc === true, edge: n.edge, v: n.contact };
   if ("coil" in n) return { kind: "coil", tag: n.coil, detail: [], mode: n.mode === "set" || n.mode === "reset" ? n.mode : undefined, v: n.coil };
   if ("timer" in n)
-    return { kind: "timer", tag: n.instance, detail: [`PT ${n.preset_ms}ms`], title: n.timer, pins: ["IN", "PT"], outs: ["Q", "ET"] };
+    return { kind: "timer", tag: n.instance, detail: [typeof n.preset_ms === "number" ? `PT ${n.preset_ms}ms` : `PT ${n.preset_ms}`], title: n.timer, pins: ["IN", "PT"], outs: ["Q", "ET"] };
   if ("counter" in n) {
     const down = n.counter === "CTD";
     return {
