@@ -30,6 +30,8 @@ mod gt;
 mod hil_diagram;
 #[path = "../lu.rs"]
 mod lu;
+#[path = "../pipes.rs"]
+mod pipes;
 #[path = "../pull.rs"]
 mod pull;
 #[path = "../pump.rs"]

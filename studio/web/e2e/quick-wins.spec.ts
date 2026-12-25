@@ -4,7 +4,7 @@ import { json, node, openEditor, openLadder, pick, plcDiagram, rects, removeDiag
 const PLC = "e2e-escape";
 /** one name for all of them: `openEditor` wants a single name with "ieee9" in it */
 const TIDY = "e2e-tidy";
-const TEMPLATES = ["ieee9", "ieee14", "banshee-feeder1", "lock-and-dam", "quadruple-tank", "kundur-two-area"];
+const TEMPLATES = ["ieee9", "ieee14", "banshee-feeder1", "lock-and-dam", "quadruple-tank", "kundur-two-area", "wind-collector", "water-network"];
 test.afterEach(async ({ request }) => {
   await stopRun(request, "lock-and-dam");
   for (const n of [PLC, TIDY]) await removeDiagram(request, n);

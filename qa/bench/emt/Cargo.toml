@@ -1,0 +1,15 @@
+[package]
+name = "emt"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone spike (ferrofire-ug9): not part of ferrofire's build or its gates.
+[workspace]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+# A thread that panics must not leave the others spinning at the step barrier.
+panic = "abort"

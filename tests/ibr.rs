@@ -43,11 +43,11 @@ fn passes(yaml: &str) {
 
 #[test]
 fn registry_lists_the_ibr_group() {
-    assert_eq!(registry().len(), 55);
+    assert_eq!(registry().len(), 58);
     let ibr: Vec<_> = registry().iter().filter(|t| t.group == "ibr").collect();
     assert_eq!(
         ibr.iter().map(|t| t.name).collect::<Vec<_>>(),
-        ["pv", "wind_turbine", "battery", "inverter"]
+        ["pv", "wind_turbine", "battery", "sun", "inverter"]
     );
     let ports = |n: &str| {
         let t = ibr.iter().find(|t| t.name == n).unwrap();
@@ -116,6 +116,10 @@ fn registry_lists_the_ibr_group() {
         ]
     );
     assert_eq!(params("inverter")[0], ("mbase", true));
+    let inv = params("inverter");
+    for p in WECC {
+        assert!(inv.contains(&(p, false)), "{p}");
+    }
 }
 
 #[test]
@@ -1930,4 +1934,762 @@ fn a_former_beside_the_slack_generator_holds_its_set_point() {
     let mut m = Model::load(&y).unwrap_or_else(|e| panic!("{e}"));
     run(&mut m, 2.0);
     near(peek(&m, "x.p"), 3.0, 1e-9);
+}
+
+// ---- mode: wecc, electrical control and converter (ferrofire-chz) ----------------------------------------------------
+
+/// Every param only `mode: wecc` has.
+const WECC: [&str; 24] = [
+    "imax", "trv", "tpord", "vdip", "vup", "kqv", "dbd1", "dbd2", "iqh1", "iql1", "vref0", "dpmax",
+    "dpmin", "kp", "ki", "kc", "vref", "dbd", "tfltr", "vfrz", "ddn", "dup", "fdbd1", "fdbd2",
+];
+
+#[test]
+fn wecc_refusals() {
+    let inv = |p: &str| one("inverter", &format!("mbase: 10, mode: wecc{p}"), &["p_set"]);
+    passes(&inv(""));
+    passes(&inv(
+        ", priority: q, rrpwr: 0.1, qmax: 0.5, qmin: -0.5, pmax: \"0.5+0.5\"",
+    ));
+    fails(
+        &one("inverter", "mbase: 10, mode: x", &["p_set"]),
+        &["mode", "following | forming | wecc"],
+    );
+    for p in [
+        "vv_v: [0.9, 1, 1.1, 1.2]",
+        "vv_q: [1, 0, 0, -1]",
+        "fw_db_hz: 0.036",
+        "fw_k: 0.05",
+        "uf_db_hz: 0.036",
+        "uf_k: 0.05",
+        "rrpwr_dn: 0.1",
+    ] {
+        let name = p.split(':').next().unwrap();
+        fails(&inv(&format!(", {p}")), &[name, "`mode: following` only"]);
+    }
+    for p in ["h_v", "droop", "v_set"] {
+        fails(&inv(&format!(", {p}: 1")), &[p, "needs `mode: forming`"]);
+    }
+    for p in WECC {
+        for mode in ["", ", mode: following", ", mode: forming, h_v: 4"] {
+            fails(
+                &one("inverter", &format!("mbase: 10{mode}, {p}: 0"), &["p_set"]),
+                &[p, "needs `mode: wecc`"],
+            );
+        }
+        fails(
+            &inv(&format!(", {p}: \"0.5+0.5\"")),
+            &[p, "must be a number"],
+        );
+    }
+    for p in [
+        "priority: q",
+        "rrpwr: 1",
+        "qmax: 1",
+        "qmin: -1",
+        "dc_limit: lagged",
+    ] {
+        let name = p.split(':').next().unwrap();
+        fails(
+            &one(
+                "inverter",
+                &format!("mbase: 10, mode: forming, h_v: 4, {p}"),
+                &["p_set"],
+            ),
+            &[name, "`mode: following` or `mode: wecc`"],
+        );
+    }
+    for p in ["qmin", "qmax"] {
+        fails(&inv(&format!(", {p}: \"0.1+0.1\"")), &[p, "expression"]);
+    }
+}
+
+#[test]
+fn wecc_ranges() {
+    let inv = |p: &str| {
+        one(
+            "inverter",
+            &format!("mbase: 10, mode: wecc, {p}"),
+            &["p_set"],
+        )
+    };
+    for p in ["imax", "trv", "tpord", "tfltr"] {
+        passes(&inv(&format!("{p}: 0.001")));
+        fails(&inv(&format!("{p}: 0")), &[p, "greater than 0"]);
+    }
+    for p in ["kqv", "kp", "ki", "kc", "dbd", "ddn", "dup"] {
+        passes(&inv(&format!("{p}: 0")));
+        fails(&inv(&format!("{p}: -0.001")), &[p, "negative"]);
+    }
+    for p in ["dbd1", "fdbd1", "dpmin"] {
+        passes(&inv(&format!("{p}: 0")));
+        fails(&inv(&format!("{p}: 0.001")), &[p, "above 0"]);
+    }
+    for p in ["dbd2", "fdbd2", "dpmax"] {
+        passes(&inv(&format!("{p}: 0")));
+        fails(&inv(&format!("{p}: -0.001")), &[p, "below 0"]);
+    }
+    // each limit alone is checked against the other's default
+    passes(&inv("vdip: 1.2"));
+    fails(&inv("vdip: 1.201"), &["vdip", "vup"]);
+    passes(&inv("vup: 0.8"));
+    fails(&inv("vup: 0.799"), &["vdip", "vup"]);
+    passes(&inv("iql1: 999"));
+    fails(&inv("iql1: 999.5"), &["iql1", "iqh1"]);
+    passes(&inv("iqh1: -999"));
+    fails(&inv("iqh1: -999.5"), &["iql1", "iqh1"]);
+}
+
+/// `x` of a `mode: wecc` inverter of 10 MVA on the stiff bus at `vg` after `secs`.
+fn wecc(vg: f64, params: &str, ins: &[(&str, f64)], secs: f64) -> Model {
+    stiff(vg, &format!("mbase: 10, mode: wecc{params}"), ins, secs)
+}
+
+fn pq(m: &Model) -> (f64, f64) {
+    (peek(m, "x.p"), peek(m, "x.q"))
+}
+
+#[test]
+fn wecc_p_set_step_follows_two_lags() {
+    // two equal lags of T: P * (1 - (1 + t/T) * exp(-t/T))
+    let want = |t: f64, tau: f64| 5.0 * (1.0 - (1.0 + t / tau) * (-t / tau).exp());
+    for secs in [1.0, 2.0, 4.0] {
+        let m = wecc(1.0, ", tpord: 1, tg: 1", &[("p_set", 5.0)], secs);
+        near(peek(&m, "x.p"), want(secs, 1.0), 0.2);
+    }
+    // the default 0.02 s of tpord, tg and trv is clamped to two steps
+    let m = wecc(1.0, "", &[("p_set", 5.0)], 0.4);
+    near(peek(&m, "x.p"), want(0.4, 0.2), 0.3);
+    let m = wecc(1.0, "", &[("p_set", 5.0)], 5.0);
+    near(peek(&m, "x.p"), 5.0, 1e-3);
+    for (tag, v) in [
+        ("q", 0.0),
+        ("status", 1.0),
+        ("p_curt", 0.0),
+        ("v", 1.0),
+        ("hz", 60.0),
+    ] {
+        near(peek(&m, &format!("x.{tag}")), v, 1e-3);
+    }
+}
+
+#[test]
+fn wecc_current_limit_with_each_priority() {
+    let at = |v: f64, params: &str| pq(&wecc(v, params, &[("p_set", 9.0), ("q_set", 6.0)], 8.0));
+    let (p, q) = at(1.0, "");
+    near(p, 9.0, 1e-2);
+    near(q, 19f64.sqrt(), 1e-2);
+    let (p, q) = at(1.0, ", priority: q");
+    near(p, 8.0, 1e-2);
+    near(q, 6.0, 1e-2);
+    // the limit is a current: at 0.9 pu the same powers need more of it
+    let (p, q) = at(0.9, ", priority: q");
+    near(q, 6.0, 1e-2);
+    near(p, 0.9 * 10.0 * (1.0 - (6.0f64 / 9.0).powi(2)).sqrt(), 1e-2);
+    let (p, q) = at(1.0, ", imax: 0.5");
+    near(p, 5.0, 1e-2);
+    near(q, 0.0, 1e-2);
+    // q_set is clamped to qmin and qmax
+    near(at(1.0, ", qmax: 0.2").1, 2.0, 1e-2);
+    let low = wecc(1.0, ", qmin: -0.3", &[("p_set", 0.0), ("q_set", -6.0)], 8.0);
+    near(peek(&low, "x.q"), -3.0, 1e-2);
+}
+
+/// A charging `ip` cut by the Q priority rises back only at `rrpwr`, while `iq` comes at once: the delivered pair is
+/// limited too, not only the commands.
+#[test]
+fn wecc_delivered_pair_stays_inside_imax() {
+    let blocks = "{id: x, type: inverter, params: {mbase: 10, mode: wecc, priority: q, rrpwr: 0.1}}, \
+                  {id: sp, type: constant, params: {value: -9}}, {id: sq, type: input, params: {tag: sq, default: 0}}";
+    let mut m = plant(
+        blocks,
+        "{from: b2.t, to: x.t}, {from: sp.out, to: x.p_set}, {from: sq.out, to: x.q_set}",
+        false,
+    );
+    run(&mut m, 20.0);
+    near(peek(&m, "x.p"), -9.0, 0.1);
+    m.apply_writes(&[("sq".into(), Value::Analog(8.0))]);
+    for _ in 0..40 {
+        m.step(0.1);
+        let ((p, q), v) = (pq(&m), peek(&m, "x.v"));
+        assert!(p.hypot(q) <= 10.0 * v + 0.01, "{p} {q} {v}");
+    }
+}
+
+#[test]
+fn wecc_dip_injects_and_freezes_the_power_order() {
+    // vref0 - vf = 0.2, less the dead band of 0.02
+    let m = wecc(1.0, ", vdip: 1.05, vref0: 1.2", &[("p_set", 9.0)], 5.0);
+    near(peek(&m, "x.q"), 1.8, 1e-2);
+    near(peek(&m, "x.p"), 0.0, 1e-9);
+    let q = |params: &str| peek(&wecc(1.0, params, &[("p_set", 9.0)], 5.0), "x.q");
+    // no dip, no injection
+    near(q(", vref0: 1.2"), 0.0, 1e-9);
+    near(q(", vdip: 1.05, vref0: 1.2, kqv: 2"), 3.6, 1e-2);
+    near(q(", vdip: 1.05, vref0: 1.2, dbd2: 0.1"), 1.0, 1e-2);
+    near(q(", vdip: 1.05, vref0: 1.2, iqh1: 0.1"), 1.0, 1e-2);
+    // above vup, below the lower edge of the dead band
+    near(q(", vup: 0.95, vref0: 0.8"), -1.8, 1e-2);
+    near(q(", vup: 0.95, vref0: 0.8, dbd1: -0.1"), -1.0, 1e-2);
+    near(q(", vup: 0.95, vref0: 0.8, iql1: -0.1"), -1.0, 1e-2);
+}
+
+/// A dip that starts while `pord` is not 0 holds it, whatever `p_set` does, until the dip clears.
+#[test]
+fn wecc_dip_holds_a_settled_power_order() {
+    let blocks = "{id: x, type: inverter, params: {mbase: 100, mode: wecc, vup: 1.02, kqv: 0}}, \
+                  {id: sp, type: input, params: {tag: sp, default: 50}}, \
+                  {id: sq, type: input, params: {tag: sq, default: 0}}";
+    let mut m = plant(
+        blocks,
+        "{from: b2.t, to: x.t}, {from: sp.out, to: x.p_set}, {from: sq.out, to: x.q_set}",
+        false,
+    );
+    run(&mut m, 10.0);
+    near(peek(&m, "x.pord"), 0.5, 1e-3);
+    // 50 Mvar over x = 0.1 lifts the bus above vup
+    write(&mut m, "sq", 50.0);
+    run(&mut m, 5.0);
+    assert!(peek(&m, "x.v") > 1.02, "{}", peek(&m, "x.v"));
+    let held = peek(&m, "x.pord");
+    // still at the settled order, not decayed
+    near(held, 0.5, 1e-2);
+    write(&mut m, "sp", 20.0);
+    run(&mut m, 5.0);
+    near(peek(&m, "x.pord"), held, 1e-9);
+    write(&mut m, "sq", 0.0);
+    run(&mut m, 10.0);
+    near(peek(&m, "x.pord"), 0.2, 1e-3);
+}
+
+#[test]
+fn wecc_dip_thresholds_default_to_0_8_and_1_2() {
+    let q = |v: f64| peek(&wecc(v, ", vref0: 1.0", &[("p_set", 0.0)], 5.0), "x.q");
+    // inside [0.8, 1.2] nothing is injected; outside, iq = kqv * (vref0 - v -+ 0.02)
+    near(q(0.81), 0.0, 1e-9);
+    near(q(1.19), 0.0, 1e-9);
+    near(q(0.79), 0.19 * 10.0 * 0.79, 1e-2);
+    near(q(1.21), -0.19 * 10.0 * 1.21, 1e-2);
+}
+
+#[test]
+fn wecc_rate_limits_of_the_power_order() {
+    let p = |params: &str, secs: f64| peek(&wecc(1.0, params, &[("p_set", 9.0)], secs), "x.p");
+    near(p(", dpmax: 0.1", 3.0), 2.8, 0.15);
+    let down = |params: &str| {
+        let blocks = format!(
+            "{{id: x, type: inverter, params: {{mbase: 10, mode: wecc{params}}}}}, {{id: sp, type: input, params: {{tag: sp, default: 9}}}}"
+        );
+        let mut m = plant(
+            &blocks,
+            "{from: b2.t, to: x.t}, {from: sp.out, to: x.p_set}",
+            false,
+        );
+        run(&mut m, 10.0);
+        m.apply_writes(&[("sp".into(), Value::Analog(0.0))]);
+        run(&mut m, 3.0);
+        peek(&m, "x.p") / peek(&m, "x.v")
+    };
+    near(down(", dpmin: -0.1"), 6.2, 0.15);
+    near(down(""), 0.0, 1e-3);
+}
+
+#[test]
+fn wecc_rrpwr_bounds_the_rise_and_not_the_fall() {
+    let blocks = "{id: x, type: inverter, params: {mbase: 10, mode: wecc, rrpwr: 0.1}}, \
+                  {id: sp, type: input, params: {tag: sp, default: 0}}, \
+                  {id: sq, type: input, params: {tag: sq, default: 0}}";
+    let mut m = plant(
+        blocks,
+        "{from: b2.t, to: x.t}, {from: sp.out, to: x.p_set}, {from: sq.out, to: x.q_set}",
+        false,
+    );
+    run(&mut m, 1.0);
+    m.apply_writes(&[("sp".into(), Value::Analog(9.0))]);
+    run(&mut m, 4.0);
+    // 0.1 pu current per second on 10 MVA
+    near(peek(&m, "x.p") / peek(&m, "x.v"), 3.8, 0.25);
+    run(&mut m, 30.0);
+    near(peek(&m, "x.p"), 9.0, 0.05);
+    m.apply_writes(&[("sp".into(), Value::Analog(0.0))]);
+    run(&mut m, 2.0);
+    near(peek(&m, "x.p"), 0.0, 0.05);
+    // the reactive current has no rate limit: at 0.1 pu/s q would be near 2 here
+    m.apply_writes(&[("sq".into(), Value::Analog(6.0))]);
+    run(&mut m, 2.0);
+    near(peek(&m, "x.q"), 6.0, 0.05);
+}
+
+#[test]
+fn wecc_dead_bus_or_disabled_reads_zero() {
+    let zero = |m: &Model| {
+        for tag in ["p", "q", "status"] {
+            near(peek(m, &format!("x.{tag}")), 0.0, 0.0);
+        }
+        near(peek(m, "x.p_curt"), 6.0, 0.0);
+        // no current builds up behind it
+        near(peek(m, "x.ip"), 0.0, 1e-6);
+        near(peek(m, "x.iq"), 0.0, 1e-6);
+        // the power order is not held: it runs to 0
+        near(peek(m, "x.pord"), 0.0, 1e-6);
+    };
+    let dc = [("p_dc", 6.0), ("q_set", 2.0)];
+    let mut dead = wecc(1.0, "", &dc, 5.0);
+    near(peek(&dead, "x.p"), 6.0, 1e-2);
+    dead.apply_writes(&[("branch-1_1-2.active".into(), Value::Binary(false))]);
+    run(&mut dead, 5.0);
+    near(peek(&dead, "x.v"), 0.0, 0.0);
+    zero(&dead);
+    zero(&wecc(
+        1.0,
+        "",
+        &[("p_dc", 6.0), ("q_set", 2.0), ("enable", 0.0)],
+        3.0,
+    ));
+    // `dc_limit: instant` cuts the lagged P to what the DC side has in the same step
+    let blocks = "{id: x, type: inverter, params: {mbase: 10, mode: wecc, dc_limit: instant}}, \
+                  {id: dc, type: input, params: {tag: dc, default: 6}}";
+    let mut m = plant(
+        blocks,
+        "{from: b2.t, to: x.t}, {from: dc.out, to: x.p_dc}",
+        false,
+    );
+    run(&mut m, 5.0);
+    m.apply_writes(&[("dc".into(), Value::Analog(1.0))]);
+    m.step(0.1);
+    near(peek(&m, "x.p"), 1.0, 1e-9);
+}
+
+#[test]
+fn wecc_reads_the_frequency_of_its_island() {
+    let params = "mbase: 20, mode: wecc";
+    let hz = peek(&over(params, &[("p_set", 5.0)], 13.0), "x.hz");
+    // the same number as a following inverter on the same grid, away from f0
+    let following = peek(&over("mbase: 20", &[("p_set", 5.0)], 13.0), "x.hz");
+    near(hz, following, 1e-3);
+    assert!((hz - 60.0).abs() > 0.05, "{hz}");
+}
+
+// ---- mode: wecc, plant voltage and frequency droop (ferrofire-chz) ----------------------------------------------------
+
+/// `q / mbase` and `x.v` of a plant-controlled `mode: wecc` inverter on the stiff bus at 1 pu.
+fn plant_q(params: &str, ins: &[(&str, f64)]) -> (f64, f64) {
+    let m = wecc(1.0, params, ins, 30.0);
+    (peek(&m, "x.q") / 10.0, peek(&m, "x.v"))
+}
+
+#[test]
+fn wecc_plant_voltage_droop() {
+    let ins = [("p_set", 0.0)];
+    // ki 0: q = kp * (vref - v - kc * q)
+    let (q, v) = plant_q(", kp: 2, kc: 0.1, vref: 1.05", &ins);
+    near(q, 2.0 * (1.05 - v) / 1.2, 1e-4);
+    near(q, 0.1 / 1.2, 1e-3);
+    // vref defaults to 1.0 and q_set adds to the loop
+    near(plant_q(", kp: 2, vref: 1.05", &ins).0, 0.1, 1e-3);
+    near(plant_q(", kp: 2", &ins).0, 0.0, 1e-3);
+    let set = [("p_set", 0.0), ("q_set", 3.0)];
+    near(
+        plant_q(", kp: 2, kc: 0.1, vref: 1.05", &set).0,
+        0.4 / 1.2,
+        1e-3,
+    );
+    // neither kp nor ki: no plant states, and vref does nothing
+    let off = wecc(1.0, ", kc: 0.1, vref: 1.05", &ins, 5.0);
+    near(peek(&off, "x.q"), 0.0, 1e-9);
+    for tag in ["x.vflt", "x.qflt", "x.qi"] {
+        assert!(off.peek(tag).is_none(), "{tag}");
+    }
+}
+
+#[test]
+fn wecc_plant_integral_and_its_limits() {
+    let ins = [("p_set", 0.0)];
+    // ki 0 has no integral state, so a `qmin` above 0 does not bias Qref
+    let m = wecc(1.0, ", kp: 2, ki: 0, qmin: 0.1", &ins, 5.0);
+    assert!(m.peek("x.qi").is_none());
+    // ki > 0: the error goes to 0, so q = (vref - v) / kc, whatever kp and q_set are
+    for params in [", ki: 5", ", kp: 1, ki: 5"] {
+        let (q, v) = plant_q(&format!("{params}, kc: 0.1, vref: 1.02"), &ins);
+        near(q, (1.02 - v) / 0.1, 1e-3);
+        near(q, 0.2, 2e-3);
+    }
+    let set = [("p_set", 0.0), ("q_set", 6.0)];
+    near(plant_q(", ki: 5, kc: 0.1, vref: 1.02", &set).0, 0.2, 2e-3);
+    // qmax and qmin bound Qref and the integral
+    for (params, lim) in [
+        ("vref: 1.05, qmax: 0.3", 0.3),
+        ("vref: 0.95, qmin: -0.2", -0.2),
+    ] {
+        let m = wecc(1.0, &format!(", ki: 5, kc: 0.1, {params}"), &ins, 30.0);
+        near(peek(&m, "x.q"), 10.0 * lim, 1e-2);
+        near(peek(&m, "x.qi"), lim, 1e-9);
+    }
+    // the default bounds are -1 and 1
+    near(
+        peek(&wecc(1.0, ", ki: 5, vref: 1.05", &ins, 30.0), "x.qi"),
+        1.0,
+        1e-9,
+    );
+    near(
+        peek(&wecc(1.0, ", ki: 5, vref: 0.95", &ins, 30.0), "x.qi"),
+        -1.0,
+        1e-9,
+    );
+    // frozen below vfrz (0.8 by default) and while disabled
+    let qi = |vg: f64, params: &str, ins: &[(&str, f64)]| {
+        peek(&wecc(vg, &format!(", ki: 1{params}"), ins, 5.0), "x.qi")
+    };
+    near(qi(0.79, "", &ins), 0.0, 1e-9);
+    assert!(qi(0.81, "", &ins) > 0.1);
+    near(qi(0.9, ", vfrz: 0.95", &ins), 0.0, 1e-9);
+    near(qi(0.9, "", &[("p_set", 0.0), ("enable", 0.0)]), 0.0, 1e-9);
+}
+
+#[test]
+fn wecc_plant_dead_band_and_filter() {
+    let ins = [("p_set", 0.0)];
+    for vref in [1.03, 0.97] {
+        let p = format!(", kp: 2, kc: 0.1, dbd: 0.05, vref: {vref}");
+        near(plant_q(&p, &ins).0, 0.0, 1e-9);
+    }
+    near(plant_q(", ki: 5, dbd: 0.05, vref: 1.03", &ins).0, 0.0, 1e-9);
+    // outside, the distance to the edge
+    let (q, v) = plant_q(", kp: 2, kc: 0.1, dbd: 0.02, vref: 1.07", &ins);
+    near(q, 2.0 * (1.07 - v - 0.02) / 1.2, 1e-4);
+    let (q, v) = plant_q(", kp: 2, kc: 0.1, dbd: 0.02, vref: 0.93", &ins);
+    near(q, 2.0 * (0.93 - v + 0.02) / 1.2, 1e-4);
+    // tfltr slows the measured Q and V, not the voltage itself
+    let at = |params: &str| {
+        let p = format!(", kp: 2, kc: 1, vref: 1.1{params}");
+        peek(&wecc(1.0, &p, &ins, 0.6), "x.qflt")
+    };
+    assert!(
+        at(", tfltr: 5") < 0.5 * at(""),
+        "{} {}",
+        at(", tfltr: 5"),
+        at("")
+    );
+    // the loop measures the voltage behind tfltr: q_set raises a weak bus, a slow filter has not seen it
+    let mut m = plant(
+        "{id: x, type: inverter, params: {mbase: 10, mode: wecc, kp: 10, tfltr: 1000}}, \
+         {id: sp, type: input, params: {tag: sp, default: 0}}, \
+         {id: c0, type: constant, params: {value: 0}}",
+        "{from: b2.t, to: x.t}, {from: sp.out, to: x.q_set}, {from: c0.out, to: x.p_set}",
+        false,
+    );
+    run(&mut m, 5.0);
+    let (q0, v0) = (peek(&m, "x.q"), peek(&m, "b2.voltage"));
+    m.apply_writes(&[("sp".into(), Value::Analog(8.0))]);
+    run(&mut m, 5.0);
+    let dv = peek(&m, "b2.voltage") - v0;
+    assert!(dv > 0.005, "{dv}");
+    near(peek(&m, "x.q") - q0, 8.0, 0.1);
+}
+
+#[test]
+fn wecc_plant_frequency_droop() {
+    // 8 MW from a 20 MVA unit; `unit` above its share makes the island fast, below it slow
+    let at = |params: &str, unit: f64| {
+        let m = over(
+            &format!("mbase: 20, mode: wecc{params}"),
+            &[("p_set", 8.0), ("p_dc", 12.0)],
+            unit,
+        );
+        (peek(&m, "x.p"), peek(&m, "x.hz"))
+    };
+    let want = |hz: f64, ddn: f64, dup: f64, db: f64| {
+        let ef = (60.0 - hz) / 60.0;
+        8.0 + 20.0 * (ddn * (ef + db).min(0.0) + dup * (ef - db).max(0.0))
+    };
+    let db = ", fdbd1: -0.001, fdbd2: 0.001";
+    let (p, hz) = at(&format!(", ddn: 20{db}"), 13.0);
+    assert!(hz > 60.06, "{hz}");
+    near(p, want(hz, 20.0, 0.0, 0.001), 1e-3);
+    assert!(p < 7.9, "{p}");
+    // under frequency a curtailed plant rises
+    let (p, hz) = at(&format!(", dup: 20{db}"), 11.0);
+    assert!(hz < 59.94, "{hz}");
+    near(p, want(hz, 0.0, 20.0, 0.001), 1e-3);
+    assert!(p > 8.1, "{p}");
+    // each gain acts on its own side only; the dead band defaults to 0
+    near(at(", dup: 20", 13.0).0, 8.0, 1e-3);
+    near(at(", ddn: 20", 11.0).0, 8.0, 1e-3);
+    let (p, hz) = at(", ddn: 20, dup: 20", 13.0);
+    near(p, want(hz, 20.0, 20.0, 0.0), 1e-3);
+    // inside the dead band nothing changes
+    for unit in [13.0, 11.0] {
+        near(
+            at(", ddn: 20, dup: 20, fdbd1: -0.1, fdbd2: 0.1", unit).0,
+            8.0,
+            1e-3,
+        );
+    }
+    // the DC side and 0 bound it
+    near(at(", dup: 2000", 5.0).0, 12.0, 1e-3);
+    near(at(", ddn: 2000", 40.0).0, 0.0, 1e-3);
+}
+
+// ---- the sun block ----
+
+/// The NREL SPA example (spa_tester.c): 2003-10-17 12:30:30, UTC-7.
+const SPA: &str = "lat: 39.742476, lon: -105.1786, day: 290, utc_offset: -7";
+const SPA_HOUR: f64 = 12.508333;
+const TILTED: &str = ", tilt: 30, azimuth: 170";
+
+fn sun(params: &str, ins: &[(&str, f64)], out: &str) -> f64 {
+    read("sun", &format!("{SPA}{params}"), ins, out)
+}
+
+fn noon(params: &str, ins: &[(&str, f64)], out: &str) -> f64 {
+    let mut all = vec![("hour", SPA_HOUR)];
+    all.extend_from_slice(ins);
+    sun(params, &all, out)
+}
+
+#[test]
+fn sun_position_matches_the_spa_example() {
+    // SPA: zenith 50.111622, incidence 25.187000 degrees; the NOAA formulas are within 0.5 of both
+    let zenith = noon(TILTED, &[], "cos_zenith").acos().to_degrees();
+    let aoi = noon(TILTED, &[], "cos_aoi").acos().to_degrees();
+    near(zenith, 50.111622, 0.5);
+    near(aoi, 25.187000, 0.5);
+    near(zenith, 49.79, 0.01);
+    near(aoi, 24.96, 0.01);
+}
+
+#[test]
+fn sun_clear_sky_and_mixed_wiring_on_a_flat_panel() {
+    near(noon("", &[], "cos_zenith"), 0.64554, 1e-5);
+    near(noon("", &[], "cos_aoi"), 0.64554, 1e-5);
+    near(noon("", &[], "dni"), 837.3, 0.05);
+    near(noon("", &[], "dhi"), 83.73, 0.005);
+    near(noon("", &[], "g"), 624.2, 0.05);
+    near(noon("", &[("dni", 800.0)], "dhi"), 80.0, 1e-9);
+    near(noon("", &[("dni", 800.0)], "g"), 596.4, 0.05);
+    near(noon("", &[("dhi", 100.0)], "dni"), 837.3, 0.05);
+    near(noon("", &[("dhi", 100.0)], "g"), 640.5, 0.05);
+}
+
+#[test]
+fn sun_tilted_panel_follows_the_formula() {
+    let wired = [("dni", 800.0), ("dhi", 100.0)];
+    let get = |p: &str, out: &str| noon(p, &wired, out);
+    let (cz, ci) = (get(TILTED, "cos_zenith"), get(TILTED, "cos_aoi"));
+    let cb = 30f64.to_radians().cos();
+    for (params, albedo) in [
+        (TILTED.to_string(), 0.25),
+        (format!("{TILTED}, albedo: 0.6"), 0.6),
+    ] {
+        let want = 800.0 * ci
+            + 100.0 * (1.0 + cb) / 2.0
+            + albedo * (800.0 * cz + 100.0) * (1.0 - cb) / 2.0;
+        near(get(&params, "g"), want, 1e-9);
+    }
+    // a wall facing away from the sun gets no beam
+    let north = ", tilt: 90, azimuth: 0";
+    assert!(get(north, "cos_aoi") < 0.0);
+    let want = 50.0 + 0.25 * (800.0 * cz + 100.0) / 2.0;
+    near(get(north, "g"), want, 1e-9);
+    // a negative wired value reads 0
+    let neg = [("dni", -5.0), ("dhi", -5.0)];
+    for out in ["g", "dni", "dhi"] {
+        assert_eq!(noon(TILTED, &neg, out), 0.0, "{out}");
+    }
+}
+
+#[test]
+fn sun_is_dark_at_night_and_finite_at_the_horizon() {
+    let night = [("hour", 0.0)];
+    assert!(sun(TILTED, &night, "cos_zenith") < 0.0);
+    for out in ["g", "dni", "dhi"] {
+        assert_eq!(sun(TILTED, &night, out), 0.0, "{out}");
+    }
+    let wired = [("hour", 0.0), ("dni", 800.0), ("dhi", 100.0)];
+    assert_eq!(sun(TILTED, &wired, "g"), 0.0);
+    assert_eq!(sun(TILTED, &wired, "dni"), 800.0);
+    assert_eq!(sun(TILTED, &wired, "dhi"), 100.0);
+    // through sunrise and sunset, and past the end of the day
+    for i in 0..=600 {
+        let h = [("hour", f64::from(i) * 0.05)];
+        let g = sun(TILTED, &h, "g");
+        assert!(g.is_finite() && (0.0..1500.0).contains(&g), "{h:?}: {g}");
+        assert!(sun(TILTED, &h, "dni").is_finite(), "{h:?}");
+    }
+    // the sun on the horizon itself, to the last bits of the hour
+    let (mut lo, mut hi) = (0.0, SPA_HOUR);
+    for _ in 0..50 {
+        let mid = (lo + hi) / 2.0;
+        match sun("", &[("hour", mid)], "cos_zenith") > 0.0 {
+            true => hi = mid,
+            false => lo = mid,
+        }
+    }
+    for h in [lo, hi] {
+        let h = [("hour", h)];
+        near(sun(TILTED, &h, "g"), 0.0, 1e-6);
+        assert_eq!(sun("", &h, "dni"), 0.0);
+    }
+}
+
+#[test]
+fn sun_defaults_are_utc_flat_south_and_albedo_a_quarter() {
+    let base = "lat: 39.742476, lon: -105.1786, day: 290";
+    let ins = [("hour", SPA_HOUR + 7.0), ("dni", 800.0), ("dhi", 100.0)];
+    let get = |p: &str, out: &str| read("sun", &format!("{base}{p}"), &ins, out);
+    let full = ", utc_offset: 0, tilt: 0, azimuth: 180, albedo: 0.25";
+    for out in ["g", "cos_zenith", "cos_aoi"] {
+        assert_eq!(get("", out), get(full, out), "{out}");
+    }
+    // the same instant in UTC, but for the small shift of the day angle
+    near(get("", "cos_zenith"), noon("", &[], "cos_zenith"), 2e-3);
+    // the default azimuth and albedo show only on a tilted panel
+    let tilted = get(", tilt: 30", "g");
+    near(
+        get(", tilt: 30, azimuth: 180, albedo: 0.25", "g"),
+        tilted,
+        1e-9,
+    );
+}
+
+#[test]
+fn a_clock_moves_the_sun_and_the_sun_feeds_a_pv_block() {
+    let y = format!(
+        "version: 2\ndt: 0.1\nblocks: [{{id: one, type: constant, params: {{value: 1}}}}, \
+         {{id: clock, type: integrator, params: {{k: \"1/3600\", init: 8}}}}, \
+         {{id: s, type: sun, params: {{{SPA}}}}}, {{id: tc, type: constant, params: {{value: 25}}}}, \
+         {{id: pv, type: pv, params: {{kwp: 1000}}}}]\nwires: [{{from: one.out, to: clock.in}}, \
+         {{from: clock.out, to: s.hour}}, {{from: s.g, to: pv.g}}, {{from: tc.out, to: pv.t_cell}}]\n"
+    );
+    let mut m = Model::load(&y).unwrap_or_else(|e| panic!("{e}\n{y}"));
+    m.step(0.1);
+    let early = peek(&m, "s.g");
+    assert!(early > 0.0);
+    near(peek(&m, "pv.p_dc"), early / 1000.0, 1e-9);
+    run(&mut m, 3600.0);
+    let later = peek(&m, "s.g");
+    assert!(later > early + 50.0, "{early} {later}");
+    near(peek(&m, "pv.p_dc"), later / 1000.0, 1e-9);
+}
+
+#[test]
+fn bad_sun_params_are_rejected() {
+    let with = |k: &str, v: &str| {
+        let params: Vec<_> = ["lat", "lon", "day"]
+            .iter()
+            .filter(|p| **p != k)
+            .map(|p| format!("{p}: 1"))
+            .chain([format!("{k}: {v}")])
+            .collect();
+        one("sun", &params.join(", "), &["hour"])
+    };
+    for (p, lo, hi) in [
+        ("lat", -90.0, 90.0),
+        ("lon", -180.0, 180.0),
+        ("day", 1.0, 366.0),
+        ("utc_offset", -14.0, 14.0),
+        ("tilt", 0.0, 180.0),
+        ("azimuth", 0.0, 360.0),
+        ("albedo", 0.0, 1.0),
+    ] {
+        passes(&with(p, &format!("{lo}")));
+        passes(&with(p, &format!("{hi}")));
+        fails(&with(p, &format!("{}", lo - 0.5)), &[p]);
+        fails(&with(p, &format!("{}", hi + 0.5)), &[p]);
+        fails(&with(p, "\"1+1\""), &[p, "number"]);
+    }
+    fails(&with("day", "1.5"), &["day", "whole"]);
+    for p in ["lat", "lon", "day"] {
+        let rest: Vec<_> = ["lat", "lon", "day"]
+            .iter()
+            .filter(|k| **k != p)
+            .map(|k| format!("{k}: 1"))
+            .collect();
+        fails(&one("sun", &rest.join(", "), &["hour"]), &[p]);
+    }
+    fails(&one("sun", "lat: 1, lon: 1, day: 1", &[]), &["hour"]);
+}
+
+// ---- wake (Jensen) ----
+
+const CUBE: &str = "cut_in: 3, rated_speed: 12, p_rated_mw: 3, cut_out: 25";
+/// `ct` 0.8, `wake_k` 0.075 (the default), 5 rotor diameters apart.
+const ROW: &str = "spacing_m: 500, rotor_m: 100, ct: 0.8";
+
+fn waked(curve: &str, n: u32, v: f64, out: &str) -> f64 {
+    wind(&format!("{curve}, upstream: {n}, {ROW}"), v, out)
+}
+
+#[test]
+fn wake_scales_the_wind_on_the_cubic() {
+    // without `upstream` the free wind is used
+    let free = 3.0 * (1000.0 - 27.0) / (1728.0 - 27.0);
+    near(wind(CUBE, 10.0, "p_dc"), free, 1e-9);
+    // deficits 0.180502 and sqrt(0.180502^2 + 0.088446^2) = 0.201006
+    for (n, deficit) in [(1, 0.180502), (2, 0.201006)] {
+        let v = 10.0 * (1.0 - deficit);
+        let want = 3.0 * (f64::powi(v, 3) - 27.0) / (1728.0 - 27.0);
+        near(waked(CUBE, n, 10.0, "p_dc"), want, 1e-5);
+        near(waked(CUBE, n, 10.0, "p_avail"), want, 1e-5);
+    }
+    // 0.04: d = (1 - sqrt(0.2)) / 1.4^2 = 0.282034
+    let off = format!("{CUBE}, wake_k: 0.04");
+    let want = 3.0 * (f64::powi(10.0 * (1.0 - 0.282034), 3) - 27.0) / (1728.0 - 27.0);
+    near(waked(&off, 1, 10.0, "p_dc"), want, 1e-5);
+}
+
+#[test]
+fn wake_moves_cut_in_and_cut_out() {
+    // 3.5 m/s is 2.87 m/s at the waked rotor
+    assert!(wind(CUBE, 3.5, "p_dc") > 0.0);
+    assert_eq!(waked(CUBE, 1, 3.5, "p_dc"), 0.0);
+    assert_eq!(waked(CUBE, 1, 3.5, "status"), 0.0);
+    // the documented limit: 27 m/s is 22.1 m/s behind one turbine, still under `cut_out`
+    near(waked(CUBE, 1, 27.0, "p_dc"), 3.0, 1e-9);
+    assert_eq!(waked(CUBE, 1, 27.0, "status"), 1.0);
+    // a row this dense leaves no wind, never a negative one
+    let dense = format!("{CUBE}, upstream: 50, spacing_m: 1, rotor_m: 100, ct: 0.99");
+    assert_eq!(wind(&dense, -100.0, "p_dc"), 0.0);
+    assert_eq!(wind(&dense, 20.0, "p_dc"), 0.0);
+}
+
+#[test]
+fn wake_applies_to_the_table() {
+    let t = "curve_v: [3, 6, 12], curve_p: [0.1, 1, 3], cut_out: 25";
+    let v = 10.0 * (1.0 - 0.180502);
+    near(waked(t, 1, 10.0, "p_dc"), 1.0 + 2.0 * (v - 6.0) / 6.0, 1e-5);
+    assert_eq!(waked(t, 1, 3.5, "p_dc"), 0.0);
+    assert_eq!(waked(t, 1, 3.5, "status"), 0.0);
+}
+
+#[test]
+fn bad_wake_params_are_rejected() {
+    let w = |p: &str| one("wind_turbine", &format!("{CUBE}, {p}"), &["v"]);
+    let row = |k: &str, v: &str| {
+        let params: Vec<_> = ["upstream: 1", "spacing_m: 500", "rotor_m: 100", "ct: 0.8"]
+            .iter()
+            .filter(|p| !p.starts_with(k))
+            .map(|p| p.to_string())
+            .chain((!v.is_empty()).then(|| format!("{k}: {v}")))
+            .collect();
+        w(&params.join(", "))
+    };
+    for p in ["spacing_m: 500", "rotor_m: 100", "ct: 0.8", "wake_k: 0.075"] {
+        fails(&w(p), &[p.split(':').next().unwrap(), "upstream"]);
+    }
+    for k in ["spacing_m", "rotor_m", "ct"] {
+        fails(&row(k, ""), &[k, "required"]);
+    }
+    for v in ["0", "51", "1.5"] {
+        fails(&row("upstream", v), &["upstream", "1 to 50"]);
+    }
+    for k in ["spacing_m", "rotor_m", "wake_k"] {
+        fails(&row(k, "0"), &[k, "greater than 0"]);
+    }
+    for v in ["0", "1"] {
+        fails(&row("ct", v), &["ct", "below 1"]);
+    }
+    fails(&row("ct", "\"0.4+0.4\""), &["ct", "number"]);
+    passes(&row("upstream", "1"));
+    passes(&row("upstream", "50"));
 }

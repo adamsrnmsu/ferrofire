@@ -1,0 +1,18 @@
+name: water-network
+title: Water distribution network
+category: water
+form: diagram
+description: >-
+  A reservoir and a pump feed a looped grid of six junctions, with a tank on high ground and a valve in the middle
+  pipe. Signal blocks start the pump when the tank level is below 2 m and stop it at 3.5 m. A clock runs one day in
+  4 minutes through a demand pattern. The clock does not wrap: after one day the demand stays at its last value.
+  All numbers are chosen, not measured.
+source:
+  citation: "Written for this repository; pipe, pump, tank and demand numbers are chosen, no downloaded data and no EPANET data."
+  url: https://github.com/adamsrnmsu/ferrofire
+  licence: MIT
+try_first:
+  - "Plot demand.factor, tank.level and pump.flow: the pump stops when the tank reaches 3.5 m and starts again below 2 m."
+  - "Write valve.open=0 and watch j5.pressure fall as the flow to j5 has to go round the loop."
+files:
+  - {from: water-network.yaml, as: "{name}.yaml"}

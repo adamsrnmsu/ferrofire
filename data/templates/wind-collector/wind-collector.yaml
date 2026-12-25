@@ -1,0 +1,99 @@
+# A wind farm collector network: a 138 kV grid (slack), one step-up transformer to a 34.5 kV collector bus, and two
+# strings of three turbines (2 MW each behind a 2.2 MVA inverter, 80 m rotor, 400 m apart, ct 0.8) joined by lines.
+# Every number is chosen, not measured or downloaded: the transformer and line r, x (pu on 100 MVA) and ratings, the
+# turbine's power curve (cut-in 3, rated 12, cut-out 25 m/s, a textbook shape) and the 24 hour wind in `weather`.
+# The wake factor is the `wind_turbine` block's (Jensen, see docs/studio.md, IBR blocks).
+# The clock does not wrap and lookup1d holds its ends: after hour 24 the wind stays at the last value.
+# Outputs: env.hour, env.v (m/s), a1.p to b3.p (MW) and grid.p (MW, negative when the grid takes power).
+version: 2
+dt: 0.1
+blocks:
+  # ---- grid, step-up transformer, collector bus ----
+  - {id: grid, type: generator, params: {pg: 0, vg: 1.0, qmax: 20, qmin: -20, pmax: 20, pmin: -20}, at: [0, 0]}
+  - {id: b_grid, type: bus, params: {number: 1, type: slack, base_kv: 138}, at: [200, 0]}
+  - {id: xfmr, type: transformer, params: {r: 0.02, x: 0.5, rate: 20}, at: [480, 0]}
+  - {id: b_coll, type: bus, params: {number: 2, type: pq, base_kv: 34.5}, at: [680, 0]}
+  # ---- weather: hours since the start (1 h per 10 s), then the wind of one day ----
+  - {id: one, type: constant, params: {value: 1}, at: [0, 200]}
+  - {id: clock, type: integrator, params: {k: 0.1, init: 0}, at: [220, 200]}
+  - {id: weather, type: lookup1d, params: {x: [0, 3, 6, 9, 12, 15, 18, 21, 24], y: [8, 7, 6, 8, 10, 13, 11, 9, 8]}, at: [440, 200]}
+  - {id: o_hour, type: output, params: {tag: env.hour}, at: [220, 300]}
+  - {id: o_v, type: output, params: {tag: env.v}, at: [440, 300]}
+  # ---- string a: turbine 1 is in front, 2 and 3 stand in its wake ----
+  - {id: line_a1, type: line, params: {r: 0.004, x: 0.006, rate: 10}, at: [1000, -100]}
+  - {id: b_a1, type: bus, params: {number: 3, type: pq, base_kv: 34.5}, at: [1120, 0]}
+  - {id: inv_a1, type: inverter, params: {mbase: 2.2}, at: [1220, 80]}
+  - {id: wt_a1, type: wind_turbine, params: {cut_in: 3, rated_speed: 12, p_rated_mw: 2, cut_out: 25}, at: [1220, 180]}
+  - {id: o_a1, type: output, params: {tag: a1.p}, at: [1220, 280]}
+  - {id: line_a2, type: line, params: {r: 0.004, x: 0.006, rate: 10}, at: [1400, -100]}
+  - {id: b_a2, type: bus, params: {number: 4, type: pq, base_kv: 34.5}, at: [1520, 0]}
+  - {id: inv_a2, type: inverter, params: {mbase: 2.2}, at: [1620, 80]}
+  - {id: wt_a2, type: wind_turbine, params: {cut_in: 3, rated_speed: 12, p_rated_mw: 2, cut_out: 25, upstream: 1, spacing_m: 400, rotor_m: 80, ct: 0.8}, at: [1620, 180]}
+  - {id: o_a2, type: output, params: {tag: a2.p}, at: [1620, 280]}
+  - {id: line_a3, type: line, params: {r: 0.004, x: 0.006, rate: 10}, at: [1800, -100]}
+  - {id: b_a3, type: bus, params: {number: 5, type: pq, base_kv: 34.5}, at: [1920, 0]}
+  - {id: inv_a3, type: inverter, params: {mbase: 2.2}, at: [2020, 80]}
+  - {id: wt_a3, type: wind_turbine, params: {cut_in: 3, rated_speed: 12, p_rated_mw: 2, cut_out: 25, upstream: 2, spacing_m: 400, rotor_m: 80, ct: 0.8}, at: [2020, 180]}
+  - {id: o_a3, type: output, params: {tag: a3.p}, at: [2020, 280]}
+  # ---- string b: turbine 1 is in front, 2 and 3 stand in its wake ----
+  - {id: line_b1, type: line, params: {r: 0.004, x: 0.006, rate: 10}, at: [1000, 340]}
+  - {id: b_b1, type: bus, params: {number: 6, type: pq, base_kv: 34.5}, at: [1120, 440]}
+  - {id: inv_b1, type: inverter, params: {mbase: 2.2}, at: [1220, 520]}
+  - {id: wt_b1, type: wind_turbine, params: {cut_in: 3, rated_speed: 12, p_rated_mw: 2, cut_out: 25}, at: [1220, 620]}
+  - {id: o_b1, type: output, params: {tag: b1.p}, at: [1220, 720]}
+  - {id: line_b2, type: line, params: {r: 0.004, x: 0.006, rate: 10}, at: [1400, 340]}
+  - {id: b_b2, type: bus, params: {number: 7, type: pq, base_kv: 34.5}, at: [1520, 440]}
+  - {id: inv_b2, type: inverter, params: {mbase: 2.2}, at: [1620, 520]}
+  - {id: wt_b2, type: wind_turbine, params: {cut_in: 3, rated_speed: 12, p_rated_mw: 2, cut_out: 25, upstream: 1, spacing_m: 400, rotor_m: 80, ct: 0.8}, at: [1620, 620]}
+  - {id: o_b2, type: output, params: {tag: b2.p}, at: [1620, 720]}
+  - {id: line_b3, type: line, params: {r: 0.004, x: 0.006, rate: 10}, at: [1800, 340]}
+  - {id: b_b3, type: bus, params: {number: 8, type: pq, base_kv: 34.5}, at: [1920, 440]}
+  - {id: inv_b3, type: inverter, params: {mbase: 2.2}, at: [2020, 520]}
+  - {id: wt_b3, type: wind_turbine, params: {cut_in: 3, rated_speed: 12, p_rated_mw: 2, cut_out: 25, upstream: 2, spacing_m: 400, rotor_m: 80, ct: 0.8}, at: [2020, 620]}
+  - {id: o_b3, type: output, params: {tag: b3.p}, at: [2020, 720]}
+  - {id: o_grid, type: output, params: {tag: grid.p}, at: [0, 100]}
+wires:
+  - {from: grid.t, to: b_grid.t}
+  - {from: b_grid.t, to: xfmr.a}
+  - {from: xfmr.b, to: b_coll.t}
+  - {from: one.out, to: clock.in}
+  - {from: clock.out, to: weather.in}
+  - {from: clock.out, to: o_hour.in}
+  - {from: weather.out, to: o_v.in}
+  - {from: b_coll.t, to: line_a1.a}
+  - {from: line_a1.b, to: b_a1.t}
+  - {from: weather.out, to: wt_a1.v}
+  - {from: wt_a1.p_dc, to: inv_a1.p_dc}
+  - {from: inv_a1.t, to: b_a1.t}
+  - {from: inv_a1.p, to: o_a1.in}
+  - {from: b_a1.t, to: line_a2.a}
+  - {from: line_a2.b, to: b_a2.t}
+  - {from: weather.out, to: wt_a2.v}
+  - {from: wt_a2.p_dc, to: inv_a2.p_dc}
+  - {from: inv_a2.t, to: b_a2.t}
+  - {from: inv_a2.p, to: o_a2.in}
+  - {from: b_a2.t, to: line_a3.a}
+  - {from: line_a3.b, to: b_a3.t}
+  - {from: weather.out, to: wt_a3.v}
+  - {from: wt_a3.p_dc, to: inv_a3.p_dc}
+  - {from: inv_a3.t, to: b_a3.t}
+  - {from: inv_a3.p, to: o_a3.in}
+  - {from: b_coll.t, to: line_b1.a}
+  - {from: line_b1.b, to: b_b1.t}
+  - {from: weather.out, to: wt_b1.v}
+  - {from: wt_b1.p_dc, to: inv_b1.p_dc}
+  - {from: inv_b1.t, to: b_b1.t}
+  - {from: inv_b1.p, to: o_b1.in}
+  - {from: b_b1.t, to: line_b2.a}
+  - {from: line_b2.b, to: b_b2.t}
+  - {from: weather.out, to: wt_b2.v}
+  - {from: wt_b2.p_dc, to: inv_b2.p_dc}
+  - {from: inv_b2.t, to: b_b2.t}
+  - {from: inv_b2.p, to: o_b2.in}
+  - {from: b_b2.t, to: line_b3.a}
+  - {from: line_b3.b, to: b_b3.t}
+  - {from: weather.out, to: wt_b3.v}
+  - {from: wt_b3.p_dc, to: inv_b3.p_dc}
+  - {from: inv_b3.t, to: b_b3.t}
+  - {from: inv_b3.p, to: o_b3.in}
+  - {from: grid.p, to: o_grid.in}

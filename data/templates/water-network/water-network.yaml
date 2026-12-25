@@ -1,0 +1,105 @@
+# A small water distribution network: a reservoir and a pump feed a looped grid of six junctions, two loops.
+#
+#   source -- pump -- j1 -- j2 -- j3 -- tank (high ground)
+#                      |     |     |
+#                      |   valve   |
+#                      j4 -- j5 -- j6
+#
+# Every number is chosen, not measured or downloaded. No EPANET data.
+# Pump control: it starts when tank.level is below 2 m, stops at 3.5 m and holds its state between them (unit_delay).
+# Demand: a clock (1 h per 10 s) reads one day's factor from `pattern`; each gain is a junction's base demand in m3/s.
+# The clock does not wrap and lookup1d holds its ends: after hour 24 the factor stays at the last value.
+# Outputs: demand.hour, demand.factor, pump.on, pump.flow (m3/s), tank.level (m), j5.pressure (m of water).
+version: 2
+dt: 0.1
+blocks:
+  # ---- pump control ----
+  - {id: on_level, type: constant, params: {value: 2}, at: [0, -340]}
+  - {id: off_level, type: constant, params: {value: 3.5}, at: [0, -180]}
+  - {id: low, type: compare, params: {op: "<"}, at: [220, -340]}
+  - {id: below_off, type: compare, params: {op: "<"}, at: [220, -180]}
+  - {id: was_on, type: unit_delay, params: {init: 1}, at: [220, -60]}
+  - {id: hold, type: and, params: {n: 2}, at: [440, -180]}
+  - {id: run, type: or, params: {n: 2}, at: [660, -340]}
+  - {id: o_on, type: output, params: {tag: pump.on, kind: binary}, at: [880, -340]}
+  # ---- network ----
+  - {id: source, type: reservoir, params: {head: 10}, at: [0, 100]}
+  - {id: pump, type: pump, params: {shutoff_head: 60, rated_head: 45, rated_flow: 0.1}, at: [220, 100]}
+  - {id: j1, type: junction, params: {elev: 5}, at: [440, 100]}
+  - {id: p12, type: pipe, params: {length: 300, diameter: 0.3, c: 120}, at: [660, 100]}
+  - {id: j2, type: junction, params: {elev: 6}, at: [880, 100]}
+  - {id: p23, type: pipe, params: {length: 300, diameter: 0.25, c: 120}, at: [1100, 100]}
+  - {id: j3, type: junction, params: {elev: 8}, at: [1320, 100]}
+  - {id: p3t, type: pipe, params: {length: 400, diameter: 0.3, c: 120}, at: [1540, 100]}
+  - {id: tank, type: tank, params: {area: 3, depth: 5, init: 2.5, elev: 45}, at: [1760, 100]}
+  - {id: p14, type: pipe, params: {length: 250, diameter: 0.25, c: 110}, at: [440, 300]}
+  - {id: valve, type: valve, params: {cv: 0.05, stroke_s: 10, init: 1}, at: [880, 300]}
+  - {id: p36, type: pipe, params: {length: 250, diameter: 0.2, c: 110}, at: [1320, 300]}
+  - {id: j4, type: junction, params: {elev: 5}, at: [440, 500]}
+  - {id: p45, type: pipe, params: {length: 300, diameter: 0.2, c: 110}, at: [660, 500]}
+  - {id: j5, type: junction, params: {elev: 7}, at: [880, 500]}
+  - {id: p56, type: pipe, params: {length: 300, diameter: 0.15, c: 110}, at: [1100, 500]}
+  - {id: j6, type: junction, params: {elev: 9}, at: [1320, 500]}
+  - {id: valve_open, type: input, params: {tag: valve.open, kind: analog, default: 1, min: 0, max: 1}, at: [660, 300]}
+  - {id: o_level, type: output, params: {tag: tank.level}, at: [1980, 100]}
+  - {id: o_flow, type: output, params: {tag: pump.flow}, at: [220, 300]}
+  - {id: o_p5, type: output, params: {tag: j5.pressure}, at: [1100, 640]}
+  # ---- demand pattern ----
+  - {id: one, type: constant, params: {value: 1}, at: [0, 860]}
+  - {id: clock, type: integrator, params: {k: 0.1, init: 0}, at: [220, 860]}
+  - {id: pattern, type: lookup1d, params: {x: [0, 3, 6, 9, 12, 15, 18, 21, 24], y: [0.5, 0.4, 1.2, 1.5, 1.2, 1.0, 1.4, 0.9, 0.5]}, at: [440, 860]}
+  - {id: d2, type: gain, params: {gain: 0.01}, at: [880, 760]}
+  - {id: d3, type: gain, params: {gain: 0.008}, at: [1320, 760]}
+  - {id: d4, type: gain, params: {gain: 0.012}, at: [660, 860]}
+  - {id: d5, type: gain, params: {gain: 0.015}, at: [880, 860]}
+  - {id: d6, type: gain, params: {gain: 0.01}, at: [1320, 860]}
+  - {id: o_hour, type: output, params: {tag: demand.hour}, at: [220, 980]}
+  - {id: o_factor, type: output, params: {tag: demand.factor}, at: [440, 980]}
+wires:
+  - {from: source.w, to: pump.a}
+  - {from: pump.b, to: j1.w}
+  - {from: p12.a, to: j1.w}
+  - {from: p12.b, to: j2.w}
+  - {from: p23.a, to: j2.w}
+  - {from: p23.b, to: j3.w}
+  - {from: p3t.a, to: j3.w}
+  - {from: p3t.b, to: tank.w}
+  - {from: p14.a, to: j1.w}
+  - {from: p14.b, to: j4.w}
+  - {from: valve.a, to: j2.w}
+  - {from: valve.b, to: j5.w}
+  - {from: p36.a, to: j3.w}
+  - {from: p36.b, to: j6.w}
+  - {from: p45.a, to: j4.w}
+  - {from: p45.b, to: j5.w}
+  - {from: p56.a, to: j5.w}
+  - {from: p56.b, to: j6.w}
+  - {from: valve_open.out, to: valve.cmd}
+  - {from: tank.level, to: low.in1}
+  - {from: on_level.out, to: low.in2}
+  - {from: tank.level, to: below_off.in1}
+  - {from: off_level.out, to: below_off.in2}
+  - {from: was_on.out, to: hold.in1}
+  - {from: below_off.out, to: hold.in2}
+  - {from: low.out, to: run.in1}
+  - {from: hold.out, to: run.in2}
+  - {from: run.out, to: was_on.in}
+  - {from: run.out, to: pump.speed}
+  - {from: run.out, to: o_on.in}
+  - {from: tank.level, to: o_level.in}
+  - {from: pump.flow, to: o_flow.in}
+  - {from: j5.pressure, to: o_p5.in}
+  - {from: one.out, to: clock.in}
+  - {from: clock.out, to: pattern.in}
+  - {from: pattern.out, to: d2.in}
+  - {from: pattern.out, to: d3.in}
+  - {from: pattern.out, to: d4.in}
+  - {from: pattern.out, to: d5.in}
+  - {from: pattern.out, to: d6.in}
+  - {from: d2.out, to: j2.demand}
+  - {from: d3.out, to: j3.demand}
+  - {from: d4.out, to: j4.demand}
+  - {from: d5.out, to: j5.demand}
+  - {from: d6.out, to: j6.demand}
+  - {from: clock.out, to: o_hour.in}
+  - {from: pattern.out, to: o_factor.in}

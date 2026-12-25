@@ -150,6 +150,14 @@ const TABLE: &[Row] = &[
         )],
     ),
     (
+        "wind-collector",
+        include_str!("../data/templates/wind-collector/template.yaml"),
+        &[(
+            "wind-collector.yaml",
+            include_str!("../data/templates/wind-collector/wind-collector.yaml"),
+        )],
+    ),
+    (
         "lock-and-dam",
         include_str!("../data/templates/lock-and-dam/template.yaml"),
         &[(
@@ -163,6 +171,14 @@ const TABLE: &[Row] = &[
         &[(
             "../../models/pump-station.yaml",
             include_str!("../data/models/pump-station.yaml"),
+        )],
+    ),
+    (
+        "water-network",
+        include_str!("../data/templates/water-network/template.yaml"),
+        &[(
+            "water-network.yaml",
+            include_str!("../data/templates/water-network/water-network.yaml"),
         )],
     ),
     (
