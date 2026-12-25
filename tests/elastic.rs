@@ -539,6 +539,10 @@ fn groundtruth_reports_bad_invocations() {
     std::fs::remove_file(ini).ok();
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: writes /var/run and /var/log, which need root"
+)]
 #[test]
 fn groundtruth_daemon_verbs_pidfile_and_stream() {
     let es = FakeEs::ok();

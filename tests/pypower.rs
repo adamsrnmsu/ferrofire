@@ -182,6 +182,10 @@ fn req(ep: &str, m: &str) -> String {
         .to_string()
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: writes /var/run and /var/log, which need root"
+)]
 #[test]
 fn daemon_verbs_pidfile_logs_and_feed() {
     let dir = std::env::temp_dir().join(format!("ff-pyp-{}", std::process::id()));

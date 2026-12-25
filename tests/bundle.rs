@@ -57,6 +57,10 @@ fn bundle(name: &str, m: &Path) -> PathBuf {
     out
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn bundle_round_trip() {
     let out = bundle("round", &model("ieee9.yaml"));
@@ -82,6 +86,10 @@ fn bundle_round_trip() {
     );
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn case_files_travel_with_the_model() {
     let d = tmp("case");
@@ -174,6 +182,10 @@ fn stop(mut c: Child) {
     c.wait().unwrap();
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn bundled_provider_serves_model() {
     let exe = bundle("serve", &model("ieee9.yaml"));
@@ -221,6 +233,10 @@ fn bundled_provider_serves_model() {
     );
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn subcommand_wins() {
     let exe = bundle("sub", &model("ieee9.yaml"));
@@ -241,6 +257,10 @@ fn subcommand_wins() {
     );
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn version_flag_is_the_clis() {
     let exe = bundle("ver", &model("ieee9.yaml"));
@@ -248,6 +268,10 @@ fn version_flag_is_the_clis() {
     assert!(o.status.success() && String::from_utf8_lossy(&o.stdout).contains("ferrofire"));
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn wrong_arch_refused() {
     let out = tmp("arch").join("p");
@@ -290,6 +314,10 @@ fn bad_model_is_not_bundled() {
     assert!(!out.exists());
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn tampered_bundle_refuses_to_start() {
     let exe = bundle("tamper", &model("ieee9.yaml"));
@@ -315,6 +343,10 @@ fn tampered_bundle_refuses_to_start() {
     assert!(embedded(&p).unwrap_err().contains("payload bytes"));
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn bundle_carries_bench_and_warns_on_another_host() {
     let d = tmp("bench");
@@ -411,6 +443,10 @@ fn bundle_carries_bench_and_warns_on_another_host() {
     assert!(e.contains("report.json"), "{e}");
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn bundle_carries_the_feeder() {
     let d = tmp("feeder");
@@ -446,6 +482,10 @@ fn bundle_carries_the_feeder() {
     assert!(!d.join("o2").exists());
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn bundle_carries_a_diagrams_feeder_file() {
     let d = tmp("feeder-diagram");
@@ -469,6 +509,10 @@ fn bundle_carries_a_diagrams_feeder_file() {
     assert!(m.tags().any(|(t, _)| t == "bus_634.voltage_mag_p1"));
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn ibr_plant_bundles() {
     let out = bundle("ibr", &model("ibr-plant.yaml"));

@@ -451,6 +451,10 @@ async fn explain_endpoint() {
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[tokio::test]
 async fn bundle_then_download() {
     let (app, _, d) = app("bundle");
@@ -1710,19 +1714,24 @@ async fn a_run_only_model_bundles_and_explains() {
         Some(json!({"name": "boat"})),
     )
     .await;
-    let arch = host_arch();
-    let (s, v) = call(
-        &app,
-        "POST",
-        "/api/diagrams/boat/bundle",
-        Some(json!({"arch": arch})),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK, "{v}");
-    let out = d.join("bundles").join(format!("boat-{arch}"));
-    let b = ferrofire::bundle::embedded(&out).unwrap().unwrap();
-    assert_eq!(b.files[0].0, "boat.yaml");
-    assert_eq!(b.files[0].1, std::fs::read(d.join("boat.yaml")).unwrap());
+    // a bundle needs a Linux (ELF) base, which a Mac's own executable is not
+    if cfg!(target_os = "linux") {
+        let arch = host_arch();
+        let (s, v) = call(
+            &app,
+            "POST",
+            "/api/diagrams/boat/bundle",
+            Some(json!({"arch": arch})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let out = d.join("bundles").join(format!("boat-{arch}"));
+        let b = ferrofire::bundle::embedded(&out).unwrap().unwrap();
+        assert_eq!(b.files[0].0, "boat.yaml");
+        assert_eq!(b.files[0].1, std::fs::read(d.join("boat.yaml")).unwrap());
+    } else {
+        eprintln!("SKIPPED the bundle part: a bundle needs a Linux (ELF) base");
+    }
     let (s, v) = call(
         &app,
         "GET",

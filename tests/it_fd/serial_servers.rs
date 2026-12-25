@@ -23,6 +23,10 @@ async fn reads(cmdif: u16, cmd: &str, want: &str) {
     assert_eq!(shown(&command(cmdif, cmd).await), want, "{cmd}");
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_modbus_server_answers_mbap_on_a_serial_port() {
     let ((path, port), cmdif) = (pty_from().await, free_port());
@@ -48,6 +52,10 @@ async fn the_modbus_server_answers_mbap_on_a_serial_port() {
     reads(cmdif, "READ=load-power", "ACK=load-power:-248.523697\\x00").await;
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_dnp3_outstation_answers_on_a_serial_port() {
     let ((path, port), cmdif) = (pty_from().await, free_port());
@@ -115,6 +123,10 @@ impl Drop for LateLink {
     }
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_modbus_server_waits_for_a_serial_port_that_appears_later() {
     let ((pty, port), cmdif) = (pty_from().await, free_port());
@@ -133,6 +145,10 @@ async fn the_modbus_server_waits_for_a_serial_port_that_appears_later() {
     reads(cmdif, "READ=gen-status", "ACK=gen-status:false\\x00").await;
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_dnp3_outstation_waits_for_a_serial_port_that_appears_later() {
     let ((pty, port), cmdif) = (pty_from().await, free_port());

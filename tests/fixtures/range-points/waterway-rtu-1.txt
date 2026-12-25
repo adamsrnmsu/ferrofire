@@ -1,6 +1,6 @@
 # Expected points, built by hand from the SCEPTRE app source, not by running it.
 # Source: ~/git/sceptre-phenix-apps src/python/phenix_apps/apps/sceptre/configs/{infrastructures.yaml,configs.py,registers.py}
-# at commit 6e287f7, plus the `alert` device type from commit d3ea74a.
+# at commit c5944aa (sandialabs/sceptre-phenix-apps#245, which added the `alert` device type).
 # Line: host protocol regtype address name
 rtu-1 dnp3 analog-input 0 lowerwater.height
 rtu-1 dnp3 analog-input 1 lock.height

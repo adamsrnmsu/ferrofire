@@ -12,6 +12,10 @@ use iec61850_rs::client::Client;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: accept with no descriptor left closes the pending connection"
+)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_listener_survives_running_out_of_descriptors() {
     let port = free_port();

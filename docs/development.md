@@ -41,8 +41,9 @@ How each component and protocol is tested, against what, and where the gaps are:
 A fuzz crash is written to `fuzz/artifacts/<target>/`; each one becomes a regression test in `tests/robust.rs` before the fix.
 
 Most `tests/*.rs` files are modules of a `tests/it_*/main.rs`, so that a few binaries link in place of about 100. `make test-one T=<file>`
-finds the right binary. Add a new file to one of these: `it_misc` and `it_proto` also run on macOS, `it_fd`, `it_studio` and `it_power` run on
-Linux only. Give a file its own `[[test]]` in `Cargo.toml` only when it needs its own process (see the comment there).
+finds the right binary. Add a new file to one of these: CI also runs `it_misc`, `it_proto` and `it_fd` on macOS, `it_studio` and `it_power` on
+Linux only. On a Mac, run `make golden` before the tests that read `target/golden`. Off Linux, the MQTT tests skip
+without `mosquitto` on PATH. A test that needs Linux is marked ignored on macOS, with the reason. Give a file its own `[[test]]` in `Cargo.toml` only when it needs its own process (see the comment there).
 A test fails when a file is in neither place.
 
 `make mutate` runs each mutant's `cargo test` under `timeout` (`MUTATE_TIMEOUT`, default 1200 s), so a stalled test binary cannot hang the run.

@@ -180,6 +180,10 @@ fn waits_for_stable_firmware() {
     assert!(!w.marker().contains("half"), "{}", w.marker());
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: posix_spawn hands a file it cannot execute to /bin/sh"
+)]
 #[test]
 fn survives_garbage_firmware_then_recovers() {
     let junk: Vec<u8> = (0..4096u32)

@@ -1,4 +1,4 @@
-//! Field device protocol and monitor tests that run on Linux only, in one binary that links once.
+//! Field device protocol and monitor tests, in one binary that links once. A test that needs Linux is ignored on macOS.
 //! `make test-one T=<file>` runs one of them.
 
 #[path = "../common/mod.rs"]
@@ -38,7 +38,5 @@ mod top;
 mod top_fd;
 #[path = "../top_idle.rs"]
 mod top_idle;
-#[path = "../top_late.rs"]
-mod top_late;
 #[path = "../watch.rs"]
 mod watch;

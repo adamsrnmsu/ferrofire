@@ -167,6 +167,10 @@ fn ok(m: &mut Model) -> f64 {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 async fn setup_then_one_line_per_changed_channel() {
     let peer = Peer::new();
     let (mut m, mut sent) = running(&peer);
@@ -201,6 +205,10 @@ async fn setup_then_one_line_per_changed_channel() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 async fn changed_values_are_looked_for_every_period() {
     let peer = Peer::new();
     let y = yaml(&peer.path).replace("period_ms: 10", "period_ms: 1500");
@@ -221,6 +229,10 @@ async fn changed_values_are_looked_for_every_period() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 async fn disarm_zeroes_and_ends_all_setup() {
     let mut peer = Peer::new();
     let (mut m, sent) = running(&peer);
@@ -239,6 +251,10 @@ async fn disarm_zeroes_and_ends_all_setup() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 async fn a_stop_zeroes() {
     let peer = Peer::new();
     let (mut m, sent) = running(&peer);
@@ -247,6 +263,10 @@ async fn a_stop_zeroes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 async fn a_disarm_before_the_port_is_there_sends_only_zero() {
     let peer = Peer::new();
     let link = std::env::temp_dir().join(format!("ff-ams-{}", std::process::id()));
@@ -270,6 +290,10 @@ async fn a_disarm_before_the_port_is_there_sends_only_zero() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 async fn a_disarm_during_a_backoff_is_written_at_once() {
     let mut peer = Peer::new();
     let (mut m, sent) = running(&peer);
@@ -283,6 +307,10 @@ async fn a_disarm_during_a_backoff_is_written_at_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 async fn errors_from_the_ams_and_a_dead_line() {
     let mut peer = Peer::new();
     let (mut m, mut sent) = running(&peer);
@@ -327,6 +355,10 @@ async fn errors_from_the_ams_and_a_dead_line() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 async fn without_enable_hardware_or_as_a_check_nothing_is_written() {
     let peer = Peer::new();
     let mut m = model(&peer.path);
@@ -538,6 +570,10 @@ fn two_blocks_on_one_port_do_not_load() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 async fn a_diagram_drives_the_ams() {
     let peer = Peer::new();
     let mut m = Model::load(&diagram(&peer.path)).unwrap();
@@ -552,6 +588,10 @@ async fn a_diagram_drives_the_ams() {
 
 #[cfg(feature = "studio")]
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 async fn the_studio_check_opens_the_port_and_writes_nothing() {
     let peer = Peer::new();
     let dir = std::env::temp_dir();

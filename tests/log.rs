@@ -148,8 +148,10 @@ fn a_relative_file_resolves_against_the_clients_directory_and_no_process_is_an_e
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    // the real path: macOS's temp dir is behind the /var -> /private/var link
+    let dir = a.dir.canonicalize().unwrap();
     assert!(
-        out.contains(&format!("logging to {}/rel.log", a.dir.display())),
+        out.contains(&format!("logging to {}/rel.log", dir.display())),
         "{out}"
     );
     // no socket anywhere: a clear error

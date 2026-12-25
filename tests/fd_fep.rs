@@ -933,7 +933,11 @@ async fn outputs_changed_in_one_cycle_go_down_as_one_fc16_and_fall_back_on_excep
         requests(&t, 6).len() >= 2
     })
     .await;
-    assert!(near(rtu.store.get_f64("setpoint"), 100.0) && near(rtu.store.get_f64("spare"), 200.0));
+    // the tap sees a request before the RTU has stored it
+    until("both values on the RTU", S(3), || {
+        near(rtu.store.get_f64("setpoint"), 100.0) && near(rtu.store.get_f64("spare"), 200.0)
+    })
+    .await;
     let multi = requests(&t, 16);
     // merged first: 40000 x3, 100.0 / 200.0 / 300.0 over 0..1000 as registers; refused (the RTU lacks 40002), then alone
     assert_eq!(multi.len(), 1, "{multi:?}");

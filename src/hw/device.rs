@@ -806,6 +806,8 @@ mod tests {
     struct Stub {
         port: u16,
         log: Arc<Mutex<Vec<Vec<u8>>>>,
+        /// When each logged request arrived, with its function code.
+        at: Arc<Mutex<Vec<(u8, Instant)>>>,
         accepts: Arc<std::sync::atomic::AtomicUsize>,
         stop: Arc<std::sync::atomic::AtomicBool>,
         thread: Option<JoinHandle<()>>,
@@ -822,6 +824,8 @@ mod tests {
             let accepts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let (lg, ac, st) = (log.clone(), accepts.clone(), stop.clone());
+            let at = Arc::new(Mutex::new(vec![]));
+            let when = at.clone();
             let thread = std::thread::spawn(move || {
                 while !st.load(SeqCst) {
                     let Ok((mut c, _)) = l.accept() else {
@@ -845,6 +849,7 @@ mod tests {
                         {
                             let n = 6 + usize::from(u16::from_be_bytes([buf[4], buf[5]]));
                             let req: Vec<u8> = buf.drain(..n).collect();
+                            when.lock().unwrap().push((req[7], Instant::now()));
                             lg.lock().unwrap().push(req.clone());
                             if let Some(pdu) = answer(&req) {
                                 let mut r = req[..4].to_vec();
@@ -860,6 +865,7 @@ mod tests {
             Stub {
                 port,
                 log,
+                at,
                 accepts,
                 stop,
                 thread: Some(thread),
@@ -897,6 +903,24 @@ mod tests {
                 .iter()
                 .filter(|r| matches!(r[7], 5 | 6 | 16))
                 .count()
+        }
+
+        /// Wait for `n` requests with a function code in `fc` and return when each arrived; the 30 s bound only turns a hang
+        /// into a failure.
+        fn arrivals(&self, fc: &[u8], n: usize) -> Vec<Instant> {
+            let end = Instant::now() + MS(30_000);
+            loop {
+                let at: Vec<Instant> = (self.at.lock().unwrap().iter())
+                    .filter(|(f, _)| fc.contains(f))
+                    .map(|&(_, t)| t)
+                    .take(n)
+                    .collect();
+                if at.len() == n {
+                    return at;
+                }
+                assert!(Instant::now() < end, "never reached {n}");
+                std::thread::sleep(MS(2));
+            }
         }
 
         fn accepts(&self) -> usize {
@@ -1373,14 +1397,14 @@ mod tests {
         sp.watchdog = true;
         let d = Device::spawn(sp);
         d.put(&[3.0]);
-        std::thread::sleep(MS(1500));
-        let (w, polls) = (
-            stub.writes(),
-            stub.requests().iter().filter(|r| r[7] == 3).count(),
-        );
+        let at = stub.arrivals(&[5, 6, 16], 5);
+        let polls = stub.requests().iter().filter(|r| r[7] == 3).count();
         drop(d);
-        // a put is taken up at a pass (0 or 600 ms), then a write at each 200 ms: 5 or 8 by 1500 ms
-        assert!((5..=8).contains(&w), "{w} writes in 1500 ms at period 600");
+        // a slow machine only stretches the gaps: the shortest one shows the 200 ms rewrite, and the span shows that the
+        // rewrites are not a busy loop
+        let gap = at.windows(2).map(|w| w[1] - w[0]).min().unwrap();
+        assert!(gap < MS(300), "{gap:?} between writes at period 600");
+        assert!(at[4] - at[0] > MS(600), "{:?} for 5 writes", at[4] - at[0]);
         assert_eq!(polls, 0, "no inputs, no polls");
     }
 
@@ -1428,17 +1452,16 @@ mod tests {
             ],
         );
         sp.period_ms = 50;
+        let t = Instant::now();
         let d = Device::spawn(sp);
-        std::thread::sleep(MS(430));
-        let polls = stub.requests().iter().filter(|r| r[7] == 3).count();
-        assert!(
-            (6..=10).contains(&polls),
-            "{polls} polls in 430 ms at 50 ms"
-        );
+        let at = stub.arrivals(&[3], 6);
+        // five periods lie between the first poll and the sixth; a slow machine only takes longer, so the shortest gap
+        // shows the period
+        assert!(at[5] - t >= MS(250), "6 polls in {:?} at 50 ms", at[5] - t);
+        let gap = at.windows(2).map(|w| w[1] - w[0]).min().unwrap();
+        assert!(gap < MS(150), "{gap:?} between polls at period 50");
         d.put(&[1.0]);
-        std::thread::sleep(MS(120));
-        let before = stub.writes();
-        assert!(before >= 1);
+        stub.arrivals(&[5, 6, 16], 1);
         // a long period: disarm must not sit out the rest of it
         drop(d);
         let mut sp = spec(stub.endpoint(), vec![out(Table::Holding, 5, Ty::U16, 9.0)]);

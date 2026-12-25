@@ -18,6 +18,14 @@ of the routine any more; the target and the dated records below stay.
 Thresholds are fixed in the `Makefile` (`CRAP_MAX := 9.99`, `DRY_MIN := 0.8`) and were not relaxed to pass. Nothing is
 excluded: tests (`tests/`, `mod tests`) are the only code the tools skip, as ub-mode allows.
 
+The coverage file that `make crap` writes (`target/coverage/rust/lcov.info`) does not count the patched crates in
+`third_party/`. `cargo llvm-cov` (0.9.4 when this was checked) sets `RUSTC_WRAPPER` and instruments workspace members, and
+also any crate whose name matches one of their targets. The patched OPC UA crate has the library name `opcua_server`. It was
+counted only while ferrofire had a test binary of that name (`tests/opcua_server.rs`, moved into `it_fd` in #153). So a zero or a
+missing file there does not show that the tests skip that code. The CRAP gate does not change, because crapper reads `src` only.
+To count these crates, run `cargo llvm-cov` with `--no-rustc-wrapper`, which builds with the instrumentation flag in
+`RUSTFLAGS` instead.
+
 ## Before (commit 960db25, 146 functions)
 
 | Gate | Result |

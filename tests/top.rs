@@ -1,6 +1,7 @@
 //! `ferrofire top --once` against the real binary: a local `ferrofire run` over its control socket, the datagram
 //! stream, and a replayed `probe record` CSV.
 
+use crate::common::group;
 use crate::common::ports;
 use ports::free_port;
 use std::process::{Child, Command, Output, Stdio};
@@ -100,7 +101,7 @@ fn a_running_process_streams_its_tags_over_the_control_socket() {
 
 #[test]
 fn a_datagram_stream_fills_the_table_from_any_host() {
-    let listen = format!("udp://239.0.0.8:{}", free_port());
+    let listen = format!("udp://{}:{}", group("239.0.0.8"), free_port());
     let r = spawn("stream", &listen);
     let out = top(
         &r.dir,
@@ -127,7 +128,7 @@ fn a_datagram_stream_fills_the_table_from_any_host() {
 /// dead-source error within a few seconds (it was 10 QUERY tries x 2 s = 20 s of nothing).
 #[test]
 fn a_silent_stream_with_a_stopped_provider_fails_fast() {
-    let listen = format!("udp://239.0.0.8:{}", free_port());
+    let listen = format!("udp://{}:{}", group("239.0.0.8"), free_port());
     let r = spawn("silent", &listen);
     // ferrofire-tzjd: kill() returns before the target has stopped (under load its threads ran on and answered the QUERY), so
     // wait for the stop to be reported; this also fails for a child that already exited.

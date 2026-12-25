@@ -81,7 +81,13 @@ and open <http://127.0.0.1:7654>.
 !!! note "Bundles for Linux from a Mac"
     The running executable on a Mac is not a Linux program, so `bundle` for a Linux target needs a Linux base. Pass `--base-aarch64` and
     `--base-x86-64` to the studio, or `--base` to `ferrofire bundle`, with the binary from a Linux archive. Without it,
-    `ferrofire bundle` stops with `base is not a little-endian ELF executable`. See [Bundles](bundles.md).
+    `ferrofire bundle` stops with `base is a macOS (Mach-O) executable`. The Bundle menu of the studio says the same for the
+    architecture of the Mac. For the other architecture, it reports that there is no base executable and names the flag to pass. See
+    [Bundles](bundles.md).
+
+!!! note "Multicast on one Mac"
+    To publish and subscribe on the same Mac, use `udp://127.0.0.1;239.0.0.1:40000` on both sides. With the default `*` interface,
+    a subscriber on the same Mac did not receive the updates.
 
 ## Nightly
 

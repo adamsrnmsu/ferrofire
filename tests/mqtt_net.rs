@@ -28,6 +28,16 @@ struct Broker {
     dir: PathBuf,
 }
 
+/// Off Linux (a Mac without `brew install mosquitto`) these tests skip; the ff-rust image has the broker, so Linux fails.
+fn no_mosquitto() -> bool {
+    let missing =
+        !cfg!(target_os = "linux") && Command::new("mosquitto").arg("-h").output().is_err();
+    if missing {
+        eprintln!("SKIPPED: mosquitto is not on PATH");
+    }
+    missing
+}
+
 impl Broker {
     fn start() -> Broker {
         Broker::on(free_port(), "")
@@ -212,6 +222,9 @@ use ferrofire::model::Value as V;
 
 #[tokio::test]
 async fn tags_are_published_retained_on_change_and_commands_reach_the_write_queue() {
+    if no_mosquitto() {
+        return;
+    }
     let b = Broker::start();
     let mut probe = Probe::on(b.port, &["ferrofire/rtu-1/#"]).await;
     let d = start(&config(b.port, ""));
@@ -249,6 +262,9 @@ async fn tags_are_published_retained_on_change_and_commands_reach_the_write_queu
 
 #[tokio::test]
 async fn a_clean_stop_says_offline_and_a_dropped_connection_makes_the_broker_send_the_will() {
+    if no_mosquitto() {
+        return;
+    }
     let b = Broker::start();
     let mut probe = Probe::on(b.port, &["ferrofire/rtu-1/status"]).await;
     let d = start(&config(b.port, ""));
@@ -280,6 +296,9 @@ async fn a_clean_stop_says_offline_and_a_dropped_connection_makes_the_broker_sen
 
 #[tokio::test]
 async fn it_connects_when_the_broker_appears_and_again_after_the_broker_restarts() {
+    if no_mosquitto() {
+        return;
+    }
     let port = free_port();
     let d = start(&config(port, ""));
     tokio::time::sleep(Duration::from_millis(1500)).await; // refused at least once
@@ -299,6 +318,9 @@ async fn it_connects_when_the_broker_appears_and_again_after_the_broker_restarts
 
 #[tokio::test]
 async fn a_retained_command_is_never_obeyed_not_even_on_every_reconnect() {
+    if no_mosquitto() {
+        return;
+    }
     let b = Broker::start();
     let filters = [
         "ferrofire/rtu-1/status",
@@ -373,6 +395,9 @@ fn mute_broker(connack: bool) -> u16 {
 
 #[tokio::test]
 async fn a_broker_that_stops_acknowledging_fills_the_queue_and_the_log_says_so_once_in_a_while() {
+    if no_mosquitto() {
+        return;
+    }
     let port = mute_broker(true);
     let log = std::env::temp_dir().join(format!("mqtt-net-queue-{}.log", std::process::id()));
     let xml = config(port, "")
@@ -404,6 +429,9 @@ async fn a_broker_that_stops_acknowledging_fills_the_queue_and_the_log_says_so_o
 
 #[tokio::test]
 async fn commands_sent_while_the_device_was_away_are_not_replayed_when_it_returns() {
+    if no_mosquitto() {
+        return;
+    }
     let b = Broker::start();
     let mut probe = Probe::on(
         b.port,
@@ -429,6 +457,9 @@ async fn commands_sent_while_the_device_was_away_are_not_replayed_when_it_return
 
 #[tokio::test]
 async fn it_stops_at_once_when_the_broker_never_answers_the_connect() {
+    if no_mosquitto() {
+        return;
+    }
     let d = start(&config(mute_broker(false), ""));
     tokio::time::sleep(Duration::from_millis(300)).await;
     d.stop.cancel();
@@ -440,6 +471,9 @@ async fn it_stops_at_once_when_the_broker_never_answers_the_connect() {
 
 #[tokio::test]
 async fn unreadable_tls_files_are_logged_and_retried_and_do_not_stop_the_device() {
+    if no_mosquitto() {
+        return;
+    }
     let log = std::env::temp_dir().join(format!("mqtt-net-tls-{}.log", std::process::id()));
     let xml = config(free_port(), "<tls-ca>/nonexistent/ca.pem</tls-ca>")
         .replace("tcp://", "ssl://")
@@ -478,6 +512,9 @@ fn is_nbirth(p: &[u8]) -> bool {
 
 #[tokio::test]
 async fn sparkplug_birth_data_commands_rebirth_and_death() {
+    if no_mosquitto() {
+        return;
+    }
     let b = Broker::start();
     let mut probe = Probe::on(b.port, &["spBv1.0/waterway/#"]).await;
     let d = start(&config(b.port, SPARKPLUG));
@@ -563,6 +600,9 @@ async fn sparkplug_birth_data_commands_rebirth_and_death() {
 
 #[tokio::test]
 async fn a_lost_sparkplug_session_dies_with_its_bdseq_and_the_next_one_counts_on() {
+    if no_mosquitto() {
+        return;
+    }
     let b = Broker::start();
     let mut probe = Probe::on(b.port, &["spBv1.0/waterway/#"]).await;
     let d = start(&config(b.port, SPARKPLUG));
@@ -692,6 +732,9 @@ fn pki(dir: &Path) {
 
 #[tokio::test]
 async fn tls_with_a_client_certificate_and_a_password() {
+    if no_mosquitto() {
+        return;
+    }
     let dir = std::env::temp_dir().join(format!("mqtt-pki-{}", std::process::id()));
     pki(&dir);
     let pw = dir.join("pw");

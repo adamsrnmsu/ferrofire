@@ -30,6 +30,10 @@ async fn says(port: u16, cmd: &str, want: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 async fn reopen_moves_a_named_client_connection_to_another_serial_port() {
     let ((server_end, client_end), (dead_end, _nobody)) = (wire(), wire());
     let _server = modules(

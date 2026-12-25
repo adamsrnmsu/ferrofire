@@ -114,16 +114,20 @@ fn pid_in(file: &str) -> i32 {
     }
 }
 
-/// Every live (not zombie) process in process group `pgid`, from /proc.
+/// Every live (not zombie) process in process group `pgid`, from `ps` (Linux and macOS).
 fn alive_in_group(pgid: i32) -> Vec<String> {
-    let stats = std::fs::read_dir("/proc").unwrap().flatten();
-    let stats = stats.filter_map(|e| std::fs::read_to_string(e.path().join("stat")).ok());
-    stats
+    let o = std::process::Command::new("ps")
+        .args(["-A", "-o", "pgid=,stat=,pid=,comm="])
+        .output()
+        .expect("ps");
+    assert!(o.status.success(), "{o:?}");
+    let rows = String::from_utf8_lossy(&o.stdout).into_owned();
+    rows.lines()
         .filter(|s| {
-            // `pid (comm) state ppid pgrp ...`; comm may hold spaces, so split after its last `)`
-            let f: Vec<&str> = s[s.rfind(')').unwrap() + 1..].split_whitespace().collect();
-            f[0] != "Z" && f[2] == pgid.to_string()
+            let f: Vec<&str> = s.split_whitespace().collect();
+            f[0] == pgid.to_string() && !f[1].starts_with('Z')
         })
+        .map(String::from)
         .collect()
 }
 

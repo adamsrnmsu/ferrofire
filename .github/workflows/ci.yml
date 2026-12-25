@@ -227,12 +227,13 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-fuzz-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'infra/docker/Dockerfile', 'fuzz/Cargo.lock') }}
 
   macos:
-    # Native Apple Silicon build and the test files that pass on macOS (bead ferrofire-r4z tracks the rest: multicast
-    # publish, ELF-only bundle, Linux-only peers and fixtures from the ff-physics image). The release builds this target too.
-    # Two hw::device thread tests count wall-clock polls and rewrites (6..=10 polls in 430 ms, 5..=7 rewrites in 1100 ms);
-    # both missed on the shared macOS runner, so they run on Linux only until they are made event-driven (ferrofire-r4z). tests/hil_model.rs is left out for the same reason:
-    # its real-time latency bounds (p99 under a tick, watchdog rewrites every 250 ms) miss on the shared runner, and so
-    # does studio_run's step_time_and_overruns_are_reported (an easy model logged an overrun in 0.6 s of wall clock).
+    # Native Apple Silicon build and the test files that pass on macOS. A test that needs Linux is ignored there, with its
+    # reason on the attribute. The release builds this target too. it_power and it_studio are left out: they read the goldens
+    # of `make golden`, which this job does not make. tests/hil_model.rs is left out: its real-time latency bounds (p99 under
+    # a tick, watchdog rewrites every 250 ms) miss on the shared runner, and so does studio_run's
+    # step_time_and_overruns_are_reported (an easy model logged an overrun in 0.6 s of wall clock). Five more tests in the -E
+    # filter below miss there too: a 20 ms device cycle takes over 100 ms on that runner, so a 3 s ladder timer (it counts
+    # cycles) needs over 20 s, and a run with a tick budget logs overruns. The Linux job runs all of them.
     runs-on: macos-15
     # A hang fails within 40 minutes instead of the 6 h default.
     timeout-minutes: 40
@@ -279,8 +280,8 @@ jobs:
       # run (--lib and --test name none).
       - name: Unit and integration tests that run on macOS
         run: >-
-          cargo nextest run --profile ci-macos --release --locked --lib --test it_misc --test it_proto --test feeder_log --test helics --test iec104_master --test modbus_emfile --test netns --test ports --test scpi_net --test snapshots --test studio_hw --test studio_run --test trace
-          -E 'not (test(=fd::input::tests::serve_receives_from_a_multicast_group) | test(=fd::net::tests::a_serial_port_is_opened_again_after_its_session_ends) | test(=hw::device::tests::the_thread_polls_at_its_period_and_a_disarm_does_not_wait_for_the_next_one) | test(=hw::device::tests::a_watchdog_device_is_rewritten_every_200_ms_whatever_the_period) | test(=step_time_and_overruns_are_reported))'
+          cargo nextest run --profile ci-macos --release --locked --lib --test it_fd --test it_misc --test it_proto --test bundle --test dnp3_net --test log --test opc_translate --test feeder_log --test helics --test iec104_master --test modbus_emfile --test netns --test ports --test scpi_net --test snapshots --test studio_hw --test studio_run --test studio_analyze --test fd_helics --test top_late --test trace
+          -E 'not test(/step_time_and_overruns_are_reported$|a_setpoint_off_the_register_grid_is_written_once_and_the_tag_does_not_flap$|tc6_(file|export)_runs_the_same_way$|a_scenario_keeps_the_run_budget$|the_run_keeps_its_budget_while_n1_runs$/)'
       - name: Prune workspace artefacts from the cache
         id: prune
         # Cache housekeeping never fails a gate: if the prune fails, the cache is simply not saved.

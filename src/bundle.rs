@@ -148,6 +148,8 @@ fn machine(base: &[u8]) -> Result<u16, String> {
         [0x7F, b'E', b'L', b'F', _, 1, ..] if base.len() >= 20 => {
             Ok(u16::from_le_bytes([base[18], base[19]]))
         }
+        // a 64-bit Mach-O: what `ferrofire` and `ferrofire studio` on a Mac would take as their own base
+        [0xCF, 0xFA, 0xED, 0xFE, ..] => Err("base is a macOS (Mach-O) executable: a bundle needs a Linux (ELF) ferrofire as its base (--base, or for studio --base-x86-64 / --base-aarch64)".into()),
         _ => Err("base is not a little-endian ELF executable".into()),
     }
 }

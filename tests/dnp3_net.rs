@@ -63,7 +63,7 @@ const INTEGRITY: [u8; 12] = [60, 2, 6, 60, 3, 6, 60, 4, 6, 60, 1, 6];
 pub const CROB_LATCH_ON_5: [u8; 16] = [12, 1, 0x17, 1, 5, 3, 1, 100, 0, 0, 0, 0, 0, 0, 0, 0];
 
 fn open_fds() -> usize {
-    std::fs::read_dir("/proc/self/fd").unwrap().count()
+    std::fs::read_dir("/dev/fd").unwrap().count()
 }
 
 #[tokio::test]

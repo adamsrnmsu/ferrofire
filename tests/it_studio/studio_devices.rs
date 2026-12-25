@@ -332,6 +332,10 @@ fn a_register_takes_its_range_from_the_point_then_the_tag_then_the_device() {
     );
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn bundle_puts_each_config_beside_the_provider_and_drops_a_removed_one() {
     let d = dir("bundle");
