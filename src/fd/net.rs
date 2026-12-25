@@ -342,6 +342,33 @@ fn tcp_name(ep: &str) -> Option<Result<&str, String>> {
     })
 }
 
+/// What `REOPEN=` may move a client connection to: `tcp://host:port`, or a serial device under `/dev`. The config itself takes
+/// any path, but this request comes from an unauthenticated port, so it must not open any file.
+pub(crate) fn reopen_target(ep: &str) -> Result<(), String> {
+    if ep.starts_with("tcp://") {
+        return tcp_name(ep).map_or(Ok(()), |name| name.map(drop));
+    }
+    match serial_device(ep) {
+        true => Ok(()),
+        false => Err(format!(
+            "endpoint `{}`: REOPEN takes tcp://host:port or a serial device under /dev (tty*, cu.*, pts/, serial/)",
+            crate::hint::show(ep)
+        )),
+    }
+}
+
+/// A `/dev` name of a serial port, with no `.` or `..` in it, that is a character device if it exists now.
+fn serial_device(path: &str) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    let named = path.strip_prefix("/dev/").is_some_and(|rest| {
+        rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
+            && ["tty", "cu.", "pts/", "serial/"]
+                .iter()
+                .any(|p| rest.starts_with(p))
+    });
+    named && std::fs::metadata(path).map_or(true, |m| m.file_type().is_char_device())
+}
+
 async fn connect_name(name: Result<&str, String>) -> Result<Conn, String> {
     let name = name?;
     TcpStream::connect(name)
@@ -393,6 +420,36 @@ pub async fn connect_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reopen_takes_tcp_and_serial_devices_and_no_other_path() {
+        for ok in [
+            "tcp://127.0.0.1:502",
+            "tcp://rtu-1:502",
+            "/dev/ttyUSB0",
+            "/dev/cu.usbserial-1",
+            "/dev/pts/999999",
+            "/dev/serial/by-id/x",
+        ] {
+            assert_eq!(reopen_target(ok), Ok(()), "{ok}");
+        }
+        for bad in [
+            "tcp://rtu-1",
+            "udp://127.0.0.1:1",
+            "/etc/passwd",
+            "ttyS0",
+            "dev/ttyS0",
+            "/dev/mem",
+            "/dev/null",
+            "/dev/tty/../mem",
+            "/dev/serial/./x",
+            "/dev/serial//x",
+            "/dev/serial/",
+            "",
+        ] {
+            assert!(reopen_target(bad).is_err(), "{bad}");
+        }
+    }
 
     fn line(baud: u32, parity: Parity, stop_bits: u8) -> Serial {
         Serial {

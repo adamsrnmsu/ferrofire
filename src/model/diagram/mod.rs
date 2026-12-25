@@ -21,7 +21,7 @@ mod signal;
 pub mod tc6;
 
 pub use devices::{Device, DeviceKind, DevicePoint};
-pub use hw::PointParam;
+pub use hw::{ChannelParam, PointParam};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +69,8 @@ pub enum Param {
     List(Vec<f64>),
     /// A `modbus_device`'s points.
     Points(Vec<PointParam>),
+    /// A `sel_ams`'s channels.
+    Channels(Vec<ChannelParam>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -140,7 +142,7 @@ pub struct Port {
 
 /// What a parameter holds. `Num`: a number or an expression over the top-level `params`; `Const`: a literal
 /// number; `Text`: a string; `Expr`: a string compiled as an expression over `params` and the block's inputs;
-/// `List`: a list of numbers; `Points`: a list of a hardware device's points.
+/// `List`: a list of numbers; `Points`: a list of a hardware device's points; `Channels`: a list of a SEL AMS's channels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub enum ParamKind {
     Num,
@@ -149,6 +151,7 @@ pub enum ParamKind {
     Expr,
     List,
     Points,
+    Channels,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -253,7 +256,7 @@ const fn block(
     }
 }
 
-static REGISTRY: [BlockType; 54] = [
+static REGISTRY: [BlockType; 55] = [
     BlockType {
         name: "constant",
         group: "signal",
@@ -831,7 +834,7 @@ static REGISTRY: [BlockType; 54] = [
         "sensor",
         "industrial",
         "Reads a process value with scale, lag, noise, quantising, a range and a writable fault tag.",
-        &[IN, OUT, out("ok")],
+        &[IN, OUT, out("ok"), out("fault")],
         &[
             req_num("min"),
             req_num("max"),
@@ -857,6 +860,7 @@ static REGISTRY: [BlockType; 54] = [
             out("error"),
             out("at_limit"),
             out("ok"),
+            out("fault"),
         ],
         &[
             opt_num("min"),
@@ -883,6 +887,7 @@ static REGISTRY: [BlockType; 54] = [
             out("blocked"),
             out("jammed"),
             out("tripped"),
+            out("fault"),
         ],
         &[
             req_num("length"),
@@ -927,6 +932,17 @@ static REGISTRY: [BlockType; 54] = [
             opt_const("period_ms"),
             opt_const("watchdog"),
             spec("points", true, ParamKind::Points),
+        ],
+    ),
+    block(
+        "sel_ams",
+        "hardware",
+        "A SEL Adaptive Multichannel Source on a serial port: magnitude, angle and frequency in for each listed channel, plus ok and age_ms. Driven only when hardware is enabled. Tested against a simulated AMS only.",
+        &[out("ok"), out("age_ms")],
+        &[
+            spec("endpoint", true, ParamKind::Text),
+            opt_const("baud"),
+            spec("channels", true, ParamKind::Channels),
         ],
     ),
     block(
@@ -1088,6 +1104,7 @@ fn expects(k: ParamKind) -> &'static str {
         ParamKind::Const => "a number",
         ParamKind::List => "a list of numbers",
         ParamKind::Points => "a list of points",
+        ParamKind::Channels => "a list of channels ({ch, scale, max})",
         ParamKind::Text | ParamKind::Expr => "text",
     }
 }
@@ -1100,6 +1117,7 @@ fn check_param(b: &Block, s: &ParamSpec, p: &Param, names: &[String]) -> Result<
         (ParamKind::Num | ParamKind::Const, Param::Num(_))
         | (ParamKind::List, Param::List(_))
         | (ParamKind::Points, Param::Points(_))
+        | (ParamKind::Channels, Param::Channels(_))
         | (ParamKind::Text, Param::Text(_)) => Ok(()),
         (ParamKind::Num, Param::Text(t)) => expr(t, names),
         (ParamKind::Expr, Param::Text(t)) => {
@@ -1107,7 +1125,7 @@ fn check_param(b: &Block, s: &ParamSpec, p: &Param, names: &[String]) -> Result<
             expr(t, &names.iter().cloned().chain(ins).collect::<Vec<_>>())
         }
         // `points: []` parses as an empty number list (the untagged `List` comes first)
-        (ParamKind::Points, Param::List(l)) if l.is_empty() => Err(format!(
+        (ParamKind::Points | ParamKind::Channels, Param::List(l)) if l.is_empty() => Err(format!(
             "block {}: param `{}` must not be empty",
             b.id, s.name
         )),

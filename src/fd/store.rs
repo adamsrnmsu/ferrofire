@@ -8,6 +8,8 @@ use crate::hint::lock;
 use crate::model::{Kind, Value};
 use foldhash::fast::RandomState;
 use std::collections::{BTreeMap, HashMap as StdMap};
+use std::future::Future;
+use std::pin::Pin;
 
 /// A map with a fast hasher; the keys are our own point names, so the default flood guard is not needed.
 type HashMap<K, V> = StdMap<K, V, RandomState>;
@@ -25,6 +27,15 @@ struct Point {
     /// The ACKed value still waiting for the stream to show it, and when that wait ends.
     hold: Option<(Value, Instant)>,
 }
+
+/// The `(key, value)` settings a `REOPEN=` changes.
+pub type Changes = Vec<(String, String)>;
+
+/// Move one named client connection to these settings (the control port's `REOPEN=`): whether the new dial
+/// connected, or why the settings were refused.
+pub type Reopen = Arc<
+    dyn Fn(Changes) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send>> + Send + Sync,
+>;
 
 /// The same value; a NaN is the same value as itself (a register of zero span unscales to NaN).
 pub fn same(a: &Value, b: &Value) -> bool {
@@ -56,6 +67,10 @@ struct Inner {
     sent: HashMap<String, (u64, Value)>,
     /// Tag -> an entry that was in flight when a newer write replaced it: the provider's answer still belongs to it.
     replaced: HashMap<String, Vec<(u64, Value)>>,
+    /// Tags nothing uses that were not written yet, and what becomes of a write (see `unread`).
+    unread: HashMap<String, &'static str>,
+    /// `(connection name, how to reopen it)`, from the client modules.
+    reopen: Vec<(String, Reopen)>,
 }
 
 const REPLACED: &str = "replaced by a newer write";
@@ -205,6 +220,22 @@ impl Store {
         self.put(tag, v, Some((by, via)))
     }
 
+    pub fn add_reopen(&self, name: String, reopen: Reopen) {
+        lock(&self.0).reopen.push((name, reopen));
+    }
+
+    /// Every connection called `name`.
+    pub fn reopeners(&self, name: &str) -> Vec<Reopen> {
+        let s = lock(&self.0);
+        let named = s.reopen.iter().filter(|(n, _)| n == name);
+        named.map(|(_, r)| r.clone()).collect()
+    }
+
+    /// Log the first write of each of these tags.
+    pub fn watch_unread(&self, unread: super::unread::Unread) {
+        lock(&self.0).unread = unread.into_iter().collect();
+    }
+
     fn put(
         &self,
         tag: &str,
@@ -215,6 +246,12 @@ impl Store {
         let cur = s.get(tag).ok_or(WriteError::UnknownTag)?;
         if kind_of(cur) != kind_of(v) {
             return Err(WriteError::WrongKind);
+        }
+        if let Some(why) = s.unread.remove(tag) {
+            tracing::warn!(
+                "first write to `{}`: no <output>, <command>, <logic>, <ladder> or client uses it; the write {why}",
+                crate::hint::show(tag)
+            );
         }
         if who.is_some() && s.is_noop(tag, cur, v) {
             return Ok(()); // a device-local tag that already holds `v`: no entry, so a loop of such writes cannot flush the ring

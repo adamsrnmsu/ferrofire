@@ -88,20 +88,21 @@ A generator that is the local slack of an island shows the balance in `.mw`. Whe
 
 ## Hardware in the loop
 
-`hardware:` is a list of Modbus TCP devices the model exchanges values with. A LabJack T4 is an example of such a device; the [hardware in the loop](hil.md) page shows the wiring and the rest of the bridge.
+`hardware:` is a list of devices the model exchanges values with: Modbus TCP devices, and the SEL AMS on a serial port ([below](#sel-ams)). A LabJack T4 is an example of such a device; the [hardware in the loop](hil.md) page shows the wiring and the rest of the bridge.
 
 Device keys:
 
 | Key | Default | Meaning |
 |---|---|---|
 | `name` | required | Device name. Each point becomes the model symbol `name.point`. |
-| `endpoint` | required | `host:port` |
+| `endpoint` | required | `host:port`; with `ams`, the path of the serial port |
 | `unit_id` | 1 | Modbus unit id |
 | `period_ms` | 20 | How often the device is polled |
 | `timeout_ms` | 200 | A request not answered in time marks the device down |
 | `watchdog` | false | Rewrite every output every 200 ms (never more than 250 ms apart), for a device with its own watchdog |
 | `reconnect_on_stop` | true | At a stop, if the connection is already lost, connect once (within `timeout_ms`) to write the `safe` values. `false` skips them when the link is down. |
-| `points` | required | The points, keyed by name |
+| `points` | none | The Modbus points, keyed by name. An entry has exactly one of `points` and `ams`. |
+| `ams` | none | Makes the entry a [SEL AMS](#sel-ams) |
 
 Point keys:
 
@@ -122,6 +123,36 @@ Point keys:
 An I/O thread per device does the Modbus. A step only reads the latest inputs and hands over the latest outputs, so a silent or dead device never slows it. After `timeout_ms`, `ok` goes 0 and inputs hold; the thread reconnects after 1, 2, 4 ... 30 s and writes every output again. A NaN, infinite or out-of-range output value is not written: the last good one stays, and a warning names the point.
 
 Devices are driven only by `ferrofire run` (add `--no-hardware` to leave them all alone). `check`, `explain` and tests never drive them. Until a device is enabled, inputs read `initial` and `ok` reads 0.
+
+### SEL AMS
+
+An entry with `ams:` drives the analog channels of a SEL Adaptive Multichannel Source (AMS) over a serial port. It was tested against a simulated AMS only. [The hardware in the loop page](hil.md#sel-ams) says what is not verified.
+
+```yaml
+hardware:
+  - name: src
+    endpoint: /dev/ttyUSB0
+    ams:
+      baud: 9600
+      channels:
+        1: {scale: 1000, max: 1.0, mag: "ia", ang: "ia_deg", freq: "60"}
+```
+
+The numbers above are placeholders, not a calibration.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `baud` | 9600 | Speed of the serial port (8 data bits, no parity, 1 stop bit) |
+| `channels` | required | Keyed by channel number, 1 to 12 |
+| `scale` | required | Raw counts per unit of `mag` |
+| `max` | required | `mag` is held to `0..max`. `max` times `scale` must fit in 32 bits. |
+| `mag` | required | Expression for the magnitude |
+| `ang` | 0 | Expression for the angle in degrees. Any value is wrapped to 0 to 360. |
+| `freq` | 60 | Expression for the frequency in Hz, rounded. A value outside 0 to 255 is not sent. |
+
+Each channel makes the model symbols `name.ch1_mag`, `name.ch1_ang` and `name.ch1_freq` (for channel 1). `name.ok` is 1 while the port is open and the setup is written. It does not show that an AMS listens. `name.age_ms` is the time since the last bytes from the AMS.
+
+`watchdog: true` and a `unit_id` other than 1 are refused. `period_ms` is how often changed values are looked for. `timeout_ms` is the timeout of the port. `reconnect_on_stop` works as for Modbus. Two `ams` entries with the same `endpoint` string are refused. Two different names for one port are not detected at load.
 
 ## Feeder models
 

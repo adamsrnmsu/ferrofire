@@ -67,11 +67,27 @@ pub struct Point {
     pub limit: Option<(f64, f64)>,
 }
 
-/// A hardware device of a model (`hardware:`): one Modbus TCP endpoint and the points the model exchanges with it.
+/// One channel of a SEL AMS: 1 to 12, and the raw counts per unit of the model value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AmsChannel {
+    pub ch: u8,
+    pub scale: f64,
+}
+
+/// What makes a device a SEL AMS on a serial port: each channel is three `Out` points, magnitude (held to its limit), angle
+/// and frequency, in the order of `channels`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ams {
+    pub baud: u32,
+    pub channels: Vec<AmsChannel>,
+}
+
+/// A hardware device of a model (`hardware:`): one Modbus TCP endpoint (or, with `ams`, a serial port) and the points the
+/// model exchanges with it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeviceSpec {
     pub name: String,
-    /// `host:port`, with or without a `tcp://` in front.
+    /// `host:port`, with or without a `tcp://` in front; the serial port's path with `ams`.
     pub endpoint: String,
     pub unit_id: u8,
     /// How often the I/O thread polls the `In` points.
@@ -83,6 +99,8 @@ pub struct DeviceSpec {
     /// At a stop with the connection lost, connect once (within `timeout_ms`) to write the safe values. `false`: skip them.
     pub reconnect_on_stop: bool,
     pub points: Vec<Point>,
+    /// `Some`: a SEL AMS, not Modbus.
+    pub ams: Option<Ams>,
 }
 
 /// The two words of a 32-bit value in wire order (`order` is its own inverse).

@@ -1,10 +1,10 @@
-//! Lowering of the hardware blocks (`modbus_device` and its presets `labjack_t4`, `arduino_modbus`): each becomes one entry of
-//! the v1 `hardware:` key, named by the block id, so a point is the symbol `id.point` as there. A point with `dir: in` (device
+//! Lowering of the hardware blocks (`modbus_device`, its presets `labjack_t4` and `arduino_modbus`, and `sel_ams`): each becomes
+//! one entry of the v1 `hardware:` key, named by the block id, so a point is the symbol `id.point` as there. A point with `dir: in` (device
 //! to model) is an output port of the block, one with `dir: out` an input port; `ok` and `age_ms` are output ports too.
 
 use super::{num, text, Block, Diagram, Dir, Doc, Param, Port, PortKind};
 use crate::hw::{Dir as PDir, Point, Table, Ty, WordOrder};
-use crate::model::{timeout_default, HwDef, Ordered, PointDef, Src};
+use crate::model::{timeout_default, AmsDef, ChannelDef, HwDef, Ordered, PointDef, Src};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -27,8 +27,21 @@ pub struct PointParam {
     max: Option<f64>,
 }
 
+/// One entry of a `sel_ams`'s `channels`. All three are required; they are `Option` so that a missing one is reported with the
+/// block's name, not as "no variant matched".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChannelParam {
+    ch: Option<f64>,
+    scale: Option<f64>,
+    max: Option<f64>,
+}
+
 pub(super) fn is_hw(ty: &str) -> bool {
-    matches!(ty, "modbus_device" | "labjack_t4" | "arduino_modbus")
+    matches!(
+        ty,
+        "modbus_device" | "labjack_t4" | "arduino_modbus" | "sel_ams"
+    )
 }
 
 /// A device as a block describes it: what `hardware:` needs apart from the expressions of the `out` points.
@@ -277,16 +290,21 @@ fn listed(b: &Block) -> Result<(bool, Vec<Point>), String> {
     Ok((whole(b, "watchdog", 0, 0, 1)? == 1, pts))
 }
 
+fn endpoint(b: &Block) -> Result<String, String> {
+    (text(b, "endpoint").filter(|e| !e.is_empty()))
+        .map(str::to_string)
+        .ok_or_else(|| format!("block {}: param `endpoint` must not be empty", b.id))
+}
+
 fn dev(b: &Block) -> Result<Dev, String> {
-    let endpoint = (text(b, "endpoint").filter(|e| !e.is_empty()))
-        .ok_or_else(|| format!("block {}: param `endpoint` must not be empty", b.id))?;
+    let endpoint = endpoint(b)?;
     let (watchdog, points) = match b.ty.as_str() {
         "labjack_t4" => (false, t4_points(&fio_dirs(b)?)),
         "arduino_modbus" => (true, uno_points()),
         _ => listed(b)?,
     };
     Ok(Dev {
-        endpoint: endpoint.to_string(),
+        endpoint,
         unit_id: whole(b, "unit_id", 1, 0, 255)? as u8,
         period_ms: whole(b, "period_ms", 20, 1, 60_000)?,
         watchdog,
@@ -294,14 +312,64 @@ fn dev(b: &Block) -> Result<Dev, String> {
     })
 }
 
-pub(super) fn check(b: &Block) -> Result<(), String> {
-    dev(b).map(drop)
+/// A `sel_ams` block, checked; `channels` are `(ch, scale, max)`. The model loader checks the values of `scale` and `max`.
+struct SelAms {
+    endpoint: String,
+    baud: u32,
+    channels: Vec<(u8, f64, f64)>,
 }
 
-/// Two blocks on one endpoint and unit id would fight over the device.
+fn channel(b: &Block, c: &ChannelParam) -> Result<(u8, f64, f64), String> {
+    let ch =
+        c.ch.filter(|n| n.fract() == 0.0 && (1.0..=12.0).contains(n))
+            .ok_or_else(|| {
+                let got = c.ch.map_or("missing".to_string(), |n| n.to_string());
+                format!(
+                    "block {}: channel `ch` must be a whole number from 1 to 12, not {got}",
+                    b.id
+                )
+            })? as u8;
+    let need = |v: Option<f64>, what: &str| {
+        v.ok_or_else(|| format!("block {}: channel {ch} has no `{what}`", b.id))
+    };
+    Ok((ch, need(c.scale, "scale")?, need(c.max, "max")?))
+}
+
+fn sel_ams(b: &Block) -> Result<SelAms, String> {
+    let Some(Param::Channels(cs)) = b.params.get("channels") else {
+        return Err(format!(
+            "block {}: param `channels` must be a list of channels",
+            b.id
+        ));
+    };
+    let mut channels: Vec<(u8, f64, f64)> = vec![];
+    for c in cs {
+        let new = channel(b, c)?;
+        if channels.iter().any(|q| q.0 == new.0) {
+            return Err(format!("block {}: channel {} is listed twice", b.id, new.0));
+        }
+        channels.push(new);
+    }
+    Ok(SelAms {
+        endpoint: endpoint(b)?,
+        baud: whole(b, "baud", 9600, 1, u32::MAX.into())? as u32,
+        channels,
+    })
+}
+
+pub(super) fn check(b: &Block) -> Result<(), String> {
+    match b.ty.as_str() {
+        "sel_ams" => sel_ams(b).map(drop),
+        _ => dev(b).map(drop),
+    }
+}
+
+/// Two Modbus blocks on one endpoint and unit id would fight over the device. Two `sel_ams` blocks on one port are refused when
+/// the lowered model loads.
 pub(super) fn check_all(d: &Diagram) -> Result<(), String> {
     let mut seen: Vec<(String, u8, &str)> = vec![];
-    for b in d.blocks.iter().filter(|b| super::hw::is_hw(&b.ty)) {
+    let modbus = |b: &&Block| is_hw(&b.ty) && b.ty != "sel_ams";
+    for b in d.blocks.iter().filter(modbus) {
         let v = dev(b)?;
         // case and `localhost` are folded; other spellings of one address (a name and its IP) are not seen
         let host = v
@@ -324,6 +392,18 @@ pub(super) fn check_all(d: &Diagram) -> Result<(), String> {
     Ok(())
 }
 
+/// The points of a block, by name and direction: none for a block that does not check.
+fn named(b: &Block) -> Vec<(String, PDir)> {
+    if b.ty != "sel_ams" {
+        let points = dev(b).map(|d| d.points).unwrap_or_default();
+        return points.into_iter().map(|p| (p.name, p.dir)).collect();
+    }
+    let channels = sel_ams(b).map(|a| a.channels).unwrap_or_default();
+    (channels.iter())
+        .flat_map(|c| ["mag", "ang", "freq"].map(|part| (format!("ch{}_{part}", c.0), PDir::Out)))
+        .collect()
+}
+
 /// The ports of a hardware block: `ok`, `age_ms`, then one per point (an `in` point is an output port, an `out` point an
 /// optional input port). A block that does not check has `ok` and `age_ms` only.
 pub(super) fn ports(b: &Block) -> Vec<(String, Port)> {
@@ -337,14 +417,92 @@ pub(super) fn ports(b: &Block) -> Vec<(String, Port)> {
         ("ok".to_string(), sig("ok", Dir::Out, false)),
         ("age_ms".to_string(), sig("age_ms", Dir::Out, false)),
     ];
-    for p in dev(b).map(|d| d.points).unwrap_or_default() {
-        let port = match p.dir {
+    for (name, dir) in named(b) {
+        let port = match dir {
             PDir::In => sig("point", Dir::Out, false),
             PDir::Out => sig("point", Dir::In, true),
         };
-        v.push((p.name, port));
+        v.push((name, port));
     }
     v
+}
+
+/// The entry of a Modbus block.
+fn lower_modbus(b: &Block, drv: &HashMap<String, (String, String)>) -> Result<HwDef, String> {
+    let v = dev(b)?;
+    let mut points = vec![];
+    for p in v.points {
+        let expr = match p.dir {
+            PDir::In => None,
+            // an `out` point nothing drives is left out: the device keeps whatever it holds
+            PDir::Out => match drv.get(&format!("{}.{}", b.id, p.name)) {
+                Some((_, sym)) => Some(Src::S(sym.clone())),
+                // so it is never written, `safe` included (docs/studio.md)
+                None => continue,
+            },
+        };
+        points.push((
+            p.name,
+            PointDef {
+                table: Some(p.table),
+                address: p.address,
+                ty: Some(p.ty),
+                order: Some(p.order),
+                dir: Some(p.dir),
+                initial: p.initial,
+                safe: p.safe,
+                min: p.limit.map(|l| l.0),
+                max: p.limit.map(|l| l.1),
+                expr,
+            },
+        ));
+    }
+    Ok(HwDef {
+        name: b.id.clone(),
+        endpoint: v.endpoint,
+        unit_id: v.unit_id,
+        period_ms: v.period_ms,
+        timeout_ms: timeout_default(),
+        watchdog: v.watchdog,
+        reconnect_on_stop: true,
+        points: Some(Ordered(points)),
+        ams: None,
+    })
+}
+
+/// The entry of a `sel_ams` block. An unwired input is a constant (0, 0 degrees, 60 Hz), so every channel is sent.
+fn lower_ams(b: &Block, drv: &HashMap<String, (String, String)>) -> Result<HwDef, String> {
+    let v = sel_ams(b)?;
+    let channels = (v.channels.into_iter())
+        .map(|(ch, scale, max)| {
+            let wire = |part: &str| {
+                let driven = drv.get(&format!("{}.ch{ch}_{part}", b.id));
+                driven.map(|(_, sym)| Src::S(sym.clone()))
+            };
+            let def = ChannelDef {
+                scale,
+                max,
+                mag: wire("mag").unwrap_or(Src::N(0.0)),
+                ang: wire("ang"),
+                freq: wire("freq"),
+            };
+            (ch.to_string(), def)
+        })
+        .collect();
+    Ok(HwDef {
+        name: b.id.clone(),
+        endpoint: v.endpoint,
+        unit_id: 1,
+        period_ms: 20,
+        timeout_ms: timeout_default(),
+        watchdog: false,
+        reconnect_on_stop: true,
+        points: None,
+        ams: Some(AmsDef {
+            baud: v.baud,
+            channels: Ordered(channels),
+        }),
+    })
 }
 
 pub(super) fn lower(
@@ -353,43 +511,9 @@ pub(super) fn lower(
     doc: &mut Doc,
 ) -> Result<(), String> {
     for b in d.blocks.iter().filter(|b| is_hw(&b.ty)) {
-        let v = dev(b)?;
-        let mut points = vec![];
-        for p in v.points {
-            let expr = match p.dir {
-                PDir::In => None,
-                // an `out` point nothing drives is left out: the device keeps whatever it holds
-                PDir::Out => match drv.get(&format!("{}.{}", b.id, p.name)) {
-                    Some((_, sym)) => Some(Src::S(sym.clone())),
-                    // so it is never written, `safe` included (docs/studio.md)
-                    None => continue,
-                },
-            };
-            points.push((
-                p.name,
-                PointDef {
-                    table: Some(p.table),
-                    address: p.address,
-                    ty: Some(p.ty),
-                    order: Some(p.order),
-                    dir: Some(p.dir),
-                    initial: p.initial,
-                    safe: p.safe,
-                    min: p.limit.map(|l| l.0),
-                    max: p.limit.map(|l| l.1),
-                    expr,
-                },
-            ));
-        }
-        doc.hardware.push(HwDef {
-            name: b.id.clone(),
-            endpoint: v.endpoint,
-            unit_id: v.unit_id,
-            period_ms: v.period_ms,
-            timeout_ms: timeout_default(),
-            watchdog: v.watchdog,
-            reconnect_on_stop: true,
-            points: Ordered(points),
+        doc.hardware.push(match b.ty.as_str() {
+            "sel_ams" => lower_ams(b, drv)?,
+            _ => lower_modbus(b, drv)?,
         });
     }
     Ok(())

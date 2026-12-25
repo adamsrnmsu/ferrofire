@@ -1,11 +1,11 @@
 //! The control port (`field-device --control`): the stock command interface (`QUERY`, `READ`, `WRITE`) over every tag of the device,
-//! plus three verbs of our own (spec 9.1). `STATUS` and `LOG=<seq>` read the device; `BY=<name>;` in front of a command labels who
-//! sent it. A write goes into the store's queue like any protocol write and gets a ledger entry (`via: tui`). Off by default, and
+//! plus verbs of our own (spec 9.1). `STATUS` and `LOG=<seq>` read the device; `REOPEN=<name>;<key>=<value>...` moves a named
+//! Modbus client connection (only with `<control reopen="true"/>`); `BY=<name>;` in front of a command labels who sent it. A write goes into the store's queue like any protocol write and gets a ledger entry (`via: tui`). Off by default, and
 //! it has no authentication: `BY=` is a label only.
 
 use super::cmdif::{self, Points};
 use super::ledger::Entry;
-use super::store::{Store, WriteError};
+use super::store::{Changes, Store, WriteError};
 use crate::model::Value;
 use serde_json::{json, Value as Json};
 use std::time::Instant;
@@ -21,6 +21,8 @@ const NOBODY: &str = "control";
 /// must not grow the ledger (256 entries, each with its `by`) or the replies without bound.
 const MAX_LINE: usize = 1024;
 const MAX_BY: usize = 32;
+/// The settings `REOPEN=` may change, each named as its config element.
+const REOPEN_KEYS: [&str; 5] = ["endpoint", "baud", "parity", "stop-bits", "framing"];
 
 /// `by` as a label: letters, digits and `._-`, at most `MAX_BY` of them.
 pub(crate) fn label(by: &str) -> String {
@@ -48,6 +50,25 @@ fn labels(line: &str) -> (String, &'static str, &str) {
     }
     let via = if via == Some("tui") { "tui" } else { NOBODY };
     (label(by.unwrap_or(NOBODY)), via, rest)
+}
+
+/// The connection name and the settings of `<name>;<key>=<value>;...`, the keys from `REOPEN_KEYS`, each at most once.
+fn reopen_args(rest: &str) -> Result<(&str, Changes), String> {
+    let mut parts = rest.split(';');
+    let name = parts.next().unwrap_or("");
+    let mut changes = Changes::new();
+    for part in parts {
+        let (key, value) = part.split_once('=').unwrap_or((part, ""));
+        if !REOPEN_KEYS.contains(&key) || changes.iter().any(|(k, _)| k == key) {
+            return Err(format!(
+                "REOPEN takes {}, each once, not `{}`",
+                REOPEN_KEYS.join(", "),
+                crate::hint::show(key)
+            ));
+        }
+        changes.push((key.into(), value.into()));
+    }
+    Ok((name, changes))
 }
 
 /// Every tag of the device as stock's command interface sees it, writes labelled `by`.
@@ -108,6 +129,8 @@ pub struct Device {
     pub name: String,
     pub store: Store,
     pub started: Instant,
+    /// `<control reopen="true"/>`: whether `REOPEN=` is taken.
+    pub reopen: bool,
 }
 
 impl Device {
@@ -119,6 +142,7 @@ impl Device {
         let (by, via, line) = labels(line);
         let by = by.as_str();
         match line.split_once('=').unwrap_or((line, "")) {
+            ("REOPEN", rest) => self.reopen_logged(by, rest).await,
             ("STATUS", _) => ack(self.status()),
             ("LOG", seq) => match seq.parse::<u64>() {
                 Ok(seq) => ack(Json::Array(
@@ -142,6 +166,36 @@ impl Device {
         }
     }
 
+    /// `REOPEN=`, with one log line for every use, refused ones too.
+    async fn reopen_logged(&self, by: &str, rest: &str) -> Vec<u8> {
+        let done = self.reopen(rest).await;
+        // the whole request (`show` would cut a long path), one line
+        let said = rest.replace(char::is_control, "?");
+        let (Ok(how) | Err(how)) = &done;
+        tracing::warn!("control: REOPEN={said} by {by}: {how}");
+        crate::bennu::with_nul(match done {
+            Ok(how) => format!("ACK={how}"),
+            Err(why) => format!("ERR={why}"),
+        })
+    }
+
+    async fn reopen(&self, rest: &str) -> Result<String, String> {
+        if !self.reopen {
+            return Err(r#"REOPEN is off: the config needs <control reopen="true"/>"#.into());
+        }
+        let (name, changes) = reopen_args(rest)?;
+        let found = self.store.reopeners(name);
+        let shown = crate::hint::show(name);
+        match found.as_slice() {
+            [one] => Ok(match one(changes).await? {
+                true => format!("Reopened {shown}: connected"),
+                false => format!("Reopened {shown}: not connected"),
+            }),
+            [] => Err(format!("no Modbus client connection is named `{shown}`")),
+            _ => Err(format!("more than one connection is named `{shown}`")),
+        }
+    }
+
     fn status(&self) -> Json {
         let h = self.store.health();
         json!({
@@ -152,11 +206,18 @@ impl Device {
 }
 
 /// Serve the control port at `endpoint` until `stop`.
-pub async fn serve(endpoint: String, name: String, store: Store, stop: CancellationToken) {
+pub async fn serve(
+    endpoint: String,
+    name: String,
+    store: Store,
+    reopen: bool,
+    stop: CancellationToken,
+) {
     let dev = std::sync::Arc::new(Device {
         name,
         store,
         started: Instant::now(),
+        reopen,
     });
     cmdif::serve_with(&endpoint, stop, move |line| {
         let dev = dev.clone();
@@ -185,6 +246,7 @@ mod tests {
             name: "rtu".into(),
             store,
             started: Instant::now(),
+            reopen: false,
         }
     }
 
@@ -361,6 +423,69 @@ mod tests {
             say(&d, "FOO=1").await,
             "ERR=Unknown command type (must be QUERY|READ|WRITE)\0"
         );
+    }
+
+    #[tokio::test]
+    async fn reopen_is_off_by_default_and_takes_one_name_and_a_closed_list() {
+        let mut d = device();
+        let off = say(&d, "REOPEN=c;baud=1").await;
+        assert!(off.starts_with("ERR=REOPEN is off"), "{off}");
+        d.reopen = true;
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let log = seen.clone();
+        let fake: crate::fd::store::Reopen = std::sync::Arc::new(move |changes| {
+            let log = log.clone();
+            Box::pin(async move {
+                log.lock().unwrap().push(changes);
+                let n = log.lock().unwrap().len();
+                match n {
+                    3 => Err("no".into()),
+                    n => Ok(n == 1),
+                }
+            })
+        });
+        d.store.add_reopen("c".into(), fake.clone());
+        assert_eq!(
+            say(&d, "BY=ann;REOPEN=c;baud=19200;endpoint=/dev/ttyS1").await,
+            "ACK=Reopened c: connected\0"
+        );
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(
+            seen.lock().unwrap()[0],
+            [pair("baud", "19200"), pair("endpoint", "/dev/ttyS1")]
+        );
+        assert_eq!(say(&d, "REOPEN=c").await, "ACK=Reopened c: not connected\0");
+        assert_eq!(say(&d, "REOPEN=c").await, "ERR=no\0");
+        for bad in ["REOPEN=c;unit-id=2", "REOPEN=c;baud=1;baud=2", "REOPEN=c;"] {
+            let r = say(&d, bad).await;
+            assert!(
+                r.starts_with("ERR=REOPEN takes endpoint, baud"),
+                "{bad}: {r}"
+            );
+        }
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            3,
+            "a refused request calls nothing"
+        );
+        assert!(say(&d, "REOPEN=x")
+            .await
+            .starts_with("ERR=no Modbus client"));
+        d.store.add_reopen("c".into(), fake);
+        assert!(say(&d, "REOPEN=c").await.starts_with("ERR=more than one"));
+    }
+
+    #[test]
+    fn a_reopen_is_logged_on_one_line_with_its_label() {
+        let d = device();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let log = crate::fd::unread::tests::capture(|| {
+            rt.block_on(say(&d, "BY=ann;REOPEN=c;endpoint=a\nb"));
+        });
+        let want = "control: REOPEN=c;endpoint=a?b by ann: REOPEN is off";
+        assert!(log.contains(want), "{log}");
     }
 
     const UNKNOWN: &str = "ERR=Unknown command type (must be QUERY|READ|WRITE)\0";

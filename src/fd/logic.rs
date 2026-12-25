@@ -198,6 +198,17 @@ enum Expr {
 }
 
 impl Expr {
+    /// Add the tags the expression reads.
+    fn tags<'a>(&'a self, out: &mut Vec<&'a str>) {
+        match self {
+            Expr::Num(_) => {}
+            Expr::Tag(t) => out.push(t),
+            Expr::Unary(_, a) => a.tags(out),
+            Expr::Bin(_, a, b) => [a, b].iter().for_each(|e| e.tags(out)),
+            Expr::Call(_, args) => args.iter().for_each(|e| e.tags(out)),
+        }
+    }
+
     fn eval(&self, store: &Store) -> Res<f64> {
         match self {
             Expr::Num(x) => Ok(*x),
@@ -411,6 +422,15 @@ impl Logic {
     /// The tag each line writes, in line order.
     pub fn targets(&self) -> Vec<&str> {
         self.0.iter().map(|l| l.lhs.as_str()).collect()
+    }
+
+    /// Every tag a line reads or writes.
+    pub fn tags(&self) -> Vec<&str> {
+        let mut out = self.targets();
+        for line in &self.0 {
+            line.expr.tags(&mut out);
+        }
+        out
     }
 
     /// Compile `text` against the device's tags. A syntax error names the line; a line assigning an unknown tag is a warning (an error under `--strict`) and is skipped.

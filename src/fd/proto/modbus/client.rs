@@ -6,7 +6,7 @@ use super::super::super::cmdif::{self, Points};
 use super::super::super::config::{number, require, text, ConfigError, Opts, Tags};
 use super::super::super::eventlog::EventLog;
 use super::super::super::net;
-use super::super::super::store::Store;
+use super::super::super::store::{Changes, Reopen, Store};
 use super::super::client::{self as shared, Fep, Mode, Out};
 use super::super::Module;
 use super::codec::{self, Framing, Parse};
@@ -292,6 +292,10 @@ pub struct Point {
 }
 
 pub struct Conn {
+    /// The ferrofire-only `<name>`, by which `REOPEN=` finds the connection.
+    pub name: Option<String>,
+    /// The connection's endpoint and line keys as the config wrote them.
+    pub keys: BTreeMap<String, String>,
     pub endpoint: String,
     pub unit: u8,
     pub line: Line,
@@ -478,6 +482,36 @@ fn client_unit(c: Node, ep: &str, line: Line) -> Result<u8, ConfigError> {
     }
 }
 
+/// The keys that make a `Link`.
+const LINK_KEYS: [&str; 6] = [
+    "endpoint",
+    "unit-id",
+    "baud",
+    "parity",
+    "stop-bits",
+    "framing",
+];
+
+/// `keys` as a `<modbus-connection>`, read by the parser the config goes through.
+fn relink(keys: &BTreeMap<String, String>) -> Result<(String, u8, Line), ConfigError> {
+    let body: String = (keys.iter())
+        .map(|(k, v)| {
+            format!(
+                "<{k}>{}</{k}>",
+                v.replace('&', "&amp;").replace('<', "&lt;")
+            )
+        })
+        .collect();
+    let xml = format!("<modbus-connection>{body}</modbus-connection>");
+    let doc = roxmltree::Document::parse(&xml)
+        .map_err(|_| ConfigError("a setting has a character XML cannot hold".into()))?;
+    let c = doc.root_element();
+    let endpoint = require(c, "endpoint")?;
+    let line = Line::parse(c, &endpoint)?;
+    let unit = client_unit(c, &endpoint, line)?;
+    Ok((endpoint, unit, line))
+}
+
 fn connection(c: Node, mode: Mode, tags: &mut Tags, opts: &Opts) -> Result<Conn, ConfigError> {
     let fep = shared::fep_keys(c, mode, tags, opts)?;
     let (points, ranges) = points(c, mode, tags, opts)?;
@@ -490,7 +524,12 @@ fn connection(c: Node, mode: Mode, tags: &mut Tags, opts: &Opts) -> Result<Conn,
     }
     let line = Line::parse(c, &endpoint)?;
     let unit = client_unit(c, &endpoint, line)?;
+    let keys = (LINK_KEYS.iter())
+        .filter_map(|k| Some((k.to_string(), text(c, k)?)))
+        .collect();
     Ok(Conn {
+        name: text(c, "name"),
+        keys,
         line,
         endpoint,
         unit,
@@ -561,11 +600,14 @@ impl Client {
     /// What the running client shares, and the connections that poll.
     fn live(self, store: Store) -> (Arc<Live>, Vec<Polled>) {
         let (mut links, mut ranges, mut sessions) = (vec![], vec![], vec![]);
-        let mut points = BTreeMap::new();
+        let (mut points, mut names) = (BTreeMap::new(), vec![]);
         for (i, c) in self.conns.into_iter().enumerate() {
+            names.extend(c.name.map(|name| (i, name)));
             sessions.extend(c.fep.map(|fep| (i, c.points.clone(), fep)));
             points.extend(c.points.into_iter().map(|p| (p.tag.clone(), (i, p))));
-            links.push(Mutex::new(Link::new(c.endpoint, c.unit, c.line)));
+            let mut link = Link::new(c.endpoint, c.unit, c.line);
+            link.keys = c.keys;
+            links.push(Mutex::new(link));
             ranges.push(c.ranges);
         }
         let live = Live {
@@ -575,12 +617,31 @@ impl Client {
             store,
             log: self.log,
         };
-        (Arc::new(live), sessions)
+        let live = Arc::new(live);
+        for (i, name) in names {
+            live.store.add_reopen(name, reopener(&live, i));
+        }
+        (live, sessions)
     }
+}
+
+/// `REOPEN=` for connection `i`. It holds the client weakly: the store that keeps it is part of the client.
+fn reopener(live: &Arc<Live>, i: usize) -> Reopen {
+    let live = Arc::downgrade(live);
+    Arc::new(move |changes| {
+        let live = live.clone();
+        Box::pin(async move {
+            let live = live.upgrade().ok_or("the client has stopped")?;
+            let mut link = live.links[i].lock().await;
+            link.reopen(changes).await
+        })
+    })
 }
 
 /// One connection's socket: opened at start, reopened by the request that finds it closed.
 struct Link {
+    /// What `endpoint`, `unit` and `line` were read from; `REOPEN=` changes these.
+    keys: BTreeMap<String, String>,
     endpoint: String,
     unit: u8,
     line: Line,
@@ -592,6 +653,7 @@ struct Link {
 impl Link {
     fn new(endpoint: String, unit: u8, line: Line) -> Link {
         Link {
+            keys: BTreeMap::new(),
             endpoint,
             unit,
             line,
@@ -599,6 +661,21 @@ impl Link {
             tid: FIRST_TID,
             buf: vec![],
         }
+    }
+
+    /// Apply `changes` to the settings, drop the connection and dial again: whether that connected. A refused change
+    /// leaves the connection as it was.
+    async fn reopen(&mut self, changes: Changes) -> Result<bool, String> {
+        let mut keys = self.keys.clone();
+        keys.extend(changes);
+        let (endpoint, unit, line) = relink(&keys).map_err(|e| e.0)?;
+        if endpoint != self.endpoint {
+            net::reopen_target(&endpoint)?;
+        }
+        // closed before the dial: a serial port is opened exclusively
+        self.stream = None;
+        (self.keys, self.endpoint, self.unit, self.line) = (keys, endpoint, unit, line);
+        Ok(self.connect().await)
     }
 
     async fn connect(&mut self) -> bool {

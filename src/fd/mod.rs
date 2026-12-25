@@ -16,6 +16,7 @@ pub mod net;
 pub mod proto;
 pub mod scan;
 pub mod store;
+pub mod unread;
 
 use config::{Config, Opts};
 use scan::Output;
@@ -50,7 +51,7 @@ pub struct Cli {
     /// Where installed external modules live (default $FERROFIRE_MODULES, else /opt/ferrofire/modules)
     #[arg(long)]
     modules_dir: Option<std::path::PathBuf>,
-    /// Serve the control port (STATUS, LOG and BY= beside the stock command interface verbs) at this endpoint; bare: tcp://127.0.0.1:1340. It has no
+    /// Serve the control port (STATUS, LOG, REOPEN and BY= beside the stock command interface verbs) at this endpoint; bare: tcp://127.0.0.1:1340. It has no
     /// authentication: bind a non-loopback address on a private network only
     #[arg(long, num_args = 0..=1, default_missing_value = control::DEFAULT)]
     control: Option<String>,
@@ -155,6 +156,7 @@ pub fn run_with(
             ep,
             cfg.name.clone(),
             cfg.store.clone(),
+            cfg.reopen,
             stop.clone(),
         ));
     }

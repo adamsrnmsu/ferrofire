@@ -82,6 +82,7 @@ and these ferrofire-only keys:
 
 | Key | Where | Default | Meaning |
 |---|---|---|---|
+| `<name>` | `<modbus-connection>` | none | the name that `REOPEN=` on the control port uses ([reopen a connection](field-device-config.md#reopen-a-connection)). Each name must be unique, or `REOPEN=` refuses it |
 | `<mode>` | `<modbus-client>`, `<dnp3-client>`, `<iec60870-5-104-client>` | `bennu` | `bennu` or `fep`; anything else is a config error naming it |
 | `<scan-rate>` | `<modbus-connection>`, `<iec60870-5-104-connection>` | 1 | `fep` only: seconds between polls (104: between GIs; decimals allowed, 0.01 at least: a smaller one is a config error). Polls and writes run on the `<cycle-time>` tick, so a scan under the cycle-time is the cycle-time. In `bennu` mode a WARN, an error under `--strict`: stock has none |
 | `<status-tag>` | `<modbus-connection>`, `<dnp3-connection>`, `<iec60870-5-104-connection>` | none | `fep` only: a binary tag, true while that connection has a session and its last poll was answered (104: a STARTDT session whose last GI got its ACT_TERM) |

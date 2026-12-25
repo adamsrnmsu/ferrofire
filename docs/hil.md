@@ -56,6 +56,20 @@ latest inputs and hands over the latest outputs, so it never waits on a device. 
 Studio run armed in Hardware mode ([Studio](studio.md)); `check`, `bench`, `explain`, `simulate` and a run started over MCP never open a socket. A clean
 stop and Disarm write every output's `safe` value. Every output is held to its point's `min` and `max` before it is written. A warning names the point the first time that changes a value. A `safe` value outside `min` and `max` is held too. The `labjack_t4` DACs are held to 0 to 5 V. The `arduino_modbus` DAC is held to 0 to 3.3 V. If the connection to a device is already lost at stop, ferrofire connects once, bounded by the device `timeout_ms`, and then writes the `safe` values. A device in the `hardware:` list can set `reconnect_on_stop: false` to skip that connect when the link is down (see [model format](model-format.md)). A diagram block always reconnects. On a device that does not answer, a stop can take up to twice `timeout_ms`, once to connect and once to write. If the `safe` values cannot be written, an error in the log names the device. A block with `watchdog` is rewritten at least every 250 ms, whatever its `period_ms`. Stopping `ferrofire studio` with SIGINT or SIGTERM stops its runs the same way; a kill -9 cannot.
 
+## SEL AMS
+
+A `hardware:` entry with `ams:` drives a SEL Adaptive Multichannel Source (AMS) on a serial port ([model format](model-format.md#sel-ams)). In a diagram, the [`sel_ams` block](studio.md#hardware-blocks) makes the same entry. `ferrofire run` (unless `--no-hardware`) and a Studio run armed in Hardware mode open the port. The Studio arm check also opens it and writes nothing.
+
+This is **simulated only**. No AMS was available. The protocol comes from the README and the driver of SCEPTRE's Siren, not from a vendor manual.
+
+- On each connect ferrofire sends `AT`, the default state of the Siren driver, then `ET`. After that it sends one line for each channel that changed.
+- A clean stop and Disarm send magnitude 0 on all 12 channels, then `AT`. After that nothing more is sent, also after a reconnect. A Disarm during a reconnect wait tries to connect at once, one time. If that try fails, the zero output waits for the next try, up to 30 s.
+- `ER05` and `ER08` from the AMS are treated as a lost link. ferrofire reconnects and sends the setup again. `ER01` and `ER02` give one warning. How a real AMS frames an error is unverified.
+- There is no watchdog. After a `kill -9`, a crash or an unplugged cable, the AMS can keep its last outputs.
+- A three phase change arrives over about 66 ms at 9600 baud, not at one instant.
+
+**Measure the scale with the relay disconnected.** `scale` has no default. A wrong value puts the wrong voltage or current on the relay. Connect the relay only after you measured the outputs.
+
 ## The Arduino UNO Q loopback rig
 
 [the Arduino rig README](https://github.com/adamsrnmsu/ferrofire/blob/main/examples/hardware/arduino/README.md) has the board's map, its documentation findings, wiring, flashing and the safety notes. In short:

@@ -45,7 +45,7 @@ export interface Program { vars: LadderVar[]; rungs: Node[][] }
 export interface PortInfo { name: string; dir: "In" | "Out" | "Terminal"; kind: "Signal" | "Electrical" | "Fluid"; optional: boolean }
 export type Ports = Record<string, PortInfo[]>;
 export interface Issue { block: string | null; port: string | null; message: string; severity?: string }
-export interface ParamSpec { name: string; required: boolean; kind: "Num" | "Const" | "Text" | "Expr" | "List" | "Points" }
+export interface ParamSpec { name: string; required: boolean; kind: "Num" | "Const" | "Text" | "Expr" | "List" | "Points" | "Channels" }
 export interface BlockType { name: string; group: string; doc: string; ports: PortInfo[]; params: ParamSpec[]; /** a drawing hint: `bar` for a bus */ shape?: "bar" }
 export type Layout = "one_line" | "layered" | "flow" | "geographic" | "subsystem" | "force";
 export interface ArrangeReq { layout: Layout; ids?: string[]; direction?: "lr" | "tb"; coords?: Record<string, [number, number]> }
@@ -116,6 +116,8 @@ export interface HwDevice {
   block: string;
   endpoint: string;
   ok: boolean;
+  /** said in place of `answered` when the check asked the device nothing (a SEL AMS) */
+  note?: string;
   error?: string;
   outputs: { port: string; safe: number }[];
   watchdog: boolean;
