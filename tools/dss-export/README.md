@@ -5,6 +5,7 @@ Authoring-time only, not shipped. OpenDSS runs in `ff-physics:22.04` (OpenDSSDir
 
 ```sh
 make feeder-fixtures   # tests/fixtures/feeder/{ieee13,ieee123}.{feeder,events}.json  (committed, about 1.3 MB)
+make ieee34-fixture    # tests/fixtures/feeder/ieee34.feeder.json (committed, 0.4 MB; export34.sh fetches its own case, no events file)
 make ieee13-export     # target/ieee13/ieee13.{feeder,events}.json, load model 1: the data for the ieee13 template (git-ignored)
 make ieee123-export    # target/ieee123/ieee123.{feeder,events}.json, the same for the ieee123 template
 make ieee8500-export   # target/ieee8500/ieee8500.{feeder,events}.json from Master-unbal.dss (26 MB + 45 MB, never committed)

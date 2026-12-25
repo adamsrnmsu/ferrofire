@@ -6,6 +6,7 @@ This page lists what each part of ferrofire is checked against. `make test` runs
 
 - Power flow matches PYPOWER 5.1.19, pandapower 3.5.6 and MATPOWER's own case9 solution.
 - Dynamics and hydraulics match closed forms and an independent ODE solve.
+- The IEEE 13, 34 and 123 node feeders match the solutions IEEE PES published (manual, `make ieee-pes`) and OpenDSS (`make test`).
 - The 8500-node feeder was compared with OpenDSS by hand; that comparison is not part of `make test`.
 - This is verification, not validation: there is no measured plant data, so nothing here says a model matches a real plant.
 - `make test` runs every check below except those marked manual.
@@ -95,6 +96,8 @@ The pre-existing gates of `tests/power.rs` (VM 1e-6, others 1e-4, PYPOWER at its
 |---|---|---|---|---|
 | Kundur two-area system, load flow (Kundur 1994, Example 12.6) | published result | values as tabulated at https://colib.net/testCases/kundur_two_area_system/ (colib.net Tables 9 and 10: a Dynawo run beside Kundur's printed values; the page gives no book table or page numbers, **book table and page unverified**), with a Dynawo run printed beside them | voltages, unit powers and the 400 MW transfer match the book at the printed precision (half a printed unit), except the G2..G4 angles, gated at 0.1 deg (see Known differences 6); the Dynawo run matches to its 3 printed decimals (0.5e-3) | `tests/verify_power.rs::kundur_two_area_load_flow_matches_the_book`, `tests/templates.rs::kundur_two_area_template_matches_the_book` |
 | TAMU ACTIVSg200, manual | independent reference (PowerWorld's stored solve) | MATPOWER 8.1 `data/case_ACTIVSg200.m` (CC BY 4.0, SHA-256 in `qa/bench/tamu/fetch.sh`); origin Birchfield et al., IEEE Trans. Power Syst. 32(4), 2017, doi 10.1109/TPWRS.2016.2616385. The TAMU page sits behind a personal-details form, so `qa/bench/tamu/fetch.sh` takes the file from the MATPOWER release. Never committed | gates (Q limits enforced) VM 1.4e-4, VA 1e-2 deg, PG 0.3, QG 0.07, each 10x to 11x the measured gap (VM 1.4e-5, VA 9.3e-4, PG 2.9e-2, QG 6.2e-3); results in [the dated file](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/bench/results/tamu-activsg200-2026-11-29.md) | `tests/verify_tamu.rs::activsg200_matches_its_stored_powerworld_state` (`#[ignore]`, `make tamu`), `tests/verify_tamu.rs::parse_m_skips_the_fields_activsg_files_carry` |
+| IEEE 13, 34 and 123 node feeders, manual | published result | IEEE PES test feeder documents, power-flow results of 24 June 2004, https://cmte.ieee.org/pes-testfeeders/resources/ (SHA-256 in `tests/golden/gen_ieee_pes.py`). IEEE states no licence for them that we found, so they are never committed. Every printed voltage, branch current and tap, and the input and loss totals | worst voltage gap 2.9e-4, 1.6e-4 and 3.3e-4 pu, gates 3.5e-4, 2e-4 and 4e-4; the 123 is at 6.0e-5 pu, gate 1e-4, with a fitted switch reactance. The networks are OpenDSS's, repaired where they differ from IEEE's run: see Known differences 12. All columns in [the dated file](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/bench/results/ieee-pes-2026-12-24.md) | `tests/verify_ieee_pes.rs::the_feeders_match_the_solutions_ieee_published` (`#[ignore]`, `make ieee-pes`), `tests/verify_ieee_pes.rs::the_load_regions_stand_for_constant_power_current_and_impedance` |
+| IEEE 34 node feeder at constant power | independent reference | OpenDSS 0.7.0 on `ieee34Mod2.dss` (`make ieee34-fixture`) | 1e-6 pu (measured 3.3e-9) | `tests/verify_ieee_pes.rs::ieee34_matches_opendss` |
 
 The ACTIVSg200 gap is 4 to 5 digits short of the file's print precision (Vm to 1e-7, Va to 1e-6 deg) and is consistent with the two-decimal rounding, not
 hidden: see known differences (a), (b), (c) under Task 14 below.
@@ -246,9 +249,9 @@ off after control-chosen taps).
 
 | Calculation | Kind of proof | Evidence on the 8500 branch (inventory) | Status here |
 |---|---|---|---|
-| Primitive admittances, Yprim, system Y | independent reference | OpenDSS 0.7.0 system Y (13, 123, 8500) | run by hand |
+| Primitive admittances, Yprim, system Y | independent reference | OpenDSS 0.7.0 system Y (13, 123, 8500) | 8500 run by hand; 13 and 123 in `make test` (`tests/feeder.rs::assembled_y_matches_opendss`) |
 | Load model 1 current | regression pin | none independent | run by hand |
-| Fixed-point current-injection solve | independent reference | node voltages against OpenDSS (1e-3 pu) | run by hand |
+| Fixed-point current-injection solve | independent reference | node voltages against OpenDSS (1e-3 pu) | 8500 run by hand; 13 and 123 in `make test` (`tests/feeder.rs::base_matches_opendss_13_123`) and against IEEE's published solutions (`make ieee-pes`) |
 | Sparse LU on the real expansion | independent reference (scipy `splu`, IEEE 13 and 123 matrices; see the power-flow table) | `tests/feeder.rs::lu_matches_scipy_splu_on_the_13_and_123_feeder_matrices`; the 8500 test is `#[ignore]` and not yet run | 13 and 123 here |
 | Voltage-source Norton, dead sections, topology changes | independent reference | events against OpenDSS (1e-3 pu; island 5.3e-10 pu) | run by hand |
 | Regulator tap restamp | independent reference | every tap step against OpenDSS (worst 2.40e-4 pu) | run by hand |
@@ -304,6 +307,21 @@ Each is a stated difference, not an unexplained mismatch; none is hidden in a to
 9. **Load and shunt writes.** A write to a load or shunt changes the solve in ferrofire; in stock PyPower it does not.
 10. **Initial values.** Initial values match stock to 1e-10.
 11. **Ground-truth export.** `ferrofire groundtruth` indexes in UTC, keeps the points around an alert/batch point and skips the datagram trailer; the stock monitor does none of these ([list](ground-truth-elastic.md#differences-from-the-stock-script)).
+
+12. **IEEE 13, 34 and 123 node feeders, against the published solutions.** ferrofire solves the network files OpenDSS ships.
+    The gaps below come from those files or from IEEE's documents. The voltage gaps are the worst over all nodes.
+    (a) 13: OpenDSS puts the distributed load of line 632-671 a third of the way along it (gap 1.3e-3 pu). In the middle, as in
+    the 34, the gap is 2.9e-4 pu.
+    (b) 123: OpenDSS has line 80-81 at 175 ft and line 89-90 at 250 ft; IEEE's line table has other lengths (gap 1.4e-3 pu).
+    (c) 123: IEEE's table gives line 86-87 configuration 6, but the voltage drops and phase losses it prints are those of
+    configuration 5. The repaired network uses 5. With (b) and (c) the gap is 3.3e-4 pu.
+    (d) 123: IEEE prints a small angle step across each closed switch, and OpenDSS's switches have almost no impedance. A
+    reactance of 1.6 milliohm per switch, **fitted and not published**, brings the gap to 6.0e-5 pu, which is print precision.
+    (e) What is left of the 13 (2.9e-4 pu) and the 34 (1.6e-4 pu, 0.04 degree) is not traced to one cause. In the 13,
+    OpenDSS's regulators and source have a small impedance and its 606 cable is a corrected one.
+    (f) Node 610 of the 123 is behind a delta-delta transformer, so it is compared line to line.
+    The loads have their published kinds (constant power, current, impedance) only in this test, through the regions of load
+    model 1. The exporter still writes every load as constant power, so the `ieee13` and `ieee123` templates are not IEEE's case.
 
 ## What is not claimed
 
@@ -403,4 +421,4 @@ hold the rows, tests and tolerances). `tests/it_studio/verification_doc.rs` fail
 ## Keeping this page honest
 
 `tests/it_studio/verification_doc.rs` reads this page and fails if any `tests/<file>.rs::<name>` it names does not exist. Reference
-goldens are regenerated by `make golden`; ACTIVSg200 by `make tamu` (manual, writes a dated file under `docs/bench/results/`).
+goldens are regenerated by `make golden`; ACTIVSg200 by `make tamu` and the published IEEE feeders by `make ieee-pes` (manual, each writes a dated file under `docs/bench/results/`).

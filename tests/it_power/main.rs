@@ -32,6 +32,8 @@ mod verify_cpf;
 mod verify_dynamics;
 #[path = "../verify_engine.rs"]
 mod verify_engine;
+#[path = "../verify_ieee_pes.rs"]
+mod verify_ieee_pes;
 #[path = "../verify_islands.rs"]
 mod verify_islands;
 #[path = "../verify_mips.rs"]
