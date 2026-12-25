@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fdcheck.py plain|delay|latest|stall|kill: judge the field-device bench (rtu.xml on Modbus 5021/5022, physics tank-fed.yaml; run.sh starts them).
+"""fdcheck.py plain|delay|latest|behind|stall|kill: judge the field-device bench (rtu.xml on Modbus 5021/5022, physics tank-fed.yaml; run.sh starts them).
 
 Raw Modbus/TCP (function 3 read, 6 write). Registers: 0 level (0..10 m), 1 command (0..1), 2 valve.open read back, 3 drain.open read
 back, 4 the physics clock (0..600 s). rtu1 commands valve.open, rtu2 drain.open; each reads the other's tag back through the physics.
@@ -76,6 +76,41 @@ if mode in ("stall", "kill"):  # rtu1 stops answering HELICS; the physics is rea
     chk(v > 0.9, "rtu1 is gone and an rtu2 command still reaches the physics: drain.open read back %.2f" % v)
     sys.exit(1 if bad else 0)
 
+LATE_S = 5
+
+
+def latency(src, dst_reg, dst, up):
+    """Write 1.0 or 0.0 on src's command register; seconds until dst's read-back register shows it, None if not within 30 s: LOST.
+    A command read back after more than LATE_S is only late."""
+    t0 = time.time()
+    src.write(1, 65535 if up else 0)
+    while time.time() - t0 < 30:
+        v = dst.read(dst_reg) / 65535
+        if (v > 0.9) if up else (v < 0.1):
+            return time.time() - t0
+        time.sleep(0.01)
+    return None
+
+
+if mode == "behind":  # all three engines stop for 3 s (SIGSTOP) and fall behind the wall clock; each command is written right after SIGCONT
+    sent, took = 0, []
+    for n in range(12):
+        src, reg, dst = ((r1, 2, r2), (r2, 3, r1))[n % 2]
+        subprocess.run(["pkill", "-STOP", "-f", "ferrofire"], check=True)
+        time.sleep(3)
+        subprocess.run(["pkill", "-CONT", "-f", "ferrofire"], check=True)
+        sent += 1
+        t = latency(src, reg, dst, n // 2 % 2 == 0)
+        if t is None:  # a clock that stands still here means the physics gets no more grants: nothing later can arrive either
+            c = clk(r1)
+            time.sleep(2)
+            print("data: behind: command %d LOST; the physics clock went from %.1f to %.1f in 2 s" % (sent, c, clk(r1)), flush=True)
+            break
+        took.append(t)
+    late = sum(t > LATE_S for t in took)
+    chk(len(took) == sent and not late, "after a 3 s stall of all three: %d commands sent, %d read back from the physics, %d of them late (over %d s), %d lost; slowest %.2f s" % (sent, len(took), late, LATE_S, sent - len(took), max(took, default=0)))
+    sys.exit(1 if bad else 0)
+
 l0 = lvl(r1)
 if mode == "latest":  # the physics is far ahead by now and moving fast: the level is anywhere in range, the two RTUs close together
     chk(0 <= l0 <= 10 and abs(l0 - lvl(r2)) < 1.0, "the physics level is served over Modbus by both RTUs: %.3f and %.3f" % (l0, lvl(r2)))
@@ -99,18 +134,6 @@ else:
     chk(0.85 <= rate <= 1.15, "physics grants take their simulated time: %.2f simulated s per wall s (clock %.2f to %.2f)" % (rate, c1, c2))
 
 
-def latency(src, dst_reg, dst, up):
-    """Write 1.0 or 0.0 on src's command register; seconds until dst's read-back register shows it."""
-    t0 = time.time()
-    src.write(1, 65535 if up else 0)
-    while time.time() - t0 < 5:
-        v = dst.read(dst_reg) / 65535
-        if (v > 0.9) if up else (v < 0.1):
-            return time.time() - t0
-        time.sleep(0.01)
-    return None
-
-
 lat = {(who, up): [] for who in ("valve", "drain") for up in (True, False)}  # per command and direction (up writes 1.0, down 0.0)
 for i in range(3):
     for up in (True, False):
@@ -126,9 +149,10 @@ for i in range(3):
         lat["drain", up].append(latency(r2, 3, r1, up))
         time.sleep(0.5)
 allv = [x for v in lat.values() for x in v]
-chk(None not in allv, "every Modbus write reached the physics and came back (%s)" % lat)
+chk(None not in allv, "every Modbus write reached the physics and came back, none LOST (not within 30 s) (%s)" % lat)
 if None in allv:
     sys.exit(1)
+chk(max(allv) <= LATE_S, "no command was late (over %d s): slowest %.2f s" % (LATE_S, max(allv)))
 med = lambda v: sorted(v)[len(v) // 2]
 for up in (True, False):
     d = "up" if up else "down"

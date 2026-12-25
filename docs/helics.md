@@ -117,7 +117,8 @@ defines (field-device-spec.md, 3.1.1):
   any other word is a load error). A JSON number is the shortest that reads back as the same value, not six decimals, and a
   value JSON cannot hold (not finite) goes as `null`, which a receiver refuses. A key or endpoint the JSON lacks is a startup error naming it. The check runs after the federate has joined the broker (the federate is created from the JSON first), so start the broker first: with none running you wait about 20 s for "Unable to connect to broker" and never see the map error.
 - **Pace.** `realtime` sets the HELICS realtime flag whatever the JSON says, so the device cannot run ahead of the wall clock and,
-  being time-regulating, the physics cannot be granted past an RTU's next request (unless the physics is real time too, see "A dead RTU"). `rt_lag`, `rt_lead` come from the JSON; the shipped
+  being time-regulating, the physics cannot be granted past an RTU's next request (unless the physics is real time too). Make the physics real time
+  as well, see "Real time on the physics". `rt_lag`, `rt_lead` come from the JSON; the shipped
   examples set both to 0.2 and ferrofire logs the effective values at start. The period is the JSON's `period`, else
   `cycle-time / 1000` seconds. There is no end time: the device runs until SIGINT/SIGTERM (which finalize the federate), a federate
   error, or the federation closing. A missed grant is not replayed: one send pass, and a warning at most every 10 s.
@@ -153,11 +154,12 @@ defines (field-device-spec.md, 3.1.1):
   broker address in a private copy of a JSON config (not TOML), so ten devices can share one template; filter `sourcetargets` must
   then use names that survive the rename (global names, or one JSON per device).
 - **A stalled federate holds the others back.** HELICS does not tell peers that a federate left, and a stalled or killed RTU
-  holds the physics. A clean stop finalizes the federate. ferrofire has no watchdog. See the next section.
+  holds the physics. A clean stop finalizes the federate. ferrofire has no watchdog. See "Real time on the physics" and "A dead RTU".
 
-### A dead RTU: real time on the physics
+### Real time on the physics
 
-This is opt-in. Set these keys in the physics federate's JSON (`qa/bench/helics/physics-rt.json`):
+Do this when the devices run at `realtime` pace. Set these keys in the physics federate's JSON
+(`qa/bench/helics/physics-rt.json`):
 
 ```json
 "realtime":true,"rt_lag":0.5,"rt_lead":0.2
@@ -166,6 +168,24 @@ This is opt-in. Set these keys in the physics federate's JSON (`qa/bench/helics/
 HELICS then grants the physics a time when it is `rt_lag` late, even if an RTU has not asked for one. HELICS 3.6.1 also accepts
 the key `real_time`.
 
+**RTUs that fall behind.** Without these keys a command can arrive about 10 s late, or never. It happened when real-time RTUs
+fell behind the wall clock and HELICS forced their grants (`forced Granted Time` in the RTU log). The physics then got no new
+grant, so it did not read the message and its clock stood still. The RTU had sent the command. Measured with all processes, only
+the RTUs or only the physics stopped (SIGSTOP) for 2 to 4 s and the delay filter on rtu1 (HELICS 3.6.1, `zmq`, one host):
+
+| physics JSON | RTU `rt_lag` | trials | read back over 12 s late | never |
+|---|---|---|---|---|
+| `physics.json` | 0.2 | 121 | 16 | 2 |
+| `physics-rt.json` | 0.2 | 90 | 0 | 0 |
+
+The slowest read back with `physics-rt.json` took 0.9 s after the processes ran again. A long `rt_lag` on the RTUs (30) also
+stopped the loss with `physics.json` (90 trials), but it made the
+`stall` and `kill` scenarios fail: the other RTU got no new values. The root cause is not known,
+and ferrofire is not ruled out. `make helics` (scenario `behind`) checks this: it tells a late command from a lost one.
+
+### A dead RTU
+
+The real-time keys above also keep the physics and the other RTUs running when an RTU stalls.
 To cover a **killed** RTU as well, use the `tcp` core, not `zmq`. Set `"coreType":"tcp"` in the JSON of **every** federate and
 start the broker with `helics_broker -t tcp`.
 
@@ -245,7 +265,8 @@ helics:
 
 `qa/bench/helics/run.sh` (`make helics`) runs the original controller scenario, then the physics `tank-fed.yaml` (`physics.json`) with two
 RTUs (`rtu.xml`, `rtu1.json`, `rtu2.json`): a physics value served over Modbus, a Modbus write reaching the physics as a message, and
-the same with `rtu1-delay.json`, where the write lands about 0.5 s later.
+the same with `rtu1-delay.json`, where the write lands about 0.5 s later. That delay run and the `behind` run use
+`physics-rt.json` for the physics.
 
 ## Not yet
 
