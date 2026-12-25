@@ -29,7 +29,7 @@ The release profile is `opt-level = 2`, `strip = true`, no LTO and 16 codegen un
 
 Docker Desktop's virtiofs bind mount is slow and caused E0463 "can't find crate" errors across parallel containers, so `make` builds into a named volume `ff-target-<dir>-<hash>` (`tools/target-volume.sh` prints the name) instead of the host bind mount. Anything that runs a binary outside the build container gets it from a copy: `make dut`, and the `hil-arduino*`, `physics` and `siren-check` targets, copy into the host's `target-linux/` as part of the target. To get one by hand, run `make dut` or `tools/build-linux.sh`.
 
-- Dev and test builds link with rust-lld and keep line tables only. `make DEV_DEBUG=full` gives full debug info for a debugger. `make DEV_LLD=0` links with GNU ld. On the named volume cargo uses one job per core: if `ld` or `rustc` is killed by signal 9, use `make CARGO_JOBS=4`.
+- Dev and test builds link with rust-lld and keep line tables only. `make DEV_DEBUG=full` gives full debug info for a debugger. `make DEV_LLD=0` links with GNU ld. On the named volume cargo uses one job per core: if `ld` or `rustc` is killed by signal 9, use `make CARGO_JOBS=4` (a `CARGO_BUILD_JOBS` already set in your shell is used when `CARGO_JOBS` is not).
 - `make TARGET_VOLUME=0 ...` restores the plain bind mount (the host dir is the build dir, nothing to copy). `qa/bench/*.py` run their own containers on the bind mount and are unchanged.
 - Find the volumes with `docker volume ls --filter name=ff-target-`. `make clean` removes this worktree's. `docker volume ls -q --filter name=ff-target- | xargs docker volume rm` frees all of them (volumes in use are refused). Never use `docker volume prune`, which takes every unused volume.
 
