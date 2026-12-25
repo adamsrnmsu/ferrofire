@@ -560,24 +560,23 @@ fn droop(b: &Block, db: &str, k: &str) -> Option<(String, String)> {
         .then(|| (freq::opt(b, db, 0.036), freq::opt(b, k, 0.05)))
 }
 
-/// Frequency-watt, each side on when its deadband or droop is given (0.036 Hz and 0.05 by default, IEEE 1547-2018
-/// defaults, unverified). Over (`fw`): above `f0 + db` a positive target falls by `target * (hz - f0 - db) / (f0 * k)`,
-/// no lower than `floor`; a target at or below 0 is left alone. Under (`uf`): below `f0 - db` the target rises by
-/// `|target| * (f0 - db - hz) / (f0 * k)`, no higher than `ceil`, so a charging (negative) target shrinks, then turns
-/// into discharge; a target of 0 stays 0. It takes the base of the over side, not verified against the standard.
+/// Frequency-watt, each side on when its deadband or droop is given (0.036 Hz and 0.05 by default). IEEE 1547-2018
+/// frequency-droop: power is per unit of the rating, so the change is `mbase * (|hz - f0| - db) / (f0 * k)` MW whatever
+/// the target is. Over (`fw`): above `f0 + db` the target falls by it, no lower than `floor`. Under (`uf`): below
+/// `f0 - db` it rises by it, no higher than `ceil`. An idle or charging (0 or negative) target moves the same way. The
+/// standard's text was not read; the formula is as AESO's and NREL's reports and EPRI's OpenDER give it (docs/studio.md).
 fn freq_watt(b: &Block, want: &str, floor: &str, ceil: &str, hz: &str, f0: &str) -> String {
-    let mut want = want.to_string();
+    let (mut want, mb) = (want.to_string(), num_text(b, "mbase"));
     if let Some((db, k)) = droop(b, "fw_db_hz", "fw_k") {
         let cut = format!("(({hz}) - {f0} - {db})");
         want = format!(
-            "(({want}) > 0 && {cut} > 0 ? max(({want}) - ({want}) * {cut} / ({f0} * {k}), {floor}) : ({want}))"
+            "({cut} > 0 ? max(({want}) - {mb} * {cut} / ({f0} * {k}), {floor}) : ({want}))"
         );
     }
     if let Some((db, k)) = droop(b, "uf_db_hz", "uf_k") {
         let dip = format!("({f0} - {db} - ({hz}))");
-        want = format!(
-            "({dip} > 0 ? min(({want}) + abs({want}) * {dip} / ({f0} * {k}), {ceil}) : ({want}))"
-        );
+        want =
+            format!("({dip} > 0 ? min(({want}) + {mb} * {dip} / ({f0} * {k}), {ceil}) : ({want}))");
     }
     want
 }

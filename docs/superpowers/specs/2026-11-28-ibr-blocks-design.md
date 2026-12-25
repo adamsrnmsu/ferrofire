@@ -173,6 +173,7 @@ Each is the orchestrator's call, with the reason; these refine the numbered deci
    fw_k)`, floored at the lower limit (0 for DC sources), where `P_pre` is the target before frequency-watt. `f0` from
    the `system_frequency` block, else 60. No under-frequency response
    in v1; added later (ferrofire-ih8) as `uf_db_hz` and `uf_k`, off by default, see `docs/studio.md`.
+   Superseded (ferrofire-tj3y): the change is a share of `mbase`, not of `P_pre`.
 6. **No `system_frequency` block:** `hz` output is 60 and frequency-watt is a no-op. With one: `hz = f0 * (1 +
    island_dw(bus.island))`.
 7. **Reactive.** Optional input `q_set` (MVAr, injecting positive). Q demand = `q_set` (0 if unwired) plus volt-var
