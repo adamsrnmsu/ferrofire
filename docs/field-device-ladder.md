@@ -20,8 +20,10 @@ steps it once per cycle. No OpenPLC code is used (GPL-3); behaviour follows IEC 
 
 The file form is sniffed from content, not the extension (a BOM and leading blank lines are skipped). First non-blank
 character `<` is PLCopen TC6, read by the importer (one `program` pou with an LD body per program; names lowercased, so
-`<program>` and `<map>` use the lowercase names). Anything else is studio's program as JSON or YAML: a bare program, a
-`programs:` map or a one-key map of name to program. `<program>` picks the entry and is optional when there is exactly
+`<program>` and `<map>` use the lowercase names). A file whose first word after comments and pragmas is `PROGRAM` is
+Structured Text (usually `.st`), in the subset of [ladder.md](ladder.md). It holds one program, so any `<program>` is
+accepted. A comment `(*` there that is not closed is an ST error too. Its names are lowercased too. An error in it names the file, the line and the column. Anything else is studio's program as JSON or YAML: a bare program, a
+`programs:` map or a one-key map of name to program. Such a program may hold `st:` text in place of rungs. `<program>` picks the entry and is optional when there is exactly
 one. A file the importer or `ladder::check` refuses fails the load with their message and the file name; an unknown or
 ambiguous `<program>` lists the available names.
 
@@ -40,7 +42,7 @@ several `%I` variables may share a tag. `%Q` may write a tag with an `<output>` 
 to a `%Q` tag are not forbidden; the next scan overwrites them.
 
 Startup refuses, with an error that names the variable and, for file problems, the file: no tag and no map entry; a
-variable mapped to an unknown tag; a kind mismatch (`BOOL` needs a `binary` tag, `INT` an `analog` one); a `%Q` tag that
+variable mapped to an unknown tag; a kind mismatch (`BOOL` needs a `binary` tag; `INT`, `REAL` and `TIME` an `analog` one); a `%Q` tag that
 only an `<input>` point backs (the provider would overwrite it); two `%Q` variables on one tag; a tag written by both a
 `<logic>` line and a `%Q` variable; a map entry for a variable the program lacks, or for an internal one. These are
 `ConfigError`s, so `--strict` is not needed.
@@ -75,6 +77,9 @@ An `INT` input reads an `analog` tag truncated toward zero and clamped to -32768
 device adds no conversion; NaN behaves as it does in the plc block). An `INT` output queues an integral double. A Modbus
 holding register over such a tag needs `min-value`/`max-value` (SPEC 4.1 scaling) wide enough for the integers the program
 writes; that is the config author's job.
+
+A `REAL` or `TIME` variable (`%ID`, `%QD`, `%MD`) also takes an `analog` tag. The input reads the value unchanged and
+the output queues it unchanged. A `TIME` is a number of milliseconds. See [ladder.md](ladder.md#types-and-addresses).
 
 ## Round trip with studio
 
@@ -114,6 +119,7 @@ that is on disk, so a bad file then fails the start.
 The last line of a YAML program must be `...`, the YAML end marker, for a swap. A YAML file that is cut at the end of a
 line can be a valid shorter program, and the marker shows that the file is whole. Without it the device refuses the file and
 keeps the old program. JSON (which studio exports) and PLCopen XML need no marker, because a cut file does not parse. A
+`.st` file needs none either: a cut file has no `END_PROGRAM` (or no `END_CONFIGURATION`) and is refused. A
 start does not need the marker. Do not start a device while its program file is written.
 
 The tags and point addresses come from the config only, so a ladder file cannot change them. To use a new tag, add it to
@@ -126,5 +132,5 @@ watcher starts it again, and all state is lost.
 
 ## Not supported
 
-Structured Text, IL, FBD and SFC bodies, function and function-block pous, online edit or forcing from the device, and more
+Structured Text bodies in TC6 files, IL, FBD and SFC bodies, function and function-block pous, online edit or forcing from the device, and more
 than one program per device.

@@ -177,7 +177,7 @@ hil-arduino: image src-free   # the loopback check against the real board: make 
 	  --ferrofire-bin target-linux/release/ferrofire $(if $(FERROFIRE_HOST),--ferrofire-host $(FERROFIRE_HOST)) $(if $(PWM),--pwm)
 bench-dg-report:   # docs/bench/datagram-v1-bench.md from the datagram v1 raw results
 	python3 qa/bench/dg_report.py
-FUZZ_TARGETS := request datagram expr model fd_datagram fd_config fd_cmdif fd_modbus fd_modbus_client fd_dnp3 fd_dnp3_master fd_iec61850 fd_iccp fd_mqtt fd_scpi fd_hislip fd_vxi11
+FUZZ_TARGETS := request datagram expr model st fd_datagram fd_config fd_cmdif fd_modbus fd_modbus_client fd_dnp3 fd_dnp3_master fd_iec61850 fd_iccp fd_mqtt fd_scpi fd_hislip fd_vxi11
 FUZZ_SECS ?= 10
 fuzz-smoke: image   # every fuzz target for $(FUZZ_SECS)s each (CI); crashes land in fuzz/artifacts, turn each into a test
 	$(INR) bash -c 'cd fuzz && for t in $(FUZZ_TARGETS); do cargo +nightly fuzz run $$t -- -max_total_time=$(FUZZ_SECS) -max_len=4096 || exit 1; done'

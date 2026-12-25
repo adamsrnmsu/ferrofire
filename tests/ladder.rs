@@ -128,7 +128,7 @@ fn scan_must_be_a_whole_number_of_one_or_more() {
 #[test]
 fn unsupported_addresses() {
     for a in [
-        "%MD0", "%ML4", "%IX0", "%IX128.0", "%IX0.8", "%IW1024", "%QW-1", "x",
+        "%ML4", "%IX0", "%IX128.0", "%IX0.8", "%IW1024", "%QW-1", "x",
     ] {
         let e = err(&mutated("'%QX0.0'", &format!("'{a}'")));
         assert!(
@@ -150,6 +150,9 @@ programs:
       - {name: d, address: '%QW0', type: INT}
       - {name: e, address: '%MX3.2', type: BOOL}
       - {name: f, address: '%MW9', type: INT}
+      - {name: g, address: '%ID1023', type: REAL}
+      - {name: h, address: '%QD0', type: TIME}
+      - {name: i, address: '%MD1023', type: REAL}
     rungs: []
 ";
     let d = parse(&format!("version: 2\ndt: 0.1\n{p}blocks: []\n")).unwrap();
@@ -169,7 +172,7 @@ programs:
         .into_iter()
         .map(|(n, _)| n)
         .collect();
-    assert_eq!(names, ["a", "b", "c", "d"]);
+    assert_eq!(names, ["a", "b", "c", "d", "g", "h"]);
 }
 
 #[test]
@@ -1181,12 +1184,12 @@ fn a_bad_variable_is_named() {
             "program: p",
         )
     };
-    let e = parse(&y("{name: w, type: REAL}")).unwrap_err();
-    assert!(e.contains("variable 0") && e.contains("REAL"), "{e}");
-    let e = parse(&y("{name: w, type: INT, address: '%MD0'}"))
+    let e = parse(&y("{name: w, type: LREAL}")).unwrap_err();
+    assert!(e.contains("variable 0") && e.contains("LREAL"), "{e}");
+    let e = parse(&y("{name: w, type: INT, address: '%ML0'}"))
         .and_then(|d| Model::load(&to_yaml(&d)).map(|_| ()))
         .unwrap_err();
-    assert!(e.contains("%MD0"), "{e}");
+    assert!(e.contains("%ML0"), "{e}");
 }
 
 #[test]
@@ -2049,4 +2052,236 @@ fn a_model_with_another_power_case_is_not_adopted() {
     assert!(e.contains("restart the run"), "{e}");
     assert_eq!((new.time, old.time), (0.0, 0.1));
     old.step(0.1);
+}
+
+// ---- REAL and TIME --------------------------------------------------------------------------------------------------
+
+/// Writes the inputs, then steps twice: the scan, and the step on which its held values show.
+fn scans(m: &mut Model, ins: &[(&str, f64)]) {
+    for &(t, x) in ins {
+        set(m, t, x);
+    }
+    step(m);
+    step(m);
+}
+
+#[test]
+fn real_compare_move_and_math_trace() {
+    let mut m = solo(
+        "vars:
+  - {name: a, address: '%ID0', type: REAL}
+  - {name: k, address: '%IW0', type: INT}
+  - {name: r, address: '%QD0', type: REAL}
+  - {name: i, address: '%QW0', type: INT}
+  - {name: d, address: '%QD1', type: REAL}
+  - {name: c, address: '%QX0.0', type: BOOL}
+rungs:
+  - [{math: MUL, a: a, b: 1.5, to: r}]
+  - [{move: r, to: i}]
+  - [{math: DIV, a: a, b: k, to: d}]
+  - [{compare: '>', a: a, b: 2.5}, {coil: c}]
+",
+        0.1,
+    )
+    .unwrap();
+    let c = |m: &Model| m.get("c") == Some(Value::Binary(true));
+    scans(&mut m, &[("a", 2.5), ("k", 4.0)]);
+    assert_eq!(
+        (val(&m, "r"), val(&m, "i"), val(&m, "d")),
+        (3.75, 3.0, 0.625)
+    );
+    assert!(!c(&m));
+    scans(&mut m, &[("a", -2.75), ("k", 0.0)]);
+    assert_eq!(
+        (val(&m, "r"), val(&m, "i"), val(&m, "d")),
+        (-4.125, -4.0, 0.625),
+        "DIV by 0 holds the REAL"
+    );
+    scans(&mut m, &[("a", 30000.0), ("k", 7.0)]);
+    assert_eq!((val(&m, "r"), val(&m, "i")), (45000.0, -20536.0));
+    assert!(c(&m));
+}
+
+#[test]
+fn an_int_quotient_into_a_real_keeps_the_fraction() {
+    let mut m = solo(
+        "vars: [{name: k, address: '%IW0', type: INT}, {name: r, address: '%QD0', type: REAL}]
+rungs: [[{math: DIV, a: k, b: 4, to: r}]]",
+        0.1,
+    )
+    .unwrap();
+    scans(&mut m, &[("k", 7.0)]);
+    assert_eq!(val(&m, "r"), 1.75);
+}
+
+#[test]
+fn a_result_that_is_not_finite_keeps_the_old_value() {
+    let mut m = solo(
+        "vars:
+  - {name: a, address: '%ID0', type: REAL}
+  - {name: r, address: '%QD0', type: REAL}
+  - {name: i, address: '%QW0', type: INT}
+  - {name: t, address: '%QD1', type: TIME}
+  - {name: b, address: '%QX0.0', type: BOOL}
+rungs:
+  - [{math: MUL, a: a, b: a, to: r}]
+  - [{math: MUL, a: a, b: a, to: i}]
+  - [{math: MUL, a: a, b: a, to: t}]
+  - [{math: MUL, a: a, b: a, to: b}]
+",
+        0.1,
+    )
+    .unwrap();
+    let all = |m: &Model| (val(m, "r"), val(m, "i"), val(m, "t"));
+    scans(&mut m, &[("a", 3.0)]);
+    assert_eq!(all(&m), (9.0, 9.0, 9.0));
+    scans(&mut m, &[("a", 1e200)]);
+    assert_eq!(all(&m), (9.0, 9.0, 9.0));
+    // a bit takes `!= 0`, so infinity is true: only the other destinations are held
+    assert_eq!(m.get("b"), Some(Value::Binary(true)));
+    scans(&mut m, &[("a", 4.0)]);
+    assert_eq!(all(&m), (16.0, 16.0, 16.0));
+}
+
+/// The guard comes with a REAL or TIME variable: a program without one stores what it always stored.
+#[test]
+fn a_bit_and_word_program_has_no_finite_guard() {
+    let mut m = solo(
+        "vars: [{name: i, address: '%QW0', type: INT, init: 5}]
+rungs: [[{math: MUL, a: 1.0e200, b: 1.0e200, to: i}]]",
+        0.1,
+    )
+    .unwrap();
+    scans(&mut m, &[]);
+    assert!(val(&m, "i").is_nan(), "{}", val(&m, "i"));
+}
+
+const PRESET_VARS: &str = "[{name: x, address: '%IX0.0', type: BOOL}, {name: d, address: '%ID0', type: TIME}, {name: q, address: '%QX0.0', type: BOOL}, {name: e, address: '%QD0', type: TIME}]";
+
+/// `kind` with the preset `pt` on a 500 ms scan; `e` is `t1.ET`.
+fn timed(kind: &str, pt: &str) -> Model {
+    rig(
+        0.5,
+        1,
+        PRESET_VARS,
+        &format!("[[{{contact: x}}, {{timer: {kind}, instance: t1, preset_ms: {pt}}}, {{coil: q}}], [{{move: t1.ET, to: e}}]]"),
+        &["x", "d"],
+        &["q", "e"],
+    )
+}
+
+#[test]
+fn a_time_variable_preset_times_as_the_number_does() {
+    for kind in ["TON", "TOF", "TP"] {
+        let (mut var, mut num) = (timed(kind, "d"), timed(kind, "1500"));
+        let mut fired = false;
+        for x in [0., 1., 1., 1., 1., 1., 1., 0., 0., 0., 0., 0., 0.] {
+            set(&mut var, "x", x);
+            set(&mut var, "d", 1500.0);
+            set(&mut num, "x", x);
+            step(&mut var);
+            step(&mut num);
+            let out = |m: &Model| (val(m, "q"), val(m, "e"));
+            assert_eq!(out(&var), out(&num), "{kind}");
+            fired |= out(&var).1 == 1500.0;
+        }
+        assert!(fired, "{kind}");
+    }
+}
+
+#[test]
+fn a_preset_changed_mid_run_applies_to_the_running_timer() {
+    for (kind, x_then, before, after) in [
+        ("TON", 1.0, 0.0, 1.0),
+        ("TOF", 0.0, 1.0, 0.0),
+        ("TP", 1.0, 1.0, 0.0),
+    ] {
+        let mut m = timed(kind, "d");
+        scans(&mut m, &[("x", 1.0), ("d", 5000.0)]);
+        set(&mut m, "x", x_then);
+        for _ in 0..3 {
+            step(&mut m);
+        }
+        assert_eq!(val(&m, "q"), before, "{kind}");
+        assert!(val(&m, "e") >= 500.0, "{kind}: {}", val(&m, "e"));
+        scans(&mut m, &[("d", 500.0)]);
+        assert_eq!((val(&m, "q"), val(&m, "e")), (after, 500.0), "{kind}");
+    }
+}
+
+#[test]
+fn real_and_time_init_show_before_the_first_write() {
+    let mut m = solo(
+        "vars: [{name: r, address: '%QD0', type: REAL, init: -2.5}, {name: t, address: '%QD1', type: TIME, init: 3000}]
+rungs: []",
+        0.1,
+    )
+    .unwrap();
+    scans(&mut m, &[]);
+    assert_eq!((val(&m, "r"), val(&m, "t")), (-2.5, 3000.0));
+}
+
+#[test]
+fn types_and_addresses_that_do_not_fit_are_named() {
+    let y = |v: &str| {
+        plc_doc(
+            &format!("programs:\n  p:\n    vars:\n      - {v}\n    rungs: []\n"),
+            "program: p",
+        )
+    };
+    for ty in ["STRING", "wstring", "String"] {
+        let e = parse(&y(&format!("{{name: w, type: {ty}}}"))).unwrap_err();
+        assert!(
+            e.contains("type STRING is not supported: the simulation holds numbers only"),
+            "{e}"
+        );
+    }
+    let e = parse(&y("{name: w, type: DINT}")).unwrap_err();
+    assert!(
+        e.contains("type DINT is not supported (BOOL, INT, REAL or TIME)"),
+        "{e}"
+    );
+    for (a, ty) in [
+        ("%IW0", "REAL"),
+        ("%ID0", "INT"),
+        ("%MD0", "BOOL"),
+        ("%MX0.0", "TIME"),
+    ] {
+        let e = err(&mutated(
+            "{name: seal, type: BOOL}",
+            &format!("{{name: seal, address: '{a}', type: {ty}}}"),
+        ));
+        assert!(
+            e.contains(&format!("`{a}` does not fit type"))
+                && e.contains("(X is BOOL, W is INT, D is REAL or TIME)"),
+            "{a} {ty}: {e}"
+        );
+    }
+    let e = err(&mutated(
+        "{name: seal, type: BOOL}",
+        "{name: seal, address: '%MD1024', type: REAL}",
+    ));
+    assert!(e.contains("%ID, %QD") && e.contains("%MD1024"), "{e}");
+}
+
+#[test]
+fn a_preset_must_name_a_time_variable() {
+    let with = |pt: &str| {
+        mutated(
+            "{coil: motor}",
+            &format!("{{timer: TON, instance: t1, preset_ms: {pt}}} ;; {{coil: motor}}"),
+        )
+    };
+    let e = err(&with("seal"));
+    assert!(
+        e.contains("rung 1: preset `seal` must be a TIME variable"),
+        "{e}"
+    );
+    for pt in ["ghost", "t1.ET"] {
+        let e = err(&with(pt));
+        assert!(
+            e.contains(&format!("`{pt}` is not a variable of this program")),
+            "{e}"
+        );
+    }
 }

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { api, download, type LadderVar, type Node, type Program } from "./api";
+import { api, download, saveText, type LadderVar, type Node, type Program } from "./api";
 import { Modal } from "./Modal";
+import { checkIl, printIl } from "./il";
 import { LadderSvg } from "./LadderSvg";
+import { StView } from "./StView";
 import { type Cell, clearAllWrites, clearWrites, forceOf, forceWrites, importError, layout, live, parsePath, parseProgram, pathOf, setProgramOp } from "./ladder";
 import {
   addLeg, addRung, addVar, blank, branch, type Edited, insertAfter, insertAt, leafAt, moveRung, needsTag, OPS, parallelOf, remove, removeRung, roleOf,
@@ -16,6 +18,17 @@ const TOOLS: [Tool, string][] = [
   ["CTU", "CTU"], ["CTD", "CTD"], ["compare", "Compare"], ["move", "Move"], ["math", "Math"],
 ];
 const MATH = ["ADD", "SUB", "MUL", "DIV"];
+const ST_TEMPLATE = `PROGRAM main
+VAR
+  start : BOOL;
+  motor AT %QX0.0 : BOOL;
+END_VAR
+motor := start;
+END_PROGRAM
+`;
+const stProgram = (st: string): Program => ({ vars: [], rungs: [], st });
+/** A program is never undrawable: no rungs draws (and edits as) one empty rung. */
+const padded = (p: Program): Program => (p.rungs.length > 0 ? p : { ...p, rungs: [[]] });
 
 const leaf = (p: Program, path: string): Node | undefined => {
   try {
@@ -35,11 +48,33 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
   // while edits wait for Apply to run, the live paths and readings belong to another program: no power flow, no forcing
   const pending = pendingPrograms(state);
   const stored: Program = o?.diagram.programs?.[name] ?? { vars: [], rungs: [] };
-  // a program is never undrawable: no rungs draws (and edits as) one empty rung
-  const shown: Program = stored.rungs.length > 0 ? stored : { ...stored, rungs: [[]] };
-  const l = layout(shown);
-  const view = running && !pending ? live(l, state.run?.ladder, block) : undefined;
-  const navs = l.cells.filter((c) => c.kind !== "slot" || slotOffered(shown, c.path));
+  const shown = padded(stored);
+  const il = printIl(stored.rungs);
+  const st = stored.st;
+  // the text a draft is typed over: the Structured Text, or the rungs printed as Instruction List
+  const printed = st ?? ("text" in il ? il.text : undefined);
+  // text typed over it is a draft; a new print or another program drops it
+  const [typed, setTyped] = useState<string>();
+  const printKey = JSON.stringify([name, printed]);
+  const [typedOver, setTypedOver] = useState(printKey);
+  // why Apply of the Structured Text was refused; gone on the next keystroke
+  const [stError, setStError] = useState<string>();
+  // reset while rendering: with text still typed, an effect would first draw one frame of it as a draft
+  if (typedOver !== printKey) (setTypedOver(printKey), setTyped(undefined), setStError(undefined));
+  const dirty = printed !== undefined && typed !== undefined && typed !== printed;
+  // a stored text with an error (a hand-edited file) is marked from the block's issue, until the first keystroke
+  const storedError = typed === undefined ? o?.issues?.find((i) => i.block === block && i.message.includes(`${block}.${name}: line `))?.message : undefined;
+  const checked = dirty && st === undefined ? checkIl(stored, typed) : undefined;
+  // the rungs of the last draft that passed; a draft with an error keeps that drawing
+  const good = useRef<Node[][]>(undefined);
+  if (!dirty) good.current = undefined;
+  else if (checked && "program" in checked) good.current = checked.program.rungs;
+  // what the picture shows; every edit still starts from `shown`
+  const drawn = dirty ? padded({ ...stored, rungs: good.current ?? stored.rungs }) : shown;
+  const ilError = "error" in il ? il.error : checked && "error" in checked ? checked.error : undefined;
+  const l = layout(drawn);
+  const view = running && !pending && !dirty ? live(l, state.run?.ladder, block) : undefined;
+  const navs = l.cells.filter((c) => c.kind !== "slot" || slotOffered(drawn, c.path));
   const json = JSON.stringify(stored, null, 2);
   const [text, setText] = useState(json);
   useEffect(() => setText(json), [json]);
@@ -61,7 +96,7 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
 
   const cell = (path?: string) => l.cells.find((c) => c.path === path);
   const here = cell(sel);
-  const off = busy;
+  const off = busy || dirty;
   // the selected range, in drawing order, for the highlight and for Branch
   const range = (() => {
     if (here === undefined) return [] as Cell[];
@@ -96,7 +131,7 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
   };
 
   /** Send `next` as one `set_program`; `select` is picked afterwards when it still names a place in the new drawing. */
-  const commit = async (next: Edited, select?: (p: Program) => string | undefined, hist?: "undo" | "redo") => {
+  const commit = async (next: Edited, select?: (p: Program) => string | undefined, hist?: "undo" | "redo", refused: (why: string) => void = setMessage) => {
     if ("error" in next) return setMessage(next.error);
     if (next === shown) return;
     setBusy(true);
@@ -113,7 +148,7 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
         // a place the user picked while the edit was saved stays picked
         setSel((now) => (now === sel ? to : now));
       },
-      onError: (e) => setMessage(say(e)),
+      onError: (e) => refused(say(e)),
     });
     setBusy(false);
   };
@@ -186,6 +221,19 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
     if (next) void commit(next, () => undefined, "redo");
   };
 
+  const applyIl = () => {
+    if (!checked || !("program" in checked)) return setTyped(undefined);
+    const next = printIl(checked.program.rungs);
+    // only comments, case or spacing changed: nothing to save
+    if ("text" in next && next.text === printed) return setTyped(undefined);
+    void commit(checked.program, () => undefined);
+  };
+
+  const applySt = () => {
+    setStError(undefined);
+    if (typed !== undefined) void commit(stProgram(typed), undefined, undefined, setStError);
+  };
+
   const move = (dir: -1 | 1, extend: boolean) => {
     const i = navs.findIndex((c) => c.path === sel);
     const n = i < 0 ? (dir > 0 ? 0 : navs.length - 1) : Math.min(Math.max(i + dir, 0), navs.length - 1);
@@ -222,8 +270,13 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
 
   const fileRef = useRef<HTMLInputElement>(null);
   const importFile = async (f: File) => {
-    setBusy(true);
     setError(undefined);
+    // an ST file replaces the program this dialog edits
+    if (/\.st$/i.test(f.name)) {
+      const imported = () => (setMessage(`Imported ${f.name} as ${name}. Undo restores the old one.`), undefined);
+      return commit(stProgram(await f.text()), imported, undefined, (why) => setError(`${f.name}: ${why}`));
+    }
+    setBusy(true);
     const xml = await f.text();
     const doc = new DOMParser().parseFromString(xml, "text/xml");
     // the server lowercases names (IEC identifiers ignore case); one LD pou goes into the program this dialog edits
@@ -245,7 +298,11 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
     });
     setBusy(false);
   };
-  const exportXml = () => download(`/api/diagrams/${encodeURIComponent(o.name)}/programs/${encodeURIComponent(name)}/tc6`, `${name}.xml`).catch((e) => setError(say(e)));
+  const exportProgram = () => {
+    // TC6 has no form for Structured Text: the file is the saved text
+    if (st !== undefined) return saveText(st, `${name}.st`, "text/plain");
+    void download(`/api/diagrams/${encodeURIComponent(o.name)}/programs/${encodeURIComponent(name)}/tc6`, `${name}.xml`).catch((e) => setError(say(e)));
+  };
 
   const applyToRun = async () => {
     setBusy(true);
@@ -264,13 +321,14 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
     setBusy(true);
     setError(undefined);
     // during a run the dialog stays, so Apply to run is in reach
-    await edit([r.op], { done: running ? undefined : onClose, onError: (e) => setError(say(e)) });
+    await edit([r.op], { done: running || dirty ? undefined : onClose, onError: (e) => setError(say(e)) });
     setBusy(false);
   };
 
+  // a press beside the box must not drop a typed program
   return (
-    <Modal label={`Ladder ${name}`} className="ladder" onClose={onClose}>
-      <h2>Ladder: {name}</h2>
+    <Modal label={`Ladder ${name}`} className="ladder" onClose={onClose} outside={st === undefined || !dirty}>
+      <h2>{st === undefined ? "Ladder" : "Structured Text"}: {name}</h2>
       {pending && (
         <div className="banner ladder-pending">
           <span>Pending changes: the run {state.runPrograms ? "still has its" : "may have"} older logic.</span>
@@ -280,29 +338,36 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
           {refusal && <div className="err" role="alert">{refusal}</div>}
         </div>
       )}
-      <div className="ladder-tools" role="toolbar" aria-label="Ladder tools">
-        {force && <span className="sub">Running: click a contact or coil to force it, its name to edit it</span>}
-        {TOOLS.map(([t, label]) => (
-          <button key={t} className="btn" aria-label={label} disabled={off} onClick={() => useTool(t)}>
-            {label}
-          </button>
-        ))}
-        <span className="sep" />
-        <button className="btn" aria-label="Branch" disabled={off} onClick={doBranch}>Branch</button>
-        <button className="btn" aria-label="Add leg" disabled={off} onClick={doLeg}>Add leg</button>
-        <button className="btn" aria-label="Delete" disabled={off} onClick={del}>Delete</button>
-        <span className="sep" />
-        <button className="btn" aria-label="Add rung" disabled={off} onClick={() => { const i = rungOf(); void commit(addRung(shown, i), () => `r${i + 1}.s0`); }}>Add rung</button>
-        <button className="btn" aria-label="Delete rung" disabled={off} onClick={() => void commit(removeRung(shown, rungOf()))}>Delete rung</button>
-        <button className="btn" aria-label="Rung up" disabled={off} onClick={() => rungGo(-1)}>Rung up</button>
-        <button className="btn" aria-label="Rung down" disabled={off} onClick={() => rungGo(1)}>Rung down</button>
-        <span className="sep" />
+      <div className="ladder-tools" role="toolbar" aria-label={st === undefined ? "Ladder tools" : "Program tools"}>
+        {st === undefined && (
+          <>
+            {force && <span className="sub">Running: click a contact or coil to force it, its name to edit it</span>}
+            {TOOLS.map(([t, label]) => (
+              <button key={t} className="btn" aria-label={label} disabled={off} onClick={() => useTool(t)}>
+                {label}
+              </button>
+            ))}
+            <span className="sep" />
+            <button className="btn" aria-label="Branch" disabled={off} onClick={doBranch}>Branch</button>
+            <button className="btn" aria-label="Add leg" disabled={off} onClick={doLeg}>Add leg</button>
+            <button className="btn" aria-label="Delete" disabled={off} onClick={del}>Delete</button>
+            <span className="sep" />
+            <button className="btn" aria-label="Add rung" disabled={off} onClick={() => { const i = rungOf(); void commit(addRung(shown, i), () => `r${i + 1}.s0`); }}>Add rung</button>
+            <button className="btn" aria-label="Delete rung" disabled={off} onClick={() => void commit(removeRung(shown, rungOf()))}>Delete rung</button>
+            <button className="btn" aria-label="Rung up" disabled={off} onClick={() => rungGo(-1)}>Rung up</button>
+            <button className="btn" aria-label="Rung down" disabled={off} onClick={() => rungGo(1)}>Rung down</button>
+            <span className="sep" />
+          </>
+        )}
         <button className="btn" aria-label="Undo" disabled={off || past.length === 0} onClick={undo}>Undo</button>
         <button className="btn" aria-label="Redo" disabled={off || future.length === 0} onClick={redo}>Redo</button>
         <span className="sep" />
         <button className="btn" aria-label="Import" disabled={off} onClick={() => fileRef.current?.click()}>Import</button>
-        <input ref={fileRef} type="file" accept=".xml,text/xml" hidden aria-label="Import file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importFile(f); }} />
-        <button className="btn" aria-label="Export" onClick={() => void exportXml()}>Export</button>
+        <input ref={fileRef} type="file" accept=".xml,.st,text/xml" hidden aria-label="Import file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importFile(f); }} />
+        <button className="btn" aria-label="Export" onClick={exportProgram}>Export</button>
+        {st === undefined && stored.vars.length === 0 && stored.rungs.length === 0 && (
+          <button className="btn" disabled={off} onClick={() => void commit(stProgram(ST_TEMPLATE))}>Write as Structured Text</button>
+        )}
         {running && (
           <button className="btn" aria-label="Clear all forces" onClick={() => void send(clearAllWrites(block, Object.keys(forced)))}>Clear all forces</button>
         )}
@@ -310,24 +375,63 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
       {picker !== undefined && !off && (
         <TagPicker program={shown} role={roleOf(picker)} onPick={picked} onNew={created} onCancel={() => setPicker(undefined)} />
       )}
-      <div
-        ref={appRef}
-        className="ladder-draw"
-        role="application"
-        aria-label="Ladder editor"
-        tabIndex={0}
-        aria-activedescendant={here ? `ld-${here.path}` : undefined}
-        onKeyDown={onKey}
-      >
-        <LadderSvg program={shown} view={view} force={force} selected={selected} slots={slotPaths} onSelect={(p) => go(p)} />
-      </div>
-      {here && !off && <Props key={here.path} p={shown} path={here.path} refEl={propsRef} send={(e) => void commit(e, () => here.path)} />}
+      {st === undefined ? (
+        <>
+          <div
+            ref={appRef}
+            className="ladder-draw"
+            role="application"
+            aria-label="Ladder editor"
+            tabIndex={0}
+            aria-activedescendant={here ? `ld-${here.path}` : undefined}
+            onKeyDown={onKey}
+          >
+            <LadderSvg program={drawn} view={view} force={force} selected={selected} slots={slotPaths} onSelect={(p) => go(p)} />
+          </div>
+          {here && !off && <Props key={here.path} p={shown} path={here.path} refEl={propsRef} send={(e) => void commit(e, () => here.path)} />}
+        </>
+      ) : (
+        <StView
+          text={typed ?? st}
+          dirty={dirty}
+          busy={busy}
+          error={stError ?? storedError}
+          // while edits wait for Apply to run, the readings belong to another program
+          values={running && !pending ? Object.entries(state.run?.ladder ?? {}).filter(([k]) => k.startsWith(`${block}.`)).map(([k, v]) => [k.slice(block.length + 1), v]) : undefined}
+          onChange={(v) => (setMessage(undefined), setStError(undefined), setTyped(v))}
+          onApply={applySt}
+          onRevert={() => (setStError(undefined), setTyped(undefined))}
+        />
+      )}
       <div className="ladder-status" role="status" aria-live="polite">
         {message ??
           (here
             ? `${range.length > 1 ? `${range.length} places selected, ending at ` : ""}${here.label}`
-            : `${shown.rungs.length} rung${shown.rungs.length === 1 ? "" : "s"}, ${shown.vars.length} variable${shown.vars.length === 1 ? "" : "s"}`)}
+            : `${st === undefined ? `${drawn.rungs.length} rung${drawn.rungs.length === 1 ? "" : "s"}` : "Structured Text"}, ${stored.vars.length} variable${stored.vars.length === 1 ? "" : "s"}`)}
       </div>
+      {st === undefined && (
+        <details>
+          <summary>Advanced: Instruction List</summary>
+          <textarea
+            className="paste"
+            aria-label="Instruction List"
+            readOnly={printed === undefined || busy}
+            value={printed === undefined ? "" : (typed ?? printed)}
+            onChange={(e) => (setMessage(undefined), setTyped(e.target.value))}
+          />
+          {ilError && <div className="err" role="alert">{ilError}</div>}
+          {printed !== undefined && (
+            <div className="acts">
+              <button className="btn pri" disabled={busy || ilError !== undefined} onClick={applyIl}>
+                Apply
+              </button>
+              <button className="btn" disabled={busy} onClick={() => setTyped(undefined)}>
+                Revert
+              </button>
+            </div>
+          )}
+        </details>
+      )}
       <details>
         <summary>Advanced: JSON</summary>
         <textarea className="paste" aria-label="Program text" value={text} onChange={(e) => setText(e.target.value)} />
@@ -377,7 +481,7 @@ function Props({ p, path, refEl, send }: { p: Program; path: string; refEl: Reac
   );
   const f = (field: string) => (v: string) => setOperand(p, path, field, v);
   let fields: React.ReactNode = null;
-  if ("timer" in n) fields = text("Preset ms", n.preset_ms, (v) => setPreset(p, path, Number(v)), true);
+  if ("timer" in n) fields = text("Preset (ms or TIME tag)", n.preset_ms, (v) => setPreset(p, path, v)); // a number or a TIME variable
   else if ("counter" in n) fields = [text("Preset", n.preset, (v) => setPreset(p, path, Number(v)), true), text("Reset", n.reset, f("reset"))];
   else if ("compare" in n) fields = [text("A", n.a, f("a")), pick("Operator", n.compare, OPS, f("compare")), text("B", n.b, f("b"))];
   else if ("move" in n) fields = [text("From", n.move, f("move")), text("To", n.to, f("to"))];

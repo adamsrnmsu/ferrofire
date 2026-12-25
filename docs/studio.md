@@ -247,7 +247,9 @@ It has one screen, in two states:
   with shapes the editor would not make (a coil mid-rung, an empty leg, a parallel in a parallel) is drawn as stored.
   Under the drawing a status line and an "Advanced: JSON" disclosure hold the program as text; Apply sends it as one
   `set_program` op with the open `rev` as `base_rev`. A parse error, a refused program or a 409 shows in the dialog and
-  changes nothing. The drawing is edited by clicking ("Editing the ladder", below). While a run is live the inspector's
+  changes nothing. An "Advanced: Instruction List" disclosure above it shows the program as text that you can
+  edit: the drawing follows as you type, and its Apply saves the rungs as one `set_program` ([ladder](ladder.md),
+  Instruction List). The drawing is edited by clicking ("Editing the ladder", below). While a run is live the inspector's
   live panel has a View ladder button per `plc` block, and the same dialog shows the power flow of the run's `ladder`
   map: energized wire is a thicker accent stroke, a true contact a heavier symbol, a lit coil a filled body, a timer's
   `ET n ms` and a counter's `CV n` under its tag; an event with no key of the block lights nothing. The drawing is the
@@ -281,8 +283,10 @@ extends over a series). The toolbar inserts NO and NC contacts, coils, set and r
 compare, move and math at a selected slot or after a selected element (with nothing selected, at the end of the last
 rung); the tools that name a variable open a tag picker, a combobox over names, addresses, descriptions and (for
 reads) timer and counter members such as `t1.Q`, `t1.ET`, `c1.CV`; a coil's picker offers outputs and internals only.
-"New tag…" asks for name, BOOL or INT, input, output or internal, address (proposed: the next free `%IX`, `%QX`, `%IW`
-or `%QW`) and description, and the new variable and the element go in one `set_program`. Branch (`b`) wraps the
+"New tag…" asks for name, BOOL, INT, REAL or TIME, input, output or internal, address (proposed: the next free `%IX` or
+`%QX` for BOOL, `%IW` or `%QW` for INT, `%ID` or `%QD` for REAL and TIME) and description, and the new variable and the
+element go in one `set_program`. A timer's preset field takes milliseconds or the name of a `TIME` variable. The form
+has no initial value: set `init` of a `TIME` preset variable in "Advanced: JSON". Branch (`b`) wraps the
 selected series in a parallel and selects the empty second leg; Add leg (`l`) appends a leg to the enclosing parallel;
 Delete (Delete or Backspace) removes the element or an empty leg, a leg left empty goes, and a parallel with one leg left
 flattens. Add, delete, up and down move whole rungs; the last rung is replaced by an empty placeholder so a program is
@@ -952,13 +956,15 @@ raises an error at run time. The corners, each pinned by `tests/verify_engine.rs
 |---|---|---|---|
 | `plc` | `control` | `program` (text, required: a key of the diagram's `programs`), `scan` (whole number of `dt` steps, at least 1, default 1) | one per `%I` variable (input) and `%Q` variable (output), named by the variable. Scan model: [Ladder logic](ladder.md) |
 
+A program is `{vars, rungs}` or `{st: "<text>"}` in [Structured Text](ladder.md#structured-text).
+
 A ladder program is data on the diagram, a top-level `programs:` map that is left out of the file when empty (so every
 existing model keeps its bytes). Several plc blocks may share one program. Shape:
 
 ```yaml
 programs:
   start_stop:
-    vars:                       # name, optional address, type BOOL | INT, optional init
+    vars:                       # name, optional address, type BOOL | INT | REAL | TIME, optional init
       - {name: start, address: "%IX0.0", type: BOOL}
       - {name: motor, address: "%QX0.0", type: BOOL}
       - {name: seal, type: BOOL}          # no address, or %MX/%MW: internal, no port
@@ -968,7 +974,8 @@ programs:
         - {coil: motor}
 ```
 
-Addresses: `%IX`/`%QX` 0.0 to 127.7, `%IW`/`%QW` 0 to 1023; `%MD`, `%ML` and anything else are refused. Elements are
+Addresses: `%IX`/`%QX` 0.0 to 127.7 (`BOOL`), `%IW`/`%QW` 0 to 1023 (`INT`), `%ID`/`%QD`/`%MD` 0 to 1023 (`REAL` or
+`TIME`); `%ML` and anything else are refused. A timer `preset_ms` is a number or the name of a `TIME` variable. Elements are
 `contact`, `coil` (`mode` normal, set or reset), `timer`, `counter`, `compare`, `move`, `math` and `parallel`. Errors
 read `block.program.rung N: ...`. Every element runs; see [Ladder logic](ladder.md).
 

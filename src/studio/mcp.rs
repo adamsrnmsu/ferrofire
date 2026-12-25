@@ -90,7 +90,8 @@ struct EditArgs {
     /// move {id, at: [x, y]}, connect {from: "block.port", to: "block.port"}, disconnect {from, to}, \
     /// set_model {dt?, substeps?, params?: [[name, value]], publish?: [tag]}, \
     /// arrange {layout, ids?, direction?, coords?} (as arrange_diagram), \
-    /// set_program {name, program: {vars, rungs}} (create or replace a ladder program), \
+    /// set_program {name, program: {vars, rungs} | {st}} (create or replace a ladder program, or a Structured Text \
+    /// one; ST with an error is refused with line and column), \
     /// import_tc6 {xml, into?} (set each LD pou of a PLCopen TC6 file as a program, names lowercased; into: the program name to use, for a file with exactly one LD pou), \
     /// set_devices {devices: [{name, kind: rtu|fep, protocol: dnp3|modbus, points?: [{tag, at?, min?, max?}], polls?: [rtu name], \
     /// listen?, address?, host?, server?, publish?}]} (replaces the RTUs and FEPs; see device_configs)

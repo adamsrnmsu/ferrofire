@@ -45,7 +45,7 @@ test("300 random gestures leave a program the server accepts", async ({ page, re
       await opts.nth(n - 1).click();
       await page.getByLabel("Name", { exact: true }).fill(`v${++tags}`);
       await page.getByLabel("Kind", { exact: true }).selectOption(["in", "out", "mem"][below(3)]!);
-      await page.getByLabel("Type", { exact: true }).selectOption(["BOOL", "INT"][below(2)]!);
+      await page.getByLabel("Type", { exact: true }).selectOption(["BOOL", "INT", "REAL", "TIME"][below(4)]!);
       await page.getByRole("button", { name: "Create tag" }).click();
       // a refused tag leaves the form open; close it
       if (await page.getByLabel("Name", { exact: true }).isVisible()) await page.getByLabel("Name", { exact: true }).press("Escape");

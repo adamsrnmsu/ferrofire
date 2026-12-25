@@ -555,6 +555,10 @@ async fn tc6_export(
     Path((name, program)): Path<(String, String)>,
 ) -> Result<Response, ApiErr> {
     let p = program_of(&st, &name, &program)?;
+    if p.st.is_some() {
+        let e = WsError::Invalid("an ST program has no TC6 form".into());
+        return Err(e.into());
+    }
     Ok((
         [(header::CONTENT_TYPE, "application/xml")],
         tc6::export(&program, &p),

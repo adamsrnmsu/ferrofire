@@ -2,7 +2,22 @@
 
 A `plc` block runs one ladder program (a key of the diagram's `programs:` map, shape in [Studio](studio.md)) inside
 the same deterministic simulation as the plant it is wired to. Behaviour follows IEC 61131-3 and PLCopen only; clause
-numbers are marked unverified in the code.
+numbers are marked unverified in the code. A program may also be [Structured Text](#structured-text) instead of rungs.
+
+## Types and addresses
+
+| Type | Value | `init` | Addresses |
+|---|---|---|---|
+| `BOOL` | 0 or 1 | 0 or 1 | `%IX`, `%QX`, `%MX` 0.0 to 127.7 |
+| `INT` | 16-bit whole number | whole, -32768..32767 | `%IW`, `%QW`, `%MW` 0 to 1023 |
+| `REAL` | the engine's 64-bit float, not rounded to IEC 32-bit REAL | any finite number | `%ID`, `%QD`, `%MD` 0 to 1023 |
+| `TIME` | a number of milliseconds | any finite number | `%ID`, `%QD`, `%MD` 0 to 1023 |
+
+`%ML` and every other address are refused. A variable with no address may have any type. The `%ID`, `%QD` and `%MD`
+forms are not checked against OpenPLC (unverified). A port of a `REAL` or `TIME` variable is an analog signal.
+
+`STRING` and `WSTRING` are refused: `type STRING is not supported: the simulation holds numbers only`. Every other
+type is refused too. Operands of different types can be mixed. The destination type decides what is stored.
 
 ## Scan model
 
@@ -13,7 +28,7 @@ numbers are marked unverified in the code.
   is never seen.
 - **Step size.** The scan timing assumes the model steps at the file's `dt`; another step size moves the scan instants.
 - **Inputs.** Read at the scan instant. A bit is true when the wired value is not 0; a word truncates toward zero and
-  clamps to -32768..32767.
+  clamps to -32768..32767; a `REAL` or `TIME` takes the value unchanged.
 - **Rung order.** Every coil and internal variable keeps its value from the previous scan. A rung that reads a variable
   before a later rung writes it sees last scan's value; a rung below the write sees this scan's value.
 - **Coils.** Normal copies the rung power; `set` latches true and `reset` latches false, and both keep the old value
@@ -27,7 +42,9 @@ numbers are marked unverified in the code.
 
 ## Timers
 
-`{timer: TON|TOF|TP, instance: t1, preset_ms: n}` is a series box: power in is `IN`, power out is `Q`. `t1.Q` and
+`{timer: TON|TOF|TP, instance: t1, preset_ms: n}` is a series box: power in is `IN`, power out is `Q`. `n` is a number
+of milliseconds or the name of a `TIME` variable (not an `INT`, not `t1.ET`). A variable preset is read at every scan
+where the box is solved, so a change applies to a running timer, and `ET` is capped at the current preset. `t1.Q` and
 `t1.ET` can be read by contacts like a variable (rung order applies: a rung above the timer sees last scan's value).
 Time counts in whole scans, as in OpenPLC. For TON and TOF the scan where `IN` changes starts the time and adds none.
 `ET` is the scans after that one, in ms, capped at `PT`, and `Q` follows once `ET` reaches `PT`. So `PT` rounds up to the
@@ -60,12 +77,96 @@ Each timer keeps held states `P.t.<inst>.acc`, `.q`, `.et` (and `.in` for TP's e
 `.q` and `.in` (the previous `CU`/`CD`, for the edge). Operands are a variable or a number.
 
 - **Fit to the destination.** A bit destination takes `value != 0`. A word destination truncates toward zero and wraps
-  modulo 2^16 into -32768..32767 (32767 + 1 = -32768, 200 * 200 = -25536, -32768 DIV -1 = -32768).
-- **DIV** truncates toward zero (7 DIV -2 = -3). Divide by zero leaves the destination unchanged.
+  modulo 2^16 into -32768..32767 (32767 + 1 = -32768, 200 * 200 = -25536, -32768 DIV -1 = -32768). A `REAL` or
+  `TIME` destination takes the value as it is, so `INT` DIV `INT` into a `REAL` keeps the fraction.
+- **DIV** into a word truncates toward zero (7 DIV -2 = -3). Divide by zero leaves the destination unchanged.
+- **Not finite.** In a program that declares a `REAL` or `TIME` variable, a move or math box whose result is infinity
+  or NaN leaves an `INT`, `REAL` or `TIME` destination unchanged. A bit destination still takes `value != 0`. A `REAL`
+  or `TIME` input, or a forced value, can still show infinity or NaN. Programs made of rungs with only `BOOL` and `INT`
+  have no such check.
 - **Preset** is taken as written: must be a whole number in 0..32767 (checked).
 
 IEC 61131-3 (3rd ed., 2013) counters (6.6.3.6) and arithmetic (6.6.2) clauses are unverified; wrap and
 divide-by-zero are implementation choices the standard leaves open (unverified).
+
+## Structured Text
+
+A program may be `{st: "<text>"}` in place of `vars` and `rungs`. It runs on the same scan model as rungs: latency,
+held values, forcing, online edit and the field names in the live data are the same.
+
+```
+PROGRAM main
+VAR
+  start AT %IX0.0 : BOOL;
+  level AT %ID0 : REAL;
+  motor AT %QX0.0 : BOOL;
+  delay : TIME := T#3s;
+  n : INT;
+  t1 : TON;
+END_VAR
+motor := (start OR motor) AND level < 2.5;
+t1(IN := level > 2.0, PT := delay);
+IF t1.Q THEN n := n + 1; ELSIF start THEN n := 0; END_IF;
+CASE n OF
+  0: motor := FALSE;
+  1, 5..9: motor := TRUE;
+ELSE n := 0;
+END_CASE;
+END_PROGRAM
+```
+
+The dialect follows IEC 61131-3 ST as OpenPLC takes it. No copy of the standard or of the OpenPLC compiler (matiec) was
+checked, so this is unverified.
+
+**Text.** One `PROGRAM name` ... `END_PROGRAM` per text. The name in the text is not used. A `CONFIGURATION` block after
+it is skipped. Keywords and names ignore case. Names fold to lowercase. Comments are `(* *)` and `//`. Pragmas `{ }`
+are skipped.
+
+**Variables.** `VAR`, `VAR_INPUT` and `VAR_OUTPUT` blocks. Only the address makes a variable an input or an output.
+Types, addresses and initial values are those of the table above. A function block instance is declared with its type,
+such as `t1 : TON;`.
+
+**Statements.** Assignment, `IF`, `ELSIF`, `ELSE`, `CASE` (integers, lists and ranges), `FOR` and function block calls.
+
+**Operators**, from low to high: `OR`; `XOR`; `AND` or `&`; `=` `<>`; `<` `>` `<=` `>=`; `+` `-`; `*` `/` `MOD`; `NOT`
+and unary `-`. Literals are `TRUE`, `FALSE`, integers, reals, `T#<n>ms` and `T#<n>s`.
+
+**Types are strict.** `AND`, `OR`, `XOR` and `NOT` take `BOOL`. Arithmetic takes numbers. `MOD` takes two `INT`. `INT`
+and `REAL` mix and give `REAL`. A `REAL` cannot go into an `INT`. `TIME` allows `+` and `-` with `TIME`, and `*` and `/`
+with a number.
+
+**Divide and MOD.** `INT` by `INT` cuts toward zero inside the expression, so `7 / 2 * 2` is 6. A value wraps only when
+it is stored. A divide by zero gives 0, and an assignment that holds such a divide keeps the old value. `MOD` by zero
+gives 0 and the assignment runs. The `MOD` rule may differ from matiec (unverified).
+
+**Not finite.** Every ST assignment to an `INT`, `REAL` or `TIME` variable keeps the old value when the result is
+infinity or NaN. This also applies to a program with only `BOOL` and `INT`.
+
+**Function blocks.** `TON`, `TOF` and `TP` take `IN` and `PT` and give `Q` and `ET`. `PT` is a `T#` literal or a `TIME`
+variable. `CTU` takes `CU`, `PV` and `R`, and `CTD` takes `CD`, `PV` and `LD`. Both give `Q` and `CV`. `PV` is a whole
+number from 0 to 32767. `R` and `LD` may be left out. `R_TRIG` and `F_TRIG` take `CLK` and give `Q`. `SR` takes `S1` and
+`R`, and `RS` takes `S` and `R1`. Both give `Q1`. Inputs are named (`IN := x`).
+
+- A call is allowed only outside `IF`, `CASE` and `FOR`, and each instance is called at most once.
+- Every declared instance exists. One that is not called stays at rest.
+- The previous `CLK` of a trigger starts false, so `F_TRIG` gives no pulse on the first scan. matiec may differ
+  (unverified).
+- A trigger that an online edit adds starts from the value `CLK` has at the swap, so it does not pulse.
+
+**FOR.** The loop is unrolled when the program is compiled. `FROM`, `TO` and `BY` are whole number literals from -32768
+to 32767, and `BY` is not 0. The control variable is an `INT` with no `%I` or `%Q` address, and the body cannot assign
+it. After the loop it holds the first value past the end.
+
+**Errors** read `line L, column C: message`. The first error stops. Studio does not save a program with an error.
+`WHILE`, `REPEAT`, `EXIT`, `RETURN`, arrays, structs, pointers, standard functions and your own functions or function
+blocks are refused.
+
+**Bounds.** Text 64 KiB. Nesting 32 levels. 256 operands and 256 operators in one expression, and 256 values in one
+`CASE` label list. The unrolled program is at most 1000: each statement, `ELSIF` and `CASE` branch counts 1, and each
+turn of a `FOR` counts 1 plus its body. The compiled program makes at most 10000 signals: a `/` or `MOD` makes three, and
+a plain assignment makes one or two.
+
+An ST program has no TC6 form, so studio refuses to export it.
 
 ## How it runs
 
@@ -97,6 +198,16 @@ show the last scan (test `input_key_is_live_while_power_is_held`); every other v
 200-rung program of `power_outputs_cost`: compile 3.7 ms to 4.6 ms and 13.5 us to 23.6 us per step; the tank example
 is unchanged (about 1 us per step).
 
+### Structured Text in studio
+
+For a program with `st`, the dialog shows the text with line numbers. It does not show the ladder tools, the drawing or
+Instruction List. **Apply** saves the text as one `set_program`, and **Revert** drops what you typed. Undo and Redo
+step through saved texts. If the server refuses the text, the dialog shows why, marks the line and puts the cursor
+there. Your text stays. **Write as Structured Text** shows on an empty program and saves a small one to start from.
+**Import** also takes a `.st` file, which replaces the program. **Export** saves `<program>.st`. During a run a table
+shows the value of each variable and instance member. The dialog cannot force them. The table is hidden while changes
+wait for **Apply to run**.
+
 ### Editing
 
 `studio/web/src/ladderEdit.ts` holds the gestures as pure functions, `Program -> Program` or `{error}`, keyed by the
@@ -109,6 +220,72 @@ of coils), nothing follows it, coils and move and math destinations are not `%I`
 drawn as stored and stay editable (delete, preset), they are never reshaped, and slots after a coil are not offered.
 `mirrorCheck` copies what `ladder::check` refuses (names, addresses, init, instance names, reads and writes, compare
 operator, counter preset); duplicate addresses are not a server rule and not checked.
+
+### Instruction List
+
+The dialog shows the program as Instruction List (IL) text under "Advanced: Instruction List", and takes it back.
+`studio/web/src/il.ts` holds the printer and the parser (`printIl`, `parseIl`). Rungs to IL to rungs gives the same
+rungs, except that `nc: false` and `mode: normal` are not kept.
+
+The operator names are those of IEC 61131-3 IL, but this is a ferrofire dialect and not a conforming IL. Another tool
+may not read it. Use TC6 to exchange programs. The references to the standard are unverified: no copy of the standard
+was checked.
+
+**Typing.** The drawing follows the text as you type. While the text differs from the saved program it is a draft: the
+drawing shows the draft, with no live view, no forcing, no drawing edits and no Import. Export and "Clear all forces"
+stay. **Apply** saves the draft as one `set_program`, so Undo puts the old program back. A refused save keeps your
+text. Apply writes the text again in one form, so comments are lost. If only comments, case or spaces changed, nothing
+is sent. **Revert** drops the draft. A change to the program from elsewhere also drops it. A new tag keeps your text, and the dialog stays open.
+
+**Errors.** An error reads `line L, column C: message`, and the drawing stays at the last text that had no error.
+Syntax errors come first. Then the same checks as for the drawing edits run: text that adds a problem the saved
+program does not have is refused. Variables are not declared in IL: make tags as before.
+
+One instruction per line. Keywords ignore case, names do not. `(* ... *)` on one line is a comment. A line `RUNG`
+starts each rung. The first rung may leave it out.
+
+| Rung element | At the start of a rung or group | Later |
+|---|---|---|
+| contact | `LD x`, `LDN x` | `AND x`, `ANDN x` |
+| edge contact (own form) | `LD x R_EDGE`, `LD x F_EDGE` | `AND x R_EDGE`, `AND x F_EDGE` |
+| compare `GT GE EQ NE LT LE` | `LD a` then `GT b` | `AND( a`, `GT b`, `)` |
+| parallel | first leg, then `OR ...` for each other leg, or `LD(` ... `)` | `AND(` ... `)` |
+
+These are written the same in any position:
+
+- Coils: `ST q`, `S q` (set), `R q` (reset).
+- Own forms for move and math: `MOVE src, dst` and `ADD a, b, dst` (also `SUB`, `MUL`, `DIV`).
+- Timers, an own form of `CAL`: `CAL TON t1(PT := T#1000ms)`, also `TOF` and `TP`. `PT` takes `T#<n>ms`, `T#<n>s`,
+  a number of milliseconds or a `TIME` variable. The printer writes `T#<n>ms`.
+- Counters, an own form of `CAL`: `CAL CTU c1(PV := 10, R := rst)` and `CAL CTD c2(PV := 10, LD := load)`. `PV` is a
+  number. `R` (CTU only) and `LD` (CTD only) are optional and are the reset of the counter.
+
+A group is a rung, or the inside of `LD(`, `AND(` or `OR(` up to its `)`.
+
+- `LD`, `LDN` and `LD(` can only be the first instruction of a group. `AND` and `OR` cannot be first.
+- `OR` makes everything so far in the group the first leg of a parallel. `OR` lines that follow each other add legs to
+  that parallel. So `LD a`, `OR b`, `OR c` has three legs, and `LD a`, `AND b`, `OR c` is `(a AND b) OR c`.
+- `OR x` is a leg with one contact. A longer leg is `OR(` ... `)`. `OR( )` is an empty leg and `LD( )` an empty first
+  leg.
+- A compare takes the plain `LD` directly before it as its left side. Only there may `LD` take a number.
+- `R_EDGE` and `F_EDGE` cannot follow `LDN`, `ANDN` or `ORN`.
+
+A coil ends its rung or branch. Write two outputs as a parallel of coils:
+
+```
+RUNG
+LD start
+AND(
+ST lamp
+OR(
+ST horn
+)
+)
+```
+
+A program with a parallel of fewer than two legs, a contact that is both NC and edge, or a name that does not read back
+(for example one with a space) has no IL text. The box then stays empty and read only and shows the reason. The
+drawing edits and the live view still work, and the JSON box still edits such a program.
 
 ### Reading the picture
 
@@ -123,8 +300,8 @@ changed input has not been scanned yet its contact is heavy and the wire after i
 ### Forcing variables
 
 While compiled for a Studio run, each variable `v` of plc block `P` gets two input tags: `P.force.v` (binary, default 0)
-and `P.forceval.v` (default 0). While `P.force.v` is not 0, `v` is `P.forceval.v` with the BOOL or INT fitting, so a
-forced INT is truncated and clamped like a wired one. Every rung and wire reads the forced value.
+and `P.forceval.v` (default 0). While `P.force.v` is not 0, `v` is `P.forceval.v` with the input fitting of its type, so a
+forced INT is truncated and clamped like a wired one, and a forced REAL or TIME is taken as it is. Every rung and wire reads the forced value.
 
 - An input (`%I`) reads the forced value in place of its wire.
 - An output or internal variable takes the forced value when a scan starts and at every write by a rung. So a coil
@@ -224,49 +401,56 @@ comes from PLCopen and IEC 61131-3 only, with no OpenPLC code.
 
 **What is read.**
 
-- `interface`: `localVars`, `inputVars` and `outputVars` variables (`name`, `address`, BOOL or INT, `initialValue/simpleValue`;
-  TRUE and FALSE read as 1 and 0). A variable of type `TON`, `TOF`, `TP`, `CTU` or `CTD` is an instance and is implied by
-  its block, so it is not a program variable. A variable's optional `desc` is its `documentation`, written as
-  `<documentation><xhtml xmlns="http://www.w3.org/1999/xhtml">text</xhtml></documentation>` and read from that form or a
-  bare `<documentation>text</documentation>` (trimmed; blank is none). The element name and both forms are unverified
-  until a saved file from the editor is read. A program with no `desc` exports byte-identically to before.
+- `interface`: `localVars`, `inputVars` and `outputVars` variables (`name`, `address`, BOOL, INT, REAL or TIME,
+  `initialValue/simpleValue`; TRUE and FALSE read as 1 and 0, and the value of a TIME may be `T#3s` or `T#250ms`). A
+  variable of type `TON`, `TOF`, `TP`, `CTU` or `CTD` is an instance and is implied by its block, so it is not a
+  program variable. A variable's optional `desc` is its `documentation`, written as `<documentation><xhtml
+  xmlns="http://www.w3.org/1999/xhtml">text</xhtml></documentation>` and read from that form or a bare
+  `<documentation>text</documentation>` (trimmed; blank is none). The element name and both forms are unverified until
+  a saved file from the editor is read. A program with no `desc` exports byte-identically to before.
 - `leftPowerRail`, `rightPowerRail`, `contact` (`negated`, `edge` none, rising or falling, child `variable`), `coil` (`storage` none, set or reset, child
   `variable`), `block`, `inVariable` and `outVariable` (child `expression`), links by `connectionPointIn/connection
   refLocalId`. `comment` is ignored.
-- Blocks: `TON`/`TOF`/`TP` (`IN`, `PT` as `T#3s` or `T#250ms`; power out `Q`), `CTU` (`CU`, `R`, `PV`) and `CTD` (`CD`, `LD`,
-  `PV`) with power out `Q`; `GT GE LT LE EQ NE` (`EN`, `IN1`, `IN2`; power out `OUT`); `ADD SUB MUL DIV` (`EN`, `IN1`,
-  `IN2`) and `MOVE` (`EN`, `IN`) with power out `ENO` and the destination an `outVariable` fed by `OUT`. Operands are
-  `inVariable` expressions: a number or a variable, `inst.Q`, `inst.ET` or `inst.CV`. The `instanceName` is the timer or
-  counter instance. Using `EN`/`ENO` for power in boxes is the importer's reading of the schema, unverified.
+- Blocks: `TON`/`TOF`/`TP` (`IN`, `PT` as `T#3s`, `T#250ms` or a variable name; power out `Q`), `CTU` (`CU`, `R`,
+  `PV`) and `CTD` (`CD`, `LD`, `PV`) with power out `Q`; `GT GE LT LE EQ NE` (`EN`, `IN1`, `IN2`; power out `OUT`);
+  `ADD SUB MUL DIV` (`EN`, `IN1`, `IN2`) and `MOVE` (`EN`, `IN`) with power out `ENO` and the destination an
+  `outVariable` fed by `OUT`. Operands are `inVariable` expressions: a number, a `T#` literal (read as milliseconds)
+  or a variable, `inst.Q`, `inst.ET` or `inst.CV`. The `instanceName` is the timer or counter instance. Using
+  `EN`/`ENO` for power in boxes is the importer's reading of the schema, unverified.
+- Literals on export: in a compare, `MOVE`, `ADD` or `SUB`, a number is written `T#<n>ms` when the other operand or
+  the destination is a `TIME` variable. Otherwise a number beside a `REAL` variable (operand or destination) is written
+  with a decimal point, also in `MUL` and `DIV`, where it is a scale factor and never `T#`. Every other operand of
+  these boxes is written plain.
 - A rung is a network of elements linked to each other, with the rails taken out: elements that only touch the same
   rail are not linked. Several rungs may share one left rail (OpenPLC Editor draws a whole diagram that way, often
   with one right rail too); a left rail with nothing on it is an empty rung. Rung order is the `position y`: of the
-  left rail when it feeds one network or its elements have no `position`, else of the network's top-most element;
-  ties go to the rails' document order, then the smallest `localId`. Several `connection`s in one `connectionPointIn`
-  are an OR join (a parallel); one element feeding several is a fan-out. Two legs that rejoin before an element stay a
-  parallel inside their rung. Legs from the rail that each end in their own coil never join, so they are separate
-  rungs; this means a rung that STARTS with a parallel of such legs exports on one rail and imports back as separate
-  rungs (the same scan result, a different drawing). The graph is reduced by series and parallel steps; branches are
-  ordered by their first element's document position (coil write order follows it). A parallel directly inside a
-  parallel branch is flattened, as the links cannot tell them apart.
+  left rail when it feeds one network or its elements have no `position`, else of the network's top-most element; ties
+  go to the rails' document order, then the smallest `localId`. Several `connection`s in one `connectionPointIn` are
+  an OR join (a parallel); one element feeding several is a fan-out. Two legs that rejoin before an element stay a
+  parallel inside their rung. Legs from one left rail that each end in their own coil are separate rungs, unless those
+  coils are wired into one pin (one `connectionPointIn`) of a right rail: then they are one rung that starts with a
+  parallel. Export writes a rung that way, so it imports back as one rung. Coils on separate pins of a shared right
+  rail stay separate rungs. That OpenPLC Editor gives each rung its own pin is unverified. The graph is reduced by
+  series and parallel steps; branches are ordered by their first element's document position (coil write order follows
+  it). A parallel directly inside a parallel branch is flattened, as the links cannot tell them apart.
 
 **What is refused**, naming the `localId` or the variable and never guessing:
 
 - a graph that is not series/parallel reducible (a bridge, a cycle, a bypass wire): the message lists the `localId`s left
   over; an element not connected to a left rail; two rails in one network; a coil that feeds another element;
 - edge coils, a negated edge contact, negated coils, coil storage other than none, set or reset;
-- REAL, STRING, TIME, TOD and every other type but BOOL and INT; `%MD`, `%ML` and any address outside the supported ranges;
-  interface groups other than local, input and output;
+- `STRING` and `WSTRING` (the simulation holds numbers only), `TOD` and every other type but BOOL, INT, REAL and TIME;
+  `%ML` and any address outside the supported ranges; interface groups other than local, input and output;
 - an unknown LD element (`jump`, `label`, `return`, `connector`, `inOutVariable`, `vendorElement`, ...), an unknown block
   type, a block input it does not know, a time literal in another unit (`T#1m`, `T#1s500ms`), an invalid variable name
   (letters, digits and `_`, starting with a letter, and not `pw`; case is folded, anything else is refused naming the
   identifier as written and never renamed), two spellings of one name, a duplicate `localId`, a dangling `refLocalId`.
 
 **Checked here and not here.** Import checks structure only. A `rightPowerRail`'s links must name power elements (the
-rail is otherwise ignored), and an `outVariable` must take its block's `OUT`. Values (a negative or fractional counter
-preset, a negative timer `PT`, two blocks with one `instanceName`, a counter reset naming an undeclared variable) are
-left to `ladder::check`, which runs on load . A body with no left rail is an empty program and a rail with
-nothing on it an empty rung.
+rail otherwise only joins the legs that share a pin), and an `outVariable` must take its block's `OUT`. Values (a
+negative or fractional counter preset, two blocks with one `instanceName`, a counter reset naming an undeclared
+variable) are left to `ladder::check`, which runs on load. It accepts a negative timer `PT`: the `ET` of that timer
+stays 0. A body with no left rail is an empty program and a rail with nothing on it an empty rung.
 
 **Round trip.** `export` writes the same subset with elements on a grid (columns of 100, rows of 80 per branch; variables
 stacked under their block), one element per line, a fixed `creationDateTime` so the bytes are deterministic. Importing an

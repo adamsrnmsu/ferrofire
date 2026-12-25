@@ -11,7 +11,7 @@
 use super::is_id;
 use super::ladder::{
     address_ok, Coil, CoilMode, Compare, Contact, Counter, CounterKind, Edge, Math, MathOp, Move,
-    Node, Operand, Parallel, Program, Rung, Timer, TimerKind, Var, VarType,
+    Node, Operand, Parallel, Program, Rung, Timer, TimerKind, Var, VarType, STRING_REFUSED,
 };
 use crate::gt::escape as esc;
 use roxmltree::Document;
@@ -175,7 +175,7 @@ fn number(s: &str) -> Option<f64> {
 }
 
 fn operand(s: &str) -> R<Operand> {
-    match number(s) {
+    match number(s).or_else(|| parse_time(s)) {
         Some(n) => Ok(Operand::Num(n)),
         None => check_name(s).map(Operand::Var),
     }
@@ -261,7 +261,14 @@ fn pou_program(pou: N, ld: N, into: Option<&str>) -> R<(String, Program)> {
     check_collisions(pou).map_err(wrap)?;
     let vars = read_vars(pou).map_err(wrap)?;
     let rungs = read_rungs(ld).map_err(wrap)?;
-    Ok((program, Program { vars, rungs }))
+    Ok((
+        program,
+        Program {
+            vars,
+            rungs,
+            st: None,
+        },
+    ))
 }
 
 fn read_vars(pou: N) -> R<Vec<Var>> {
@@ -281,7 +288,7 @@ fn read_vars(pou: N) -> R<Vec<Var>> {
     Ok(vars)
 }
 
-/// The IEC type name of a variable: `BOOL`, `INT`, or the `derived` name (`TON`, ...).
+/// The IEC type name of a variable: `BOOL`, `INT`, `REAL`, `TIME`, `string`, or the `derived` name (`TON`, ...).
 fn type_name<'a>(v: N<'a>) -> Option<&'a str> {
     let t = child(v, "type")?.children().find(|c| c.is_element())?;
     match t.tag_name().name() {
@@ -303,7 +310,7 @@ fn read_var(v: N) -> R<Option<Var>> {
     let ty = var_type(ty).map_err(at)?;
     let address = v.attribute("address").filter(|a| !a.is_empty());
     check_address(address).map_err(at)?;
-    let init = read_init(v).map_err(at)?;
+    let init = read_init(v, ty).map_err(at)?;
     let address = address.map(String::from);
     let desc = read_desc(v);
     Ok(Some(Var {
@@ -336,7 +343,15 @@ fn var_type(ty: &str) -> R<VarType> {
     match ty {
         "BOOL" => Ok(VarType::Bool),
         "INT" => Ok(VarType::Int),
-        other => Err(format!("type {other} is not supported (BOOL and INT only)")),
+        "REAL" => Ok(VarType::Real),
+        "TIME" => Ok(VarType::Time),
+        // the TC6 element is lowercase `<string/>`
+        s if s.eq_ignore_ascii_case("STRING") || s.eq_ignore_ascii_case("WSTRING") => {
+            Err(STRING_REFUSED.to_string())
+        }
+        other => Err(format!(
+            "type {other} is not supported (BOOL, INT, REAL and TIME only)"
+        )),
     }
 }
 
@@ -347,7 +362,7 @@ fn check_address(a: Option<&str>) -> R<()> {
     }
 }
 
-fn read_init(v: N) -> R<Option<f64>> {
+fn read_init(v: N, ty: VarType) -> R<Option<f64>> {
     let value = child(v, "initialValue").and_then(|i| child(i, "simpleValue"));
     let Some(t) = value.and_then(|s| s.attribute("value")) else {
         return Ok(None);
@@ -356,6 +371,7 @@ fn read_init(v: N) -> R<Option<f64>> {
         t if t.eq_ignore_ascii_case("true") => Ok(Some(1.0)),
         t if t.eq_ignore_ascii_case("false") => Ok(Some(0.0)),
         t => number(t)
+            .or_else(|| parse_time(t).filter(|_| ty == VarType::Time))
             .map(Some)
             .ok_or_else(|| format!("initial value `{t}` is not a number")),
     }
@@ -491,9 +507,14 @@ fn power_els(els: &Els, dest: &BTreeMap<i64, String>) -> R<BTreeMap<i64, Pw>> {
 fn check_right_rails(els: &Els) -> R<()> {
     for e in els.values().filter(|e| e.tag() == "rightPowerRail") {
         // `ENO` is the enable chain, not power, and the rail takes nothing from it
-        let all = refs(child(e.x, "connectionPointIn"), e.id)?;
-        for r in all.iter().filter(|r| r.1.as_deref() != Some("ENO")) {
-            check_src(e, r, els)?;
+        for cp in
+            e.x.children()
+                .filter(|c| c.has_tag_name("connectionPointIn"))
+        {
+            let all = refs(Some(cp), e.id)?;
+            for r in all.iter().filter(|r| r.1.as_deref() != Some("ENO")) {
+                check_src(e, r, els)?;
+            }
         }
     }
     Ok(())
@@ -687,9 +708,12 @@ fn operand_expr(e: &El, els: &Els, p: &str, links: &[Ref]) -> R<Option<String>> 
 
 fn timer(b: &Blk, kind: TimerKind) -> R<Node> {
     let pt = b.need("PT")?;
-    let preset_ms = parse_time(pt).ok_or_else(|| {
-        b.e.err(format!("`{pt}` is not a time literal (T#<n>s or T#<n>ms)"))
-    })?;
+    let preset_ms = match parse_time(pt) {
+        Some(ms) => Operand::Num(ms),
+        None => Operand::Var(check_name(pt).map_err(|_| {
+            b.e.err(format!("`{pt}` is not a time literal (T#<n>s or T#<n>ms)"))
+        })?),
+    };
     Ok(Node::Timer(Timer {
         timer: kind,
         instance: b.instance()?,
@@ -760,9 +784,32 @@ fn read_rungs(ld: N) -> R<Vec<Rung>> {
     }
 }
 
+/// The ids wired into each pin (`connectionPointIn`) of the right rails.
+fn right_pins(els: &Els) -> Vec<Vec<i64>> {
+    let rails = els.values().filter(|e| e.tag() == "rightPowerRail");
+    let pins = rails.flat_map(|e| e.x.children().map(move |c| (e.id, c)));
+    pins.filter(|(_, c)| c.has_tag_name("connectionPointIn"))
+        .filter_map(|(id, c)| refs(Some(c), id).ok())
+        .map(|p| p.into_iter().map(|r| r.0).collect())
+        .collect()
+}
+
+/// Networks wired into one right rail pin are joined there, so they are one network.
+fn join_pins(mut nets: Vec<Vec<i64>>, pins: &[Vec<i64>]) -> Vec<Vec<i64>> {
+    for pin in pins {
+        let (hit, mut rest): (Vec<_>, Vec<_>) =
+            (nets.into_iter()).partition(|n| n.iter().any(|m| pin.contains(m)));
+        if !hit.is_empty() {
+            rest.push(hit.concat());
+        }
+        nets = rest;
+    }
+    nets
+}
+
 /// The rungs of the body, in order, and every element id they used. A rung is a network of linked elements once the
-/// rails are removed (elements that merely touch the same rail are not linked), so several rungs may share one left rail
-/// and a rail with nothing on it is an empty rung.
+/// rails are removed (elements that merely touch the same rail are not linked, unless they meet at one right rail pin),
+/// so several rungs may share one left rail and a rail with nothing on it is an empty rung.
 /// Order: by `position` y, which is the left rail's when it feeds one network or its elements have none, else the
 /// network's top-most element; ties by the rails' document order, then the network's smallest localId.
 fn rungs_of(rails: &[i64], els: &Els, pw: &BTreeMap<i64, Pw>) -> R<(Vec<Rung>, BTreeSet<i64>)> {
@@ -781,12 +828,13 @@ fn rungs_of(rails: &[i64], els: &Els, pw: &BTreeMap<i64, Pw>) -> R<(Vec<Rung>, B
             }),
         }
     }
+    let pins = right_pins(els);
     let mut keyed = vec![];
     for &l in rails {
         keyed.extend(rail_rungs(
             &els[&l],
             els,
-            nets.remove(&l).unwrap_or_default(),
+            join_pins(nets.remove(&l).unwrap_or_default(), &pins),
             pw,
             rails,
         )?);
@@ -1020,11 +1068,31 @@ fn parallel(g: &mut G) -> bool {
 const HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!-- written by ferrofire; the namespace and element names are unverified against a file OpenPLC Editor saved -->\n";
 
-fn text(o: &Operand) -> String {
-    match o {
+type Types<'a> = BTreeMap<&'a str, VarType>;
+
+/// The operand expressions of a compare, math or move box. A literal takes its form from the variables beside it (the
+/// other operand and the destination `to`): `T#<n>ms` beside a TIME unless the box scales (`MUL`, `DIV`), else with a
+/// decimal point beside a REAL.
+fn texts(
+    types: &Types,
+    ops: &[(&'static str, &Operand)],
+    to: Option<&str>,
+    scale: bool,
+) -> Vec<(&'static str, String)> {
+    let vars = ops.iter().filter_map(|(_, o)| match o {
+        Operand::Var(v) => Some(v.as_str()),
+        Operand::Num(_) => None,
+    });
+    let beside: Vec<_> = vars.chain(to).filter_map(|v| types.get(v)).collect();
+    let time = !scale && beside.contains(&&VarType::Time);
+    let real = beside.contains(&&VarType::Real);
+    let text = |o: &Operand| match o {
+        Operand::Num(n) if time => format!("T#{n}ms"),
+        Operand::Num(n) if real => format!("{n:?}"),
         Operand::Num(n) => n.to_string(),
         Operand::Var(v) => v.clone(),
-    }
+    };
+    ops.iter().map(|(p, o)| (*p, text(o))).collect()
 }
 
 /// An element id and the `formalParameter` its power output is read from (empty: the element has just one).
@@ -1054,7 +1122,9 @@ struct WBlock {
 }
 
 #[derive(Default)]
-struct W {
+struct W<'a> {
+    /// the declared variables' types
+    types: Types<'a>,
     next: usize,
     /// y of the rung being written
     y: usize,
@@ -1065,7 +1135,7 @@ fn gx(col: usize) -> usize {
     100 + 100 * col
 }
 
-impl W {
+impl W<'_> {
     fn id(&mut self) -> usize {
         self.next += 1;
         self.next
@@ -1132,7 +1202,7 @@ impl W {
                 let attrs = format!(" negated=\"false\" storage=\"{storage}\"");
                 one(self.simple("coil", &attrs, at, ins, &c.coil))
             }
-            other => one(self.block(&blk(other), at, ins)),
+            other => one(self.block(&blk(other, &self.types), at, ins)),
         }
     }
 
@@ -1218,7 +1288,7 @@ impl W {
 }
 
 /// The block a box element is written as.
-fn blk(n: &Node) -> WBlock {
+fn blk(n: &Node, types: &Types) -> WBlock {
     let plain = |ty, args, dest| WBlock {
         ty,
         inst: None,
@@ -1229,7 +1299,7 @@ fn blk(n: &Node) -> WBlock {
         Node::Timer(t) => WBlock {
             ty: name_of(&TIMERS, t.timer),
             inst: Some(t.instance.clone()),
-            args: vec![("PT", format!("T#{}ms", t.preset_ms))],
+            args: vec![("PT", preset(&t.preset_ms))],
             dest: None,
         },
         Node::Counter(c) => {
@@ -1249,24 +1319,45 @@ fn blk(n: &Node) -> WBlock {
         }
         Node::Compare(c) => {
             let ty = CMP.iter().find(|e| e.1 == c.compare).map_or("", |e| e.0);
-            plain(ty, vec![("IN1", text(&c.a)), ("IN2", text(&c.b))], None)
+            let args = texts(types, &[("IN1", &c.a), ("IN2", &c.b)], None, false);
+            plain(ty, args, None)
         }
-        Node::Math(m) => plain(
-            name_of(&MATH, m.math),
-            vec![("IN1", text(&m.a)), ("IN2", text(&m.b))],
-            Some(m.to.clone()),
-        ),
-        Node::Move(m) => plain("MOVE", vec![("IN", text(&m.from))], Some(m.to.clone())),
+        Node::Math(m) => {
+            let scale = matches!(m.math, MathOp::Mul | MathOp::Div);
+            let ops = [("IN1", &m.a), ("IN2", &m.b)];
+            let args = texts(types, &ops, Some(&m.to), scale);
+            plain(name_of(&MATH, m.math), args, Some(m.to.clone()))
+        }
+        Node::Move(m) => {
+            let args = texts(types, &[("IN", &m.from)], Some(&m.to), false);
+            plain("MOVE", args, Some(m.to.clone()))
+        }
         Node::Contact(_) | Node::Coil(_) | Node::Parallel(_) => unreachable!("written by W::node"),
+    }
+}
+
+/// A timer's `PT`: a time literal, or the variable's name.
+fn preset(o: &Operand) -> String {
+    match o {
+        Operand::Num(ms) => format!("T#{ms}ms"),
+        Operand::Var(n) => n.clone(),
     }
 }
 
 fn var_xml(v: &Var) -> String {
     let address =
         (v.address.as_ref()).map_or(String::new(), |a| format!(" address=\"{}\"", esc(a)));
-    let ty = if v.ty == VarType::Bool { "BOOL" } else { "INT" };
+    let (ty, init): (_, fn(f64) -> String) = match v.ty {
+        VarType::Bool => ("BOOL", |i| i.to_string()),
+        VarType::Int => ("INT", |i| i.to_string()),
+        VarType::Real => ("REAL", |i| format!("{i:?}")),
+        VarType::Time => ("TIME", |i| format!("T#{i}ms")),
+    };
     let init = (v.init).map_or(String::new(), |i| {
-        format!("<initialValue><simpleValue value=\"{i}\"/></initialValue>")
+        format!(
+            "<initialValue><simpleValue value=\"{}\"/></initialValue>",
+            init(i)
+        )
     });
     let doc = (v.desc.as_ref().filter(|d| !d.trim().is_empty())).map_or(String::new(), |d| {
         format!(
@@ -1300,7 +1391,10 @@ fn instances(r: &Rung, out: &mut Vec<(String, &'static str)>) {
 
 /// Writes `p` as a PLCopen TC6 project with one program pou named `name`, positions on a grid.
 pub fn export(name: &str, p: &Program) -> String {
-    let mut w = W::default();
+    let mut w = W {
+        types: p.vars.iter().map(|v| (v.name.as_str(), v.ty)).collect(),
+        ..W::default()
+    };
     p.rungs.iter().for_each(|r| w.rung(r));
     let mut inst = vec![];
     p.rungs.iter().for_each(|r| instances(r, &mut inst));

@@ -103,6 +103,9 @@ describe("edit functions", () => {
   it("remove_last_rung_leaves_placeholder", () => {
     expect(ok(removeRung(seal, 0)).rungs).toEqual([[]]);
     expect(ok(removeRung({ vars, rungs: [[], [{ contact: "start" }]] }, 0)).rungs).toEqual([[{ contact: "start" }]]);
+    // a complaint that only moves up a rung is not a new one
+    const old: Node[] = [{ coil: "motor" }, { contact: "start" }];
+    expect(ok(removeRung({ vars, rungs: [[], old] }, 0)).rungs).toEqual([old]);
     expect(ok(remove({ vars, rungs: [[{ contact: "start" }]] }, "r0.0")).rungs).toEqual([[]]);
   });
   it("addRung and moveRung", () => {
@@ -128,7 +131,12 @@ describe("edit functions", () => {
     expect(bad(setPreset(p, "r0.1", -1))).toMatch(/preset/);
     expect(bad(setPreset(p, "r0.1", 1.5))).toMatch(/preset/);
     expect(bad(setPreset(p, "r0.4", 1))).toMatch(/preset/);
-    expect(bad(setPreset(p, "r0.0", Number.NaN))).toMatch(/finite/);
+    expect(bad(setPreset(p, "r0.1", "7"))).toMatch(/finite/);
+    expect(bad(setPreset(p, "r0.0", " "))).toMatch(/number or a TIME variable/);
+    expect(ok(setPreset(p, "r0.0", "250")).rungs[0]![0]).toEqual({ timer: "TON", instance: "t1", preset_ms: 250 });
+    expect(bad(setPreset(p, "r0.0", "level"))).toMatch(/TIME variable/);
+    const timed = { ...p, vars: [...p.vars, { name: "delay", type: "TIME" as const }] };
+    expect(ok(setPreset(timed, "r0.0", "delay")).rungs[0]![0]).toEqual({ timer: "TON", instance: "t1", preset_ms: "delay" });
     expect(ok(setOperand(p, "r0.2", "b", "7")).rungs[0]![2]).toEqual({ compare: ">", a: "level", b: 7 });
     expect(ok(setOperand(p, "r0.2", "a", "mem")).rungs[0]![2]).toEqual({ compare: ">", a: "mem", b: 2 });
     expect(ok(setOperand(p, "r0.2", "compare", "<=")).rungs[0]![2]).toEqual({ compare: "<=", a: "level", b: 2 });
@@ -165,6 +173,8 @@ describe("proposals", () => {
     expect(proposeAddress(seal, "BOOL", "out")).toBe("%QX0.1");
     expect(proposeAddress(seal, "INT", "in")).toBe("%IW0");
     expect(proposeAddress(seal, "INT", "out")).toBe("%QW0");
+    expect(proposeAddress(seal, "REAL", "in")).toBe("%ID0");
+    expect(proposeAddress({ vars: [{ name: "x", address: "%QD0", type: "REAL" }], rungs: [] }, "TIME", "out")).toBe("%QD1");
     const full: Program = { vars: Array.from({ length: 8 }, (_, i) => ({ name: `i${i}`, address: `%IX0.${i}`, type: "BOOL" as const })), rungs: [] };
     expect(proposeAddress(full, "BOOL", "in")).toBe("%IX1.0");
   });
@@ -204,6 +214,15 @@ describe("proposals", () => {
 const c = (rungs: Node[][], v = vars) => mirrorCheck({ vars: v, rungs });
 
 describe("mirrorCheck", () => {
+  it("accepts REAL and TIME variables and a variable preset", () => {
+    const v: Program["vars"] = [
+      { name: "a", address: "%ID0", type: "REAL", init: 2.5 },
+      { name: "b", address: "%QD1023", type: "TIME", init: -0.5 },
+      { name: "m", address: "%MD7", type: "REAL", init: 40000 },
+      { name: "d", type: "TIME", init: 3000 },
+    ];
+    expect(c([[{ timer: "TON", instance: "t", preset_ms: "d" }]], v)).toEqual([]);
+  });
   it("accepts the shapes the editor offers", () => {
     expect(mirrorCheck(seal)).toEqual([]);
     expect(mirrorCheck(empty)).toEqual([]);
@@ -231,7 +250,14 @@ describe("mirrorCheck", () => {
     ["[], [{ name: \"a\", type: \"BOOL\", init: 2 }]", () => c([], [{ name: "a", type: "BOOL", init: 2 }]), /init/],
     ["[], [{ name: \"a\", type: \"INT\", init: 1.5 }]", () => c([], [{ name: "a", type: "INT", init: 1.5 }]), /init/],
     ["[], [{ name: \"a\", type: \"INT\", init: 40000 }]", () => c([], [{ name: "a", type: "INT", init: 40000 }]), /init/],
-    ["[], [{ name: \"a\", address: \"%MD0\", type: \"BOOL\" }]", () => c([], [{ name: "a", address: "%MD0", type: "BOOL" }]), /address/],
+    ["[], [{ name: \"a\", address: \"%ML0\", type: \"REAL\" }]", () => c([], [{ name: "a", address: "%ML0", type: "REAL" }]), /not supported .*%ID, %QD.*%MD/],
+    ["[], [{ name: \"a\", address: \"%ID1024\", type: \"REAL\" }]", () => c([], [{ name: "a", address: "%ID1024", type: "REAL" }]), /address/],
+    ["[], [{ name: \"a\", address: \"%MD0\", type: \"BOOL\" }]", () => c([], [{ name: "a", address: "%MD0", type: "BOOL" }]), /fit type Bool \(X is BOOL, W is INT, D is REAL or TIME\)/],
+    ["[], [{ name: \"a\", address: \"%IW1\", type: \"REAL\" }]", () => c([], [{ name: "a", address: "%IW1", type: "REAL" }]), /fit type Real/],
+    ["[], [{ name: \"a\", type: \"REAL\", init: Infinity }]", () => c([], [{ name: "a", type: "REAL", init: Infinity }]), /init Infinity is not a valid Real/],
+    ["timer preset naming no variable", () => c([[{ timer: "TON", instance: "t", preset_ms: "zz" }]]), /`zz` is not a variable/],
+    ["timer preset naming an INT", () => c([[{ timer: "TON", instance: "t", preset_ms: "level" }]]), /preset `level` must be a TIME variable/],
+    ["timer preset naming ET", () => c([[{ timer: "TON", instance: "t", preset_ms: "t.ET" }]]), /`t.ET` is not a variable/],
     ["[], [{ name: \"a\", address: \"%IX128.0\", type: \"BOOL\" }]", () => c([], [{ name: "a", address: "%IX128.0", type: "BOOL" }]), /address/],
     ["[], [{ name: \"a\", address: \"%IX0.8\", type: \"BOOL\" }]", () => c([], [{ name: "a", address: "%IX0.8", type: "BOOL" }]), /address/],
     ["[], [{ name: \"a\", address: \"%IW1024\", type: \"INT\" }]", () => c([], [{ name: "a", address: "%IW1024", type: "INT" }]), /address/],

@@ -188,6 +188,11 @@ describe("layout", () => {
     expect(layout({ vars: [], rungs: [[{ coil: "a", mode: "normal" }]] }).cells[1]!.mode).toBeUndefined();
   });
 
+  it("a variable preset shows its name without a unit", () => {
+    const l = layout({ vars: [{ name: "delay", type: "TIME" }], rungs: [[{ timer: "TON", instance: "t1", preset_ms: "delay" }]] });
+    expect(el(l, "r0.0").lines).toEqual(["t1", "PT delay"]);
+  });
+
   it("cells_name_the_power_that_feeds_them", () => {
     const l = layout(seal);
     expect([el(l, "r0.0.0.0").from, el(l, "r0.1").from, el(l, "r0.2").from]).toEqual([undefined, "r0.0", "r0.1"]);

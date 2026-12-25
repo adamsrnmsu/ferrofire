@@ -122,3 +122,9 @@ name = "fd_vxi11"
 path = "fuzz_targets/fd_vxi11.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "st"
+path = "fuzz_targets/st.rs"
+test = false
+doc = false

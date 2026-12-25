@@ -1982,6 +1982,21 @@ async fn tc6_export_endpoint_round_trips() {
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
+#[tokio::test]
+async fn tc6_export_refuses_an_st_program() {
+    let (app, _, _) = app("tc6st");
+    make(&app, "a", LAG).await;
+    let st = "PROGRAM p\nVAR n : INT; END_VAR\nn := n + 1;\nEND_PROGRAM\n";
+    let op = json!({"ops": [{"op": "set_program", "name": "p", "program": {"st": st}}]});
+    let (s, v) = call(&app, "POST", "/api/diagrams/a/ops", Some(op)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = call(&app, "GET", "/api/diagrams/a/programs/p/tc6", None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_eq!(v["error"], "an ST program has no TC6 form", "{v}");
+    let (_, v) = call(&app, "GET", "/api/diagrams/a/programs/p", None).await;
+    assert_eq!(v["p"]["st"], st, "{v}");
+}
+
 /// The body of the program route is a `<ladder><file>`: the field device's own reader gives back the program studio holds.
 #[tokio::test]
 async fn program_json_export_is_a_ladder_file_the_field_device_reads() {
