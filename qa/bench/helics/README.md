@@ -8,7 +8,7 @@ is the worked example: a tank (`example.yaml`) and a bang-bang level controller 
 make helics            # = make dut, then sh qa/bench/helics/run.sh
 ```
 
-`run.sh` runs each scenario in a fresh container: this controller one, then the field-device bench (below: plain, delay, latest, stall, kill).
+`run.sh` runs each scenario in a fresh container: this controller one, then the field-device bench (below: plain, delay, latest, behind, stall, kill).
 
 `run.sh` starts one `ff-physics:22.04` container (HELICS 3.6.1 wheel, `helics_broker`, pyzmq; built from
 [`qa/bench/physics/Dockerfile`](../physics/Dockerfile) when missing) holding
@@ -52,7 +52,7 @@ More runs, one broker each (`helics_broker -f 3`: the physics and two devices), 
 |---|---|
 | `ferrofire run tank-fed.yaml` | federate `tank` from `physics.json`: publishes level, a clock, and the valve and drain tags; `tank/cmd` endpoint receives the RTUs' commands |
 | `ferrofire field-device` (`rtu.xml` filled by `sed` for rtu1 and rtu2) | federates `rtu1` (Modbus 5021, commands `valve.open`, messages as text) and `rtu2` (5022, commands `drain.open`, messages as JSON); each reads the other's tag back |
-| `fdcheck.py plain` / `delay` / `latest` / `stall` / `kill` | raw Modbus/TCP client (function 3 read, 6 write) that judges the run |
+| `fdcheck.py plain` / `delay` / `latest` / `behind` / `stall` / `kill` | raw Modbus/TCP client (function 3 read, 6 write) that judges the run |
 
 `plain` uses `rtu1.json`; `delay` uses `rtu1-delay.json` (a 0.5 s `delay` filter on rtu1's endpoint). Both check: a physics value served
 over Modbus, the physics clock following the wall clock (a 5 s window, 15 percent bound), a Modbus write reaching the physics as a
@@ -60,10 +60,15 @@ message (read back on the other RTU), and SIGTERM ending an RTU that is blocked 
 requires both commands to land alike; `delay` requires rtu1's to land 0.3 to 0.9 s later. Output: `fd-<mode>.txt` and the process logs
 in `target/helics/`.
 
+`delay` and `behind` run the physics in real time (`physics-rt.json`). `behind` uses the `delay` setup, stops all three engines
+(SIGSTOP) for 3 s, 12 times, and writes a command right after each SIGCONT. Every command must be read back within 5 s. A
+command not read back in 30 s is LOST; one read back after 5 s is late. With `physics.json` this scenario failed in 3 of 3 runs
+([docs/helics.md](../../../docs/helics.md), "Real time on the physics").
+
 `latest` uses `rtu1-latest.json`/`rtu2-latest.json` (no `realtime`, `rt_*` or `period`) with `<pace>latest</pace>`: the physics clock must
 advance at least 3 simulated seconds per wall second (measured 90 to 110x), commands still land (about 0.01 s), SIGTERM still works.
 
-`stall` and `kill` use `physics-rt.json` (`physics.json` plus `realtime`, `rt_lag` 0.5, `rt_lead` 0.2). `stall` uses the `zmq`
+`physics-rt.json` is `physics.json` plus `realtime`, `rt_lag` 0.5 and `rt_lead` 0.2. `stall` and `kill` use it too. `stall` uses the `zmq`
 core and `kill` the `tcp` core (`run.sh` rewrites `coreType` and starts the broker with `-t tcp`). rtu1 gets SIGSTOP or `kill -9`. After 10 s (`stall`) or 20 s
 (`kill`), rtu2 must serve a physics clock that follows the wall clock (15 percent bound), and an rtu2 command must reach the
 physics. With `CORE=zmq` the `kill` run fails: rtu2 gets no new value

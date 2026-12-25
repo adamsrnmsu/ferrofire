@@ -111,7 +111,8 @@ for stock at 1000 tags and 10 channels). Separate processes each receive and app
 
 One result is worse than before. At 1000 tags and 10 channels, the p99 of `ferrofire-np` is 1.44 ms (reps 1.44, 1.09 and 1.66 ms), against 0.796
 ms at 7759e407 and 0.915 ms for stock (reps 1.02, 0.86 and 0.91 ms). Its p50 is 0.299 ms, below stock's 0.387 ms. `ferrofire-np` is the
-control arm, and in this run it runs each server on a `current_thread` runtime. We did not find the cause. `ferrofire-1p` is 0.195 ms in
+control arm, and in this run it runs each server on a `current_thread` runtime. The cause was the receive work for each tag, done in 10 processes at once: [#161](https://github.com/adamsrnmsu/ferrofire/pull/161)
+fixed it later (see [End state](#end-state)). `ferrofire-1p` is 0.195 ms in
 the same cell. Every other cell has `ferrofire-np` at or below stock for p50 and p99, except the spread at 10 tags x 5 channels
 (0.0905 ms against 0.088 ms for stock, +3 %).
 
@@ -207,7 +208,10 @@ causes.
 **What still fails or is worse than before.**
 
 - `ferrofire-np` p99 of stream to register at 1000 tags x 10 channels: 1.44 ms against 0.915 ms for stock (and 0.796 ms at 7759e407). No
-  acceptance criterion names this, but it is a regression of the control arm and we did not find the cause.
+  acceptance criterion names this, but it is a regression of the control arm. Fixed since by #161 (one lock and one clock read per
+  datagram). Measured on 2026-12-25 in turns on one Mac, 150 flips a run, p99 per run: this commit 1.50 to 1.68 ms, the parent of #161
+  1.46 to 1.63 ms, #161 0.75 to 0.83 ms, and `faec26c5` 0.67 to 0.86 ms. In a separate set `faec26c5` had 0.71 to 0.78 ms and stock 0.75 to 0.79 ms.
+  The tables above are from before the fix and were not run again.
 - Idle and stream CPU rose by up to 0.7 percentage points (see CPU). It is below stock in every stream cell, but two 2-channel idle cells
   are one tick above stock.
 - The 1p p99 at 10 tags x 2 channels meets the criterion by 1.6 %, which is inside the noise of the stock arm. A repeat run could flip it.

@@ -3,10 +3,13 @@
 # Scenario 1, one container: helics_broker -f 2, `ferrofire run example.yaml` (the federate "tank") and controller.py (the federate
 # "ctl", a bang-bang level controller). controller.py prints the exchange and judges it; this script keeps the transcripts.
 # Scenarios 2, 3 and 4 (plain, rtu1 behind a 0.5 s delay filter, then `<pace>latest</pace>` with the physics several times real time), one fresh container each: helics_broker -f 3, the physics
-# `ferrofire run tank-fed.yaml` (physics.json) and two `ferrofire field-device` RTUs (rtu.xml with rtu1.json and rtu2.json), real time.
+# `ferrofire run tank-fed.yaml` (physics.json; physics-rt.json for delay) and two `ferrofire field-device` RTUs (rtu.xml with rtu1.json and rtu2.json), real time.
 # rtu1 writes its command messages as text and rtu2 as JSON, so the physics takes both forms on one endpoint.
 # fdcheck.py reads and writes the RTUs over Modbus/TCP and judges; then the physics is stopped (SIGSTOP) so the RTUs block waiting for
 # a grant, and SIGTERM must end an RTU within 5 s.
+# Scenario "behind": the delay bench again; all three engines are stopped (SIGSTOP) for 3 s, 12 times, and each command written right
+# after SIGCONT must be read back within 5 s (fdcheck.py tells late from lost). "delay" and "behind" run the physics in real time
+# (physics-rt.json): with physics.json the physics got its next grant about 10 s late, or never, after real-time RTUs fell behind.
 # Scenarios 5 and 6: the same bench with the physics in real time too (physics-rt.json); rtu1 is stopped (SIGSTOP), then, in a fresh
 # container, killed (kill -9). rtu2 must still get new values and its command must still reach the physics. The stall uses the
 # zmq core, the kill the tcp core: with zmq a killed RTU blocks the broker's sends (CORE=zmq shows it, docs/helics.md "A dead RTU").
@@ -64,9 +67,9 @@ judge() {
   docker exec "$D" python3 /helics/fdcheck.py "$mode" > "$OUT/fd-$mode.txt" 2>&1 || rc=1
   grep -E '^(ok|FAIL|data):' "$OUT/fd-$mode.txt" || { echo "FAIL: $mode: fdcheck printed no verdict"; rc=1; }
 }
-# fd MODE RTU1_JSON RTU2_JSON PACE
+# fd MODE RTU1_JSON RTU2_JSON PACE [PHYSICS_JSON]
 fd() {
-  up "$2" "$3" "$4"; judge "$1"
+  up "$2" "$3" "$4" "${5:-physics.json}"; judge "$1"
   # the physics stalls (SIGSTOP), so both RTUs block waiting for a grant: SIGTERM of one must end it within 5 s
   docker exec "$D" pkill -STOP -f 'ferrofire run'; sleep 1
   docker exec "$D" pkill -TERM -f 'rtu1.xml'
@@ -80,7 +83,9 @@ dead() {
   up rtu1.json rtu2.json realtime physics-rt.json "${CORE:-$2}"; judge "$1"; down "$1"
 }
 fd plain rtu1.json rtu2.json realtime
-fd delay rtu1-delay.json rtu2.json realtime
+fd delay rtu1-delay.json rtu2.json realtime physics-rt.json
+# RTUs that fall behind the wall clock must not lose a command or hold it back (ferrofire-o2so)
+fd behind rtu1-delay.json rtu2.json realtime physics-rt.json
 # pace latest: the RTUs must not hold the physics back (spec, "Spike result": event triggered, an input delay ferrofire sets itself)
 fd latest rtu1-latest.json rtu2-latest.json latest
 # a dead RTU must not stop a real-time physics (ferrofire-k9n)
