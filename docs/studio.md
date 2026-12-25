@@ -13,7 +13,7 @@ The browser editor is built from `studio/web` (`make web`, Node on the host) and
 `cargo build`. A binary built without it serves a short notice at `GET /` instead. The release binaries have the editor built in.
 
 The editor has, in one place: a block canvas with live runs, a ladder-logic editor ([Ladder logic](ladder.md)), a hardware mode,
-thirteen starter [templates](templates.md), five guided [lessons](#lessons) with a tutor, and suggestions. Each is described under its own
+thirteen starter [templates](templates.md), six guided [lessons](#lessons) with a tutor, and suggestions. Each is described under its own
 heading below. The API table in this page lists the core routes; the lessons, suggest and tutor routes are under their headings.
 
 A diagram can also be run live: the model steps in real time on the server and its values stream over the same event
@@ -765,7 +765,7 @@ benchmark is within its `tol` of the reference; `improved` beats the reference b
 
 ## Lessons
 
-Five guided lessons in studio (`data/lessons/<name>/lesson.yaml`, embedded in the binary). Each step has checks the server
+Six guided lessons in studio (`data/lessons/<name>/lesson.yaml`, embedded in the binary). Each step has checks the server
 evaluates, three hints and a short "what you learned"; every cited number names its source, and numbers not found in
 one are marked unverified.
 
@@ -775,6 +775,7 @@ one are marked unverified.
 | `lock-fill-and-empty` | Fill and empty a navigation lock |
 | `ieee9-gen3-trip` | Trip a generator on the IEEE 9-bus system |
 | `banshee-feeder-1` | Read a microgrid feeder (run-only) |
+| `kundur-tie-line` | Open a tie line in the Kundur two-area system |
 | `pump-station-trip` | Run a pump station and trip its feeder (run-only) |
 
 Check one with `ferrofire lesson check <name>`. To add a lesson, follow the [authoring guide](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/lessons/authoring.md).
@@ -1247,8 +1248,37 @@ ferrofire studio range check --dir tests/fixtures/range/soap [--server tcp://172
 It prints the issues and the drift. It exits 1 when one item is an error. With `--server` it also asks the provider for its
 tags. This is the only part of the command that opens a socket.
 
+### Tunnels on a phenix range
+
+A phenix range has no host route to the guests. `range tunnel` opens one `mm cc tunnel` for each TCP endpoint of the
+range and writes the `reach` map:
+
+```sh
+ferrofire studio range tunnel --dir DIR --namespace EXPERIMENT --host-ip 192.0.2.10
+```
+
+`--host-ip` is the address of the minimega host, as Studio reaches it. The ports start at `--base-port` (42000) and
+count up. The command needs `mm` on the `PATH` and `miniccc` in each guest. A script that runs `minimega -e "$@"` is
+enough. Studio itself runs no minimega command.
+
+- It replaces the `reach:` block of `DIR/range.yaml` and keeps the other lines. A tunnel that fails keeps its old entry,
+  and the command exits 1. An old entry is removed when a new tunnel now holds its address.
+- A tunnel port is open on the minimega host to every machine that reaches that host. The control port and the provider
+  have no password. Use a private network.
+- In a cluster a tunnel listens on the host that runs the VM. The other hosts answer `vm not found`, so the command
+  then looks for the tunnel in `cc tunnel list`. It writes the one `--host-ip` for every tunnel. Change the addresses
+  in the `reach` map by hand. This is not tested on a real cluster.
+- minimega creates a namespace when a command first names it. A mistyped `--namespace` leaves an empty namespace, and
+  every tunnel fails. Remove it with `mm clear namespace NAME`.
+- BACnet is UDP, so it gets no tunnel.
+- A tunnel stays open until you close it, so a second run fails on the ports that are in use. List them with
+  `mm namespace EXPERIMENT cc tunnel list all` and close one with `mm namespace EXPERIMENT cc tunnel close VM ID`.
+
 ### What the view shows
 
+- Hosts stand in columns by role: providers, field devices, the SCADA side, then the rest. A large group wraps into more
+  columns, in host name order. The view can zoom out to fit a large range. Use the zoom buttons or the mouse wheel to
+  read one part of it.
 - A host node has its role, its address and its health: `ok`, `slow`, `down`, `unreachable` or `not_polled`. A field device with no control endpoint is `not_polled`: Studio never asks it. The provider is never `not_polled`. A plain host such as an HMI is not drawn at all (see the hidden count). The health is in words, not
   only in colour. Before Connect the node says `not connected`.
 - The Node tab lists the interfaces, the endpoints and the points of the host.
@@ -1263,7 +1293,7 @@ tags. This is the only part of the command that opens a socket.
 - The Test tab runs a ladder of read-only steps on one host: connect, query, read every tag, ask the device for its status.
   Then it polls each DNP3 and BACnet port as a master, and IEC 104 ports when you tick the box (see "The master poll").
   It writes nothing.
-- The Arm tab arms the same-value test (below) and shows the audit lines.
+- The Arm tab arms the same-value test (below) and the config push (see "Push a config"), and shows the audit lines.
 - The write feed lists each write that a field device received, newest first, with the person (`BY=`), the way it came in
   (`tui`, `modbus`, `dnp3`), the tag, the value and the state. It also lists the tags that moved after the write.
 - The impact plot shows the last 120 s of the written tag and the 3 tags that moved most, with a dashed marker at each
@@ -1273,6 +1303,73 @@ tags. This is the only part of the command that opens a socket.
   The default is "Since page open". The plot uses the clock of the server, so a browser with a wrong clock still lines up
   the markers. It moves on by itself while nothing changes. The 3 tags are the ones with the biggest change against their
   span. Studio clears the server history when it connects again.
+
+### Running config
+
+The Sync tab has a "Running config" card for each field device that has a `config.xml`. Only an `fd-server` host can be
+compared. An `fd-client` host is always `unknown`, because Studio gives it no control endpoint. The card compares the
+SHA-256 that the running device reports (`config_sha256` in `STATUS`) with the SHA-256 of `DIR/<host>/config.xml` or the
+override file that the range was loaded from. Studio reads the file again at each check. A range that came from a POST
+has no directory, so Studio uses the text that it received.
+
+The answer of `GET /api/range/sync` has `configs: {host: {state, why, file_sha256, device_sha256, push, undo}}`.
+`push` is `null` or `{path, why}`: the push path and, when a push cannot work, the reason (no regular file there, or its
+folder is not writable). `undo` is true when this Studio run can undo a push. `GET /api/range` lists the hosts with a
+push path in `push_hosts`. `state` is `same`, `different` or `unknown`. `unknown` has the reason in `why`: Studio is not connected, the host has no control endpoint, the
+device did not answer or does not report a hash (an old version), or Studio cannot read the file. The control port has no
+password, so the hash is information only. A change of only the ladder file does not show.
+
+A device that `ferrofire watch` runs needs the control port for this. `watch` starts its firmware with no extra flags, so
+make the firmware a script. The control port also takes writes to the tags, with no password. Bind it to the management
+address or keep it on the management network.
+
+```sh
+#!/bin/sh
+exec /usr/local/bin/ferrofire "$@" --control tcp://<management-ip>:1340
+```
+
+### Push a config
+
+Studio can write the config file of a field device to the file that `ferrofire watch` watches. `watch` then restarts the
+device, and Studio shows the new hash. Studio has no other transport. A guest that Studio cannot write to as a file
+cannot be pushed.
+
+**Name the path.** Add `push:` to `range.yaml` in the range directory. A relative path starts at the range directory.
+Only field devices count, and another name shows as a range issue. A range that came from a POST has no push path, because a request can never name a path.
+
+```yaml
+push:
+  rtu-1: ../live/rtu-1/config.xml
+```
+
+**Run the device under `watch` with its control port.** Studio needs the control port to see the hash, so make the
+firmware a script, as shown in "Running config". Then start it, for example
+`ferrofire watch --firmware /etc/ferrofire/fw --file /etc/sceptre/config.xml`. An `fd-client` host has no control
+endpoint in Studio, so the confirm text warns that Studio cannot check the result, and after the push it says that it cannot see the hash of this host.
+
+**Files and users.** The new file keeps the mode of the old one, but its owner is the Studio user. It keeps the group only
+when the Studio user is a member of that group. Run Studio and the device as the same user, or make the file readable by
+all, or by a group that Studio and the device are both in. When the device runs in a container or a guest,
+mount the folder that holds the config, not the single file: a rename does not reach a single-file mount.
+
+**Push.** Arm the host, then open the Sync tab. `Push config` shows when the state is not `same`. The confirm names the
+host, both paths and both hashes. The device restarts, so its protocol sessions, held values and write ledger are lost.
+Studio then asks for up to 15 seconds for the new hash. If it does not come, check that `watch` watches the path that
+`range.yaml` names.
+
+Before it writes, Studio checks these points. Each refusal leaves the file as it was.
+
+- The file is the one you saw (same SHA-256) and is at most 2 MiB.
+- The check that the device makes when it loads a config passes (not `--strict`). A relative ladder file is found beside
+  the push path, as the device finds it. A device built with other features can still refuse a file that Studio accepts.
+- The target exists, is a regular file and does not hold these bytes already. Studio never creates a new target.
+- The audit line can be written.
+
+Studio keeps the old file as `<target>.studio-undo` and renames the new file over the target. A symlink stays a symlink.
+`Undo last push` puts the old file back, one level. It works while this Studio process runs, while `range.yaml` names the
+same file, and while the file still holds what Studio wrote. A device that does not answer can be armed and undone.
+
+The hash covers the config file only. A change of a ladder file alone does not show.
 
 ### The master poll
 
@@ -1309,8 +1406,20 @@ stock bennu server, not with a running BACnet device.
 
 A write goes through four states: `queued`, `acked`, `rejected` and `no_reply`. `acked` means that the provider took the
 write into its queue. It does not mean that the process changed. The feed shows `applied` only when another tag moved
-after the write. Studio finds moved tags by comparing the values that it polls, before and after the write. This is a
-correlation. When two people write at the same time, a tag can be listed under the wrong write.
+after the write. Studio finds moved tags by comparing the values that it polls, before and after the write.
+
+Studio can also use the model of the provider. It reads the file that `model:` names in the provider metadata of the
+scenario, by its file name, from `injects/` of the range directory. Then a tag is listed under a write only when the
+model says that the tag depends on the written tag. A tag that depends on two written tags is listed under both writes.
+
+Without that model the list is by time only, and the feed says `(by time only)`. A tag can then be listed under the
+wrong write. This is the case when the range has no `model:` file, when the range came from a POST, when the file does
+not load (see the issues of the range), when the model has a `helics:` section (other federates can feed values back),
+when a field device has control logic (`logic` in the scenario, or `<logic>` or `<ladder>` in its `config.xml`, because
+the device then writes tags to the provider by itself),
+when the model does not take the written tag, and when the provider serves a tag that the model lacks. Studio cannot
+see that a provider runs other logic with the same tag names. A listed tag is still
+an observed change, not proof of cause.
 
 Studio keeps the last 10 seconds of provider reads. The values "before" are the newest read that is not newer than the
 write time (`t_ms`) of the entry. So a poll that lands between the write and the ack does not hide the move. The `dt_ms`
@@ -1323,17 +1432,21 @@ seconds before. The move still shows, and `dt_ms` is 10 seconds. A clock that is
 
 1. Studio opens no socket before you press Connect (or start with `--range-connect`). It polls only while a browser page listens to `/api/events`. A test that you or an agent asks for also opens sockets.
 2. Studio opens sockets only to addresses of the range and only to ports that the host serves. At most 16 requests run at once, for the poll and for every route together. Each request times out after 1 second. A master poll is longer: it waits 1 second for each reply and stops after about 5 seconds (a DNP3 poll that the device closed runs once more). It holds one of the 16 places for that time.
-3. Every range route only reads, except the same-value test. The test needs an arm record. Arming lasts at most 15 minutes.
-   It ends at Disarm, at expiry, and when Studio stops. A write outside the arm scope gets 403.
+3. No range route writes to a device or a provider, except the same-value test, the config push and its undo. Each of
+   these needs an arm record. Arming lasts at most 15 minutes. It ends at Disarm, at expiry, and when Studio stops. A
+   write outside the arm scope gets 403.
 4. The same-value test reads a tag and writes the same value back. The process should not change. It still goes to the real
-   provider, so arm only on a range where that is safe. Studio has no route that sets a new process value.
+   provider, so arm only on a range where that is safe. Studio has no route that sets a new process value. A config push is different: it changes what the device does (see
+   "Push a config").
    The test proves an ACK: the provider took the write into its queue. It does not prove that the provider applied it,
    because the provider applies its queue at the next tick, after the second read. The answer says `"proves": "ack"`.
    Studio refuses the test (409) when a device ledger showed a write to the tag in the last 10 seconds, and when another
    test of the same tag runs. The provider `QUERY` gives names only, so Studio cannot check limits or writability before
    it sends. The provider refuses a bad write, and Studio shows that refusal.
 5. No MCP tool arms or writes. The MCP range tools are read-only.
-6. Arming needs the typed range name, the host list and a read-only check that passes. Each step goes into
+6. Arming needs the typed range name, the host list and a read-only check that passes. For a host with a push path, a
+   failed `reach` or `control` step shows as a warning and does not stop the arm: a bad config takes a device down, and
+   the fix needs an arm. A failed query or tag read still stops it. Each step goes into
    `DIR/range-audit.jsonl` (`DIR` is the `--dir` of Studio). Without that file nothing can arm.
 7. The field device control port has no password. Use it on a private network. See
    [The control port](field-device-config.md#the-control-port).
@@ -1349,11 +1462,13 @@ All routes use the same guard as the other routes (token, Origin check, JSON con
 | `POST /api/range` | load `{scenario, topology, configs?: {host: xml}, reach?}` as text. 422 with the issues when there are no hosts |
 | `POST /api/range/reload` | read the files of `--range` again |
 | `POST /api/range/connect`, `POST /api/range/disconnect` | start and stop polling |
-| `GET /api/range/sync` | the drift items, grouped by severity. With Connect it asks the provider. Without it, `live` is false and only the endpoints are checked |
+| `GET /api/range/sync` | the drift items, grouped by severity. With Connect it asks the provider. Without it, `live` is false and only the endpoints are checked. `configs` compares the running config of each field device (see "Running config") |
 | `POST /api/range/{host}/test` | the read-only ladder for one host: `{host, ok, steps}`. With `?poll=true` it adds a `poll` step for each DNP3 and BACnet port, and with `&iec104=true` also for each IEC 104 port (see "The master poll"). `reach` does not connect to IEC 104 or BACnet ports. Every step that has its inputs runs. A step has `status` (`pass`, `fail` or `not_run`), `title`, `endpoint`, `ms`, `summary`, `kind` (why it failed), `items` (`{tag, error}` of the failing tags) and `endpoints` (`{endpoint, status, ms, error}`, for `reach`). `ok` and `detail` stay as before. 409 before Connect |
 | `GET /api/range/arm` | `{armed, hosts, expires_ms, now_ms}`: the arm record and the Studio clock (`expires_ms` and `now_ms` are on the same clock, `expires_ms` is `null` when not armed) |
 | `POST /api/range/arm`, `DELETE /api/range/arm` | arm `{minutes: 1..15, ack: "<range name>", hosts: [..]}`, and disarm |
 | `POST /api/range/{host}/test/write` | armed only: the same-value test for `{tag}` |
+| `POST /api/range/{host}/push` | armed only: write the config file of the host to its push path. Body `{sha256}` of the file you saw. Answers `{host, sha256}` (see "Push a config") |
+| `POST /api/range/{host}/push/undo` | armed only: put back the file that the last push replaced. Body `{}`. Answers `{host, sha256}` |
 | `GET /api/range/events?since=N` | the logged events after `N`, the last values and the last event number. Use it after a page reload |
 | `GET /api/range/audit` | the audit lines |
 

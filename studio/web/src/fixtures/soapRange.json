@@ -321,5 +321,6 @@
     "control": {},
     "reach": {}
   },
-  "hidden": 4
+  "hidden": 4,
+  "push_hosts": []
 }

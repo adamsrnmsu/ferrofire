@@ -353,11 +353,13 @@ aside.insp > input.in { text-align: left; width: 100%; box-sizing: border-box; m
 .nodeladder { position: absolute; right: 6px; bottom: 4px; font-size: 11px; padding: 1px 6px; }
 
 /* Range view */
-.hnode { min-width: 150px; padding: 6px 12px; background: var(--node); border: 1px solid var(--border2); border-radius: 6px; box-shadow: 0 1.5px 3px #0000002e; }
+.hnode { min-width: 150px; max-width: 250px; padding: 6px 12px; background: var(--node); border: 1px solid var(--border2); border-radius: 6px; box-shadow: 0 1.5px 3px #0000002e; }
 .hnode[data-role="opc-gateway"] { border-left: 3px solid light-dark(#0d9488, #2dd4bf); }
 .hnode.picked { border-color: #2563eb; box-shadow: 0 0 0 1.5px #2563eb; }
 .hnode .hhead { display: flex; align-items: center; gap: 8px; }
 .hnode .id { font-weight: 600; font-size: 12px; }
+.hnode .rolepill { white-space: nowrap; }
+.hnode .hbtn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hnode .hbtn { background: none; border: 0; padding: 0; color: inherit; font-family: inherit; cursor: pointer; }
 .hnode .hbtn:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 .hnode .ty { font-size: 11px; color: var(--sub); }

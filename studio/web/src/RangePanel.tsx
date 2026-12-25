@@ -131,7 +131,10 @@ function ArmTab({ n, state, arm }: { n: RNode; state: RangeState; arm: ArmCtl | 
   return (
     <>
       <h2>Arm</h2>
-      <p className="sub">Armed, Studio sends one write: a tag set to the value it has now. Nothing else.</p>
+      <p className="sub">
+        Armed, Studio can send a tag the value it has now. On a host with a push path it can also push the config file and undo that push (Sync
+        tab). Nothing else.
+      </p>
       {arm?.armed ? (
         <button className="btn red" onClick={arm.disarm}>
           Disarm
@@ -165,6 +168,7 @@ function ArmTab({ n, state, arm }: { n: RNode; state: RangeState; arm: ArmCtl | 
           range={state.range.name}
           hosts={state.range.nodes.map((x) => x.host)}
           initial={[n.host]}
+          push={state.range.push_hosts}
           onCancel={() => setAsking(false)}
           onArm={async (m, h, ack) => {
             await arm.arm(m, h, ack);
@@ -220,7 +224,7 @@ export function RangePanel({ state, host, sync = {}, arm }: { state: RangeState;
         ))}
       </div>
       <div role="tabpanel" id="rpanel" aria-labelledby={`rtab-${tab}`} aria-label={tab}>
-        {tab === "Node" ? <NodeTab n={n} state={state} /> : tab === "Sync" ? <SyncTab host={n.host} sync={sync} /> : tab === "Arm" ? <ArmTab key={n.host} n={n} state={state} arm={arm} /> : <TestTab host={n.host} connected={state.connected} runs={runs} run={run} onSync={() => setTab("Sync")} iec={n.endpoints.protocols.some(([p]) => p === "iec104" || p === "iec60870-5-104") ? { on: iecHost === n.host, set: (on) => setIecHost(on ? n.host : undefined) } : undefined} />}
+        {tab === "Node" ? <NodeTab n={n} state={state} /> : tab === "Sync" ? <SyncTab key={n.host} host={n.host} sync={sync} file={n.config?.path} connected={state.connected} arm={arm} blind={!n.endpoints.control} /> : tab === "Arm" ? <ArmTab key={n.host} n={n} state={state} arm={arm} /> : <TestTab host={n.host} connected={state.connected} runs={runs} run={run} onSync={() => setTab("Sync")} iec={n.endpoints.protocols.some(([p]) => p === "iec104" || p === "iec60870-5-104") ? { on: iecHost === n.host, set: (on) => setIecHost(on ? n.host : undefined) } : undefined} />}
       </div>
     </RangeFrame>
   );

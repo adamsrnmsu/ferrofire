@@ -1,0 +1,4 @@
+# Studio pushes e2e-fd to the copy that `ferrofire watch` watches in the ff-e2e container (make e2e-up). It is under
+# /tmp, so no test writes into the mounted repo.
+push:
+  e2e-fd: /tmp/e2e/live/e2e-fd.xml

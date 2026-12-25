@@ -2,6 +2,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import soap from "./fixtures/soapRange.json";
+import { ApiError } from "./api";
 import { RangePanel } from "./RangePanel";
 import { type Range, type SyncReport, type TestResult } from "./rangeApi";
 import { emitRange, rangeInitial, rangeReducer, driftCounts, useRange, useSync, type RangeState } from "./rangeStore";
@@ -15,7 +16,7 @@ const range = soap as unknown as Range;
 const loaded: RangeState = rangeReducer(rangeInitial, { type: "loaded", range });
 const on: RangeState = rangeReducer(loaded, { type: "connected", on: true });
 const item = (o: Partial<SyncReport["groups"]["error"][number]>) => ({ kind: "missing_on_provider", severity: "error" as const, host: "rtu-1", tag: "t", expected: "served", actual: "missing", ...o });
-const report = (groups: Partial<SyncReport["groups"]>): SyncReport => ({ live: true, provider_error: null, error: true, issues: [], groups: { error: [], warn: [], info: [], ...groups } });
+const report = (groups: Partial<SyncReport["groups"]>): SyncReport => ({ live: true, provider_error: null, error: true, issues: [], groups: { error: [], warn: [], info: [], ...groups }, configs: {} });
 
 let host: HTMLElement;
 let root: ReturnType<typeof createRoot>;
@@ -411,5 +412,184 @@ describe("driftCounts", () => {
     const r = report({ error: [item({}), item({ tag: "b" })], warn: [item({ host: "rtu-2", severity: "warn" }), item({ host: "" })] });
     expect(driftCounts(r)).toEqual({ "rtu-1": 2, "rtu-2": 1 });
     expect(driftCounts(undefined)).toEqual({});
+  });
+});
+
+describe("Running config card", () => {
+  const sha = (c: string) => c.repeat(64);
+  const with_ = (c: Omit<SyncReport["configs"][string], "push" | "undo">): SyncReport => ({ ...report({}), configs: { "rtu-1": { ...c, push: null, undo: false } } });
+  const card = () => host.querySelector("[aria-label='Running config']");
+
+  it("says same, different or unknown with a mark, words and 12 characters of both hashes", async () => {
+    await draw(on, with_({ state: "same", why: null, file_sha256: sha("a"), device_sha256: sha("a") }));
+    await tab("Sync");
+    expect(card()!.querySelector(".mark.pass")).not.toBeNull();
+    expect(card()!.textContent).toContain("The device runs the file that Studio has.");
+    expect(card()!.textContent).toContain("File aaaaaaaaaaaa, device aaaaaaaaaaaa");
+    expect(card()!.textContent).not.toContain(sha("a").slice(0, 13));
+    await draw(on, with_({ state: "different", why: null, file_sha256: sha("a"), device_sha256: sha("b") }));
+    expect(card()!.querySelector(".mark.warn")).not.toBeNull();
+    expect(card()!.textContent).toContain("The device runs another config than the file.");
+    expect(card()!.textContent).toContain("device bbbbbbbbbbbb");
+    expect(host.querySelector("[aria-label='Sync summary']")!.textContent).toContain("No tag problems found for rtu-1");
+    await draw(on, with_({ state: "unknown", why: "timeout", file_sha256: sha("a"), device_sha256: null }));
+    expect(card()!.querySelector(".mark.info")).not.toBeNull();
+    expect(card()!.textContent).toContain("Unknown: timeout");
+    expect(card()!.textContent).toContain("device not known");
+  });
+
+  it("is in the copied report, and a host with no config has no card", async () => {
+    const written = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText: written } });
+    await draw(on, with_({ state: "different", why: null, file_sha256: sha("a"), device_sha256: sha("b") }));
+    await tab("Sync");
+    await press("Copy report");
+    expect(written).toHaveBeenCalledWith(expect.stringMatching(/^No tag problems found for rtu-1\n/));
+    expect(written).toHaveBeenCalledWith(expect.stringContaining("Running config\n  The device runs another config than the file.\n  File aaaaaaaaaaaa, device bbbbbbbbbbbb"));
+    await draw(on, report({}));
+    expect(card()).toBeNull();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("Push config", () => {
+  const sha = (c: string) => c.repeat(64);
+  const config = (o: Partial<SyncReport["configs"][string]> = {}): SyncReport["configs"][string] => ({
+    state: "different", why: null, file_sha256: sha("a"), device_sha256: sha("b"), push: { path: "/live/rtu-1/config.xml", why: null }, undo: false, ...o,
+  });
+  const withConfig = (c = config()): SyncReport => ({ ...report({}), configs: { "rtu-1": c, "rtu-2": c } });
+  const armed = (hosts = ["rtu-1", "rtu-2"]) => ({ armed: { hosts, endsAt: Date.now() + 60_000 }, arm: vi.fn(), disarm: vi.fn(), lost: vi.fn() });
+  const again = vi.fn();
+  const show = (c = config(), arm: ReturnType<typeof armed> | undefined = armed(), state = on, hostName = "rtu-1") =>
+    act(async () => root.render(createElement(RangePanel, { state, host: hostName, sync: { report: withConfig(c), again }, arm })));
+  const btn = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === label);
+  const confirm = () => host.querySelector("[aria-label='Confirm push']");
+  const later = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+  beforeEach(() => {
+    again.mockReset();
+    h.api.mockResolvedValue({ host: "rtu-1", sha256: sha("a") });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("is there only for a path and a state other than same, and undo only when there is one", async () => {
+    await show(config({ push: null }));
+    await tab("Sync");
+    expect(host.textContent).toContain("Studio has no push path for this host. Add push: to range.yaml.");
+    expect(btn("Push config")).toBeUndefined();
+    await show(config({ state: "same", device_sha256: sha("a") }));
+    expect(btn("Push config")).toBeUndefined();
+    expect(btn("Undo last push")).toBeUndefined();
+    await show(config({ state: "same", undo: true }));
+    expect(btn("Undo last push")!.disabled).toBe(false);
+    await show();
+    expect(btn("Push config")!.disabled).toBe(false);
+    await show(config({ state: "unknown", device_sha256: null }));
+    expect(btn("Push config")!.disabled).toBe(false);
+  });
+
+  it("is disabled with the reason: not armed, another host armed, not connected, a bad path", async () => {
+    await show(config(), armed(["rtu-2"]));
+    await tab("Sync");
+    expect(btn("Push config")!.disabled).toBe(true);
+    expect(host.textContent).toContain("Arm this host first (Arm tab).");
+    await show(config(), null as never); // no arm control at all
+    expect(btn("Push config")!.disabled).toBe(true);
+    await show(config(), armed(), loaded);
+    expect(btn("Push config")!.disabled).toBe(true);
+    expect(host.textContent).toContain("Connect first.");
+    await show(config({ push: { path: "/live/x", why: "/live: the folder is not writable" }, undo: true }));
+    expect(btn("Push config")!.disabled).toBe(true);
+    expect(btn("Undo last push")!.disabled).toBe(true);
+    expect(host.textContent).toContain("the folder is not writable");
+  });
+
+  it("asks first, naming the host, both paths and both hashes, and sends the hash the person saw", async () => {
+    await show();
+    await tab("Sync");
+    await press("Push config");
+    const text = confirm()!.textContent!;
+    const file = range.nodes.find((n) => n.host === "rtu-1")!.config!.path;
+    for (const s of ["rtu-1", file, "/live/rtu-1/config.xml", "File aaaaaaaaaaaa, device bbbbbbbbbbbb", "restarts", "ledger is lost"]) expect(text).toContain(s);
+    expect(text).not.toContain("Studio cannot check the result");
+    expect(h.api).not.toHaveBeenCalledWith("POST", "/api/range/rtu-1/push", expect.anything());
+    await press("Cancel");
+    expect(confirm()).toBeNull();
+    await press("Push config");
+    await show(config({ file_sha256: sha("c") })); // the file changes while the confirm is open
+    await press("Push to rtu-1");
+    expect(h.api).toHaveBeenCalledWith("POST", "/api/range/rtu-1/push", { sha256: sha("a") });
+  });
+
+  it("asks sync 1 s after each answer until the device reports the new hash", async () => {
+    vi.useFakeTimers();
+    await show();
+    await tab("Sync");
+    await press("Push config");
+    await press("Push to rtu-1");
+    again.mockClear();
+    await later(1000);
+    expect(again).toHaveBeenCalledTimes(1);
+    await later(1000); // no answer yet: no second ask
+    expect(again).toHaveBeenCalledTimes(1);
+    await show(); // an answer, still the old hash
+    await later(1000);
+    expect(again).toHaveBeenCalledTimes(2);
+    await show(config({ state: "same", device_sha256: sha("a") }));
+    expect(host.textContent).toContain("The device reports the new hash.");
+    await later(20_000);
+    expect(again).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain("did not report");
+  });
+
+  it("says so after 15 s without the new hash", async () => {
+    vi.useFakeTimers();
+    await show();
+    await tab("Sync");
+    await press("Push config");
+    await press("Push to rtu-1");
+    await later(14_999);
+    expect(host.textContent).not.toContain("did not report");
+    await later(1);
+    expect(host.textContent).toContain("The device did not report the new hash. Check that watch watches this path.");
+    expect(btn("Push config")!.disabled).toBe(false);
+  });
+
+  it("does not wait for a hash from a host with no control endpoint", async () => {
+    const blind = { ...on, range: { ...range, nodes: range.nodes.map((n) => ({ ...n, endpoints: { ...n.endpoints, control: null } })) } };
+    await show(config(), armed(), blind);
+    await tab("Sync");
+    await press("Push config");
+    expect(confirm()!.textContent).toContain("Studio cannot check the result: this host has no control endpoint");
+    await press("Push to rtu-1");
+    expect(host.textContent).toContain("Written. Studio cannot see the hash of this host: it has no control endpoint.");
+    expect(host.textContent).not.toContain("Waiting for the device");
+  });
+
+  it("undoes with the same confirm, and shows a refusal", async () => {
+    const arm = armed();
+    await show(config({ undo: true }), arm);
+    await tab("Sync");
+    await press("Undo last push");
+    expect(host.querySelector("[aria-label='Confirm undo']")!.textContent).toContain("/live/rtu-1/config.xml");
+    h.api.mockRejectedValueOnce(new ApiError(403, "the host is outside the arm scope"));
+    await press("Undo on rtu-1");
+    expect(h.api).toHaveBeenCalledWith("POST", "/api/range/rtu-1/push/undo", {});
+    expect(host.textContent).toContain("outside the arm scope");
+    expect(arm.lost).toHaveBeenCalled();
+  });
+
+  it("drops the confirm and the wait when another host is selected", async () => {
+    await show();
+    await tab("Sync");
+    await press("Push config");
+    await show(config(), armed(), on, "rtu-2");
+    expect(confirm()).toBeNull();
+    await show();
+    expect(confirm()).toBeNull();
+    await press("Push config");
+    await press("Push to rtu-1");
+    expect(host.textContent).toContain("Waiting for the device");
+    await show(config(), armed(), on, "rtu-2");
+    expect(host.textContent).not.toContain("Waiting for the device");
   });
 });

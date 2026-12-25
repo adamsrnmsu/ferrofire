@@ -27,7 +27,7 @@ provider and field-device layers of a SCEPTRE range, in Rust, with models in pla
 
 - **Studio**: a block-diagram editor in the browser with live runs, an MCP server for AI agents, and a [ladder-logic editor](docs/ladder.md) for PLC programs.
 - **Process and power models**: tanks, valves, pumps, locks, water blocks, and AC/DC power flow checked against PYPOWER 5.1.19. See the [model format](docs/model-format.md).
-- **Templates and lessons**: thirteen starter models (IEEE grids and feeders, the Kundur two-area system, a wind farm collector, a lock and dam, a pump station, a water distribution network, the quadruple tank) and five guided lessons.
+- **Templates and lessons**: thirteen starter models (IEEE grids and feeders, the Kundur two-area system, a wind farm collector, a lock and dam, a pump station, a water distribution network, the quadruple tank) and six guided lessons.
 - **Field devices and protocols**: Modbus, DNP3, IEC 61850, IEC 104, ICCP, MQTT/Sparkplug B, SCPI, BACnet and an OPC UA gateway ([docs](docs/opc-gateway.md)). See [protocols](docs/protocols.md).
 - **HELICS**: join a HELICS federation as a provider or a field device ([docs](docs/helics.md)).
 - **Hardware in the loop**: exchange values with real Modbus devices ([docs](docs/hil.md)).

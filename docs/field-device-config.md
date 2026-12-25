@@ -169,9 +169,11 @@ A second tag in the same `WRITE=` is not written. Send one `probe write` for eac
 It lists every tag of the device. A `WRITE=` goes into the write queue like a write from Modbus. It reaches the provider in the
 next scan cycle. Five more verbs exist:
 
-- `STATUS` replies `ACK=` and a JSON object: `name`, `cycle` (scan cycles done), `provider_ok`, `queued` (writes that wait for
-  the provider), `tags` and `uptime_ms`. `provider_ok` is false when the last request to the provider got no reply. A device that
-  has nothing to send does not test the provider.
+- `STATUS` replies `ACK=` and a JSON object: `name`, `cycle` (scan cycles done), `provider_ok`, `queued` (writes that wait for the
+  provider), `tags`, `uptime_ms` and `config_sha256`. `config_sha256` is the SHA-256 (64 hex digits) of the bytes of the config
+  file that the device read at start. A later edit of the file does not change it. It is `null` for a config that did not come
+  from a file, as in `ferrofire opc`. The ladder file is not part of it. `provider_ok` is false when the last request to the
+  provider got no reply. A device that has nothing to send does not test the provider.
 - `LOG=<seq>` replies `ACK=` and a JSON array of the writes with a number above `seq`. Use `LOG=0` for all of them. The device keeps
   the last 256 writes and forgets them when it restarts. A write to a device-local tag that already holds the value adds no entry.
 - `BY=<name>;` in front of any command sets the label of a write. A write with no label has the label `control`. The label is only a

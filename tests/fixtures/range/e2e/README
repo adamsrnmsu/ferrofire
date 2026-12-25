@@ -4,6 +4,8 @@ field device (e2e-fd, control port 1340) and one dead field device (e2e-dead, no
 e2e-dead lists the tag ghost.level, which the provider does not serve: that is the seeded drift.
 opc is an OPC UA gateway (`ferrofire opc`): Studio knows it by its injected /etc/sceptre/opc_gateway.json
 (injects/opc_gateway.json). It polls the Modbus server of e2e-fd and serves OPC UA on IF0.
+e2e-fd runs under `ferrofire watch` on /tmp/e2e/live/e2e-fd.xml, a copy of its config with one XML comment more, so
+Sync shows `different`. range.yaml names that copy under `push:` for the config push test.
 
   host          address                       listens
   e2e-provider  127.0.0.2                     5555 (provider REP)

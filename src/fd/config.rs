@@ -258,6 +258,8 @@ pub struct Config {
     pub control: Option<String>,
     /// `<control reopen="true"/>`: the control port takes `REOPEN=`.
     pub reopen: bool,
+    /// SHA-256 of the config file `fd::load` read; `None` for a config from a string.
+    pub file_sha256: Option<String>,
 }
 
 /// The generator closes `<modbus-client>` with `</modbus-tcp-client>`; stock's parser lets it pass and roxmltree does not.
@@ -559,6 +561,7 @@ impl Config {
             helics,
             control: None,
             reopen: reopen_allowed(fd)?,
+            file_sha256: None,
         })
     }
 }

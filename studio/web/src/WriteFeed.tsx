@@ -28,6 +28,7 @@ export function WriteFeed({ writes, onFocus, focused }: { writes: WriteRow[]; on
       <ul aria-live="polite" aria-relevant="additions">
         {writes.map((w) => {
           const b = badge(w);
+          const label = w.moved.some((m) => m.by_time) ? "Moved after the write (by time only)" : "Moved after the write";
           return (
             <li key={`${w.host}/${w.seq}`} className={focused && focused.host === w.host && focused.seq === w.seq ? "picked" : ""}>
               <span className="mono">{time(w.t_ms)}</span> <b>{w.host}</b> <span className="rolepill">{w.via}</span>{" "}
@@ -37,8 +38,8 @@ export function WriteFeed({ writes, onFocus, focused }: { writes: WriteRow[]; on
               = <span className="mono">{String(w.value)}</span> <span className={`state pill ${b.ok ? "ok" : ""}`}>{b.text}</span>
               {w.moved.length > 0 && (
                 <div className="moved" title="observed change, not proof of cause">
-                  <Card label="Moved after the write">
-                    <p className="sub">Moved after the write</p>
+                  <Card label={label}>
+                    <p className="sub">{label}</p>
                     <TagRows rows={movedRows(w.moved)} shown={10} />
                   </Card>
                 </div>

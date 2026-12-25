@@ -131,6 +131,8 @@ pub struct Device {
     pub started: Instant,
     /// `<control reopen="true"/>`: whether `REOPEN=` is taken.
     pub reopen: bool,
+    /// Of the config file the device loaded; `STATUS` tells it as `config_sha256`.
+    pub config_sha256: Option<String>,
 }
 
 impl Device {
@@ -201,6 +203,7 @@ impl Device {
         json!({
             "name": self.name, "cycle": h.cycles, "provider_ok": h.provider_ok, "queued": h.queued,
             "tags": h.tags, "uptime_ms": self.started.elapsed().as_millis() as u64,
+            "config_sha256": self.config_sha256,
         })
     }
 }
@@ -211,6 +214,7 @@ pub async fn serve(
     name: String,
     store: Store,
     reopen: bool,
+    config_sha256: Option<String>,
     stop: CancellationToken,
 ) {
     let dev = std::sync::Arc::new(Device {
@@ -218,6 +222,7 @@ pub async fn serve(
         store,
         started: Instant::now(),
         reopen,
+        config_sha256,
     });
     cmdif::serve_with(&endpoint, stop, move |line| {
         let dev = dev.clone();
@@ -247,6 +252,7 @@ mod tests {
             store,
             started: Instant::now(),
             reopen: false,
+            config_sha256: None,
         }
     }
 

@@ -3,12 +3,19 @@ import { say } from "./store";
 import { rangeApi } from "./rangeApi";
 import type { Armed } from "./rangeStore";
 
-/** The read-only test of each host: arming waits for every ladder to pass. */
-export async function checkHosts(hosts: string[]): Promise<void> {
+/** The read-only test of each host: arming waits for every ladder to pass. A host in `push` has a push path: a config that
+ *  broke its device fails `reach` and `control`, and only an arm can fix that, so those two give warnings, not a refusal. */
+export async function checkHosts(hosts: string[], push: string[] = []): Promise<string[]> {
+  const warn: string[] = [];
   for (const h of hosts) {
     const r = await rangeApi.test(h);
-    if (!r.ok) throw new Error(`${h} failed the test: ${r.steps.find((s) => !s.ok)?.detail ?? "no detail"}`);
+    if (r.ok) continue;
+    const bad = r.steps.filter((s) => !s.ok);
+    const blocks = bad.find((s) => !push.includes(h) || (s.step !== "reach" && s.step !== "control"));
+    if (blocks || !bad.length) throw new Error(`${h} failed the test: ${blocks?.detail ?? "no detail"}`);
+    warn.push(...bad.map((s) => `${h}: ${s.title}: ${s.detail}`));
   }
+  return warn;
 }
 
 /** Escape cancels, and Tab stays inside the dialog: from the last control it goes to the first, and back. */
@@ -38,16 +45,19 @@ interface Props {
   initial: string[];
   onArm(minutes: number, hosts: string[], ack: string): Promise<void>;
   onCancel(): void;
-  check?(hosts: string[]): Promise<void>;
+  /** hosts with a push path */
+  push?: string[];
+  check?(hosts: string[], push: string[]): Promise<string[] | void>;
 }
 
-/** Arm the same-value test: warning, scope, a read-only check, and the name of the range typed by the person. */
-export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, check = checkHosts }: Props) {
+/** Arm range writes (same-value test, config push): warning, scope, a read-only check, and the name of the range typed by the person. */
+export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, push = [], check = checkHosts }: Props) {
   const [scope, setScope] = useState(initial);
   const [minutes, setMinutes] = useState("5");
   const [name, setName] = useState("");
   const [checked, setChecked] = useState<string>();
   const [failure, setFailure] = useState<string>();
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [err, setErr] = useState<string>();
   const box = useRef<HTMLDivElement>(null);
   // the page behind is inert while the dialog is open; this cleanup runs before the focus one, so the opener can take focus
@@ -68,8 +78,9 @@ export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, check =
   const ready = checked === key && scope.length > 0 && name === range && minutes !== "" && Number.isInteger(m) && m >= 1 && m <= 15;
   const run = () => {
     setFailure(undefined);
-    check(scope).then(
-      () => setChecked(key),
+    setWarnings([]);
+    check(scope, push).then(
+      (w) => (setWarnings(w ?? []), setChecked(key)),
       (e) => (setChecked(undefined), setFailure(say(e))),
     );
   };
@@ -78,8 +89,9 @@ export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, check =
       <div ref={box} tabIndex={-1} className="dialog" role="dialog" aria-modal="true" aria-label="Arm range writes" onKeyDown={(e) => trap(e, onCancel)}>
         <h2>Arm range writes</h2>
         <p className="err">
-          Armed, Studio can send one kind of write: the same value that a tag has now, to a tag of the hosts you pick. The process should not
-          change. It still goes to the real provider. Arming lasts at most 15 minutes and every step goes in the audit file.
+          Armed, Studio can write to the hosts you pick in two ways. It can send the same value that a tag has now back to that tag: the process
+          should not change, but it still goes to the real provider. On a host with a push path it can also push the config file and undo that
+          push: the device then restarts with other settings. Arming lasts at most 15 minutes and every step goes in the audit file.
         </p>
         <fieldset>
           <legend>Hosts</legend>
@@ -105,6 +117,16 @@ export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, check =
           </button>{" "}
           {checked === key && <span className="pill ok">check passed</span>}
         </p>
+        {checked === key && warnings.length > 0 && (
+          <div role="alert">
+            <p className="err">These checks failed. They do not block Arm, because the host has a push path.</p>
+            <ul>
+              {warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {failure && <p className="err">Check failed: {failure}</p>}
         <label>
           Type the range name, {range}, to confirm <input aria-label="Type the range name" value={name} onChange={(e) => setName(e.target.value)} />

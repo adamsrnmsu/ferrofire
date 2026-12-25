@@ -168,3 +168,32 @@ async fn a_provider_err_shows_as_rejected_with_its_words() {
     );
     stop_all(st, threads);
 }
+
+/// `STATUS` carries the SHA-256 of the file that `fd::load` read, not of what is in the file later.
+#[tokio::test]
+async fn status_carries_the_sha256_of_the_loaded_file() {
+    use sha2::{Digest, Sha256};
+    let (prov, ctl) = (free_port(), free_port());
+    let xml = device(prov);
+    let file = std::env::temp_dir().join(format!("ff-fdsha-{}.xml", std::process::id()));
+    std::fs::write(&file, &xml).unwrap();
+    let mut cfg =
+        ferrofire::fd::load(file.to_str().unwrap(), proto::REGISTRY, &Opts::default()).unwrap();
+    std::fs::write(&file, format!("{xml}<!-- later -->")).unwrap();
+    let ep = format!("tcp://127.0.0.1:{ctl}");
+    cfg.control = Some(ep.clone());
+    let stop = CancellationToken::new();
+    let dev = std::thread::spawn({
+        let stop = stop.clone();
+        move || ferrofire::fd::run(cfg, stop, false).unwrap()
+    });
+    let mut req = client(&ep).await;
+    let reply = ask(&mut req, "STATUS").await;
+    let v: serde_json::Value = serde_json::from_str(reply.strip_prefix("ACK=").unwrap()).unwrap();
+    let want: String = (Sha256::digest(xml.as_bytes()).iter())
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(v["config_sha256"], want.as_str());
+    stop_all(stop, vec![dev]);
+    std::fs::remove_file(&file).unwrap();
+}

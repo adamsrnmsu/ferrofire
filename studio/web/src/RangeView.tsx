@@ -1,5 +1,5 @@
 import "@xyflow/react/dist/style.css";
-import { Panel, ReactFlow, useReactFlow, useStore, type Edge, type Node } from "@xyflow/react";
+import { Controls, Panel, ReactFlow, useReactFlow, useStore, type Edge, type Node } from "@xyflow/react";
 import { useEffect, useMemo, useRef } from "react";
 import { HostNode, healthLabel, type HostData } from "./HostNode";
 import { plural } from "./rangeHelp";
@@ -32,8 +32,8 @@ function Notice({ state }: { state: RangeState }) {
   );
 }
 
-// room for the Connect button and the arm bar at the top and the hidden-hosts note at the bottom, so no node is under them
-const FIT = { padding: { top: "64px", bottom: "40px", x: "24px" } } as const;
+// room for the Connect button and the arm bar at the top, the hidden-hosts note at the bottom and the zoom buttons at the right, so no node is under them
+const FIT = { padding: { top: "64px", bottom: "40px", left: "24px", right: "48px" } } as const;
 
 /** Fit the graph again when its box changes size (the side panel was resized, expanded or collapsed). */
 function Refit() {
@@ -92,9 +92,12 @@ export function RangeView({ state, theme, selected, onSelect, onConnect, drift, 
       onNodeClick={(_, n) => onSelect(n.id)}
       fitView
       fitViewOptions={FIT}
+      // a range of 200 hosts has to fit
+      minZoom={0.1}
       aria-label="Range network"
     >
       <Refit />
+      <Controls position="bottom-right" showInteractive={false} fitViewOptions={FIT} />
       <Panel position="top-left">
         <button className="btn" onClick={() => onConnect(!connected)}>
           {connected ? "Disconnect" : "Connect"}

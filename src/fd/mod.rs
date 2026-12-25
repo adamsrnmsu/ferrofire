@@ -115,7 +115,9 @@ pub fn load(
         .ok()
         .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
         .unwrap_or_default();
-    Config::parse_in(&xml, &dir, registry, opts)
+    let mut cfg = Config::parse_in(&xml, &dir, registry, opts)?;
+    cfg.file_sha256 = Some(crate::watch::hex(xml.as_bytes()));
+    Ok(cfg)
 }
 
 /// Run the device until `stop` is cancelled (and, with `signals`, until SIGINT/SIGTERM). A receiver or provider link that cannot
@@ -157,6 +159,7 @@ pub fn run_with(
             cfg.name.clone(),
             cfg.store.clone(),
             cfg.reopen,
+            cfg.file_sha256.clone(),
             stop.clone(),
         ));
     }

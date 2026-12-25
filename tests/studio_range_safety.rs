@@ -679,3 +679,410 @@ fn an_unnamed_range_cannot_be_armed() {
     let gate = ArmGate::new(d.join("a.jsonl"));
     assert!(gate.arm(0, &r, 5, "", &["rtu-1".to_string()]).is_err());
 }
+
+// ---- the config push (spec 2026-12-24) -------------------------------------------------------------------------
+
+const FILE: &str = "injects/override/rtu-1_config.xml";
+
+/// A copy of the soap range whose `range.yaml` pushes rtu-1 to `live/config.xml`: the file with one comment more.
+fn push_range(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("ff-push-{}-{name}", std::process::id()));
+    std::fs::remove_dir_all(&d).ok();
+    std::fs::create_dir_all(d.join("injects/override")).unwrap();
+    std::fs::create_dir_all(d.join("live")).unwrap();
+    let mut files = vec!["scenario.yaml".to_string(), "topology.yaml".into()];
+    files.extend((1..=4).map(|i| format!("injects/override/rtu-{i}_config.xml")));
+    for f in files {
+        std::fs::copy(format!("{SOAP}/{f}"), d.join(f)).unwrap();
+    }
+    std::fs::write(
+        d.join("live/config.xml"),
+        format!("{}<!-- old -->", text(&d, FILE)),
+    )
+    .unwrap();
+    // a host that is not a field device gets no push path
+    std::fs::write(
+        d.join("range.yaml"),
+        "push:\n  rtu-1: live/config.xml\n  nobody: live/config.xml\n",
+    )
+    .unwrap();
+    d
+}
+
+fn text(d: &Path, f: &str) -> String {
+    std::fs::read_to_string(d.join(f)).unwrap()
+}
+
+fn sha(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    (Sha256::digest(text.as_bytes()).iter())
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Studio on `dir`: armed for rtu-1 and rtu-2 and connected, with no device answering.
+async fn ready(name: &str, dir: &Path) -> (axum::Router, std::path::PathBuf) {
+    let f = Arc::new(Fake::default());
+    let (app, _st, d) = app_at(&f, name, dir);
+    assert_eq!(go(&app, "POST", "/api/range/connect").await.0, 200);
+    rearm(&app).await;
+    (app, d)
+}
+
+async fn rearm(app: &axum::Router) {
+    let body = arm(5, "soap", &["rtu-1", "rtu-2"]);
+    let (s, v) = gob(app, "POST", "/api/range/arm", &body).await;
+    assert_eq!(s, 200, "{v}");
+}
+
+async fn push(app: &axum::Router, sha256: &str) -> (u16, Value) {
+    let body = json!({ "sha256": sha256 }).to_string();
+    gob(app, "POST", "/api/range/rtu-1/push", &body).await
+}
+
+async fn undo(app: &axum::Router) -> (u16, Value) {
+    gob(app, "POST", "/api/range/rtu-1/push/undo", "{}").await
+}
+
+fn said(v: &Value) -> &str {
+    v["error"].as_str().unwrap_or("")
+}
+
+fn audit_text(d: &Path) -> String {
+    std::fs::read_to_string(d.join("range-audit.jsonl")).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_refused_push_leaves_the_target_as_it_was() {
+    let dir = push_range("refused");
+    let (old, new) = (text(&dir, "live/config.xml"), sha(&text(&dir, FILE)));
+    let unchanged = || assert_eq!(text(&dir, "live/config.xml"), old);
+    let f = Arc::new(Fake::default());
+    let (app, _st, d) = app_at(&f, "push-refused", &dir);
+
+    let (s, v) = push(&app, &new).await;
+    assert_eq!(s, 403, "{v}");
+    assert_eq!(undo(&app).await.0, 403);
+    let (s, _) = gob(&app, "POST", "/api/range/ghost/push", "{}").await;
+    assert_eq!(s, 404, "an unknown host comes before the arm gate");
+    rearm(&app).await;
+    let (s, v) = gob(&app, "POST", "/api/range/rtu-3/push", "{}").await;
+    assert_eq!(s, 403, "{v}");
+    let (s, v) = push(&app, &new).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(said(&v).contains("Connect"), "{v}");
+    let line = format!(
+        "server=rtu-1 points={}",
+        dir.join("live/config.xml").display()
+    );
+    let audit = audit_text(&d);
+    assert!(
+        audit.contains(&format!("{line} result=refused: not_armed")),
+        "{audit}"
+    );
+    assert!(
+        audit.contains(&format!("{line} result=refused: Studio is not connected")),
+        "{audit}"
+    );
+    unchanged();
+
+    assert_eq!(go(&app, "POST", "/api/range/connect").await.0, 200);
+    let (s, v) = push(&app, &sha("seen before an edit")).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(said(&v).contains("the file changed"), "{v}");
+    assert!(audit_text(&d).contains("result=push refused: the file changed"));
+    // rtu-2 is armed and has no push path
+    let (s, v) = gob(&app, "POST", "/api/range/rtu-2/push", "{}").await;
+    assert_eq!(s, 422, "{v}");
+    assert!(said(&v).contains("no push path"), "{v}");
+    assert_eq!(undo(&app).await.0, 409, "nothing was pushed");
+    unchanged();
+
+    // a file the device would refuse, and one over 2 MiB
+    let good = text(&dir, FILE);
+    for (bad, why) in [
+        (
+            "<SCEPTRE/>".to_string(),
+            "the device would refuse this file",
+        ),
+        (" ".repeat(2 * 1024 * 1024 + 1), "over 2 MiB"),
+    ] {
+        std::fs::write(dir.join(FILE), &bad).unwrap();
+        let (s, v) = push(&app, &sha(&bad)).await;
+        assert_eq!(s, 422, "{v}");
+        assert!(said(&v).contains(why), "{v}");
+        unchanged();
+    }
+    std::fs::write(dir.join(FILE), &good).unwrap();
+
+    // the audit file cannot be written: nothing is
+    let path = d.join("range-audit.jsonl");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let (s, v) = push(&app, &new).await;
+    assert_eq!(s, 422, "{v}");
+    assert!(said(&v).contains("audit line failed"), "{v}");
+    unchanged();
+    std::fs::remove_dir(&path).unwrap();
+
+    // the target holds these bytes, is a folder, is missing
+    std::fs::write(dir.join("live/config.xml"), &good).unwrap();
+    let (s, v) = push(&app, &new).await;
+    assert_eq!(s, 422, "{v}");
+    assert!(said(&v).contains("nothing to push"), "{v}");
+    std::fs::remove_file(dir.join("live/config.xml")).unwrap();
+    let (s, v) = push(&app, &new).await;
+    assert_eq!(s, 422, "{v}");
+    assert!(!dir.join("live/config.xml").exists(), "no new target");
+    std::fs::create_dir(dir.join("live/config.xml")).unwrap();
+    let (s, v) = push(&app, &new).await;
+    assert_eq!(s, 422, "{v}");
+    assert!(said(&v).contains("not a regular file"), "{v}");
+    let (_, v) = go(&app, "GET", "/api/range/sync").await;
+    let why = v["configs"]["rtu-1"]["push"]["why"].as_str().unwrap();
+    assert!(why.contains("not a regular file"), "{v}");
+    assert!(v["configs"]["rtu-2"]["push"].is_null(), "{v}");
+    go(&app, "POST", "/api/range/disconnect").await;
+}
+
+#[tokio::test]
+async fn a_posted_range_cannot_name_a_push_path() {
+    let dir = push_range("posted");
+    let (old, new) = (text(&dir, "live/config.xml"), text(&dir, FILE));
+    let (app, _d) = ready("push-posted", &dir).await;
+    let view = go(&app, "GET", "/api/range").await.1;
+    assert_eq!(view["push_hosts"], json!(["rtu-1"]));
+    let issues = view["issues"].to_string();
+    assert!(issues.contains("push: not a field device"), "{issues}");
+    // an entry with no path drops the whole map, and says so
+    std::fs::write(dir.join("range.yaml"), "push:\n  rtu-1: [1]\n").unwrap();
+    let broken = ferrofire::studio::range::load(&dir);
+    assert!(broken.push.is_empty());
+    let said_why = |i: &ferrofire::studio::range::Issue| i.msg.starts_with("range.yaml: push:");
+    assert!(broken.issues.iter().any(said_why));
+    let push_map = json!({ "rtu-1": dir.join("live/config.xml") });
+    let body = json!({
+        "scenario": text(&dir, "scenario.yaml"),
+        "topology": text(&dir, "topology.yaml"),
+        "configs": { "rtu-1": new },
+        "push": push_map,
+        "reach": { "push": push_map },
+    });
+    let (s, v) = gob(&app, "POST", "/api/range", &body.to_string()).await;
+    assert_eq!((s, &v["push_hosts"]), (200, &json!([])), "{v}");
+    rearm(&app).await;
+    let (s, v) = push(&app, &sha(&new)).await;
+    assert_eq!(s, 422, "{v}");
+    assert!(said(&v).contains("no push path"), "{v}");
+    assert_eq!(text(&dir, "live/config.xml"), old);
+    go(&app, "POST", "/api/range/disconnect").await;
+}
+
+#[tokio::test]
+async fn push_then_undo_gives_the_old_bytes_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = push_range("undo");
+    let live = dir.join("live/config.xml");
+    std::fs::set_permissions(&live, std::fs::Permissions::from_mode(0o640)).unwrap();
+    // the group the device reads through; only a user who may set it (root in the container) can test that it stays
+    let group = std::os::unix::fs::chown(&live, None, Some(4321)).is_ok();
+    let grouped = || {
+        use std::os::unix::fs::MetadataExt;
+        assert!(!group || std::fs::metadata(&live).unwrap().gid() == 4321);
+    };
+    let (old, new) = (text(&dir, "live/config.xml"), text(&dir, FILE));
+    let (app, d) = ready("push-undo", &dir).await;
+    let sync = || async { go(&app, "GET", "/api/range/sync").await.1["configs"]["rtu-1"].clone() };
+    let c = sync().await;
+    assert_eq!(c["push"], json!({ "path": live, "why": null }));
+    assert_eq!(c["undo"], false);
+
+    let (s, v) = push(&app, &sha(&new)).await;
+    assert_eq!(
+        (s, &v),
+        (200, &json!({ "host": "rtu-1", "sha256": sha(&new) }))
+    );
+    assert_eq!(text(&dir, "live/config.xml"), new);
+    assert_eq!(text(&dir, "live/config.xml.studio-undo"), old);
+    let mode = std::fs::metadata(&live).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+    grouped();
+    assert_eq!(
+        std::fs::read_dir(dir.join("live")).unwrap().count(),
+        2,
+        "no temp file"
+    );
+    assert_eq!(sync().await["undo"], true);
+    let hashes = format!("old={},new={}", sha(&old), sha(&new));
+    let audit = audit_text(&d);
+    assert!(
+        audit.contains(&format!("{hashes} result=push attempt")),
+        "{audit}"
+    );
+    assert!(
+        audit.contains(&format!("{hashes} result=push ok")),
+        "{audit}"
+    );
+
+    let (s, v) = undo(&app).await;
+    assert_eq!((s, &v["sha256"]), (200, &json!(sha(&old))), "{v}");
+    assert_eq!(text(&dir, "live/config.xml"), old);
+    grouped();
+    assert_eq!(sync().await["undo"], false);
+    assert!(audit_text(&d).contains("result=undo ok"));
+    assert_eq!(undo(&app).await.0, 409, "one level only");
+    go(&app, "POST", "/api/range/disconnect").await;
+}
+
+#[tokio::test]
+async fn undo_never_loses_a_later_change() {
+    let dir = push_range("later");
+    let new = text(&dir, FILE);
+    let (app, _d) = ready("push-later", &dir).await;
+    assert_eq!(push(&app, &sha(&new)).await.0, 200);
+    std::fs::write(dir.join("live/config.xml"), "edited by hand").unwrap();
+    let (s, v) = undo(&app).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(said(&v).contains("changed after the push"), "{v}");
+    assert_eq!(text(&dir, "live/config.xml"), "edited by hand");
+
+    // the range no longer names the target
+    std::fs::write(dir.join("live/config.xml"), &new).unwrap();
+    std::fs::write(dir.join("live/other.xml"), &new).unwrap();
+    std::fs::write(dir.join("range.yaml"), "push:\n  rtu-1: live/other.xml\n").unwrap();
+    assert_eq!(go(&app, "POST", "/api/range/reload").await.0, 200);
+    rearm(&app).await;
+    let (s, v) = undo(&app).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(said(&v).contains("no longer names"), "{v}");
+    assert_eq!(text(&dir, "live/config.xml"), new);
+    go(&app, "POST", "/api/range/disconnect").await;
+}
+
+#[tokio::test]
+async fn a_failed_backup_leaves_the_target_and_no_undo() {
+    let dir = push_range("backup");
+    let new = text(&dir, FILE);
+    let (app, d) = ready("push-backup", &dir).await;
+    assert_eq!(push(&app, &sha(&new)).await.0, 200);
+    let next = format!("{new}<!-- next -->");
+    std::fs::write(dir.join(FILE), &next).unwrap();
+    // the backup cannot be written over a folder
+    let back = dir.join("live/config.xml.studio-undo");
+    std::fs::remove_file(&back).unwrap();
+    std::fs::create_dir(&back).unwrap();
+    let (s, v) = push(&app, &sha(&next)).await;
+    assert_eq!(s, 502, "{v}");
+    assert_eq!(text(&dir, "live/config.xml"), new);
+    assert_eq!(
+        std::fs::read_dir(dir.join("live")).unwrap().count(),
+        2,
+        "no temp file"
+    );
+    assert!(audit_text(&d).contains("result=push failed: "));
+    assert_eq!(undo(&app).await.0, 409);
+    go(&app, "POST", "/api/range/disconnect").await;
+}
+
+/// The compare and the rename use the file behind the link; the check uses the folder of the path as named, as the
+/// device does for a relative ladder file.
+#[tokio::test]
+async fn a_symlink_target_stays_a_link_and_is_checked_beside_the_link() {
+    let dir = push_range("link");
+    let ladder = r#"{"vars": [], "rungs": []}"#;
+    std::fs::write(dir.join("live/p.json"), ladder).unwrap();
+    let file = text(&dir, FILE).replacen(
+        "</field-device>",
+        "<ladder><file>p.json</file></ladder></field-device>",
+        1,
+    );
+    std::fs::write(dir.join(FILE), &file).unwrap();
+    std::fs::create_dir(dir.join("elsewhere")).unwrap();
+    std::fs::rename(dir.join("live/config.xml"), dir.join("elsewhere/real.xml")).unwrap();
+    std::os::unix::fs::symlink("../elsewhere/real.xml", dir.join("live/config.xml")).unwrap();
+    let old = text(&dir, "elsewhere/real.xml");
+    let (app, _d) = ready("push-link", &dir).await;
+    let (s, v) = push(&app, &sha(&file)).await;
+    assert_eq!(s, 200, "{v}");
+    let link = || std::fs::symlink_metadata(dir.join("live/config.xml")).unwrap();
+    assert!(link().is_symlink());
+    assert_eq!(text(&dir, "elsewhere/real.xml"), file);
+    assert_eq!(text(&dir, "elsewhere/real.xml.studio-undo"), old);
+    assert_eq!(undo(&app).await.0, 200);
+    assert!(link().is_symlink());
+    assert_eq!(text(&dir, "elsewhere/real.xml"), old);
+    go(&app, "POST", "/api/range/disconnect").await;
+}
+
+/// `ferrofire watch` under a script firmware: after a push the running field device reports the new hash.
+#[tokio::test]
+async fn a_push_restarts_a_watched_device_on_the_new_config() {
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+    struct Watch(Child);
+    impl Drop for Watch {
+        fn drop(&mut self) {
+            // SIGTERM, so the watcher stops its firmware too
+            let _ = Command::new("kill").arg(self.0.id().to_string()).status();
+            let _ = self.0.wait();
+        }
+    }
+    let port = || {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let (ctl, prov) = (format!("tcp://127.0.0.1:{}", port()), port());
+    let dir = push_range("watch");
+    let new = format!(
+        "<SCEPTRE><field-device><name>d</name><cycle-time>20</cycle-time>\
+        <tags><external-tag><name>sp</name><io>O0</io><type>analog</type></external-tag></tags>\
+        <output><endpoint>tcp://127.0.0.1:{prov}</endpoint><analog><id>O0</id><name>p.sp</name></analog></output>\
+        </field-device></SCEPTRE>"
+    );
+    let old = format!("{new}<!-- old -->");
+    std::fs::write(dir.join(FILE), &new).unwrap();
+    std::fs::write(dir.join("live/config.xml"), &old).unwrap();
+    let fw = format!(
+        "#!/bin/sh\nexec {} \"$@\" --control {ctl}\n",
+        env!("CARGO_BIN_EXE_ferrofire")
+    );
+    std::fs::write(dir.join("fw"), fw).unwrap();
+    let _watch = Watch(
+        Command::new(env!("CARGO_BIN_EXE_ferrofire"))
+            .args(["watch", "--poll-ms", "100", "--firmware"])
+            .arg(dir.join("fw"))
+            .arg("--file")
+            .arg(dir.join("live/config.xml"))
+            .arg("--run-dir")
+            .arg(dir.join("run"))
+            .current_dir(&dir)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let status = |want: String| {
+        let ctl = ctl.clone();
+        tokio::task::spawn_blocking(move || {
+            let end = Instant::now() + Duration::from_secs(20);
+            let zmq = zmq::Context::new();
+            let mut got = String::new();
+            while Instant::now() < end && !got.contains(&want) {
+                let req = zmq.socket(zmq::REQ).unwrap();
+                req.set_linger(0).unwrap();
+                req.set_rcvtimeo(200).unwrap();
+                req.connect(&ctl).unwrap();
+                req.send("STATUS", 0).unwrap();
+                got = req.recv_string(0).map_or(String::new(), |r| r.unwrap());
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(got.contains(&want), "want {want}, got {got}");
+        })
+    };
+    status(sha(&old)).await.unwrap();
+    let (app, _d) = ready("push-watch", &dir).await;
+    let (s, v) = push(&app, &sha(&new)).await;
+    assert_eq!(s, 200, "{v}");
+    status(sha(&new)).await.unwrap();
+    go(&app, "POST", "/api/range/disconnect").await;
+}

@@ -1,7 +1,8 @@
-//! The arm gate of the range (spec 8). Studio changes no process value. The one write it can send, the same-value round
-//! trip of `range_arm::round_trip`, needs an arm record: at most 15 minutes, for named hosts, after the person typed the
-//! range name. The record ends on expiry, on `disarm` and when Studio stops. Every arm, disarm, refusal and write adds a
-//! line to `range-audit.jsonl`. No MCP tool arms or writes.
+//! The arm gate of the range (spec 8). Studio sets no process value. It can write two things, and each needs an arm
+//! record: the same-value round trip of `range_arm::round_trip`, and the push of a field device config file to the path
+//! that `range.yaml` names, with its undo (`range_push`). A record lasts at most 15 minutes, is for named hosts, and
+//! needs the typed range name. It ends on expiry, on `disarm` and when Studio stops. Every arm, disarm, refusal and write
+//! adds a line to `range-audit.jsonl`. No MCP tool arms or writes.
 
 use super::range::Range;
 use super::range_live::RangeHub;

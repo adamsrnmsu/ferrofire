@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import soap from "./fixtures/soapRange.json";
-import { RangeArmBar, RangeArmDialog } from "./RangeArmDialog";
+import { RangeArmBar, RangeArmDialog, checkHosts } from "./RangeArmDialog";
 import { RangePanel } from "./RangePanel";
 import type { Range } from "./rangeApi";
 import { emitRange, rangeInitial, rangeReducer, useArm, type ArmCtl } from "./rangeStore";
@@ -328,5 +328,35 @@ describe("Arm flow focus", () => {
     await click([...host.querySelectorAll("[role=dialog] button")].find((b) => b.textContent === "Arm")!);
     expect(host.querySelector("[role=dialog]")).toBeNull();
     expect(document.activeElement).toBe(btn("Disarm"));
+  });
+});
+
+describe("arming a host with a push path that is down", () => {
+  const step = (name: string, ok: boolean) => ({ step: name, ok, title: `title ${name}`, detail: `${name} broke` });
+  const down = (...bad: string[]) => h.api.mockResolvedValue({ host: "rtu-1", ok: false, steps: ["reach", "query", "read_all", "control"].map((s) => step(s, !bad.includes(s))) });
+  const mk = (push: string[]) => ({ range: "soap", hosts: ["rtu-1"], initial: ["rtu-1"], push, onArm: vi.fn().mockResolvedValue(undefined), onCancel: vi.fn() });
+  const run = async (push: string[]) => {
+    await draw(createElement(RangeArmDialog, mk(push)));
+    await type("Type the range name", "soap");
+    await click(btn("Check"));
+  };
+
+  it("does not block on reach and control, and shows them as a warning", async () => {
+    down("reach", "control");
+    await run(["rtu-1"]);
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("They do not block Arm, because the host has a push path.");
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("rtu-1: title reach: reach broke");
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("rtu-1: title control: control broke");
+    expect(btn("Arm").disabled).toBe(false);
+  });
+  it("still blocks a host with no push path", async () => {
+    down("reach", "control");
+    await run(["rtu-2"]);
+    expect(host.textContent).toContain("rtu-1 failed the test: reach broke");
+    expect(btn("Arm").disabled).toBe(true);
+  });
+  it.each(["query", "read_all"])("still blocks a push host whose %s fails", async (bad) => {
+    down("reach", bad);
+    await expect(checkHosts(["rtu-1"], ["rtu-1"])).rejects.toThrow(`${bad} broke`);
   });
 });

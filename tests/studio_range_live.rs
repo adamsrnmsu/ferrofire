@@ -1563,6 +1563,62 @@ fn two_writes_overlap_both_listed() {
     );
 }
 
+/// `x` drives `near` and `z` drives `far`; both drive `both`.
+const DEPS: &str = "version: 1\ndt: 0.1\ninputs:\n  x: {type: analog}\n  z: {type: analog}\noutputs:\n  x: {type: analog}\n  z: {type: analog}\n  near: {type: analog, expr: x}\n  far: {type: analog, expr: z}\n  both: {type: analog, expr: x + z}\n";
+
+/// (write, tag, by time only) of each moved event after a write to `x` and one to `z`, then a step of every tag.
+fn two_writers(model: Option<&str>) -> Vec<(u64, String, bool)> {
+    let tags = ["x", "z", "near", "far", "both"];
+    let mut w = world(&tags);
+    w.r.deps = model.map(|y| Arc::new(ferrofire::model::Model::load(y).unwrap().deps()));
+    w.tick(0);
+    w.log(entry(1, "x", json!(80.0), "acked"));
+    w.log(entry(2, "z", json!(80.0), "acked"));
+    w.tick(500);
+    tags.iter().for_each(|t| w.set(t, 80.0));
+    let mut got: Vec<_> = (w.tick(1_000).iter())
+        .filter_map(|e| match e {
+            RangeEvent::Moved {
+                write_seq,
+                tag,
+                by_time,
+                ..
+            } => Some((*write_seq, tag.clone(), *by_time)),
+            _ => None,
+        })
+        .collect();
+    got.sort();
+    got
+}
+
+#[test]
+fn with_a_model_a_tag_is_listed_only_under_the_writes_it_depends_on() {
+    let row = |s, t: &str| (s, t.to_string(), false);
+    assert_eq!(
+        two_writers(Some(DEPS)),
+        [
+            row(1, "both"),
+            row(1, "near"),
+            row(1, "x"),
+            row(2, "both"),
+            row(2, "far"),
+            row(2, "z"),
+        ]
+    );
+}
+
+#[test]
+fn without_a_model_for_the_tags_the_list_is_by_time_only() {
+    for model in [
+        None,
+        Some("version: 1\ndt: 0.1\ninputs:\n  x: {type: analog}\n"),
+    ] {
+        let got = two_writers(model);
+        assert_eq!(got.len(), 10, "{model:?}: every tag under both writes");
+        assert!(got.iter().all(|m| m.2), "{got:?}");
+    }
+}
+
 #[test]
 fn a_moved_event_carries_the_relative_change() {
     let mut w = world(&["x", "big", "small"]);
@@ -1715,6 +1771,7 @@ fn write_event_json_shape() {
             after: 2.0,
             dt_ms: 40,
             rel: 0.5,
+            by_time: false,
         },
     };
     assert_eq!(
@@ -1959,4 +2016,129 @@ fn a_gateway_alone_sends_values_and_a_failed_read_keeps_them_while_the_provider_
     let mut all = gw;
     all.insert("x".into(), 2.5);
     assert_eq!(h.values(), all, "the last gateway values stay");
+}
+
+/// A copy of the soap range that a test may edit.
+fn soap_copy(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("ff-soap-{}-{name}", std::process::id()));
+    std::fs::remove_dir_all(&d).ok();
+    std::fs::create_dir_all(d.join("injects/override")).unwrap();
+    let mut files = vec!["scenario.yaml".to_string(), "topology.yaml".into()];
+    files.extend((1..=4).map(|i| format!("injects/override/rtu-{i}_config.xml")));
+    for f in files {
+        std::fs::copy(format!("{SOAP}/{f}"), d.join(f)).unwrap();
+    }
+    d
+}
+
+fn sha(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    (Sha256::digest(text.as_bytes()).iter())
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[tokio::test]
+async fn sync_compares_the_config_a_device_runs_with_its_file() {
+    let dir = soap_copy("sha");
+    let text = |i: u8| {
+        std::fs::read_to_string(dir.join(format!("injects/override/rtu-{i}_config.xml"))).unwrap()
+    };
+    let loaded = ferrofire::studio::range::load(&dir);
+    let f = Arc::new(Fake::default());
+    // what each RTU says to STATUS
+    let says = Arc::new(Mutex::new(BTreeMap::from([
+        (
+            1,
+            Ok(format!(r#"ACK={{"config_sha256":"{}"}}"#, sha(&text(1)))),
+        ),
+        (
+            2,
+            Ok(format!(r#"ACK={{"config_sha256":"{}"}}"#, sha("old"))),
+        ),
+        (3, Ok(OK.to_string())),
+        (4, Err("timeout".to_string())),
+    ])));
+    for i in 1..=4 {
+        let node = loaded.nodes.iter().find(|n| n.host == format!("rtu-{i}"));
+        let says = says.clone();
+        f.on(
+            node.unwrap().endpoints.control.as_deref().unwrap(),
+            move |_| says.lock().unwrap()[&i].clone(),
+        );
+    }
+    let (app, _st, _d) = app_at(&f, "sha", &dir);
+    let sync = || async {
+        let (s, v) = go(&app, "GET", "/api/range/sync").await;
+        assert_eq!(s, 200);
+        v["configs"].clone()
+    };
+    let is = |c: &serde_json::Value, host: &str, state: &str, why: &str| {
+        assert_eq!(c[host]["state"], state, "{host}: {c}");
+        let got = c[host]["why"].as_str().unwrap_or("");
+        assert!(
+            got.contains(why) && got.is_empty() == why.is_empty(),
+            "{host}: {got}"
+        );
+    };
+
+    let c = sync().await;
+    assert_eq!(c.as_object().unwrap().len(), 4, "field devices only: {c}");
+    is(&c, "rtu-1", "unknown", "not connected");
+    assert_eq!(c["rtu-1"]["file_sha256"], sha(&text(1)));
+    assert_eq!(f.opens(), 0, "no socket before Connect");
+
+    assert_eq!(go(&app, "POST", "/api/range/connect").await.0, 200);
+    let c = sync().await;
+    is(&c, "rtu-1", "same", "");
+    assert_eq!(c["rtu-1"]["device_sha256"], sha(&text(1)));
+    is(&c, "rtu-2", "different", "");
+    assert_eq!(c["rtu-2"]["device_sha256"], sha("old"));
+    is(&c, "rtu-3", "unknown", "does not report a config hash");
+    is(&c, "rtu-4", "unknown", "timeout");
+    assert!(c["rtu-4"]["device_sha256"].is_null());
+
+    // not a hash: the right length in the wrong letters, then too short
+    for bad in ["Z".repeat(64), "ab".into()] {
+        says.lock()
+            .unwrap()
+            .insert(3, Ok(format!(r#"ACK={{"config_sha256":"{bad}"}}"#)));
+        is(
+            &sync().await,
+            "rtu-3",
+            "unknown",
+            "does not report a config hash",
+        );
+    }
+
+    // the file is read again: an edit shows at once
+    let file = dir.join("injects/override/rtu-1_config.xml");
+    let held = text(1);
+    std::fs::write(&file, format!("{held}<!-- edit -->")).unwrap();
+    is(&sync().await, "rtu-1", "different", "");
+    // and a file that cannot be read is unknown, never the text as loaded (which the device still runs)
+    std::fs::write(&file, " ".repeat(2 * 1024 * 1024 + 1)).unwrap();
+    is(&sync().await, "rtu-1", "unknown", "over 2 MiB");
+    std::fs::remove_file(&file).unwrap();
+    let c = sync().await;
+    is(&c, "rtu-1", "unknown", "rtu-1_config.xml");
+    assert!(c["rtu-1"]["file_sha256"].is_null());
+
+    // a posted range has no directory: the held text stands for the file
+    // (rtu-4 as an fd-client here: only an fd-server has a control endpoint)
+    let scenario = std::fs::read_to_string(dir.join("scenario.yaml")).unwrap();
+    let (head, rtu4) = scenario.split_once("hostname: rtu-4").unwrap();
+    let rtu4 = rtu4.replacen("type: fd-server", "type: fd-client", 1);
+    let body = serde_json::json!({
+        "scenario": format!("{head}hostname: rtu-4{rtu4}"),
+        "topology": std::fs::read_to_string(dir.join("topology.yaml")).unwrap(),
+        "configs": { "rtu-1": held, "rtu-4": text(4) },
+    });
+    assert_eq!(
+        gob(&app, "POST", "/api/range", &body.to_string()).await.0,
+        200
+    );
+    let c = sync().await;
+    is(&c, "rtu-1", "same", "");
+    is(&c, "rtu-4", "unknown", "no control endpoint");
 }

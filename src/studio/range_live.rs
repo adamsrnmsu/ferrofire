@@ -135,6 +135,9 @@ pub enum RangeEvent {
         dt_ms: u64,
         /// The change as a fraction of the span of the tag: the rank of the tag among the moved ones.
         rel: f64,
+        /// No model says that the tag depends on the written one: it only moved in the time after the write.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        by_time: bool,
     },
     /// A client fell behind: it must load the range again.
     Resync,
@@ -211,7 +214,7 @@ pub struct MovedTag {
 
 /// The moved rule (spec 8): a tag moved if `|after - before| > max(2 % of its span, 3 x its noise, 1e-6 of its size)`. `scale` gives the
 /// span and the noise of a tag. The top 5 by relative change, biggest first.
-/// ponytail: this is correlation. When two people write at once, a tag can be listed under the wrong write.
+/// ponytail: by itself this is correlation. `Deps::narrow` cuts `before` to what a write can reach, when a model is known.
 pub fn moved(
     before: &BTreeMap<String, f64>,
     after: &BTreeMap<String, f64>,
@@ -315,6 +318,8 @@ struct Watch {
     noise: BTreeMap<String, f64>,
     /// What each tag was when it was last listed, so a tag is listed again only when it moves on.
     listed: BTreeMap<String, f64>,
+    /// `before` holds every tag, not only those that depend on the written one.
+    by_time: bool,
 }
 
 /// The writes of one device that Studio has seen.
@@ -795,11 +800,19 @@ impl RangeHub {
         let history =
             !std::mem::replace(&mut l.logs.entry(n.host.clone()).or_default().seeded, true);
         for e in &entries {
-            self.entry_seen(&mut l, &n.host, e, now_ms, history);
+            self.entry_seen(&mut l, r, &n.host, e, now_ms, history);
         }
     }
 
-    fn entry_seen(&self, l: &mut Live, host: &str, e: &Value, now_ms: u64, history: bool) {
+    fn entry_seen(
+        &self,
+        l: &mut Live,
+        r: &Range,
+        host: &str,
+        e: &Value,
+        now_ms: u64,
+        history: bool,
+    ) {
         let (Some(seq), Some(state)) = (e["seq"].as_u64(), e["state"].as_str()) else {
             return;
         };
@@ -838,12 +851,22 @@ impl RangeHub {
         self.emit(l, ev);
         // an acked write with reason `local` took effect on the device only: the provider has nothing to move
         if state == "acked" && !(history && fresh) && text("reason", 256) != "local" {
-            self.start_watch(l, host, seq, e["t_ms"].as_u64(), now_ms);
+            let (t_ms, tag) = (e["t_ms"].as_u64(), text("tag", 128));
+            self.start_watch(l, (host, seq), t_ms, now_ms, |before| {
+                (r.deps.as_ref()).is_some_and(|d| d.narrow(&tag, before))
+            });
         }
     }
 
-    /// Watch the provider values after an acked write.
-    fn start_watch(&self, l: &mut Live, host: &str, seq: u64, t_ms: Option<u64>, now_ms: u64) {
+    /// Watch the provider values after an acked write. `narrow` cuts them to what the write can reach, or says it cannot.
+    fn start_watch(
+        &self,
+        l: &mut Live,
+        (host, seq): (&str, u64),
+        t_ms: Option<u64>,
+        now_ms: u64,
+        narrow: impl FnOnce(&mut BTreeMap<String, f64>) -> bool,
+    ) {
         // The device stamps its own clock (unix ms). It can differ from ours. A clock that is behind only widens the span
         // (the stamp is held to the window). A write cannot be after the ack that is seen, so a stamp that is ahead is not
         // trusted: a poll can have read the moved value before the ack, so the span is the whole window.
@@ -854,12 +877,15 @@ impl RangeHub {
         } else {
             mapped.max(oldest)
         };
+        let mut before = l.before(wrote_ms);
+        let by_time = !narrow(&mut before);
         l.watches.push(Watch {
             host: host.into(),
             seq,
             start_ms: now_ms,
             wrote_ms,
-            before: l.before(wrote_ms),
+            before,
+            by_time,
             noise: l.stats.iter().map(|(t, s)| (t.clone(), s.noise)).collect(),
             listed: BTreeMap::new(),
         });
@@ -885,6 +911,7 @@ impl RangeHub {
                         after: m.after,
                         dt_ms: now_ms - w.wrote_ms,
                         rel: m.rel,
+                        by_time: w.by_time,
                     });
                 }
             }

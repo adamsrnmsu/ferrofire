@@ -419,6 +419,10 @@ const TABLE: &[(&str, &str)] = &[
         include_str!("../data/lessons/banshee-feeder-1/lesson.yaml"),
     ),
     (
+        "kundur-tie-line",
+        include_str!("../data/lessons/kundur-tie-line/lesson.yaml"),
+    ),
+    (
         "pump-station-trip",
         include_str!("../data/lessons/pump-station-trip/lesson.yaml"),
     ),

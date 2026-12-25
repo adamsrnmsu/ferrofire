@@ -408,6 +408,27 @@ impl Rt {
         Ok(())
     }
 
+    /// The slots a solve reads and the slots it writes, for `Model::deps`.
+    pub(super) fn slots(&self) -> (Vec<usize>, Vec<usize>) {
+        let (mut from, mut to) = (self.flow.clone(), self.flow.clone());
+        for n in &self.nodes {
+            match &n.junction {
+                Some((demand, _)) => {
+                    demand.vars(&mut from);
+                    to.push(n.head);
+                }
+                None => from.extend([n.head].into_iter().chain(n.tank.map(|t| t.0))),
+            }
+        }
+        for (_, _, law) in &self.links {
+            match law {
+                Law::Pipe(_) => {}
+                Law::Pump { speed: e, .. } | Law::Valve { position: e, .. } => e.vars(&mut from),
+            }
+        }
+        (from, to)
+    }
+
     /// `solve` on a running model: a failure keeps the last values and is logged once.
     pub(super) fn solve_or_keep(&mut self, v: &mut [f64], dt: f64) {
         if let Err(e) = self.solve(v, dt) {

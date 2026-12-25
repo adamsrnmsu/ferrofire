@@ -537,6 +537,64 @@ fn waterway_and_ffarm64_ingest() {
     assert_eq!(node(&f, "probe").role, "plain");
 }
 
+#[test]
+fn the_provider_model_of_the_directory_is_read() {
+    assert!(load(Path::new("tests/fixtures/range/ffarm64"))
+        .deps
+        .is_some());
+    // no `model:` for the provider: nothing to read, nothing to say
+    assert!(load(Path::new(SOAP)).deps.is_none());
+
+    let d = tmp("badmodel");
+    let ff = Path::new("tests/fixtures/range/ffarm64");
+    for f in ["ffarm64-scenario.yaml", "ffarm64-topology.yaml"] {
+        std::fs::copy(ff.join(f), d.join(f)).unwrap();
+    }
+    std::fs::create_dir(d.join("injects")).unwrap();
+    std::fs::write(d.join("injects/model.yaml"), "version: 9").unwrap();
+    let r = load(&d);
+    assert!(r.deps.is_none());
+    let i = r.issues.iter().find(|i| i.msg.contains("by time only"));
+    assert_eq!(i.map(|i| i.severity), Some("info"), "{:?}", r.issues);
+
+    // device logic writes provider tags that the model knows nothing of: the scenario `logic`, or the config itself
+    let model = "injects/model.yaml";
+    std::fs::copy(ff.join(model), d.join(model)).unwrap();
+    assert!(load(&d).deps.is_some());
+    let by_time_for = |host: &str| {
+        let r = load(&d);
+        assert!(r.deps.is_none());
+        let i = r.issues.iter().find(|i| i.msg.contains("control logic"));
+        assert_eq!(
+            i.and_then(|i| i.host.as_deref()),
+            Some(host),
+            "{:?}",
+            r.issues
+        );
+    };
+    std::fs::create_dir(d.join("rtu-2")).unwrap();
+    for element in [
+        "<logic>a = 1</logic>",
+        "<ladder><file>p.json</file></ladder>",
+    ] {
+        let xml = format!("<SCEPTRE><field-device>{element}</field-device></SCEPTRE>");
+        std::fs::write(d.join("rtu-2/config.xml"), xml).unwrap();
+        by_time_for("rtu-2");
+    }
+    std::fs::remove_dir_all(d.join("rtu-2")).unwrap();
+    let sc = d.join("ffarm64-scenario.yaml");
+    let text = std::fs::read_to_string(&sc).unwrap();
+    let with = text.replacen(
+        "type: fd-server",
+        "type: fd-server\n        logic: a = 1",
+        1,
+    );
+    assert_ne!(with, text);
+    std::fs::write(&sc, with).unwrap();
+    by_time_for("rtu-1");
+    std::fs::remove_dir_all(&d).ok();
+}
+
 // ---- the OPC UA gateway ------------------------------------------------------------------------------------------
 
 const E2E: &str = "tests/fixtures/range/e2e";
@@ -1029,6 +1087,134 @@ fn cli_check_exit_code_follows_error_diff() {
 fn start_with_a_bad_range_dir_fails_fast() {
     let (code, _) = ferrofire(&["studio", "--range", "tests/fixtures/range/nope"]);
     assert_eq!(code, 1);
+}
+
+/// `studio range tunnel` on a copy of the soap fixture, with `script` as `mm` on the PATH. The fake appends its
+/// arguments to `<dir>/calls`.
+#[cfg(unix)]
+fn tunnel(t: &str, namespace: &str, script: &str) -> (i32, String, String, std::path::PathBuf) {
+    tunnel_with(t, namespace, script, &[])
+}
+
+#[cfg(unix)]
+fn tunnel_with(
+    t: &str,
+    namespace: &str,
+    script: &str,
+    more: &[&str],
+) -> (i32, String, String, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tmp(t);
+    for f in ["scenario.yaml", "topology.yaml"] {
+        std::fs::copy(format!("{SOAP}/{f}"), d.join(f)).unwrap();
+    }
+    std::fs::write(d.join("range.yaml"), "# keep me\n").unwrap();
+    let mm = d.join("mm");
+    let calls = d.join("calls");
+    let sh = format!("#!/bin/sh\necho \"$*\" >> {}\n{script}\n", calls.display());
+    std::fs::write(&mm, sh).unwrap();
+    std::fs::set_permissions(&mm, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", d.display());
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ferrofire"))
+        .args(["studio", "range", "tunnel", "--host-ip", "192.0.2.10"])
+        .args(["--namespace", namespace, "--dir", d.to_str().unwrap()])
+        .args(more)
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    let calls = std::fs::read_to_string(calls).unwrap_or_default();
+    (out.status.code().unwrap(), text, calls, d)
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_tunnel_runs_mm_and_writes_the_reach_map_studio_dials() {
+    let (code, out, calls, d) = tunnel("tunnel", "soap", "exit 0");
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        calls.starts_with("namespace soap cc tunnel power-provider 42000 172.16.1.2 5555\n"),
+        "{calls}"
+    );
+    let text = std::fs::read_to_string(d.join("range.yaml")).unwrap();
+    assert!(text.starts_with("# keep me\nreach:\n"), "{text}");
+    let r = load(&d);
+    assert_eq!(r.reach.reach.len(), calls.lines().count());
+    assert_eq!(
+        r.dial("tcp://172.16.1.2:5555"),
+        "tcp://192.0.2.10:42000",
+        "{text}"
+    );
+    let rtu = node(&r, "rtu-1");
+    let control = rtu.endpoints.control.clone().unwrap();
+    assert_ne!(r.dial(&control), control);
+    for (_, ep) in &rtu.endpoints.protocols {
+        assert_ne!(&r.dial(ep), ep);
+    }
+    std::fs::remove_dir_all(&d).ok();
+}
+
+/// `mm -e` exits 0 when minimega refuses a command: the text on stderr counts, and that key gets no `reach` entry.
+#[cfg(unix)]
+#[test]
+fn cli_tunnel_reports_a_refused_tunnel_and_keeps_the_rest() {
+    let refuse = "case \"$*\" in *power-provider*) echo 'no such client' >&2;; esac";
+    let (code, out, calls, d) = tunnel("refused", "soap", refuse);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("no such client") && out.contains("1 tunnels failed"),
+        "{out}"
+    );
+    let r = load(&d);
+    assert!(!r.reach.reach.contains_key("power-provider"));
+    assert_eq!(r.reach.reach.len(), calls.lines().count() - 1);
+    std::fs::remove_dir_all(&d).ok();
+}
+
+/// In a cluster the hosts without the VM answer `vm not found`: `cc tunnel list` says whether one host opened the
+/// tunnel. Here no host has `power-provider`.
+#[cfg(unix)]
+#[test]
+fn cli_tunnel_counts_a_cluster_tunnel_that_the_list_shows() {
+    let cluster = r#"cd "$(dirname "$0")"
+if [ "$5" = list ]; then vm=$6; cat "rows.$vm"; else
+  vm=$5
+  [ "$vm" = power-provider ] || echo "n1 | $vm | 1 | $6 | $7 | $8" >> "rows.$vm"
+fi
+echo "Error (n2): vm not found: $vm" >&2"#;
+    let (code, out, calls, d) = tunnel("cluster", "soap", cluster);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("1 tunnels failed"), "{out}");
+    let r = load(&d);
+    assert!(!r.reach.reach.contains_key("power-provider"));
+    let opened = calls.lines().filter(|l| !l.contains("tunnel list")).count();
+    assert_eq!(r.reach.reach.len(), opened - 1);
+    std::fs::remove_dir_all(&d).ok();
+}
+
+/// The last port takes one tunnel, which stays in the map; the rest fail. Port 0 is refused.
+#[cfg(unix)]
+#[test]
+fn cli_tunnel_keeps_the_map_when_the_ports_run_out() {
+    let (code, out, calls, d) = tunnel_with("ports", "soap", "exit 0", &["--base-port", "65535"]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(calls.lines().count(), 1, "{calls}");
+    assert_eq!(load(&d).reach.reach.len(), 1, "{out}");
+    std::fs::remove_dir_all(&d).ok();
+    let (code, out, calls, d) = tunnel_with("port0", "soap", "exit 0", &["--base-port", "0"]);
+    assert_ne!(code, 0, "{out}");
+    assert_eq!(calls, "");
+    std::fs::remove_dir_all(&d).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_tunnel_refuses_a_bad_namespace_before_it_runs_mm() {
+    let (code, out, calls, d) = tunnel("badns", "soap; reboot", "exit 0");
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(calls, "");
+    std::fs::remove_dir_all(&d).ok();
 }
 
 /// Run `data/models/soap.yaml` as a provider and `studio range check --dir <dir>` against it until the check settles.

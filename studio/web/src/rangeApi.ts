@@ -34,9 +34,22 @@ export interface Range {
   connected: boolean;
   /** hosts of the topology that are not providers or field devices, and so not in `nodes` */
   hidden: number;
+  /** hosts `range.yaml` names a push path for */
+  push_hosts: string[];
 }
 /** One item of the sync diff. */
 export interface SyncItem { kind: string; severity: "error" | "warn" | "info"; host: string; tag: string; expected: string; actual: string }
+/** Whether a field device runs the config file Studio has for it; `why` says why it is `unknown`. */
+export interface RunningConfig {
+  state: "same" | "different" | "unknown";
+  why: string | null;
+  file_sha256: string | null;
+  device_sha256: string | null;
+  /** where a push writes; null when `range.yaml` names no path. `why` says why a push cannot work */
+  push: { path: string; why: string | null } | null;
+  /** a push of this Studio run can be undone */
+  undo: boolean;
+}
 export interface SyncReport {
   /** false when Studio is not connected: only the endpoint drift is known */
   live: boolean;
@@ -44,6 +57,8 @@ export interface SyncReport {
   error: boolean;
   issues: RIssue[];
   groups: Record<"error" | "warn" | "info", SyncItem[]>;
+  /** one entry for each field device with a config */
+  configs: Record<string, RunningConfig>;
 }
 export interface TestItem { tag: string; error: string }
 export interface TestHop { endpoint: string; status: "ok" | "refused" | "timeout" | "unreachable"; ms: number; error: string }
@@ -67,7 +82,7 @@ export type RangeEvent =
   | { kind: "status"; host: string; state: Health; detail: string }
   | { kind: "values"; values: Record<string, number> }
   | { kind: "write"; seq: number; t_ms: number; host: string; by: string; via: string; tag: string; value: unknown; state: string; reason?: string }
-  | { kind: "moved"; write_seq: number; host: string; tag: string; before: number; after: number; dt_ms: number; rel: number }
+  | { kind: "moved"; write_seq: number; host: string; tag: string; before: number; after: number; dt_ms: number; rel: number; by_time?: boolean }
   | { kind: "resync" }
   /** not from the server: the browser lost the stream, and the view is stale until the next resync */
   | { kind: "lost" };
@@ -97,6 +112,9 @@ export const rangeApi = {
   armStatus: () => api<{ armed: boolean; hosts: string[]; expires_ms: number; now_ms: number }>("GET", "/api/range/arm"),
   disarm: () => api<{ armed: boolean }>("DELETE", "/api/range/arm"),
   audit: () => api<{ lines: AuditLine[] }>("GET", "/api/range/audit"),
+  /** write the host's config file to its push path; `sha256` is the file the person saw */
+  push: (host: string, sha256: string) => api<{ host: string; sha256: string }>("POST", `/api/range/${enc(host)}/push`, { sha256 }),
+  undoPush: (host: string) => api<{ host: string; sha256: string }>("POST", `/api/range/${enc(host)}/push/undo`, {}),
   testWrite: (host: string, tag: string) => api<SameValue>("POST", `/api/range/${enc(host)}/test/write`, { tag }),
   /** `poll` also reads each DNP3 and BACnet port as a master (`iec104`: IEC 104 ports too): a person's click only */
   test: (host: string, poll = false, iec104 = false) => api<TestResult>("POST", `/api/range/${enc(host)}/test${poll ? `?poll=true${iec104 ? "&iec104=true" : ""}` : ""}`),
