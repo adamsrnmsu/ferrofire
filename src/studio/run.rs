@@ -77,7 +77,7 @@ impl fmt::Display for RunError {
 }
 
 /// Most tags a studio run publishes: every event carries all of them, and a browser stalls well before the 8500
-/// feeder's 367,921.
+/// feeder's 367,942.
 pub const MAX_STUDIO_TAGS: usize = 50_000;
 
 pub fn check_tag_count(n: usize) -> Result<(), RunError> {

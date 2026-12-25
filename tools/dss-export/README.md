@@ -4,16 +4,32 @@ Authoring-time only, not shipped. OpenDSS runs in `ff-physics:22.04` (OpenDSSDir
 (`src/power/feeder/file.rs`). `reference/` is the IEEE 8500 panel's parity prototype this was built from (read-only).
 
 ```sh
-make feeder-fixtures   # tests/fixtures/feeder/{ieee13,ieee123}.{feeder,events}.json  (committed, about 1.3 MB)
+make feeder-fixtures   # tests/fixtures/feeder/{ieee13,ieee123}.{feeder,events,event-tags,controls}.json  (committed, about 2.8 MB)
 make ieee34-fixture    # tests/fixtures/feeder/ieee34.feeder.json (committed, 0.4 MB; export34.sh fetches its own case, no events file)
-make ieee13-export     # target/ieee13/ieee13.{feeder,events}.json, load model 1: the data for the ieee13 template (git-ignored)
-make ieee123-export    # target/ieee123/ieee123.{feeder,events}.json, the same for the ieee123 template
-make ieee8500-export   # target/ieee8500/ieee8500.{feeder,events}.json from Master-unbal.dss (26 MB + 45 MB, never committed)
+make ieee13-export     # target/ieee13/ieee13.{feeder,events,event-tags}.json, load model 1: the data for the ieee13 template (git-ignored)
+make ieee123-export    # target/ieee123/ieee123.{feeder,events,event-tags}.json, the same for the ieee123 template
+make ieee8500-export   # target/ieee8500/ieee8500.{feeder,events,event-tags}.json from Master-unbal.dss (26 MB + 45 MB + 2.6 MB, never committed)
 ```
+
+## Controls (`reg_controls`, `cap_controls`, `timeseries.py`)
+
+The two sections are optional, and `export.py --no-controls` leaves them out. `export.sh` passes it for the IEEE 13 and 123,
+because their regulators use line-drop compensation (R, X), which ferrofire does not model. A control that ferrofire cannot run
+is left out with a warning. The fields are the ones of `RegControl` and `CapControl` in `src/power/feeder/file.rs`.
+
+`timeseries.py MASTER_DSS OUT.json SCENARIO [--load-model1]` is the oracle. It runs OpenDSS with `controlmode=time`, one solve
+per step, under load steps, with R and X set to 0, and records each tap and capacitor change. `make feeder-fixtures` writes
+`tests/fixtures/feeder/ieee{13,123}.controls.json` and the `-due` and `ieee123-dense` runs beside them (the scenarios add
+CapControls, as these feeders have none). `-due` has a load step on the step where a timer is due; `-dense` has a load step
+every few seconds.
+`make ieee8500-export` writes `target/ieee8500/ieee8500.controls.json`, `ieee8500-limit.controls.json` (all load off
+and back, so that a regulator has to reverse from its tap limit) and `ieee8500-dense1` to `-dense4.controls.json` (load
+steps every few seconds, seeds 1 to 4). The step 0 of a run is at time 0, which is ferrofire's
+first solve.
 
 `export.sh` fetches the data first (`qa/bench/ieee8500/fetch.sh`, pinned commit). By hand:
 `python3 export.py MASTER_DSS OUT.feeder.json [--load-model1]` then `python3 events.py MASTER_DSS OUT.feeder.json OUT.events.json [--load-model1]`
-(same flag for both). Committed sizes: IEEE 13 110 kB feeder + 17 kB events, IEEE 123 693 kB + 426 kB.
+(same flag for both). Committed sizes: IEEE 13 110 kB feeder + 17 kB events + 86 kB event tags, IEEE 123 693 kB + 426 kB + 1.36 MB.
 
 ## Base state
 
@@ -84,6 +100,20 @@ switch lines only, `branch_<line>.active_p<phase>` (the line's lowest phase). Ev
 past `min`/`max`); every capacitor open, then close; every enabled switch line open, then reclose, and the same for its lowest
 phase; one island, the two switch lines whose opening deadens the most nodes, opened together. IEEE 13: 14 events, IEEE 123: 55,
 IEEE 8500: 196.
+
+### Event tags (`*.event-tags.json`, `"format": "ferrofire-feeder-event-tags"`)
+
+`{format, version, feeder, tags?, events: [{name, changed}]}`, one row per event in the events file's order. `changed` maps a
+position in the sorted `reference.tags` names (or in `tags`, when present) to OpenDSS's value after the event, rounded to 4
+decimals and 6 digits; a tag left out reads the feeder file's reference. `tags` is a sample with a fixed seed: the 8500 has
+5,000 of its 367,792 (`--sample-tags=5000`), as all of them would be some 400 MB. A line or capacitor written inactive is
+opened, not disabled, in this run, so its `active` and quantity tags are set to 0, the rule `export.py` has for a disabled
+element.
+
+The test `events_match` (`tests/feeder.rs`) holds them to the base tags' rule. It allows two angle gaps on the IEEE 123, both
+within 0.03 degree: the current into line `l60` (1.8 mA, no load) and bus `61s` phase 1 while `sw6` phase 1 is open (it
+floats). In the cases tried (a tap step for `l60`, the `sw6` event for `61s`) OpenDSS gives the same angles at tolerance 1e-8 and 1e-13,
+so ferrofire is the side that differs. The causes are not proven.
 
 Switch lines are asserted to have no coupling between phases in their Yprim (relative 1e-9), so a phase open restamps one
 conductor pair.

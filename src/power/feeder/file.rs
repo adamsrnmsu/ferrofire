@@ -82,6 +82,41 @@ pub struct Regulator {
     pub control: BTreeMap<String, String>,
 }
 
+/// A RegControl in time mode, on the regulator of the same transformer and winding. Voltages are on the `ptratio` base,
+/// delays in seconds; `base_volts` is the winding's line-neutral rating.
+#[derive(Deserialize, Clone, Debug)]
+pub struct RegControl {
+    pub transformer: String,
+    pub winding: u8,
+    pub vreg: f64,
+    pub band: f64,
+    pub ptratio: f64,
+    pub ptphase: usize,
+    pub base_volts: f64,
+    pub delay: f64,
+    pub tapdelay: f64,
+    pub maxtapchange: i64,
+}
+
+/// A CapControl of type kvar: `element` (`line.x`) is monitored at `terminal`. With `volt_override` the voltage there
+/// (on the `ptratio` base) closes under `vmin` and opens over `vmax`, ahead of the kvar settings.
+#[derive(Deserialize, Clone, Debug)]
+pub struct CapControl {
+    pub capacitor: String,
+    pub element: String,
+    pub terminal: usize,
+    pub on_kvar: f64,
+    pub off_kvar: f64,
+    pub volt_override: bool,
+    pub vmin: f64,
+    pub vmax: f64,
+    pub ptratio: f64,
+    pub ptphase: usize,
+    pub delay: f64,
+    pub delayoff: f64,
+    pub deadtime: f64,
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct Reference {
     pub v: Vec<[f64; 2]>,
@@ -104,6 +139,11 @@ pub struct FeederFile {
     pub loads: Vec<LoadPiece>,
     pub source: Source,
     pub regulators: Vec<Regulator>,
+    /// Optional: a file without these has no controls, and its taps and capacitors are the operator's.
+    #[serde(default)]
+    pub reg_controls: Vec<RegControl>,
+    #[serde(default)]
+    pub cap_controls: Vec<CapControl>,
     pub y: Vec<(usize, usize, f64, f64)>,
     pub reference: Reference,
 }
@@ -143,7 +183,17 @@ fn check(f: &FeederFile) -> Result<(), String> {
     f.regulators
         .iter()
         .try_for_each(|r| check_regulator(r, f))?;
+    check_controls(f)?;
     check_nodes("floating", &f.floating, n)
+}
+
+fn check_controls(f: &FeederFile) -> Result<(), String> {
+    f.reg_controls
+        .iter()
+        .try_for_each(|c| check_reg_control(c, f))?;
+    f.cap_controls
+        .iter()
+        .try_for_each(|c| check_cap_control(c, f))
 }
 
 fn check_sizes(f: &FeederFile, n: usize) -> Result<(), String> {
@@ -226,6 +276,120 @@ fn check_regulator(r: &Regulator, f: &FeederFile) -> Result<(), String> {
         false => Err(format!(
             "{who} winding {} out of range ({windings} windings)",
             r.winding
+        )),
+    }
+}
+
+/// Settings a timer can run on: finite, and not negative.
+fn seconds(who: &str, t: &[f64]) -> Result<(), String> {
+    match t.iter().all(|t| t.is_finite() && *t >= 0.0) {
+        true => Ok(()),
+        false => Err(format!("{who} delays must be finite and 0 or more")),
+    }
+}
+
+fn check_reg_control(c: &RegControl, f: &FeederFile) -> Result<(), String> {
+    let who = format!("reg_control {}:", c.transformer);
+    let regulated = |r: &Regulator| r.transformer == c.transformer && r.winding == c.winding;
+    if !f.regulators.iter().any(regulated) {
+        return Err(format!("{who} no regulator on winding {}", c.winding));
+    }
+    let positive = [c.vreg, c.band, c.ptratio, c.base_volts];
+    if !positive.iter().all(|x| x.is_finite() && *x > 0.0) {
+        return Err(format!(
+            "{who} vreg, band, ptratio and base_volts must be positive"
+        ));
+    }
+    seconds(&who, &[c.delay, c.tapdelay])?;
+    if c.maxtapchange < 0 {
+        return Err(format!("{who} maxtapchange must be 0 or more"));
+    }
+    let e = enabled(
+        f,
+        &who,
+        &c.transformer,
+        find(f, Class::Transformer, &c.transformer),
+    )?;
+    check_phase(&who, f, e, usize::from(c.winding), c.ptphase)
+}
+
+fn check_cap_control(c: &CapControl, f: &FeederFile) -> Result<(), String> {
+    let who = format!("cap_control {}:", c.capacitor);
+    if !find(f, Class::Capacitor, &c.capacitor).is_some_and(|i| f.elements[i].enabled) {
+        return Err(format!("{who} no enabled capacitor of that name"));
+    }
+    let settings = [c.on_kvar, c.off_kvar, c.vmin, c.vmax];
+    if !settings.iter().all(|x| x.is_finite()) || !(c.ptratio.is_finite() && c.ptratio > 0.0) {
+        return Err(format!(
+            "{who} settings must be finite, with ptratio above 0"
+        ));
+    }
+    seconds(&who, &[c.delay, c.delayoff, c.deadtime])?;
+    let e = enabled(f, &who, &c.element, monitored(f, &c.element))?;
+    check_phase(&who, f, e, c.terminal, c.ptphase)
+}
+
+/// The element of `class` called `name`: OpenDSS names are unique in a class only.
+pub(super) fn find(f: &FeederFile, class: Class, name: &str) -> Option<usize> {
+    (f.elements.iter()).position(|e| e.class == class && e.name == name)
+}
+
+/// The line or transformer a control's `element` (`line.x`, `transformer.x`) names.
+pub(super) fn monitored(f: &FeederFile, element: &str) -> Option<usize> {
+    let (class, name) = element.split_once('.')?;
+    let class = match class {
+        "line" => Class::Line,
+        "transformer" => Class::Transformer,
+        _ => return None,
+    };
+    find(f, class, name)
+}
+
+/// Terminals of an element: two, or a transformer's windings.
+pub(super) fn terminals(f: &FeederFile, el: &Element) -> Result<usize, String> {
+    if el.class != Class::Transformer {
+        return Ok(2);
+    }
+    let n = el.static_fields.get("num_windings").ok_or_else(|| {
+        format!(
+            "feeder {}: transformer {} has no num_windings",
+            f.name, el.name
+        )
+    })?;
+    if *n < 1.0 {
+        return Err(format!(
+            "feeder {}: transformer {} has {n} windings, needs at least 1",
+            f.name, el.name
+        ));
+    }
+    Ok(*n as usize)
+}
+
+fn enabled<'a>(
+    f: &'a FeederFile,
+    who: &str,
+    name: &str,
+    e: Option<usize>,
+) -> Result<&'a Element, String> {
+    (e.map(|i| &f.elements[i]).filter(|e| e.enabled))
+        .ok_or_else(|| format!("{who} no enabled line or transformer {name}"))
+}
+
+/// `e` has terminal (winding) `terminal`, and phase conductor `phase` on it.
+fn check_phase(
+    who: &str,
+    f: &FeederFile,
+    e: &Element,
+    terminal: usize,
+    phase: usize,
+) -> Result<(), String> {
+    let nterm = terminals(f, e)?;
+    let conductors = e.nodes.len() / nterm;
+    match (1..=nterm).contains(&terminal) && (1..=conductors).contains(&phase) {
+        true => Ok(()),
+        false => Err(format!(
+            "{who} {} has no terminal {terminal}, phase {phase}",
+            e.name
         )),
     }
 }

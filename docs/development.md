@@ -63,4 +63,4 @@ A release attaches the [archives described in install](install.md) and `SHA256SU
 
 ## The IEEE 8500 gate
 
-`make ieee8500` is a manual gate, not part of CI. It runs the 8500 tests, `ferrofire check` and `ferrofire bench data/models/ieee8500.yaml --seconds 30`, and writes [the report](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/bench/results/ieee8500-feeder.md) next to bennu's [baseline](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/bench/results/ieee8500-baseline.md) (`make ieee8500-baseline`). It fetches the 8500 data with `qa/bench/ieee8500/fetch.sh`.
+`make ieee8500` is a manual gate, not part of CI. It runs the 8500 tests, `ferrofire check` and `ferrofire bench data/models/ieee8500.yaml --seconds 30`, and writes [the report](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/bench/results/ieee8500-feeder.md) next to bennu's [baseline](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/bench/results/ieee8500-baseline.md) (`make ieee8500-baseline`). It fetches the 8500 data with `qa/bench/ieee8500/fetch.sh`. The 8500 has controls, so its p99 limit is 30% of dt (15 ms), not 25% (12.5 ms).

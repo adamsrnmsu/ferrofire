@@ -566,7 +566,7 @@ dialog says "run-only: no canvas"). A run-only model is a `<name>.yaml` the edit
 live, simulates and lists its tags (`GET .../tags`, `.../simulate`, `.../run`, and the same MCP tools), explains a tag, bundles, and can be
 deleted. `ops`, `PUT` and `validate` on it answer 409 `run-only model ...`. A version 1 file put
 in the directory by hand is picked up the same way. A model with more than 50,000 tags (the IEEE 8500 feeder has
-367,921) is refused at run start, 422, with a message naming `ferrofire run` and `ferrofire top`: its event stream
+367,942) is refused at run start, 422, with a message naming `ferrofire run` and `ferrofire top`: its event stream
 would stall the browser. `GET .../tags` and `.../simulate` are not limited: the 8500 feeder's tag list is a 43 MB reply. `notice` in the create reply names data that must be fetched first, when a template has such.
 
 The set (sources and licences are in [templates](templates.md) and each `data/templates/<name>/template.yaml`):

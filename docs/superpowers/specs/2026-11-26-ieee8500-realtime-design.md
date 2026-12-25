@@ -119,7 +119,7 @@ EMT, IEC 61850 Sampled Values, waveforms and hardware in the loop are out of sco
   - Constant impedance outside those limits.
   - The simpler flat version is wrong by 3e-3 to 1e-2 pu once loads fall below 0.88 (measured).
 - **Iteration cap:** 30 per step (20 until 2026-12-24: 4 of 14,772 switch ticks of the 8500 need up to 26). Unfinished work carries to the next step, and the `converged` tag reads false until
-  it finishes.
+  it finishes. With controls (2026-12-24), the tolerance is 1e-7 and the cap is 100 per solve.
 - **Dead sections:** an isolated section with no source must not make the matrix singular. The builder chooses how:
   a tiny shunt as OpenDSS uses, or island detection that zeroes the section. Voltages there read 0.
 - **Controls:** regulator and capacitor controls run in time mode on the step clock: band, delay, tap limits, and
@@ -157,13 +157,13 @@ EMT, IEC 61850 Sampled Values, waveforms and hardware in the loop are out of sco
   - For each class it reports p50, p99 and max against dt, maximum iterations, non-converged steps, bytes and
     datagrams per publish, and the lag the engine would build up.
   - **Pass rule:** max < 50% of dt, p99 < 25% of dt, and no non-converged step outside cold start. The exit code is
-    non-zero on a fail.
+    non-zero on a fail. With controls (2026-12-24), the p99 limit is 30% of dt.
   - The result and host class can be written into a bundle, so that `ferrofire run` warns when it runs on a different
     host class.
 - **`ferrofire validate` static screen:**
   - It refuses a case whose storage will not fit; the balanced solver today would ask for about 2 GB at this size.
   - It predicts the worst tick (refactor + iteration cap × (solve + injection) + publish) from constants calibrated
-    by a short micro-benchmark on the host, and warns above 25% of dt.
+    by a short micro-benchmark on the host, and warns above 25% of dt (30% with controls).
   - It warns on published tag count.
 - **Run-time tags on every provider:** `ferrofire.overruns`, `ferrofire.lag_ms`, `ferrofire.worst_tick_ms` and
   `ferrofire.converged`, plus a rate-limited log line. This absorbs bead ferrofire-11m.

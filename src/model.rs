@@ -1781,6 +1781,11 @@ impl Model {
         Some(self.wire(*k, self.v[*s]))
     }
 
+    /// True for a feeder with regulator or capacitor controls.
+    pub fn controlled(&self) -> bool {
+        self.power.as_ref().is_some_and(|p| p.pw.controlled())
+    }
+
     /// False while the power solve is failing (`bus-alert` raised); true for a model without a power section.
     pub fn converged(&self) -> bool {
         self.power.as_ref().is_none_or(|p| p.pw.converged())

@@ -1,4 +1,4 @@
-"""export.py MASTER_DSS OUT.feeder.json [--load-model1]: have OpenDSS solve a feeder and write the ferrofire feeder file.
+"""export.py MASTER_DSS OUT.feeder.json [--load-model1] [--no-controls]: have OpenDSS solve a feeder and write the ferrofire feeder file.
 
 Authoring-time only (not shipped); run in ff-physics:22.04 via export.sh. The file's fields are described in README.md.
 events.py imports the helpers below, so both scripts compile and solve the feeder the same way.
@@ -303,6 +303,70 @@ def regulators():
     return out
 
 
+def skip(kind, name, why):
+    print(f"warning: {kind} {name}: {why}; no control exported, it stays manual", file=sys.stderr)
+
+
+def reg_controls():
+    """The RegControls ferrofire can run in time mode (README.md, "Controls"); the rest are warned about."""
+    out = []
+    ok = d.RegControls.First()
+    while ok:
+        name, tr, w = d.RegControls.Name(), d.RegControls.Transformer().lower(), d.RegControls.Winding()
+        d.Circuit.SetActiveElement("RegControl." + name)
+        phase = d.Properties.Value("PTphase") or "1"  # empty is the default, phase 1
+        c = {"transformer": tr, "winding": w, "vreg": d.RegControls.ForwardVreg(), "band": d.RegControls.ForwardBand(),
+             "ptratio": d.RegControls.PTRatio(), "delay": d.RegControls.Delay(), "tapdelay": d.RegControls.TapDelay(),
+             "maxtapchange": d.RegControls.MaxTapChange()}
+        unsupported = [why for why, is_set in (
+            ("a remote regulated bus", d.RegControls.MonitoredBus()), ("reversible", d.RegControls.IsReversible()),
+            ("vlimit", d.RegControls.VoltageLimit()), ("another tap winding", d.RegControls.TapWinding() != w),
+            ("inversetime", d.Properties.Value("inversetime").lower()[:1] in ("y", "t")),
+            (f"PTphase {phase}", not phase.isdigit())) if is_set]
+        if d.RegControls.ForwardR() or d.RegControls.ForwardX():
+            print(f"warning: regcontrol {name}: line-drop compensation (R, X) is not modelled and is ignored", file=sys.stderr)
+        select("transformer", tr)
+        d.Transformers.Wdg(w)
+        phases = d.CktElement.NumPhases()
+        if d.Transformers.IsDelta():
+            unsupported.append("a delta winding")
+        c["ptphase"] = int(phase) if phase.isdigit() else 1
+        c["base_volts"] = d.Transformers.kV() * 1e3 / (math.sqrt(3) if phases > 1 else 1)
+        if unsupported:
+            skip("regcontrol", name, ", ".join(unsupported))
+        else:
+            out.append(c)
+        d.RegControls.Name(name)
+        ok = d.RegControls.Next()
+    return out
+
+
+def cap_controls():
+    """The CapControls of type kvar on a one-step capacitor (README.md, "Controls"); the rest are warned about."""
+    out = []
+    for name in [n for n in d.CapControls.AllNames() if n.lower() != "none"]:
+        d.CapControls.Name(name)
+        cap, element = d.CapControls.Capacitor().lower(), d.CapControls.MonitoredObj().lower()
+        d.Circuit.SetActiveElement("CapControl." + name)
+        kind, phase = d.Properties.Value("type").lower(), d.Properties.Value("PTPhase") or "1"
+        c = {"capacitor": cap, "element": element, "terminal": d.CapControls.MonitoredTerm(),
+             "on_kvar": d.CapControls.ONSetting(), "off_kvar": d.CapControls.OFFSetting(),
+             "volt_override": bool(d.CapControls.UseVoltOverride()), "vmin": d.CapControls.Vmin(),
+             "vmax": d.CapControls.Vmax(), "ptratio": d.CapControls.PTRatio(), "delay": d.CapControls.Delay(),
+             "delayoff": d.CapControls.DelayOff(), "deadtime": d.CapControls.DeadTime(),
+             "ptphase": int(phase) if phase.isdigit() else 1}
+        select("capacitor", cap)
+        if kind != "kvar":
+            skip("capcontrol", name, f"type {kind}")
+        elif d.Capacitors.NumSteps() != 1 or list(d.Capacitors.States()) != [1]:
+            skip("capcontrol", name, "the capacitor has several steps or is open at the base state")
+        elif not phase.isdigit():
+            skip("capcontrol", name, f"PTPhase {phase}")
+        else:
+            out.append(c)
+    return out
+
+
 def pu_pairs(flat):
     return [flat[i : i + 2] for i in range(0, len(flat), 2)]
 
@@ -460,7 +524,7 @@ def node_kv(order):
     return [kv[n.split(".")[0]] for n in order]
 
 
-def export(master, out, load_model1):
+def export(master, out, load_model1, controls=True):
     out = os.path.abspath(out)  # prepare() changes directory
     prepare(master, load_model1)
     order = node_order()
@@ -477,6 +541,9 @@ def export(master, out, load_model1):
     doc.update({"buses": buses(ix), "elements": elements, "loads": loads, "regulators": regulators(),
                 "source": source_record(elements, loads, y, v),
                 "y": [[r, c, val.real, val.imag] for (r, c), val in sorted(y.items())]})
+    for key, rows in (("reg_controls", reg_controls()), ("cap_controls", cap_controls())) if controls else ():
+        if rows:  # an optional section: a file without one has no controls and every tap and capacitor is manual
+            doc[key] = rows
     tags = reference_tags()
     report = reference_report(elements, doc["regulators"], order, v, kv)
     floating = []
@@ -494,4 +561,4 @@ def export(master, out, load_model1):
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     assert len(args) == 2, __doc__
-    export(args[0], args[1], "--load-model1" in sys.argv)
+    export(args[0], args[1], "--load-model1" in sys.argv, "--no-controls" not in sys.argv)

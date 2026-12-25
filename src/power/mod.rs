@@ -74,6 +74,10 @@ pub trait Grid: Send {
     fn iterations(&self) -> Option<usize> {
         None
     }
+    /// True when the grid runs regulator or capacitor controls: `ferrofire bench` then allows a longer p99.
+    fn controlled(&self) -> bool {
+        false
+    }
     /// Time one refactor, one solve and one derive on the live state, for `ferrofire check`.
     fn cost(&mut self) -> Result<Option<Cost>, String> {
         Ok(None)

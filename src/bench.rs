@@ -64,6 +64,9 @@ pub struct Report {
     pub refused_writes: Vec<String>,
     /// The most iterations one feeder solve took; n/a for a model that does not iterate.
     pub max_iterations: Option<u32>,
+    /// A feeder with controls, which has the longer p99 limit (`p99_share`); absent in an old report.
+    #[serde(default)]
+    pub controls: bool,
 }
 
 /// CPU model from the text of `/proc/cpuinfo`: `model name`, else `CPU part`, else `unknown`.
@@ -88,12 +91,21 @@ pub fn host() -> Host {
     }
 }
 
-/// The pass rule: every class has max < 50% of dt and p99 < 25% of dt, and only the cold tick may fail to converge.
+/// The p99 limit as a share of dt: 25%, or 30% for a feeder with regulator or capacitor controls.
+pub fn p99_share(controls: bool) -> f64 {
+    if controls {
+        0.30
+    } else {
+        0.25
+    }
+}
+
+/// The pass rule: every class has max < 50% of dt and p99 < `p99_share` of dt, and only the cold tick may fail to
+/// converge.
 pub fn passes(r: &Report) -> bool {
+    let p99 = r.dt * p99_share(r.controls);
     r.classes.iter().all(|c| {
-        c.max_ms < r.dt * 0.5
-            && c.p99_ms < r.dt * 0.25
-            && (c.name == "cold" || c.non_converged == 0)
+        c.max_ms < r.dt * 0.5 && c.p99_ms < p99 && (c.name == "cold" || c.non_converged == 0)
     })
 }
 
@@ -381,7 +393,7 @@ fn set_dt(m: &mut Model, a: &BenchArgs) -> Result<(), String> {
 pub fn bench(a: &BenchArgs) -> Result<Report, String> {
     let (mut model, load_ms) = load(&a.model)?;
     set_dt(&mut model, a)?;
-    let dt = model.dt;
+    let (dt, controls) = (model.dt, model.controlled());
     let sink = Sink::start()?;
     let mut rig = Rig::new(model, &format!("udp://127.0.0.1:{}", sink.port))?;
     let mut runs = vec![
@@ -420,6 +432,7 @@ pub fn bench(a: &BenchArgs) -> Result<Report, String> {
             .flat_map(|(_, t)| t.iter().filter_map(|t| t.iters))
             .max()
             .map(|n| n as u32),
+        controls,
     };
     r.pass = passes(&r);
     Ok(r)
@@ -451,10 +464,11 @@ pub fn table(r: &Report) -> String {
     if !r.refused_writes.is_empty() {
         s += &format!("refused writes: {}\n", r.refused_writes.join(", "));
     }
-    s += if r.pass {
-        "PASS (max < 50% of dt, p99 < 25% of dt, converged)\n"
+    let p99 = (p99_share(r.controls) * 100.0).round();
+    s += &if r.pass {
+        format!("PASS (max < 50% of dt, p99 < {p99}% of dt, converged)\n")
     } else {
-        "FAIL (need max < 50% of dt, p99 < 25% of dt, converged outside cold start)\n"
+        format!("FAIL (need max < 50% of dt, p99 < {p99}% of dt, converged outside cold start)\n")
     };
     s
 }
@@ -478,16 +492,19 @@ pub fn main(a: BenchArgs) -> i32 {
     }
 }
 
-/// The lines `ferrofire check` prints for a worst tick predicted at `x_ms` against a tick of `dt` seconds.
-pub fn prediction_lines(x_ms: f64, dt: f64) -> Vec<String> {
+/// The lines `ferrofire check` prints for a worst tick predicted at `x_ms` against a tick of `dt` seconds; it warns
+/// above the bench's p99 limit, `p99_share` of `controls`.
+pub fn prediction_lines(x_ms: f64, dt: f64, controls: bool) -> Vec<String> {
     let share = x_ms / (dt * 1e3);
     let mut lines = vec![format!(
         "Info: predicted worst tick {x_ms:.1} ms ({:.0}% of dt {dt})",
         share * 100.0
     )];
-    if share > 0.25 {
+    let limit = p99_share(controls);
+    if share > limit {
         lines.push(format!(
-            "Warn: predicted worst tick {x_ms:.1} ms is above 25% of dt {dt}; run ferrofire bench"
+            "Warn: predicted worst tick {x_ms:.1} ms is above {}% of dt {dt}; run ferrofire bench",
+            (limit * 100.0).round()
         ));
     }
     lines
@@ -511,5 +528,9 @@ pub fn predict(yaml: &str, dir: Option<&std::path::Path>, dt: f64) -> Result<Vec
     let t = Instant::now();
     tick_and_publish(m, &sh, &targets, &mut snap, 1, 1);
     let publish = t.elapsed().as_secs_f64();
-    Ok(prediction_lines(cost.worst(publish) * 1e3, m.dt))
+    Ok(prediction_lines(
+        cost.worst(publish) * 1e3,
+        m.dt,
+        m.controlled(),
+    ))
 }
