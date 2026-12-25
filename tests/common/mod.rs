@@ -19,6 +19,16 @@ use ferrofire::fd::store::{Layout, Store};
 use ferrofire::model::Kind;
 use std::collections::HashMap;
 
+/// `addr` as the host of a `udp://` endpoint that a test sends and receives itself. macOS does not hand a datagram sent out
+/// of a LAN interface back to this host, so there it goes over loopback.
+pub fn group(addr: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("127.0.0.1;{addr}")
+    } else {
+        addr.into()
+    }
+}
+
 pub fn kind(t: &str) -> Kind {
     if t == "binary" {
         Kind::Binary

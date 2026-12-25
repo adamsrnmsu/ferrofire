@@ -25,7 +25,7 @@ Defaults: `tcp://0.0.0.0:5555` for requests and `udp://*;239.0.0.1:40000` for up
 
 - **Simulink branch:** inject ferrofire as `simulinksolver` with `simulator: Simulink`. Works with stock bennu, no app changes.
 - **PyPower branch:** install as `pybennu-power-solver` (`infra/deploy/`). `simulator: PyPower` scenarios run unchanged.
-- **Native type:** the native provider (`ferrofire run`) runs on the waterway range today. A `simulator:` type for it in sceptre-phenix-apps is not upstream yet.
+- **Native type:** the native provider (`ferrofire run`) runs on the waterway range today. sceptre-phenix-apps has a `simulator: Ferrofire` type that takes a `model:` file.
 
 ## Ground truth in Elasticsearch
 

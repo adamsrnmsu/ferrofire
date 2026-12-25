@@ -117,7 +117,16 @@ pub async fn listening(port: u16, up: bool) {
 }
 
 /// Whether a TCP socket on this host listens on `port` (any address): a row of /proc/net/tcp or tcp6 in state 0A (LISTEN).
+/// macOS has no /proc: there `lsof` answers (it sees this user's sockets, which is what the tests start).
 pub fn listens(port: u16) -> bool {
+    if cfg!(target_os = "macos") {
+        return std::process::Command::new("lsof")
+            .args(["-nP", "-t", "-sTCP:LISTEN", &format!("-iTCP:{port}")])
+            .output()
+            .expect("lsof")
+            .status
+            .success();
+    }
     let want = format!(":{port:04X}");
     ["/proc/net/tcp", "/proc/net/tcp6"].iter().any(|f| {
         std::fs::read_to_string(f)

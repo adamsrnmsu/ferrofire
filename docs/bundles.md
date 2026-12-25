@@ -36,7 +36,7 @@ base /src/target-linux/debug/ferrofire is aarch64, target is x86_64
 ```
 
 On a Mac the running executable is not a Linux program, and without `--base` the command stops with
-`base is not a little-endian ELF executable`.
+`base is a macOS (Mach-O) executable: a bundle needs a Linux (ELF) ferrofire as its base`.
 
 `--bench report.json` also carries a report written by `ferrofire bench --json`. A bundled provider started on a machine other than the one
 the report came from prints a warning.

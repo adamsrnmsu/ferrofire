@@ -806,7 +806,14 @@ fn a_refused_apply_leaves_the_old_logic_running() {
     };
     let e = r.apply("t", text, 2, &m).unwrap_err();
     assert!(e.to_string().contains("restart the run"), "{e}");
-    let now = newest(&r, "t");
+    // a late run steps several times before it takes the write, so wait for the value and not for model time
+    let mut now = newest(&r, "t");
+    for _ in 0..20 {
+        if now.ladder["plc1.motor"] == 1.0 {
+            break;
+        }
+        now = newest(&r, "t");
+    }
     assert_eq!((now.rev, now.ladder["plc1.motor"]), (1, 1.0));
     r.stop("t", "stopped").unwrap();
 }

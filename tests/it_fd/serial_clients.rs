@@ -14,6 +14,10 @@ const MODBUS_CLIENT: &str = include_str!("../../qa/conformance/stock/client-modb
 const DNP3_SERVER: &str = include_str!("../../qa/conformance/stock/server-dnp3.xml");
 const DNP3_CLIENT: &str = include_str!("../../qa/conformance/stock/client-dnp3.xml");
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_modbus_client_talks_mbap_over_a_serial_port() {
     let (port, cmdif) = (free_port(), free_port());
@@ -57,6 +61,10 @@ async fn the_modbus_client_talks_mbap_over_a_serial_port() {
     assert_eq!(sent[2..12], unhex("00000006010475300001")[..]);
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_dnp3_master_talks_the_same_frames_over_a_serial_port() {
     let (port, cmdif) = (free_port(), free_port());

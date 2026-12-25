@@ -1,5 +1,6 @@
 //! `ferrofire doctor`: the diagnosis on hand-made observations, and the real binary against a running `ferrofire run`.
 
+use crate::common::group;
 use crate::common::ports;
 use ferrofire::bennu::{datagrams_msg, group_for};
 use ferrofire::doctor::*;
@@ -177,7 +178,7 @@ fn doctor(server: &str, listen: &str, extra: &[&str]) -> (bool, String) {
 
 #[test]
 fn doctor_against_a_running_provider_and_against_nothing() {
-    let listen = format!("udp://239.0.0.8:{}", free_port());
+    let listen = format!("udp://{}:{}", group("239.0.0.8"), free_port());
     let ep = format!("tcp://127.0.0.1:{}", free_port());
     let _srv = Server(
         Command::new(BIN)

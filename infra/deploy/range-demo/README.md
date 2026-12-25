@@ -16,7 +16,7 @@ Studio reads the tags with `READ=` polling, because multicast may not cross a Do
 1. Build the binary: `make web dut`. The binary is `target-linux/debug/ferrofire`. Set `FF_BIN` to use another one.
 2. Run `infra/deploy/range-demo/demo.sh`. It prints the steps.
 3. Open `http://127.0.0.1:7654/?token=dev`, pick Range and press Connect. The nodes turn green.
-4. Press Test on rtu-1. The ladder stops at read_all, because the soap model does not serve the bus-alert tags. This is real drift in the fixture.
+4. Press Test on rtu-1. All steps of the ladder pass.
    The write in step 5 uses rtu-2, because turning off generator 243 moves many tags. A write on rtu-1 moves almost none.
 5. Write a tag in the terminal UI: `docker exec -it rtu-2 ferrofire top --fd tcp://127.0.0.1:1340 --write`. Press `/` and type `var_rtu-2_O2` to find the tag. Select it, press `w`, type a value and press `y`.
 6. Look at Studio. The write appears in the feed, and the tags that moved appear in about 1 second.

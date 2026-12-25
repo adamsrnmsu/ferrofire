@@ -564,6 +564,10 @@ mod tests {
     }
 
     #[cfg(feature = "proto-serial")]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+    )]
     #[tokio::test]
     async fn a_serial_port_is_opened_again_after_its_session_ends() {
         let (_master, slave) = tokio_serial::SerialStream::pair().unwrap();

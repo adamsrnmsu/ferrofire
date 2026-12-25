@@ -181,11 +181,16 @@ async fn agent_builds_validates_simulates_bundles() {
     let got = ok(&c, "get_diagram", json!({"name": "m"})).await;
     assert_eq!(got["rev"], 2);
     assert_eq!(got["diagram"]["blocks"].as_array().unwrap().len(), 3);
-    let b = ok(&c, "bundle", json!({"name": "m", "arch": host_arch()})).await;
-    assert_eq!(b["path"], format!("bundles/m-{}", host_arch()));
-    let path = d.join("bundles").join(format!("m-{}", host_arch()));
-    assert_eq!(b["url"], format!("/api/bundles/m-{}", host_arch()));
-    assert!(bundle::embedded(&path).unwrap().is_some());
+    // a bundle needs a Linux (ELF) base, which a Mac's own executable is not
+    if cfg!(target_os = "linux") {
+        let b = ok(&c, "bundle", json!({"name": "m", "arch": host_arch()})).await;
+        assert_eq!(b["path"], format!("bundles/m-{}", host_arch()));
+        let path = d.join("bundles").join(format!("m-{}", host_arch()));
+        assert_eq!(b["url"], format!("/api/bundles/m-{}", host_arch()));
+        assert!(bundle::embedded(&path).unwrap().is_some());
+    } else {
+        eprintln!("SKIPPED the bundle part: a bundle needs a Linux (ELF) base");
+    }
     std::fs::create_dir_all(d.join("scenarios")).unwrap();
     std::fs::write(d.join("scenarios/m.yaml"), "scenarios: []").unwrap();
     assert_eq!(

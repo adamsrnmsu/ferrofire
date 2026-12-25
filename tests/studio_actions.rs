@@ -265,6 +265,10 @@ fn bases_for_host() -> Bases {
     b
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn bundle_writes_into_dir() {
     let d = dir("bundle");
@@ -281,6 +285,10 @@ fn bundle_writes_into_dir() {
     assert_eq!(b.files[0].1, std::fs::read(d.join("a.yaml")).unwrap());
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn bundle_packs_the_diagram_given_not_the_file_on_disk() {
     let d = dir("bundle-memory");
@@ -301,6 +309,10 @@ fn bundle_rejects_bad_names_and_missing_models() {
     }
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn bundle_leaves_no_temp_files_and_cleans_up_failures() {
     let d = dir("bundle-tmp");
@@ -319,6 +331,22 @@ fn bundle_leaves_no_temp_files_and_cleans_up_failures() {
     let d = dir("bundle-tmp-fail");
     assert!(bundle("a", &dg(BAD), &d, host(), &bases_for_host()).is_err());
     assert!(names(&d).is_empty(), "{:?}", names(&d));
+}
+
+/// What a Mac's own executable is as a base: refused with the reason, not as a bad ELF file, and without server paths.
+#[test]
+fn bundle_refuses_a_macos_base_clearly() {
+    let d = dir("bundle-macho");
+    std::fs::write(d.join("a.yaml"), to_yaml(&dg(LAG))).unwrap();
+    let base = d.join("base");
+    std::fs::write(&base, [0xCF, 0xFA, 0xED, 0xFE, 0x0C, 0, 0, 1]).unwrap();
+    let bases = Bases {
+        x86_64: Some(base.clone()),
+        aarch64: Some(base),
+    };
+    let e = bundle("a", &dg(LAG), &d, host(), &bases).unwrap_err();
+    assert!(e.contains("Mach-O") && e.contains("Linux (ELF)"), "{e}");
+    assert!(!e.contains(d.to_str().unwrap()), "{e}");
 }
 
 #[test]
@@ -382,6 +410,10 @@ fn registry_serializes() {
     assert!(pid["ports"][0]["dir"].is_string());
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a bundle needs a Linux (ELF) base"
+)]
 #[test]
 fn bundle_errors_name_no_server_paths() {
     let d = dir("bundle-leak");

@@ -9,8 +9,9 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-# no fuzz target uses studio or proto-opcua: with them the arm64 ASan binaries outgrow the linker's call range ("relocation truncated")
-ferrofire = { path = "..", default-features = false, features = ["proto-modbus", "proto-dnp3", "proto-iec104", "proto-bacnet", "proto-serial", "proto-iec61850", "proto-iccp", "proto-mqtt", "proto-scpi", "elastic", "helics", "external"] }
+# only what a fuzz target reaches. studio and proto-opcua would outgrow the arm64 ASan linker call range ("relocation truncated");
+# proto-iec104, proto-serial and elastic are reached by none (fd_config parses with an empty registry), so they are only extra code to compile and instrument
+ferrofire = { path = "..", default-features = false, features = ["proto-modbus", "proto-dnp3", "proto-iec61850", "proto-iccp", "proto-mqtt", "proto-scpi", "helics", "external"] }
 roxmltree = "0.20"
 iec61850-rs = { version = "=0.4.0", default-features = false, features = ["server", "goose", "net"] }
 

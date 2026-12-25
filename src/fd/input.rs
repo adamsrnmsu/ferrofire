@@ -217,8 +217,17 @@ mod tests {
     #[test]
     fn serve_receives_from_a_multicast_group() {
         let port = free_port();
-        let sock = bind(&format!("udp://239.0.0.7:{port}")).unwrap();
+        // over loopback on macOS: it does not hand a datagram sent out of a LAN interface back to this host
+        let lo = if cfg!(target_os = "macos") {
+            "127.0.0.1;"
+        } else {
+            ""
+        };
+        let sock = bind(&format!("udp://{lo}239.0.0.7:{port}")).unwrap();
         let sender = UdpSocket::bind("0.0.0.0:0").unwrap();
+        if !lo.is_empty() {
+            crate::sys::set_multicast_if(&sender, Ipv4Addr::LOCALHOST).unwrap();
+        }
         sender.set_multicast_loop_v4(true).unwrap();
         let s = store();
         let stop = CancellationToken::new();

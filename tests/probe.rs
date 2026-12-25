@@ -1,6 +1,7 @@
 //! `ferrofire probe`: reply parsing, write requests, the audit line, the watcher on hand-made datagrams, and the real
 //! binary against a running `ferrofire run` (query, read, write, watch).
 
+use crate::common::group;
 use crate::common::ports;
 use ferrofire::bennu::{datagrams_msg, group_for};
 use ferrofire::probe::*;
@@ -270,10 +271,13 @@ fn a_unicast_port_in_use_is_refused() {
 /// ww-21o: a stock device holds the group's port; the tools must bind it too, and both must hear the same datagrams.
 #[test]
 fn two_listeners_on_one_group_and_port_both_receive() {
-    let ep = format!("udp://239.0.0.7:{}", free_port());
+    let ep = format!("udp://{}:{}", group("239.0.0.7"), free_port());
     let (a, b) = (listen(&ep).unwrap(), listen(&ep).unwrap());
-    let to = ep.trim_start_matches("udp://");
+    let to = ep.rsplit(['/', ';']).next().unwrap();
     let tx = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    if cfg!(target_os = "macos") {
+        ferrofire::sys::set_multicast_if(&tx, std::net::Ipv4Addr::LOCALHOST).unwrap();
+    }
     tx.send_to(b"hello", to).unwrap();
     let mut buf = [0u8; 16];
     for l in [&a, &b] {
@@ -285,7 +289,7 @@ fn two_listeners_on_one_group_and_port_both_receive() {
 #[test]
 fn watch_prints_value_age_and_stale() {
     let port = free_port();
-    let listen = format!("udp://239.0.0.7:{port}");
+    let listen = format!("udp://{}:{port}", group("239.0.0.7"));
     let (_srv, ep) = server(&listen);
     let mut w = Command::new(BIN)
         .args([
@@ -320,7 +324,7 @@ fn watch_prints_value_age_and_stale() {
 #[test]
 fn watch_prints_stale_while_the_provider_is_stopped() {
     let port = free_port();
-    let listen = format!("udp://239.0.0.7:{port}");
+    let listen = format!("udp://{}:{port}", group("239.0.0.7"));
     let (srv, ep) = server(&listen);
     let mut w = Command::new(BIN)
         .args([
@@ -649,7 +653,7 @@ fn recorder_writes_one_row_per_cycle_with_stale_flags() {
 #[test]
 fn record_to_csv_stops_after_duration() {
     let port = free_port();
-    let listen = format!("udp://239.0.0.8:{port}");
+    let listen = format!("udp://{}:{port}", group("239.0.0.8"));
     let (_srv, ep) = server(&listen);
     let dir = std::env::temp_dir().join(format!("ff-rec-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

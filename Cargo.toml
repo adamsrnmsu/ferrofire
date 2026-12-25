@@ -110,7 +110,7 @@ iec61850-rs = { path = "third_party/iec61850-rs" }
 async-opcua-server = { path = "third_party/async-opcua-server" }
 
 # The integration test binaries. A new tests/<name>.rs goes into a tests/it_*/main.rs. It gets a binary of its own only when it
-# needs one: a process limit, a global logger or signal, a count of its own open files, insta snapshot names, or a nextest rule for the binary.
+# needs one: a process limit, a global logger, flag or signal, a count of its own open files, insta snapshot names, or a nextest rule for the binary.
 [[test]]
 name = "bundle"
 
@@ -182,6 +182,9 @@ name = "studio_hw"
 
 [[test]]
 name = "studio_run"
+
+[[test]]
+name = "top_late"
 
 [[test]]
 name = "trace"

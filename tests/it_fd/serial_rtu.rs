@@ -73,22 +73,38 @@ async fn talk(keys: &str) {
     reads(cmdif, "READ=gen-status", "ACK=gen-status:true\\x00").await;
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn rtu_client_and_server_talk_over_a_pty_pair() {
     talk("<framing>rtu</framing>").await;
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn rtu_with_other_line_settings_still_talks() {
     talk("<framing>rtu</framing><baud>19200</baud><parity>even</parity><stop-bits>2</stop-bits>")
         .await;
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn mbap_with_other_line_settings_still_talks() {
     talk("<baud>115200</baud><parity>odd</parity>").await;
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn the_rtu_client_sends_an_address_a_pdu_and_a_crc_and_no_mbap_header() {
     let (port, cmdif) = (free_port(), free_port());
@@ -112,6 +128,10 @@ async fn the_rtu_client_sends_an_address_a_pdu_and_a_crc_and_no_mbap_header() {
     assert_eq!(sent[6..8], [0x2B, 0xC9][..], "{sent:02x?}");
 }
 
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS: a pty refuses the serial speed ioctl (ENOTTY)"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn an_rtu_server_ignores_a_frame_with_a_bad_crc_and_a_frame_for_another_slave() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
