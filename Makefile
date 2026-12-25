@@ -7,7 +7,8 @@ PLATFORM ?= linux/arm64
 # volume would remove it. 4 jobs costs clean-build time (about 3m55s against 2m14s at the default). `make CARGO_JOBS=8` to trade the margin for speed.
 # With the named volume (TARGET_VOLUME=1, the default) there is no virtiofs, so the cap is off and cargo uses one job per core of the container.
 # The bind mount (TARGET_VOLUME=0, used by CI) keeps 4 jobs.
-CARGO_JOBS ?= $(if $(filter 1,$(TARGET_VOLUME)),,4)
+# A caller's CARGO_BUILD_JOBS (environment or make argument) is the default for CARGO_JOBS, so cargo's own limit reaches the container too.
+CARGO_JOBS ?= $(or $(CARGO_BUILD_JOBS),$(if $(filter 1,$(TARGET_VOLUME)),,4))
 # Memory (ferrofire-5ms: "collect2: ld terminated with signal 9" linking llvm-cov test binaries while the Docker VM had 31 GiB): measured on the
 # 64 GiB VM, two clean instrumented builds (cargo build --tests under cargo llvm-cov's flags) at once in separate containers at 4 jobs: the largest
 # link is 1.10 GiB resident (studio_mcp; 256 links, none above 1.1 GiB), a container peaks at 6.2 GiB, both together 12.3 GiB, no kill. The kills were the VM
