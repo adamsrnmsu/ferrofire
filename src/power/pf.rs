@@ -590,17 +590,33 @@ fn dc(n: &mut Net, (ref_, pv, pq): (&[usize], &[usize], &[usize])) -> Result<(),
     Ok(())
 }
 
+/// The angle (degrees) each dead bus (VM = 0) restarts at: that of the live buses around it, turned by the phase shifts
+/// between them. Empty when no bus is dead.
+fn restart_angles(n: &Net) -> HashMap<i64, f64> {
+    let live = |b: &&BusRow| b[VM] > 0.0;
+    if n.bus.iter().all(|b| live(&b)) {
+        return HashMap::new();
+    }
+    let mut va = (n.bus.iter().filter(live))
+        .map(|b| (b[BUS_I] as i64, b[VA]))
+        .collect();
+    follow_shifts(&n.br.iter().collect::<Vec<_>>(), &mut va);
+    va
+}
+
 /// Starting voltages from the stored VM/VA, with generator set points on non-PQ buses.
 pub(super) fn initial_voltages(n: &Net, pq: &[usize]) -> Vec<C> {
+    let restart = restart_angles(n);
     let mut v0: Vec<C> = n
         .bus
         .iter()
         .map(|b| {
-            // a bus left at VM = 0 (de-energised earlier) restarts flat; PYPOWER would hit a singular Jacobian
+            // a bus left at VM = 0 (de-energised earlier) restarts at 1 pu beside its neighbours: PYPOWER would hit a
+            // singular Jacobian, and from an angle far off Newton can land on V = 0, which solves a bus with no load
             let (m, a) = if b[VM] > 0.0 {
                 (b[VM], b[VA])
             } else {
-                (1.0, 0.0)
+                (1.0, restart.get(&(b[BUS_I] as i64)).copied().unwrap_or(0.0))
             };
             C::from_polar(m, PI / 180.0 * a)
         })
@@ -1030,6 +1046,32 @@ pub(super) mod tests {
             .map(|k| C::from_polar(1.0 + 0.01 * k as f64, 0.05 * k as f64))
             .collect();
         (net, y, sets, v)
+    }
+
+    /// A breaker closes on a dead bus behind phase shifts. Started at 0 degrees Newton lands on V = 0, which also
+    /// solves a bus with no load.
+    #[test]
+    fn a_dead_bus_restarts_at_the_angle_of_its_live_neighbours() {
+        let mut case = shifted_feeder();
+        (case.bus[5][PD], case.bus[2][PD]) = (0.0, 10.0);
+        let o = Opts::default();
+        let want = runpf(&case, &o).unwrap();
+        assert!(want.success);
+        let mut again = want.case.clone();
+        for b in &mut again.bus[4..] {
+            (b[VM], b[VA]) = (0.0, 0.0);
+        }
+        let net = ext2int(&again, &[false; 6]).unwrap();
+        let v = initial_voltages(&net, &[1, 2, 3, 4, 5]);
+        for (v, b) in v.iter().zip(&want.case.bus) {
+            assert!((v.arg().to_degrees() - b[VA]).abs() < 1.0, "{v} {b:?}");
+        }
+        assert!((v[5].norm() - 1.0).abs() < 1e-12);
+        let s = runpf(&again, &o).unwrap();
+        for (b, w) in s.case.bus.iter().zip(&want.case.bus) {
+            assert!((b[VM] - w[VM]).abs() < 1e-9, "{b:?} {w:?}");
+            assert!((b[VA] - w[VA]).abs() < 1e-9, "{b:?} {w:?}");
+        }
     }
 
     /// A radial feeder of six buses behind five 30 degree shifts, the reference at 10 degrees and one branch written
