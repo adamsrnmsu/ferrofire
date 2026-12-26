@@ -488,7 +488,8 @@ nominal) and `vv_q` (Q as a fraction of `mbase`, injecting positive) give `q = m
 the end values held outside them; it is added to `q_set` before the `[qmin, qmax]` clamp and is off when the curves are
 absent. Frequency-watt is on when `fw_db_hz` (0.036) or `fw_k` (0.05) is given: for `hz > f0 + fw_db_hz` the P
 target falls to `P_pre - mbase * (hz - f0 - fw_db_hz) / (f0 * fw_k)`, floored at 0 for a DC source and at `p_lo`, else
-`pmin * mbase`, for a set-point-only one; at or below the edge nothing changes. The cut is a share of the rating
+`pmin * mbase`, for a set-point-only one; at or below the edge nothing changes. A target already below that floor
+(`p_lo` above `p_hi`) stays where it is. The cut is a share of the rating
 `mbase`, not of the present output: `mbase` 10 at 60.336 Hz cuts 1 MW from 10 MW and from 5 MW alike. A
 set-point-only inverter can therefore go from discharge to charge, and a charging one charges more; give `pmin: 0` to
 one that cannot absorb. WECC `ddn` is about 1/`fw_k` pu.
@@ -503,9 +504,11 @@ after it. The base is `mbase`, the same as for over-frequency.
 Ramp: `rrpwr` limits dP/dt up to that many pu of `mbase` per second, `rrpwr_dn` (default `rrpwr`) down; P only, inside
 the `tg` lag. Both must be literal numbers. Order: volt-var Q, frequency-watt P, ramp, MVA limit.
 
-The frequency-watt base (power per unit of the rating) and the deadband 0.036 Hz and droop 0.05 follow IEEE 1547-2018
-clause 6.5.2.7 as reproduced in AESO's draft "DER Primary Frequency Response" (2025), section 5.3, and NREL 88609, and
-as coded in EPRI's OpenDER 2.1.3 (`frequency_droop.py`); the standard's own text was not read. Two differences: `P_pre`
+Both frequency-watt equations and their base (power per unit of the rating) are Table 23 of IEEE 1547-2018, as printed on
+page 2 of its [errata of 4 June 2018](https://standards.ieee.org/wp-content/uploads/import/documents/erratas/1547-2018_errata.pdf).
+The errata does not give the deadband 0.036 Hz and droop 0.05. Those follow clause 6.5.2.7 as reproduced in AESO's draft
+"DER Primary Frequency Response" (2025), section 5.3, and NREL 88609, and as coded in EPRI's OpenDER 2.1.3
+(`frequency_droop.py`); the standard itself was not read. Two differences from the standard: `P_pre`
 is the present target, not the output frozen when the frequency leaves the deadband, and the base is `mbase`, since the
 block has no separate active power rating.
 
