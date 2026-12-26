@@ -2,7 +2,7 @@
 # most tests/*.rs files are modules of a tests/it_*/main.rs; the binaries are listed at the end
 autotests = false
 name = "ferrofire"
-version = "2026.12.22"
+version = "2026.12.26"
 edition = "2021"
 rust-version = "1.99"
 license = "MIT"

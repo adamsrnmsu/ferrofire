@@ -1,3 +1,111 @@
+# [2026.12.26](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.22...v2026.12.26) - 2026-12-26
+
+### 🚀 Features
+
+- _(studio)_ push a config to a device and tunnel to range guests (#225) [_(411ff34)_](https://github.com/adamsrnmsu/ferrofire/commit/411ff349043b823d1b7437b4e0bb0a47467894af) ([PR 225](https://github.com/adamsrnmsu/ferrofire/pull/225))
+
+- _(model)_ add pipe networks, wind wakes, sun position, grid inverter (#223) [_(9445b7c)_](https://github.com/adamsrnmsu/ferrofire/commit/9445b7cc29b9a3a698f8588784592e3d4a00e25a) ([PR 223](https://github.com/adamsrnmsu/ferrofire/pull/223))
+
+- _(ladder)_ add Structured Text, Instruction List, REAL and TIME (#221) [_(ec6de3d)_](https://github.com/adamsrnmsu/ferrofire/commit/ec6de3de44b5e3d947bd1330203fb94f62714f5c) ([PR 221](https://github.com/adamsrnmsu/ferrofire/pull/221))
+
+- _(power)_ act on regulator and capacitor controls in a feeder (#224) [_(8aeb7d5)_](https://github.com/adamsrnmsu/ferrofire/commit/8aeb7d5cca4cf9286b93402a7f5df958b99a22e7) ([PR 224](https://github.com/adamsrnmsu/ferrofire/pull/224))
+
+- _(fd)_ reopen a Modbus line live, drive an SEL AMS, publish faults (#222) [_(4bd7979)_](https://github.com/adamsrnmsu/ferrofire/commit/4bd79798bbc7def053a462f770b350744f3d6459) ([PR 222](https://github.com/adamsrnmsu/ferrofire/pull/222))
+
+- _(power)_ let a feeder solve use 30 iterations so the 8500 passes (#215) [_(f1fda4e)_](https://github.com/adamsrnmsu/ferrofire/commit/f1fda4e255e04ac8fc777e934b9cea7051f08c91) ([PR 215](https://github.com/adamsrnmsu/ferrofire/pull/215))
+
+- _(studio)_ add a feeder block that loads a feeder file (#213) [_(5c9b182)_](https://github.com/adamsrnmsu/ferrofire/commit/5c9b1823011a74bce566fbe500060767fd9b31b8) ([PR 213](https://github.com/adamsrnmsu/ferrofire/pull/213))
+
+- _(model)_ add pump, motor and chlorine dosing blocks (#212) [_(5167baa)_](https://github.com/adamsrnmsu/ferrofire/commit/5167baaf3f95d981ab113e36257779b247bffc95) ([PR 212](https://github.com/adamsrnmsu/ferrofire/pull/212))
+
+- _(model)_ run an island on an inverter and react to low frequency (#211) [_(1973959)_](https://github.com/adamsrnmsu/ferrofire/commit/1973959686988394ab5d3400eca67fb73415e892) ([PR 211](https://github.com/adamsrnmsu/ferrofire/pull/211))
+
+- _(ladder)_ change the logic of a live run or device without a restart (#210) [_(df7767c)_](https://github.com/adamsrnmsu/ferrofire/commit/df7767c472eac5e5aecc6e696e04daf8709910c4) ([PR 210](https://github.com/adamsrnmsu/ferrofire/pull/210))
+
+- _(studio)_ write RTU and FEP configs and poll devices as a master (#209) [_(568699f)_](https://github.com/adamsrnmsu/ferrofire/commit/568699f33bd4f7be8767a9e52bce31e76fe4fde4) ([PR 209](https://github.com/adamsrnmsu/ferrofire/pull/209))
+
+- force any ladder variable and run on past a stalled HELICS RTU (#207) [_(cb6b79b)_](https://github.com/adamsrnmsu/ferrofire/commit/cb6b79b32de7f54f26d2e9f146360e570428c9a2) ([PR 207](https://github.com/adamsrnmsu/ferrofire/pull/207))
+
+- add AC optimal power flow and new belt faults (#205) [_(93530d7)_](https://github.com/adamsrnmsu/ferrofire/commit/93530d7f2905fc24f9a893bd6cd9d629f55dd95d) ([PR 205](https://github.com/adamsrnmsu/ferrofire/pull/205))
+
+- add the Kundur template and solve grids with many phase shifts (#204) [_(c6623e1)_](https://github.com/adamsrnmsu/ferrofire/commit/c6623e118348e8e10333f4fc8746bb487d84548b) ([PR 204](https://github.com/adamsrnmsu/ferrofire/pull/204))
+
+- _(studio)_ return a ladder program as JSON for the field device (#201) [_(8630c8f)_](https://github.com/adamsrnmsu/ferrofire/commit/8630c8f9d830cc61f4db259a959d11d0f807eecd) ([PR 201](https://github.com/adamsrnmsu/ferrofire/pull/201))
+
+- _(studio)_ disable, rename, copy and paste blocks (#197) [_(ca8f423)_](https://github.com/adamsrnmsu/ferrofire/commit/ca8f4234612b80ebcc22a44f89f357cdd6f13992) ([PR 197](https://github.com/adamsrnmsu/ferrofire/pull/197))
+
+- _(studio)_ fit the header and panels on a phone screen (#196) [_(f86e3ba)_](https://github.com/adamsrnmsu/ferrofire/commit/f86e3bac1981d013e116807833731c81a01e2d15) ([PR 196](https://github.com/adamsrnmsu/ferrofire/pull/196))
+
+- _(studio)_ accept mode names in every Studio write (#195) [_(49bf14e)_](https://github.com/adamsrnmsu/ferrofire/commit/49bf14ed99b96b8c8a494d1e28c3daa3b852b4b6) ([PR 195](https://github.com/adamsrnmsu/ferrofire/pull/195))
+
+- _(studio)_ connect a range at start and let agents read its events (#184) [_(568ac02)_](https://github.com/adamsrnmsu/ferrofire/commit/568ac028ad948df0f50b64402811a43a2aea93c0) ([PR 184](https://github.com/adamsrnmsu/ferrofire/pull/184))
+
+### 🐛 Bug Fixes
+
+- _(studio)_ keep a lesson step red until the learner makes its writes (#231) [_(8489c51)_](https://github.com/adamsrnmsu/ferrofire/commit/8489c51c14e2c9b68d85c7437c6740707e338777) ([PR 231](https://github.com/adamsrnmsu/ferrofire/pull/231))
+
+- _(ibr)_ keep frequency-watt from raising P when p_lo is above p_hi (#230) [_(ce65ad2)_](https://github.com/adamsrnmsu/ferrofire/commit/ce65ad2129e35180e60a51bf205c2d3d4273a087) ([PR 230](https://github.com/adamsrnmsu/ferrofire/pull/230))
+
+- _(studio)_ count a tunnel as open when minimega logs to stderr (#229) [_(e12afc4)_](https://github.com/adamsrnmsu/ferrofire/commit/e12afc44f668c503e74402bf9abd0e34e7a741f3) ([PR 229](https://github.com/adamsrnmsu/ferrofire/pull/229))
+
+- pass CARGO_BUILD_JOBS to make containers, seed the ACTIVSg200 rounding check (#217) [_(d0a5aea)_](https://github.com/adamsrnmsu/ferrofire/commit/d0a5aeaf5b21617435a27095d079fd9f59f7d953) ([PR 217](https://github.com/adamsrnmsu/ferrofire/pull/217))
+
+- _(model)_ scale the inverter's frequency-watt droop by its rating (#218) [_(d7212d5)_](https://github.com/adamsrnmsu/ferrofire/commit/d7212d50405c95b938eed5a2cf54f305b14c2a99) ([PR 218](https://github.com/adamsrnmsu/ferrofire/pull/218))
+
+- clear a dead grid's voltages and five other small faults (#216) [_(faec26c)_](https://github.com/adamsrnmsu/ferrofire/commit/faec26c569375048c6142f9ca37d7424814be63e) ([PR 216](https://github.com/adamsrnmsu/ferrofire/pull/216))
+
+- keep RTUs current after a kill and force ladder tags by keyboard (#208) [_(3e9aeb6)_](https://github.com/adamsrnmsu/ferrofire/commit/3e9aeb632d2d8007ec8f990a26cbbe4bc11c9bb8) ([PR 208](https://github.com/adamsrnmsu/ferrofire/pull/208))
+
+- _(fep)_ stop sending old values back to the device (#206) [_(8cc601c)_](https://github.com/adamsrnmsu/ferrofire/commit/8cc601cd69c2d7aaa59adcd124fa674f75517387) ([PR 206](https://github.com/adamsrnmsu/ferrofire/pull/206))
+
+- _(studio)_ keep an open dialog when a phone rotates (#202) [_(3f6c8cc)_](https://github.com/adamsrnmsu/ferrofire/commit/3f6c8ccb8152cb65d1b7e9de9852f4f6f082c813) ([PR 202](https://github.com/adamsrnmsu/ferrofire/pull/202))
+
+- _(models)_ include the shunts and line charging in the SOAP model (#199) [_(c38e0d4)_](https://github.com/adamsrnmsu/ferrofire/commit/c38e0d4f67183f074cd738219333b164f778d221) ([PR 199](https://github.com/adamsrnmsu/ferrofire/pull/199))
+
+- _(studio)_ refuse text in a field that takes only a number (#194) [_(2ab461e)_](https://github.com/adamsrnmsu/ferrofire/commit/2ab461ecddf9f98eb999508d17c22fb943fe121b) ([PR 194](https://github.com/adamsrnmsu/ferrofire/pull/194))
+
+- _(publish)_ send the last good value instead of NaN or infinity (#193) [_(0fca245)_](https://github.com/adamsrnmsu/ferrofire/commit/0fca2457da26feb62b9459f0aacf817eccd6bd40) ([PR 193](https://github.com/adamsrnmsu/ferrofire/pull/193))
+
+- _(water)_ let low water run free under a raised spillway gate (#192) [_(db95a34)_](https://github.com/adamsrnmsu/ferrofire/commit/db95a341be51a78e001e588642cb791ca42d308f) ([PR 192](https://github.com/adamsrnmsu/ferrofire/pull/192))
+
+- _(opcua)_ warn of a missing certificate only when one is needed (#190) [_(d489400)_](https://github.com/adamsrnmsu/ferrofire/commit/d48940036b19c4efa871f673cd7ad82b3edd8d6b) ([PR 190](https://github.com/adamsrnmsu/ferrofire/pull/190))
+
+- _(templates)_ include the bus 9 shunt in the IEEE 14-bus template (#189) [_(bd2a92f)_](https://github.com/adamsrnmsu/ferrofire/commit/bd2a92f4998187f31a234ab64b014a041cabae85) ([PR 189](https://github.com/adamsrnmsu/ferrofire/pull/189))
+
+- _(testpeers)_ take the deleted igs ICCP peers from our own image (#187) [_(4aac7a5)_](https://github.com/adamsrnmsu/ferrofire/commit/4aac7a5c52e67f1294080e1147503729236dc849) ([PR 187](https://github.com/adamsrnmsu/ferrofire/pull/187))
+
+### ⚡ Performance
+
+- _(feeder)_ mix the last three iterations of the solve (#228) [_(503653e)_](https://github.com/adamsrnmsu/ferrofire/commit/503653e8c7a76327a0570c066f71a490c7051e33) ([PR 228](https://github.com/adamsrnmsu/ferrofire/pull/228))
+
+### 📚 Documentation
+
+- _(helics)_ name the HELICS bug that delays or loses a command (#227) [_(f4b16ac)_](https://github.com/adamsrnmsu/ferrofire/commit/f4b16ac080c567f621aba4c14c21e4a4bdb167bb) ([PR 227](https://github.com/adamsrnmsu/ferrofire/pull/227))
+
+- use a real-time physics with HELICS RTUs, explain the 1.44 ms p99 (#226) [_(2b4d859)_](https://github.com/adamsrnmsu/ferrofire/commit/2b4d859bfc9b32d3b31248692794577ca9fe92d3) ([PR 226](https://github.com/adamsrnmsu/ferrofire/pull/226))
+
+- _(bench)_ record the quiet-host 8500 bench and the latest-pace sweep (#214) [_(49aa8aa)_](https://github.com/adamsrnmsu/ferrofire/commit/49aa8aa9675be633602a8185f1318cbd91ec25e6) ([PR 214](https://github.com/adamsrnmsu/ferrofire/pull/214))
+
+- _(contract)_ correct the source references of the IPC contract (#186) [_(c15c319)_](https://github.com/adamsrnmsu/ferrofire/commit/c15c31953708b81fe8c868f97f1eca2146f0b4b9) ([PR 186](https://github.com/adamsrnmsu/ferrofire/pull/186))
+
+### 🧪 Testing
+
+- run the test suite on macOS and refuse a Mac binary as bundle base (#220) [_(f1b38af)_](https://github.com/adamsrnmsu/ferrofire/commit/f1b38af4ebb37419738fce6f3580b6b286d3d300) ([PR 220](https://github.com/adamsrnmsu/ferrofire/pull/220))
+
+- _(power)_ check the 13, 34 and 123 feeders against IEEE's solutions (#219) [_(76662a3)_](https://github.com/adamsrnmsu/ferrofire/commit/76662a3d2e391fd6397788f5bd39d010e1f15018) ([PR 219](https://github.com/adamsrnmsu/ferrofire/pull/219))
+
+- build 25 integration test binaries instead of 100 (#203) [_(a2cc7ef)_](https://github.com/adamsrnmsu/ferrofire/commit/a2cc7ef1d0e10ed8ab7f5e65a538d73fa4e7ee84) ([PR 203](https://github.com/adamsrnmsu/ferrofire/pull/203))
+
+- _(ci)_ run the port tests on macOS again (#200) [_(967a1b9)_](https://github.com/adamsrnmsu/ferrofire/commit/967a1b99ead556c6445f7c5bd5887ddcf98f4765) ([PR 200](https://github.com/adamsrnmsu/ferrofire/pull/200))
+
+- _(dnp3)_ keep two shortened tests from failing on a slow runner (#198) [_(80d333c)_](https://github.com/adamsrnmsu/ferrofire/commit/80d333c0245212ffb5da98f19ae6d04466c525fe) ([PR 198](https://github.com/adamsrnmsu/ferrofire/pull/198))
+
+- _(fd)_ shorten the real waits in three slow protocol tests (#191) [_(9d3bca1)_](https://github.com/adamsrnmsu/ferrofire/commit/9d3bca1120375e3dea444fb12f2ea21483252e69) ([PR 191](https://github.com/adamsrnmsu/ferrofire/pull/191))
+
+### ⏩ CI/CD
+
+- run the macOS tests three at a time with cargo-nextest (#185) [_(856f5d6)_](https://github.com/adamsrnmsu/ferrofire/commit/856f5d676a0c43bcd731f74dab65f166d433aaa0) ([PR 185](https://github.com/adamsrnmsu/ferrofire/pull/185))
+
 # [2026.12.22](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.20...v2026.12.22) - 2026-12-22
 
 ### 🚀 Features
