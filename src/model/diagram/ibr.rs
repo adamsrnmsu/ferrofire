@@ -505,9 +505,9 @@ fn room(mb: &str, used: &str) -> String {
 /// inside the circle too. A dead bus (`voltage < 0.01`) or `enable` 0 targets 0 and reads 0; `p_curt` is then the
 /// whole `p_avail` of a DC source and 0 otherwise.
 /// Grid response: volt-var adds `mbase * pwl(v)` to the Q demand before its clamp (`vv_v`/`vv_q`, 4 points, end values
-/// held; IEEE 1547-2018 Cat B points 0.92/+0.44, 0.98/0, 1.02/0, 1.08/-0.44 are from memory and unverified); frequency-
-/// watt (see `freq_watt`) acts on the P target before the MVA limit; `rrpwr` / `rrpwr_dn` (pu of `mbase` per s, WECC
-/// REGC_A Rrpwr name, semantics unverified) clamp the P state's derivative. `dc_limit: instant` cuts the lagged P to
+/// held, no default curve; the IEEE 1547-2018 Table 8 points are cited in docs/studio.md); frequency-
+/// watt (see `freq_watt`) acts on the P target before the MVA limit; `rrpwr` / `rrpwr_dn` (pu of `mbase` per s)
+/// clamp the P state's derivative (REGC_A `Rrpwr` limits only the rise; the fall limit here is our own). `dc_limit: instant` cuts the lagged P to
 /// `p_avail`, so no step gives more than the DC side has; by default the lag alone brings it down. `hz` is the bus's island frequency.
 fn inverter_lower(
     d: &Diagram,

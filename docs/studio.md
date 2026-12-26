@@ -512,8 +512,7 @@ The errata does not give the deadband 0.036 Hz and droop 0.05. Those follow clau
 is the present target, not the output frozen when the frequency leaves the deadband, and the base is `mbase`, since the
 block has no separate active power rating.
 
-Sources: IEEE 1547-2018 clause 5.3 (volt-var, Table 8) and the WECC REGC_A/REEC_A parameter documents were not
-reachable from the build host, so the curve points above (Cat B 0.92/+0.44, 0.98/0, 1.02/0, 1.08/-0.44) and the `Tg` and `Rrpwr` names are from memory and **unverified**.
+Volt-var has no default curve. IEEE 1547-2018 Table 8 defaults, as reproduced in [NREL 88609](https://docs.nlr.gov/docs/fy24osti/88609.pdf) Table 2, a [Sandia webinar](https://www.sandia.gov/app/uploads/sites/273/2023/11/2023_Vermont_Webinar_Vartanian1.pdf) and EPRI's [OpenDER](https://github.com/epri-dev/OpenDER), are: Category A `vv_v: [0.9, 1, 1, 1.1]`, `vv_q: [0.25, 0, 0, -0.25]`; Category B `vv_v: [0.92, 0.98, 1.02, 1.08]`, `vv_q: [0.44, 0, 0, -0.44]`. The Category A curve repeats the point 1.0, which `vv_v` refuses (it must strictly increase), so write it as `[0.9, 0.999, 1.001, 1.1]`. The Table 24 frequency-droop defaults (0.036 Hz, 0.05, the same for Categories I to III) are also in the [NERC guideline](https://www.nerc.com/globalassets/who-we-are/standing-committees/rstc/spiderwg/guideline-ieee_1547-2018_bps_perspectives_postpubs.pdf) Table 1.6 and the [MISO guideline](https://cdn.misoenergy.org/MISO%20Guideline%20for%20IEEE%20Std%201547388042.pdf) Table 8. The standard's default open loop response is 5 s for frequency-droop and Category B volt-var, and 10 s for Category A volt-var. The block's `tg` default of 0.02 s is much faster; `tg` of about 2.2 s reaches 90% in 5 s. The standard itself was not read.
 
 Injection rule (a deliberate deviation from the design's one load row per inverter, so that diagrams without an
 inverter publish unchanged bytes): the bus has one load device, `load-1_bus-N`, so its `mw` and `mvar` are driven as the bus's own load (its `load` block, else 0) less every
@@ -550,8 +549,13 @@ scale that one power flow per step can show. It is not a validated WECC model. N
 tool. The equations are our reading of secondary sources. The ports, the power sources (`p_dc` or `p_set`), the `pq` bus
 rule and the outputs are those of `following`.
 
-All params of this table are literal numbers. The names were not checked against the WECC documents, so they are
-**unverified**. Defaults from another tool (ANDES) or our own choice are not WECC values.
+All params of this table are literal numbers. The names match the
+PowerWorld model help for [REEC_A](https://www.powerworld.com/WebHelp/Content/TransientModels_HTML/Exciter%20REEC_A.htm),
+[REGC_A](https://www.powerworld.com/WebHelp/Content/TransientModels_HTML/Machine%20Model%20REGC_A.htm) and
+[REPC_A](https://www.powerworld.com/WebHelp/Content/TransientModels_HTML/Plant%20Controller%20REPC_A.htm), and EPRI's
+[generic model user guide](https://restservice.epri.com/publicdownload/000000003002027129/0/Product) (3002027129). `vref`
+is our name for the `Vref` reference signal of REPC_A, which is not a model parameter. The WECC specifications themselves
+were not read. Defaults from another tool (ANDES) or our own choice are not WECC values.
 
 | Param | Default | Meaning |
 |---|---|---|

@@ -99,7 +99,7 @@ New, all optional. "A" marks a default that ANDES uses (a tool default, not a WE
 Kept from the block: `mbase`, `pmax`, `pmin`, `qmax`, `qmin`, `tg` (REGC_A Tg, 0.02), `rrpwr` (REGC_A Rrpwr, off),
 `priority`, `dc_limit`.
 
-Names checked 2026-12-24 in secondary sources, not in the WECC documents (so `ferrofire-lvi` stays open for those):
+Names checked 2026-12-24 and again for `ferrofire-lvi` on 2026-12-26 (also against EPRI 3002027129) in secondary sources, not in the WECC documents:
 
 - <https://www.powerworld.com/WebHelp/Content/TransientModels_HTML/Machine%20Model%20REGC_A.htm>
 - <https://www.powerworld.com/WebHelp/Content/TransientModels_HTML/Exciter%20REEC_A.htm>
