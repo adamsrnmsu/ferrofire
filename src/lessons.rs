@@ -55,12 +55,42 @@ pub struct Step {
     pub say: String,
     #[serde(default)]
     pub kind: StepKind,
+    /// The step tells the learner to make the writes its checks script: Check stays red until they made each one.
+    #[serde(default)]
+    pub learner_writes: bool,
     #[serde(default)]
     pub show: Vec<Op>,
     pub checks: Vec<Check>,
     /// A nudge, where to look, the exact thing.
     pub hints: [String; 3],
     pub learn: String,
+}
+
+impl Step {
+    fn checks_ok(&self) -> Result<(), &'static str> {
+        if self.checks.is_empty() {
+            return Err("has no checks");
+        }
+        if self.learner_writes && self.needed_writes().is_empty() {
+            return Err("has learner_writes and no check that writes");
+        }
+        Ok(())
+    }
+
+    /// What the learner has to write before the step can pass: each value the checks write, once.
+    pub fn needed_writes(&self) -> Vec<&Write> {
+        let mut need: Vec<&Write> = vec![];
+        let scripts = self.checks.iter().filter_map(|c| match &c.kind {
+            CheckKind::Assert(a) => Some(&a.simulate.writes),
+            _ => None,
+        });
+        for w in scripts.flatten().filter(|_| self.learner_writes) {
+            if !need.iter().any(|n| n.tag == w.tag && n.value == w.value) {
+                need.push(w);
+            }
+        }
+        need
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -151,6 +181,16 @@ impl<'de> Deserialize<'de> for Check {
 pub enum WriteValue {
     Bool(bool),
     Num(f64),
+}
+
+impl WriteValue {
+    /// The value as a number, a bool as 1 or 0: what a write of either kind does to a tag.
+    pub fn as_f64(&self) -> f64 {
+        match *self {
+            WriteValue::Bool(b) => f64::from(b),
+            WriteValue::Num(x) => x,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -358,9 +398,10 @@ impl Lesson {
             templates::find(template).ok_or(format!("{}: no template `{template}`", self.name))?;
         }
         self.run_only_ok()?;
-        if let Some(s) = self.steps.iter().find(|s| s.checks.is_empty()) {
-            return Err(format!("{}: step `{}` has no checks", self.name, s.title));
-        }
+        self.steps.iter().try_for_each(|s| {
+            let bad = |why: &str| format!("{}: step `{}` {why}", self.name, s.title);
+            s.checks_ok().map_err(bad)
+        })?;
         self.steps
             .iter()
             .flat_map(|s| &s.checks)

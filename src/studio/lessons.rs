@@ -224,6 +224,32 @@ pub fn run_checks(d: impl Into<Source>, dir: &Path, step: &Step, l: &Lesson) -> 
         .collect()
 }
 
+/// One row for each write a `learner_writes` step asks for, green once it is in `wrote`: the learner's own `(tag, value)`
+/// writes. The checks run with their own writes, so without these rows a step passes for a learner who did nothing.
+pub fn write_rows(step: &Step, wrote: &[(String, f64)]) -> Vec<CheckResult> {
+    let row = |(i, w): (usize, &lessons::Write)| {
+        let value = match w.value {
+            WriteValue::Bool(b) => b.to_string(),
+            WriteValue::Num(x) => x.to_string(),
+        };
+        let ok = (wrote.iter()).any(|(t, x)| *t == w.tag && *x == w.value.as_f64());
+        CheckResult {
+            id: format!("w{}", i + 1),
+            text: format!("You wrote {} = {value}", w.tag),
+            ok,
+            blocks: vec![],
+            detail: if ok {
+                String::new()
+            } else {
+                "not written yet: write it in a live run or in Simulate, then press Check".into()
+            },
+            unverified: false,
+        }
+    };
+    let need = step.needed_writes();
+    need.into_iter().enumerate().map(row).collect()
+}
+
 fn unverified(l: &Lesson, key: Option<&str>) -> bool {
     key.and_then(|k| l.sources.get(k))
         .is_some_and(|s| s.unverified)

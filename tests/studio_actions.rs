@@ -607,11 +607,18 @@ fn a_run_only_lesson_starts_as_a_model_and_its_checks_run_on_it() {
     assert_eq!(s.diagram, "lesson-pump-station-trip");
     let (src, _) = ws.lock().unwrap().source(&s.diagram).unwrap();
     assert!(matches!(src, Source::Model { .. }));
-    // the checks write their own inputs, so the untouched model passes steps 1 and 2
-    let r = lesson_check(src.clone(), &d, "pump-station-trip", 0).unwrap();
+    // the checks write their own inputs, so the untouched model passes step 1, and step 2 once the learner wrote
+    let r = lesson_check(src.clone(), &d, "pump-station-trip", 0, &[]).unwrap();
     assert!(r.iter().all(|c| c.ok), "{r:?}");
-    let r = lesson_check(src, &d, "pump-station-trip", 1).unwrap();
-    assert!(r.iter().all(|c| c.ok), "{r:?}");
+    let red = |wrote: &[(String, f64)]| -> Vec<String> {
+        let r = lesson_check(src.clone(), &d, "pump-station-trip", 1, wrote).unwrap();
+        let bad = r.into_iter().filter(|c| !c.ok && !c.detail.is_empty());
+        bad.map(|c| c.text).collect()
+    };
+    assert_eq!(red(&[]), ["You wrote pump.run = true"]);
+    assert_eq!(red(&[("pump.run".into(), 0.0)]).len(), 1);
+    assert_eq!(red(&[("valve.cmd".into(), 1.0)]).len(), 1);
+    assert!(red(&[("pump.run".into(), 1.0)]).is_empty());
     // a second start is refused, the model is not overwritten
     assert!(matches!(
         lesson_start(&ws, "pump-station-trip"),
@@ -690,24 +697,30 @@ fn lesson_start_creates_the_lesson_diagram() {
 #[test]
 fn lesson_check_on_a_blank_diagram_is_all_red_with_details() {
     let blank = dg("version: 2\ndt: 0.05\nblocks: []\nwires: []\n");
-    // step 1 is observe: only simulate asserts, so a blank diagram fails each with a tag detail
-    let r = lesson_check(&blank, Path::new("."), TANK, 1).unwrap();
+    // step 1 is observe: only simulate asserts, so a blank diagram fails each with a tag detail, after the two writes
+    let r = lesson_check(&blank, Path::new("."), TANK, 1, &[]).unwrap();
     assert!(!r.is_empty());
     for c in &r {
         assert!(!c.ok, "{c:?}");
-        assert!(c.detail.contains("not published"), "{c:?}");
+        let want = match c.text.starts_with("You wrote") {
+            true => "not written yet",
+            false => "not published",
+        };
+        assert!(c.detail.contains(want), "{c:?}");
     }
-    let r0 = lesson_check(&blank, Path::new("."), TANK, 0).unwrap();
+    assert_eq!(r[0].text, "You wrote pump1.v = 6");
+    assert_eq!(r[1].text, "You wrote pump1.v = 1.5");
+    let r0 = lesson_check(&blank, Path::new("."), TANK, 0, &[]).unwrap();
     assert!(r0
         .iter()
         .any(|c| !c.ok && c.detail.contains("not published")));
     assert!(r0.iter().all(|c| c.ok || !c.detail.is_empty()));
     assert!(matches!(
-        lesson_check(&blank, Path::new("."), TANK, 99),
+        lesson_check(&blank, Path::new("."), TANK, 99, &[]),
         Err(LessonError::NotFound(_))
     ));
     assert!(matches!(
-        lesson_check(&blank, Path::new("."), "nope", 0),
+        lesson_check(&blank, Path::new("."), "nope", 0, &[]),
         Err(LessonError::NotFound(_))
     ));
 }

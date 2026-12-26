@@ -855,6 +855,20 @@ async fn lesson_tools_match_the_http_routes() {
 }
 
 #[tokio::test]
+async fn a_simulate_over_mcp_makes_the_learners_lesson_write() {
+    let d = dir("lwrote");
+    let c = client(state(&d, None)).await;
+    ok(&c, "lesson_start", json!({"name": "pump-station-trip"})).await;
+    let at = json!({"name": "pump-station-trip", "step": 1});
+    let v = ok(&c, "lesson_check", at.clone()).await;
+    assert_eq!(v["results"][0]["ok"], false, "{v}");
+    let sim = json!({"name": "lesson-pump-station-trip", "seconds": 1, "writes": [{"t": 0, "tag": "pump.run", "value": true}], "tags": []});
+    ok(&c, "simulate", sim).await;
+    let v = ok(&c, "lesson_check", at).await;
+    assert_eq!(v["results"][0]["ok"], true, "{v}");
+}
+
+#[tokio::test]
 async fn run_only_lesson_check_over_mcp_matches_http() {
     let d = dir("lrunonly");
     let st = state(&d, None);

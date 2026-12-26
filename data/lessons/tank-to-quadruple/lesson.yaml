@@ -78,6 +78,7 @@ steps:
 
   - title: Change the inflow
     kind: observe
+    learner_writes: true
     say: >-
       Nothing to build here. Write pump1.v = 6 (double the voltage) and watch tank1.level; then write 1.5 (half).
       Double the flow does not double the level.

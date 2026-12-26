@@ -582,7 +582,13 @@ async fn simulate(State(st): State<AppState>, Path(name): Path<String>, b: Bytes
     let req: SimRequest = body(&b)?;
     let (src, _) = st.ws.lock().unwrap().source(&name)?;
     let dir = st.cfg.dir.clone();
-    let trace = blocking(move || actions::simulate(src, &dir, &req)).await??;
+    let (runs, n) = (st.runs.clone(), name.clone());
+    let trace = blocking(move || {
+        let trace = actions::simulate(src, &dir, &req)?;
+        runs.simulated(&n, &req);
+        Ok::<_, SimError>(trace)
+    })
+    .await??;
     ok(json!(trace))
 }
 
@@ -1248,7 +1254,9 @@ async fn lesson_get(Path(name): Path<String>) -> Res {
 }
 
 async fn lesson_start(State(st): State<AppState>, Path(name): Path<String>) -> Res {
-    ok(json!(actions::lesson_start(&st.ws, &name)?))
+    let s = actions::lesson_start(&st.ws, &name)?;
+    st.runs.forget_writes(&s.diagram);
+    ok(json!(s))
 }
 
 async fn lesson_hint(Path((name, n, level)): Path<(String, usize, usize)>) -> Res {
@@ -1256,14 +1264,10 @@ async fn lesson_hint(Path((name, n, level)): Path<(String, usize, usize)>) -> Re
 }
 
 async fn lesson_check(State(st): State<AppState>, Path((name, n)): Path<(String, usize)>) -> Res {
-    let src = st
-        .ws
-        .lock()
-        .unwrap()
-        .source(&actions::lesson_diagram(&name))?
-        .0;
-    let dir = st.cfg.dir.clone();
-    let results = blocking(move || actions::lesson_check(src, &dir, &name, n)).await??;
+    let diagram = actions::lesson_diagram(&name);
+    let src = st.ws.lock().unwrap().source(&diagram)?.0;
+    let (dir, wrote) = (st.cfg.dir.clone(), st.runs.wrote(&diagram));
+    let results = blocking(move || actions::lesson_check(src, &dir, &name, n, &wrote)).await??;
     ok(json!({ "results": results }))
 }
 

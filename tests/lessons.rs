@@ -106,6 +106,33 @@ fn step_start_fails_at_least_one_check_unless_observe() {
     }
 }
 
+/// Check runs its own script, so an observe step that scripts a write needs `learner_writes`, or the learner passes it
+/// without acting. The steps left out only ask to read, or to try something of the learner's own.
+#[test]
+fn observe_steps_that_write_ask_the_learner_to_write() {
+    let no_write_asked = [
+        "Who made up the 85 MW?",
+        "Can you bring it back to 60 Hz?",
+        "Can you shorten the lockage?",
+    ];
+    for l in lessons::all() {
+        for s in &l.steps {
+            let mut s = s.clone();
+            let flagged = std::mem::replace(&mut s.learner_writes, true);
+            let need = s.needed_writes();
+            let asks = s.kind == StepKind::Observe
+                && !need.is_empty()
+                && !no_write_asked.contains(&s.title.as_str());
+            assert_eq!(flagged, asks, "{}: {}", l.name, s.title);
+            for w in need.iter().filter(|_| flagged) {
+                assert!(s.say.contains(&w.tag), "{}: say names {}", l.name, w.tag);
+            }
+        }
+    }
+    let idle = "name: x\ntitle: t\ngoal: g\nstart: {kind: empty}\nsteps:\n  - {title: t, say: s, learner_writes: true, checks: [{text: a, validates: true}], hints: [a, b, c], learn: l}\n";
+    assert!(Lesson::parse(idle).unwrap_err().contains("learner_writes"));
+}
+
 #[test]
 fn benchmark_is_within_its_stated_tolerance() {
     for l in lessons::all() {

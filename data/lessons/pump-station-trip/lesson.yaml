@@ -46,6 +46,7 @@ steps:
 
   - title: Switch the pump on
     kind: observe
+    learner_writes: true
     say: >-
       Write pump.run = true and run 1000 seconds. The pump puts in 0.5 m3/s, more than the orifice lets out, so the
       level climbs and the orifice flow climbs with it. Read tank.level, pump.flow and valve.flow: the level passes 5 m
@@ -68,6 +69,7 @@ steps:
 
   - title: Cut the feeder
     kind: observe
+    learner_writes: true
     say: >-
       Write pump.run = true at 0 s and branch-1_2-3.active = false at 30 s, and run 120 seconds. The branch feeding
       bus 3 goes out, the bus loses its supply, and the pump trips on the dead feeder with its run command still on.

@@ -2,7 +2,7 @@
 //! `RunEvent`s and writes from the browser or an agent checked one by one. A run belongs to no subscriber: it goes on
 //! until it is stopped, its diagram is deleted, or it fails.
 
-use super::actions::{self, Issue, Source, TagInfo};
+use super::actions::{self, Issue, SimRequest, Source, TagInfo, TimedWrite};
 use super::workspace::{Event, EventKind};
 use crate::hw::{self, Dir as HwDir};
 use crate::model::diagram::{ladder, Diagram, Dir, Param};
@@ -194,6 +194,8 @@ pub struct Runs {
     table: Table,
     /// Set while an N-1 analysis runs: only one at a time.
     n1_busy: Arc<AtomicBool>,
+    /// Per lesson diagram, each distinct `(tag, value)` the learner wrote since it was started, for Check.
+    wrote: Mutex<HashMap<String, Vec<(String, f64)>>>,
 }
 
 /// Holds the one N-1 slot. The slot opens again when this drops, also on a panic.
@@ -323,7 +325,52 @@ impl Runs {
             tx,
             table: Table::default(),
             n1_busy: Arc::default(),
+            wrote: Mutex::default(),
         }
+    }
+
+    /// Remember the learner's writes to a lesson diagram; other diagrams have no Check and are not kept.
+    fn note(&self, name: &str, writes: impl Iterator<Item = (String, Value)>) {
+        if !name.starts_with(&actions::lesson_diagram("")) {
+            return;
+        }
+        let mut all = self.wrote.lock().unwrap();
+        let had = all.entry(name.to_string()).or_default();
+        for (tag, v) in writes {
+            let w = (
+                tag,
+                match v {
+                    Value::Binary(b) => f64::from(b),
+                    Value::Analog(x) => x,
+                },
+            );
+            if !had.contains(&w) {
+                had.push(w);
+            }
+        }
+    }
+
+    /// Remember the writes of a finished Simulate that came due within it. One the model refused counts too: that is a
+    /// tag the diagram lacks, so the step's own checks are red.
+    pub fn simulated(&self, name: &str, r: &SimRequest) {
+        let due = r.writes.iter().filter(|w| w.t <= r.seconds);
+        let val = |w: &TimedWrite| {
+            Some((
+                w.tag.clone(),
+                actions::write_value(&w.tag, &w.value, None).ok()?,
+            ))
+        };
+        self.note(name, due.filter_map(val));
+    }
+
+    /// The writes the learner made to a lesson diagram.
+    pub fn wrote(&self, name: &str) -> Vec<(String, f64)> {
+        (self.wrote.lock().unwrap().get(name).cloned()).unwrap_or_default()
+    }
+
+    /// A lesson that starts anew has no writes.
+    pub fn forget_writes(&self, name: &str) {
+        self.wrote.lock().unwrap().remove(name);
     }
 
     /// Take the N-1 slot, or None when an N-1 already runs.
@@ -457,6 +504,7 @@ impl Runs {
                 }),
             }
         }
+        self.note(name, accepted.iter().cloned());
         run.writes.lock().unwrap().extend(accepted);
         Ok(refused)
     }

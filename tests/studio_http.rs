@@ -1796,6 +1796,62 @@ async fn a_run_only_lesson_starts_as_a_model_and_checks_green_over_http() {
     );
 }
 
+/// The rows of step `n` of kundur-tie-line that are red.
+async fn red_rows(a: &Router, n: usize) -> Vec<String> {
+    let u = format!("/api/lessons/kundur-tie-line/steps/{n}/check");
+    let (c, r) = call(a, "POST", &u, Some(json!({}))).await;
+    assert_eq!(c, StatusCode::OK, "{r}");
+    let rows = r["results"].as_array().unwrap().iter();
+    rows.filter(|x| x["ok"] == false)
+        .map(|x| x["text"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_lesson_step_stays_red_until_the_learner_made_its_writes() {
+    let (a, _, _) = app("lessonwrites");
+    let (start, d) = (
+        "/api/lessons/kundur-tie-line/start",
+        "/api/diagrams/lesson-kundur-tie-line",
+    );
+    let (c, v) = call(&a, "POST", start, Some(json!({}))).await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    let (open, close) = (
+        "You wrote branch-1_7-8.active = false",
+        "You wrote branch-1_7-8.active = true",
+    );
+    // a step that asks for no write is green at once, one that does is not
+    assert!(red_rows(&a, 1).await.is_empty());
+    assert_eq!(red_rows(&a, 2).await, [open]);
+    // Simulate: a write after the end of the run was never made
+    let sim = |t: f64| json!({"seconds": 2, "writes": [{"t": t, "tag": "branch-1_7-8.active", "value": false}]});
+    let u = format!("{d}/simulate");
+    assert_eq!(call(&a, "POST", &u, Some(sim(3.0))).await.0, StatusCode::OK);
+    assert_eq!(red_rows(&a, 2).await, [open]);
+    assert_eq!(call(&a, "POST", &u, Some(sim(2.0))).await.0, StatusCode::OK);
+    assert!(red_rows(&a, 2).await.is_empty());
+    // a live run: a refused write does not count
+    assert_eq!(red_rows(&a, 3).await, [close]);
+    let (c, v) = call(&a, "POST", &format!("{d}/run"), Some(json!({}))).await;
+    assert_eq!(c, StatusCode::OK, "{v}");
+    for (value, red) in [(json!("x"), 1), (json!(true), 0)] {
+        let w = json!({"writes": [{"tag": "branch-1_7-8.active", "value": value}]});
+        let (c, v) = call(&a, "POST", &format!("{d}/run/writes"), Some(w)).await;
+        assert_eq!(
+            (c, v["refused"].as_array().unwrap().len()),
+            (StatusCode::OK, red)
+        );
+        assert_eq!(red_rows(&a, 3).await.len(), red);
+    }
+    // a new start forgets them
+    assert_eq!(call(&a, "DELETE", d, None).await.0, StatusCode::OK);
+    assert_eq!(
+        call(&a, "POST", start, Some(json!({}))).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(red_rows(&a, 2).await, [open]);
+}
+
 #[tokio::test]
 async fn lesson_routes_round_trip_start_check_show_check_green() {
     let (a, st, _) = app("lessons");

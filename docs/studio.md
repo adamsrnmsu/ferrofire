@@ -733,6 +733,7 @@ steps:
   - title: ...
     say: ...                       # what and why, plain words, names the tags the checks read
     kind: build                    # or observe: nothing to build, passes on the reference already
+    learner_writes: true           # optional: say tells the learner to make the writes the checks script; Check asks for them
     show: [ops]                    # studio ops; the reference is start + every step's show
     checks:                        # one of validates | has_block | wired | assert per check
       - {text: ..., validates: true}
@@ -755,7 +756,11 @@ improved: [ops]                    # applied after the last step's reference; mu
 Check semantics. `stat` is `final`, `min`, `max`, `mean_last(s)` (the mean of the samples in the final `s` seconds) or
 `settle_s(band)` (the last time `|x - final| > band * |final|`, an absolute band when `|final|` is under 1e-6, and 0 when
 the series never leaves the band). `op` is `lt le gt ge eq approx`; `approx` needs a `tol`, absolute unless written
-with `%` (a percent of `value`). Asserts that share a `simulate` block share one run. Only `assert` tags are name-bound;
+with `%` (a percent of `value`). Asserts that share a `simulate` block share one run. An assert runs its own `writes`, so it does not show that the learner
+did anything. In a step with `learner_writes: true` Check adds a row for each distinct `tag` and value those scripts write.
+A row is red until the learner made that write to `lesson-<name>`, in a live run or in Simulate, on any step since Start.
+The studio keeps these writes in memory, so after a restart the learner makes them again. `ferrofire lesson check` runs
+the reference and has no such rows. Only `assert` tags are name-bound;
 a tag the learner's diagram does not publish is a red check ("tag X not published"), as is a diagram that does not
 load or a run over the 200,000-step cap. Runs are sampled at most 5,000 times, so a time is good to the sample spacing.
 
@@ -763,7 +768,8 @@ Two YAML gotchas. In a block's `params`, quote the key `"n"` (YAML 1.1 reads a b
 value of `y`, `n`, `yes`, `no`, `on` or `off` as a string.
 
 The self-check (`tests/lessons.rs`): every step's checks pass on its reference; every `build` step's start fails at
-least one check; every source is cited or `unverified`, and an `observe` step's checks each name one; a `published`
+least one check; every `observe` step with a scripted write has `learner_writes` or is on the test's short list of steps
+that ask for no write; every source is cited or `unverified`, and an `observe` step's checks each name one; a `published`
 benchmark is within its `tol` of the reference; `improved` beats the reference by more than `margin`.
 
 ## Lessons
@@ -786,7 +792,7 @@ Check one with `ferrofire lesson check <name>`. To add a lesson, follow the [aut
 ### The lessons panel
 
 The header's Lessons button opens a side panel (it replaces the Inspector while open). Pick a lesson, Start (or
-Continue when `lesson-<name>` exists), then per step: Check (green and red rows with the server's `detail`; the blocks
+Continue when `lesson-<name>` exists), then per step: Check (green and red rows with the server's `detail`, also for each write the step asks you to make; the blocks
 a check names are outlined green or red on the canvas, an issue outline wins), Hint (levels 1, 2, 3 in turn), Show me
 (confirmed; applies the step's reference ops through `/ops`), Undo, Reset to step start, and Next step once every
 check is green. After the last step Score shows yours, the reference, the published number with its citation and an
@@ -808,7 +814,7 @@ the server. Steps count from 0. A step or lesson that does not exist, and a hint
 | `GET /api/lessons/{name}` | | the lesson as a learner sees it: `{name, title, goal, kind, sources, steps: [{title, say, kind, checks: [{text, blocks, source}], hints, learn}], score}` (`hints` is a count; no `show` ops, no `improved`, no check values) |
 | `POST /api/lessons/{name}/start` | `{}` | `{diagram, rev}`: creates `lesson-<name>` from the lesson's start; 409 when that name is taken, and then nothing is written |
 | `GET /api/lessons/{name}/steps/{n}/hints/{level}` | | `{hint}`; level 1 a nudge, 2 where to look, 3 the exact thing |
-| `POST /api/lessons/{name}/steps/{n}/check` | `{}` | `{results: [{id, text, ok, blocks, detail, unverified}]}` for the diagram `lesson-<name>` (404 if not started). A missing tag or a diagram that does not load is a red result with a `detail`, never an error |
+| `POST /api/lessons/{name}/steps/{n}/check` | `{}` | `{results: [{id, text, ok, blocks, detail, unverified}]}` for the diagram `lesson-<name>` (404 if not started). A missing tag or a diagram that does not load is a red result with a `detail`, never an error. A `learner_writes` step has first a result `w1`, `w2` ... per write it asks for |
 | `POST /api/lessons/{name}/steps/{n}/show` | `{}` | `{ops}`: the step's reference edit operations, the only route that returns the reference; apply them with `/ops` |
 | `POST /api/lessons/{name}/steps/{n}/reset` | `{}` | `{diagram}`: the computed start of the step (the lesson's start plus every earlier step's reference); the learner's diagram is not touched, `PUT` it to apply |
 | `POST /api/lessons/{name}/score` | `{}` | `{yours, reference, published, beat_reference, unverified}` for `lesson-<name>`; 422 when the diagram does not run or the lesson has no score |
