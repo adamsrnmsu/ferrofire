@@ -4,6 +4,7 @@
 //! `make netns` runs it in a privileged container; anywhere else it prints a skip line and passes.
 #![cfg(target_os = "linux")]
 #![allow(unsafe_code)]
+use ferrofire::bennu::grow_sndbuf;
 use ferrofire::transport::publisher;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
@@ -95,4 +96,21 @@ fn wildcard_publish_reaches_the_only_interface_without_a_multicast_or_default_ro
         "source is the interface address"
     );
     assert_eq!(pkt[16..20], [239, 0, 0, 1], "destination is the group");
+}
+
+/// ferrofire-mdmv: a provider that runs as root holds a whole cycle of the 8500-node feeder, whatever net.core.wmem_max says.
+#[test]
+fn a_privileged_sender_is_not_held_to_wmem_max() {
+    const NEED: usize = 1 << 20;
+    let max = std::fs::read_to_string("/proc/sys/net/core/wmem_max").unwrap();
+    let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    if ferrofire::sys::force_send_buffer(&s, 4096).is_err() {
+        eprintln!("skip: needs CAP_NET_ADMIN (make netns)");
+        return;
+    }
+    // the kernel doubles what it grants, so this limit is too small for NEED without the privilege
+    if 2 * max.trim().parse::<usize>().unwrap() >= NEED {
+        eprintln!("no signal: net.core.wmem_max is large enough for the plain request too");
+    }
+    assert!(grow_sndbuf(&s, NEED) >= NEED);
 }

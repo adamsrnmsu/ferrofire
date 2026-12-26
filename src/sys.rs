@@ -89,6 +89,32 @@ pub fn set_multicast_if(s: &std::net::UdpSocket, a: std::net::Ipv4Addr) -> Resul
     }
 }
 
+/// SO_SNDBUFFORCE: set the send buffer without the net.core.wmem_max limit. Linux only, and only with CAP_NET_ADMIN.
+#[cfg(target_os = "linux")]
+pub fn force_send_buffer(s: &std::net::UdpSocket, bytes: usize) -> std::io::Result<()> {
+    let n = libc::c_int::try_from(bytes).unwrap_or(libc::c_int::MAX);
+    // SAFETY: `n` outlives the call and the length passed is exactly its size; the fd is live (borrowed).
+    let rc = unsafe {
+        libc::setsockopt(
+            s.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_SNDBUFFORCE,
+            &n as *const _ as *const libc::c_void,
+            std::mem::size_of::<libc::c_int>() as u32,
+        )
+    };
+    match rc {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// No other system has it.
+#[cfg(not(target_os = "linux"))]
+pub fn force_send_buffer(_: &std::net::UdpSocket, _: usize) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// The first address in `ifs` (interface flags, IPv4 address) of an interface that is up and not loopback.
 pub fn pick_up_ipv4(
     ifs: impl IntoIterator<Item = (u32, std::net::Ipv4Addr)>,
