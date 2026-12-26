@@ -129,3 +129,22 @@ data/modules/bacnet/ (MIT, its own LICENSE) runs on bacpypes3 0.1.0 (MIT, Copyri
 https://github.com/JoelBender/BACpypes3), installed from PyPI by data/modules/bacnet/requirements.txt; it is not vendored.
 Its server's behaviour is matched to stock bennu-field-device (bacnet-stack, GPL-2.0 with exception) from observed
 traffic and source reading only; no bacnet-stack code is copied.
+
+tests/fixtures/tc6/openplc_blanchette_mit.xml is a PLCopen TC6 project saved by OpenPLC Editor, used unchanged as a test fixture (MIT).
+Source: https://github.com/Dan-Blanchette/CS-566-PLCs, Project_3_Large_Factory_Demo/plc.xml, commit 5fba5542b16d37c912ac11b820c07ff7e645a60a:
+
+  Copyright (c) 2023 Dan Blanchette
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+  and associated documentation files (the "Software"), to deal in the Software without restriction,
+  including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
+  and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
+  subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+  BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+  NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+  DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

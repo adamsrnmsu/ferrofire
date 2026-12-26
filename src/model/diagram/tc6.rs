@@ -111,7 +111,7 @@ fn at(id: i64, m: impl Display) -> String {
 
 /// ferrofire's lowercase form of an IEC 61131-3 identifier, `None` when it is not one (or is reserved).
 /// IEC 61131-3 identifiers ignore case: "Case shall not be significant in identifiers" (6.1.2 in the third edition,
-/// 2.1.2 in the second). unverified: clause numbers and wording are from memory, the standard is not in the tree.
+/// 2.1.2 in the second). The clause numbers are those of the published contents pages; the wording is unverified.
 fn fold(n: &str) -> Option<String> {
     let l = n.to_ascii_lowercase();
     (is_id(&l) && !RESERVED.contains(&l.as_str())).then_some(l)
@@ -323,8 +323,8 @@ fn read_var(v: N) -> R<Option<Var>> {
 }
 
 /// The variable's description (each text run trimmed, runs joined by a space): `<documentation><xhtml>text</xhtml></documentation>` or `<documentation>text</documentation>`.
-/// unverified: the element name and both forms are written from memory of the schema until the file bead ferrofire-d5o
-/// brings is read.
+/// OpenPLC Editor writes `<documentation><p xmlns=XHTML>` with CDATA, which this reads. Whether it reads our `<xhtml>` form is
+/// unverified.
 fn read_desc(v: N) -> Option<String> {
     let d = child(v, "documentation")?;
     // all descendant text, so `<xhtml><p>a</p><p>b</p></xhtml>` reads "a b"; descriptions are trimmed
@@ -468,6 +468,7 @@ fn destination(e: &El, from: &[Ref]) -> R<String> {
             )));
         }
     }
+    unmodified(e, e.x, false)?;
     let name = expression(e)?;
     check_name(name).map_err(|m| e.err(m))
 }
@@ -643,16 +644,21 @@ impl Blk<'_> {
 fn block(e: &El, els: &Els, dest: &BTreeMap<i64, String>) -> R<(Node, Vec<Ref>)> {
     let ty = e.ty();
     let s = spec(ty).ok_or_else(|| e.err(format!("block type `{ty}` is not supported")))?;
-    let (power, ops) = inputs(e, els, s)?;
-    let b = Blk { e, ops };
-    let node = if let Some(k) = pick(&TIMERS, ty) {
-        timer(&b, k)?
+    pins_unmodified(e)?;
+    let (links, ops) = inputs(e, els, s)?;
+    let power = implied_en(e, els)?.unwrap_or(links);
+    Ok((block_node(&Blk { e, ops }, dest)?, power))
+}
+
+fn block_node(b: &Blk, dest: &BTreeMap<i64, String>) -> R<Node> {
+    let ty = b.e.ty();
+    if let Some(k) = pick(&TIMERS, ty) {
+        timer(b, k)
     } else if let Some(k) = pick(&COUNTERS, ty) {
-        counter(&b, k)?
+        counter(b, k)
     } else {
-        boxed(&b, dest)?
-    };
-    Ok((node, power))
+        boxed(b, dest)
+    }
 }
 
 /// OpenPLC wires every block's `EN` from the left rail or the previous block's `ENO`: always-on power, no logic, so it
@@ -668,6 +674,45 @@ fn check_en(e: &El, els: &Els, links: &[Ref]) -> R<()> {
             "block {} input `EN` must come from the left power rail or an ENO output",
             e.ty()
         ))
+    })
+}
+
+/// A `negated`, `edge` or `storage` modifier on a block pin, `inVariable` or `outVariable` changes the logic, so it is refused and
+/// never dropped. `rising_ok`: a counter's count input counts rising edges anyway.
+fn unmodified(e: &El, n: N, rising_ok: bool) -> R<()> {
+    let negated = !matches!(n.attribute("negated"), None | Some("false" | "0"));
+    let edge = match n.attribute("edge") {
+        None | Some("none") => false,
+        Some("rising") => !rising_ok,
+        Some(_) => true,
+    };
+    let stored = !matches!(n.attribute("storage"), None | Some("none"));
+    (!negated && !edge && !stored)
+        .then_some(())
+        .ok_or_else(|| e.err("a negated, edge or storage block pin or variable is not supported"))
+}
+
+fn pins_unmodified(e: &El) -> R<()> {
+    for list in ["inputVariables", "outputVariables"] {
+        let pins = child(e.x, list).into_iter().flat_map(|l| l.children());
+        for v in pins.filter(|v| v.has_tag_name("variable")) {
+            let p = v.attribute("formalParameter").unwrap_or("");
+            unmodified(e, v, matches!((e.ty(), p), ("CTU", "CU") | ("CTD", "CD")))?;
+        }
+    }
+    Ok(())
+}
+
+/// A comparison drawn without `EN` is always evaluated, the same as `EN` on the left rail: that rail.
+// ponytail: one left rail only. With several there is no telling which, so it stays refused.
+fn implied_en(e: &El, els: &Els) -> R<Option<Vec<Ref>>> {
+    let has_en = |v: N| v.attribute("formalParameter") == Some("EN");
+    if pick(&CMP, e.ty()).is_none() || e.x.descendants().any(has_en) {
+        return Ok(None);
+    }
+    Ok(match left_rails(els)?[..] {
+        [rail] => Some(vec![(rail, None)]),
+        _ => None,
     })
 }
 
@@ -700,6 +745,7 @@ fn operand_expr(e: &El, els: &Els, p: &str, links: &[Ref]) -> R<Option<String>> 
         [(id, _)] => {
             let v = els.get(id).filter(|v| v.tag() == "inVariable");
             let v = v.ok_or_else(|| e.err(format!("input `{p}` must come from an inVariable")))?;
+            unmodified(v, v.x, false)?;
             Ok(Some(expression(v)?.to_string()))
         }
         _ => Err(e.err(format!("input `{p}` has more than one wire"))),
