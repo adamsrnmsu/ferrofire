@@ -192,6 +192,14 @@ const TABLE: &[Row] = &[
         )],
     ),
     (
+        "net1",
+        include_str!("../data/templates/net1/template.yaml"),
+        &[(
+            "net1.yaml",
+            include_str!("../data/templates/net1/net1.yaml"),
+        )],
+    ),
+    (
         "water-network",
         include_str!("../data/templates/water-network/template.yaml"),
         &[(
