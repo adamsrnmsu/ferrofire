@@ -1069,6 +1069,14 @@ fn frequency_watt_edge_and_beyond() {
         40.0,
     );
     near(peek(&m, "x.p"), -3.0, 1e-3);
+    // p_lo above p_hi: the target is p_hi, and the cut never lifts it to p_lo
+    let m = over(
+        "mbase: 20, fw_db_hz: 0.036, fw_k: 0.05",
+        &[("p_set", 8.0), ("p_lo", 5.0), ("p_hi", 2.0)],
+        40.0,
+    );
+    assert!(peek(&m, "x.hz") > 60.2);
+    near(peek(&m, "x.p"), 2.0, 1e-3);
     // under frequency: unchanged
     let m = over(
         "mbase: 20, fw_db_hz: 0.036, fw_k: 0.05",
