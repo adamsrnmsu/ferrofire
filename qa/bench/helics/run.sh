@@ -9,7 +9,8 @@
 # a grant, and SIGTERM must end an RTU within 5 s.
 # Scenario "behind": the delay bench again; all three engines are stopped (SIGSTOP) for 3 s, 12 times, and each command written right
 # after SIGCONT must be read back within 5 s (fdcheck.py tells late from lost). "delay" and "behind" run the physics in real time
-# (physics-rt.json): with physics.json the physics got its next grant about 10 s late, or never, after real-time RTUs fell behind.
+# (physics-rt.json): with physics.json the physics got its next grant about 10 s late, or never, after real-time RTUs fell behind
+# (a HELICS bug that needs the filter, HELICS issue 2924; stall_repro.py shows it without ferrofire).
 # Scenarios 5 and 6: the same bench with the physics in real time too (physics-rt.json); rtu1 is stopped (SIGSTOP), then, in a fresh
 # container, killed (kill -9). rtu2 must still get new values and its command must still reach the physics. The stall uses the
 # zmq core, the kill the tcp core: with zmq a killed RTU blocks the broker's sends (CORE=zmq shows it, docs/helics.md "A dead RTU").

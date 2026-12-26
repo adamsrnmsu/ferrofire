@@ -180,8 +180,26 @@ the RTUs or only the physics stopped (SIGSTOP) for 2 to 4 s and the delay filter
 
 The slowest read back with `physics-rt.json` took 0.9 s after the processes ran again. A long `rt_lag` on the RTUs (30) also
 stopped the loss with `physics.json` (90 trials), but it made the
-`stall` and `kill` scenarios fail: the other RTU got no new values. The root cause is not known,
-and ferrofire is not ruled out. `make helics` (scenario `behind`) checks this: it tells a late command from a lost one.
+`stall` and `kill` scenarios fail: the other RTU got no new values. `make helics` (scenario `behind`) checks this: it tells a late
+command from a lost one.
+
+**The cause is a bug in HELICS**, [issue 2924](https://github.com/GMLC-TDC/HELICS/issues/2924), not in ferrofire. A HELICS core that
+holds a filter has a hidden federate for it. After forced grants, that federate and the broker can each wait for the other's old time. The broker
+then holds the physics at that time, and the message waits with it. Most freezes end after 11 to 16 s; some do not end.
+
+`qa/bench/helics/stall_repro.py` shows it with plain HELICS federates and no ferrofire. All three federates, or only the RTUs, stop for 3 s before each
+command, and a run ends at its first command over 5 s late (2026-12-26, one host, `zmq`):
+
+| HELICS | physics JSON | filter on rtu1 | commands | over 5 s late | of these, not within 30 s |
+|---|---|---|---|---|---|
+| 3.6.1 | `physics.json` | delay 0.5 s | 125 | 10 | 1 |
+| 3.6.1 | `physics.json` | none | 103 | 0 | 0 |
+| 3.6.1 | `physics-rt.json` | delay 0.5 s | 58 | 0 | 0 |
+| 3.7.1 | `physics.json` | delay 0.5 s | 90 | 3 | 0 |
+| main at 0f5f44a4 | `physics.json` | delay 0.5 s | 50 | 6 | 0 |
+| the same with [PR 2925](https://github.com/GMLC-TDC/HELICS/pull/2925) | `physics.json` | delay 0.5 s | 120 | 0 | 0 |
+
+PR 2925 was open on 2026-12-26. Until a HELICS release has it, run the physics in real time when an RTU has a filter. Other filter types were not tried.
 
 ### A dead RTU
 

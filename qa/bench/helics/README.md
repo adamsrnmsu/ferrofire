@@ -65,6 +65,9 @@ in `target/helics/`.
 command not read back in 30 s is LOST; one read back after 5 s is late. With `physics.json` this scenario failed in 3 of 3 runs
 ([docs/helics.md](../../../docs/helics.md), "Real time on the physics").
 
+`stall_repro.py` shows the same fault with plain HELICS federates and no ferrofire: it is HELICS issue 2924. Its docstring has the command. It is
+not part of `make helics`. Run it on a new HELICS release to see if the fault is gone.
+
 `latest` uses `rtu1-latest.json`/`rtu2-latest.json` (no `realtime`, `rt_*` or `period`) with `<pace>latest</pace>`: the physics clock must
 advance at least 3 simulated seconds per wall second (measured 90 to 110x), commands still land (about 0.01 s), SIGTERM still works.
 
