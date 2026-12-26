@@ -1,6 +1,6 @@
 # Templates
 
-Thirteen starter models, each with a manifest naming its source, licence and what to try first (`data/templates/<name>/template.yaml` in the repository).
+Fourteen starter models, each with a manifest naming its source, licence and what to try first (`data/templates/<name>/template.yaml` in the repository).
 They ship inside the binary; data whose terms are unclear is fetched, never bundled.
 
 | Template | Category | Form | Title | Data |
@@ -13,6 +13,7 @@ They ship inside the binary; data whose terms are unclear is fetched, never bund
 | `ieee123` | power | run-only | IEEE 123-node feeder | fetched: `make ieee123-export` |
 | `ieee8500` | power | run-only | IEEE 8500-node feeder | fetched: `make ieee8500-export` |
 | `banshee-feeder1` | power | diagram | Banshee feeder 1 (NREL GHOST) | in the binary |
+| `banshee-microgrid` | power | diagram | Banshee microgrid (NREL GHOST) | in the binary |
 | `waterway` | water | run-only | Waterway lock | in the binary |
 | `lock-and-dam` | water | diagram | Lock and dam with a powered grid | in the binary |
 | `pump-station` | water | run-only | Pump station on a 3-bus feeder | in the binary |
@@ -20,6 +21,27 @@ They ship inside the binary; data whose terms are unclear is fetched, never bund
 | `quadruple-tank` | industrial | diagram | Quadruple-tank process | in the binary |
 
 **Form.** A *diagram* template opens in [Studio](studio.md) as a block diagram you can edit. A *run-only* template is a plain YAML model (see [Model format](model-format.md)): you work with its tags and plots and the command line, and there is no canvas.
+
+## The Banshee microgrid
+
+`banshee-microgrid` comes with two extra files: `<name>-rtu.xml`, a field device that serves its seven sources over
+Modbus/TCP, and `<name>-test.yml`, GHOST's 45 minute test procedure as timed writes. To run all three, give each command its
+own terminal:
+
+```bash
+ferrofire template new banshee-microgrid .
+ferrofire run --model banshee-microgrid.yaml --server tcp://127.0.0.1:5555 --publish udp://127.0.0.1:40000
+ferrofire field-device --file "$PWD/banshee-microgrid-rtu.xml"
+ferrofire probe play banshee-microgrid-test.yml --confirm
+```
+
+Each source has its own Modbus server on port 1500 plus its GHOST slave id: diesel 1581, CHP 1583, feeder 4 diesel 1584,
+batteries 1585 and 1586, solar plants 1587 and 1588. Input registers 0 to 4 hold the power, the reactive power, the
+frequency (the available power for solar), the voltage and the charge of a battery. Holding register 2000 is the power set point, 2001 the reactive
+set point of the feeder 4 battery, and coil 0 the source breaker. GHOST gives the addresses but not what they hold, so that
+part is ours. Each register is scaled over the `min-value` and `max-value` in the file.
+
+What differs from GHOST is listed at the top of the model file.
 
 ## Sources and licences
 
@@ -31,6 +53,7 @@ They ship inside the binary; data whose terms are unclear is fetched, never bund
 - `ieee123`: <https://github.com/dss-extensions/electricdss-tst>. Licence: repository code BSD-3 (EPRI, DSS-Extensions); no licence found for the IEEE data itself (unverified): fetched, not bundled.
 - `ieee8500`: <https://github.com/dss-extensions/electricdss-tst>. Licence: repository code BSD-3 (EPRI, DSS-Extensions); no licence found for the IEEE data itself (unverified): fetched, not bundled.
 - `banshee-feeder1`: <https://github.com/PowerSystemsHIL/EPHCC>. Licence: MIT, Copyright (c) 2016 Massachusetts Institute of Technology (EPHCC LICENSE.md; GHOST is MIT, NREL); model: MIT (this repository).
+- `banshee-microgrid`: <https://github.com/PowerSystemsHIL/EPHCC>. Licence: MIT, Copyright 2018 Alliance for Sustainable Energy, LLC (GHOST) and Copyright (c) 2016 Massachusetts Institute of Technology (EPHCC); model: MIT (this repository).
 - `waterway`: <https://github.com/adamsrnmsu/ferrofire>. Licence: MIT.
 - `lock-and-dam`: <https://github.com/adamsrnmsu/ferrofire>. Licence: MIT.
 - `pump-station`: <https://github.com/adamsrnmsu/ferrofire>. Licence: MIT.

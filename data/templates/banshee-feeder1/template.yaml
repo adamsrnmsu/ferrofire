@@ -13,8 +13,8 @@ description: >-
   comparison's genset sweep sheet is for the variant with measurement shunt resistors (`Feeder1BansheeFULL.m`, per its own
   header), so at 0.5 MW this template differs from that sheet by 0.04 MW at the slack and 0.001 degrees at bus 2; it matches
   PYPOWER there. Newton from a flat start does not converge on this case (MATPOWER's own run uses fast-decoupled), so the
-  imported diagram carries start angles that follow the transformer shifts. This is the power flow only; the full microgrid
-  with its battery, PV, CHP, 47 breakers and Modbus map is not here.
+  imported diagram carries start angles that follow the transformer shifts. This is the power flow only; the
+  `banshee-microgrid` template has the four feeders with their batteries, PV, CHP, breakers and Modbus map.
 source:
   citation: "NREL GHOST, https://www.osti.gov/biblio/code-11462; case and comparison from github.com/PowerSystemsHIL/EPHCC (CaseStudies/TyphoonHIL/PowerFlow_Feeder1_Calculations/Feeder1Banshee.m and PowerFlow_Comparison_v2.xlsx, master 2f0c93b); J. Salcedo et al., Banshee distribution network benchmark and prototyping platform for hardware-in-the-loop integration of microgrid and device controllers, The Journal of Engineering 2019 (NREL and MIT Lincoln Laboratory, open access)."
   url: https://github.com/PowerSystemsHIL/EPHCC

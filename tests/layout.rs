@@ -71,7 +71,10 @@ fn templates_open_with_no_block_on_another() {
         if t.manifest.form != ferrofire::templates::Form::Diagram {
             continue;
         }
-        for (_, text) in ferrofire::templates::instantiate(&t, "x").unwrap() {
+        for (file, text) in ferrofire::templates::instantiate(&t, "x").unwrap() {
+            if file != "x.yaml" {
+                continue; // an RTU config or a test script beside the diagram
+            }
             let d = parse(&text).unwrap();
             let at: HashMap<_, _> = (d.blocks.iter())
                 .map(|b| (b.id.clone(), b.at.expect("a template block has a place")))

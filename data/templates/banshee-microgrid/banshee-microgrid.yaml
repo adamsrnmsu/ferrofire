@@ -1,0 +1,839 @@
+# Banshee microgrid: feeders 1 to 4 of the Banshee benchmark on one grid, with the sources, ties and breakers of NREL GHOST.
+# Derived from GHOST's Simulink libraries in github.com/PowerSystemsHIL/EPHCC (master 2f0c93b): Ghost.mdl, Feeder1_lib.mdl to
+# Feeder4_lib.mdl, utility_service_lib.mdl, relay_settings/*.xlsx and cable_impedance.xlsx. MIT, Copyright 2018 Alliance for
+# Sustainable Energy, LLC, and Copyright (c) 2016 Massachusetts Institute of Technology (see NOTICE).
+#
+# From the source: every cable (type, length, parallel sets), transformer (kVA, kV, Z, X/R, delta-wye 30 degrees), load
+# rating at power factor 0.9, breaker and its first state, tie cable, source rating and battery energy. All on 100 MVA.
+# Chosen here, not from GHOST: machine inertia (1.5 s), 5 % droop, governor lag, voltage set points of 1.0, the first set
+# points of the sources, the inverter control modes and lags, and a stiff utility (h_s 5000) that holds 60 Hz.
+# Changed from the source:
+# - Feeder 4 is a 480 V laboratory feeder that GHOST couples to feeder 3 through amplifiers at a power ratio of 20. Here it is
+#   drawn as feeder 3 sees it: its powers are times 20 and its impedances in ohm are divided by 20. Bus 401 is that coupling.
+# - The motors (200 hp) are constant loads of 0.134 MW and 0.061 Mvar, the running motor of EPHCC's Feeder1Banshee.m.
+# - Series cables with no equipment between them are one line. A breaker with no cable of its own has 10 ft of 500 kcmil.
+# - Left out: faults, protection relays, the inductors and 1 kW loads that only steady GHOST's own simulator, and
+#   automatic load shedding. The loads Critical_7 and Critical_9 share a bus, so they are one block.
+# Names: bus F01 to F20 is on feeder F; cb_FNN is GHOST's breaker FF_CB_N (cb_100, cb_200, cb_300 are the three PCC breakers,
+# cb_u0 to cb_u3 the utility's, cb_F51 and up the source breakers); xf_a_b is a transformer, line_a_b a cable, tie_a_b a tie.
+version: 2
+dt: 0.1
+blocks:
+  # ---- utility service: buses
+  - {id: bus_1, type: bus, params: {number: 1, type: slack, base_kv: 115.0}, at: [0, 0]}
+  - {id: bus_2, type: bus, params: {number: 2, type: pq, base_kv: 115.0}, at: [0, 416]}
+  - {id: bus_3, type: bus, params: {number: 3, type: pq, base_kv: 115.0}, at: [0, 840]}
+  - {id: bus_4, type: bus, params: {number: 4, type: pq, base_kv: 115.0}, at: [4320, 840]}
+  - {id: bus_5, type: bus, params: {number: 5, type: pq, base_kv: 115.0}, at: [9720, 840]}
+  - {id: bus_6, type: bus, params: {number: 6, type: pq, base_kv: 13.8, va: -30.0}, at: [0, 1264]}
+  - {id: bus_7, type: bus, params: {number: 7, type: pq, base_kv: 13.8, va: -30.0}, at: [4320, 1264]}
+  - {id: bus_8, type: bus, params: {number: 8, type: pq, base_kv: 13.8, va: -30.0}, at: [9720, 1264]}
+  # ---- utility service: cables, transformers and breakers
+  - {id: line_1_2, type: line, params: {r: 0.006066420347, x: 0.04729086441, b: 0.0009618625156}, at: [0, 96]}
+  - {id: cb_u0, type: breaker, params: {on: line_1_2}, at: [176, 96]}
+  - {id: line_2_3, type: line, params: {r: 3.454201753e-05, x: 5.378931088e-05, b: 0.001923725031}, at: [0, 520]}
+  - {id: line_2_4, type: line, params: {r: 3.454201753e-05, x: 5.378931088e-05, b: 0.001923725031}, at: [4320, 520]}
+  - {id: line_2_5, type: line, params: {r: 3.454201753e-05, x: 5.378931088e-05, b: 0.001923725031}, at: [9720, 520]}
+  - {id: xf_3_6, type: transformer, params: {r: 0.003997779628, x: 0.1199333888, shift: 30.0, rate: 50.0}, at: [0, 944]}
+  - {id: xf_4_7, type: transformer, params: {r: 0.003997779628, x: 0.1199333888, shift: 30.0, rate: 50.0}, at: [4320, 944]}
+  - {id: xf_5_8, type: transformer, params: {r: 0.003997779628, x: 0.1199333888, shift: 30.0, rate: 50.0}, at: [9720, 944]}
+  # ---- feeder 1: buses
+  - {id: bus_101, type: bus, params: {number: 101, type: pq, base_kv: 13.8, va: -30.0}, at: [0, 1680]}
+  - {id: bus_102, type: bus, params: {number: 102, type: pq, base_kv: 13.8, va: -30.0}, at: [0, 2096]}
+  - {id: bus_103, type: bus, params: {number: 103, type: pq, base_kv: 13.8, va: -30.0}, at: [0, 2520]}
+  - {id: bus_104, type: bus, params: {number: 104, type: pq, base_kv: 13.8, va: -30.0}, at: [1080, 2520]}
+  - {id: bus_105, type: bus, params: {number: 105, type: pq, base_kv: 13.8, va: -30.0}, at: [3240, 2520]}
+  - {id: bus_106, type: bus, params: {number: 106, type: pq, base_kv: 0.48, va: -60.0}, at: [0, 2944]}
+  - {id: bus_107, type: bus, params: {number: 107, type: pq, base_kv: 0.48, va: -60.0}, at: [720, 2944]}
+  - {id: bus_108, type: bus, params: {number: 108, type: pq, base_kv: 0.208, va: -60.0}, at: [2520, 2944]}
+  - {id: bus_109, type: bus, params: {number: 109, type: pq, base_kv: 13.8, va: -30.0}, at: [1080, 2944]}
+  - {id: bus_110, type: bus, params: {number: 110, type: pv, base_kv: 13.8, va: -30.0}, at: [3240, 2944]}
+  - {id: bus_111, type: bus, params: {number: 111, type: pq, base_kv: 13.8, va: -30.0}, at: [3960, 2944]}
+  - {id: bus_112, type: bus, params: {number: 112, type: pq, base_kv: 4.16, va: -60.0}, at: [1080, 3360]}
+  - {id: bus_113, type: bus, params: {number: 113, type: pq, base_kv: 0.48, va: -60.0}, at: [3960, 3360]}
+  - {id: bus_114, type: bus, params: {number: 114, type: pq, base_kv: 0.48, va: -90.0}, at: [1080, 3776]}
+  - {id: bus_115, type: bus, params: {number: 115, type: pq, base_kv: 0.48, va: -90.0}, at: [1440, 3776]}
+  - {id: bus_116, type: bus, params: {number: 116, type: pq, base_kv: 0.48, va: -90.0}, at: [1800, 4200]}
+  # ---- feeder 1: cables, transformers and breakers
+  - {id: line_6_101, type: line, params: {r: 0.009595001289, x: 0.01494147378, b: 6.925410113e-06, rate: 12.14}, at: [0, 1360]}
+  - {id: cb_u1, type: breaker, params: {on: line_6_101}, at: [176, 1360]}
+  - {id: line_101_102, type: line, params: {r: 0.0131931317, x: 0.02054452846, b: 0.0001523590225, rate: 12.14}, at: [0, 1776]}
+  - {id: cb_100, type: breaker, params: {on: line_101_102}, at: [176, 1776]}
+  - {id: cb_100_close, type: input, params: {tag: cb_100.close, kind: binary, default: 1}, at: [176, 1872]}
+  - {id: o_cb_100_close, type: output, params: {tag: cb_100.close, kind: binary}, at: [176, 1960]}
+  - {id: line_102_103, type: line, params: {r: 0.02158876096, x: 0.0336183193, b: 0.0002493147641, rate: 12.14}, at: [0, 2200]}
+  - {id: cb_101, type: breaker, params: {on: line_102_103}, at: [176, 2200]}
+  - {id: line_102_104, type: line, params: {r: 0.06596565848, x: 0.1027226423, b: 0.0007617951124, rate: 12.14}, at: [1080, 2200]}
+  - {id: cb_102, type: breaker, params: {on: line_102_104}, at: [1264, 2200]}
+  - {id: line_102_105, type: line, params: {r: 0.0001199375609, x: 0.0001867684405, b: 1.385082023e-06}, at: [3240, 2200]}
+  - {id: cb_103, type: breaker, params: {on: line_102_105}, at: [3424, 2200]}
+  - {id: xf_103_106, type: transformer, params: {r: 0.396445645, x: 2.18837996, shift: 30.0, rate: 2.5}, at: [0, 2624]}
+  - {id: cb_105, type: breaker, params: {on: xf_103_106}, at: [176, 2624]}
+  - {id: xf_103_107, type: transformer, params: {r: 1.99960012, x: 9.798040588, shift: 30.0, rate: 0.5}, at: [720, 2624]}
+  - {id: cb_104, type: breaker, params: {on: xf_103_107}, at: [896, 2624]}
+  - {id: xf_104_108, type: transformer, params: {r: 1.99960012, x: 9.798040588, shift: 30.0, rate: 0.5}, at: [2520, 2624]}
+  - {id: cb_107, type: breaker, params: {on: xf_104_108}, at: [2704, 2624]}
+  - {id: line_104_109, type: line, params: {r: 0.01799063413, x: 0.02801526608, b: 0.0002077623034, rate: 12.14}, at: [1080, 2624]}
+  - {id: cb_106, type: breaker, params: {on: line_104_109}, at: [1264, 2624]}
+  - {id: line_105_110, type: line, params: {r: 0.02670251666, x: 0.02058629776, b: 0.0001113636493, rate: 7.82}, at: [3240, 2624]}
+  - {id: cb_151, type: breaker, params: {on: line_105_110}, at: [3424, 2624]}
+  - {id: cb_151_close, type: input, params: {tag: cb_151.close, kind: binary, default: 1}, at: [3424, 2712]}
+  - {id: o_cb_151_close, type: output, params: {tag: cb_151.close, kind: binary}, at: [3424, 2800]}
+  - {id: line_105_111, type: line, params: {r: 0.03598126826, x: 0.05603053216, b: 0.0004155246067, rate: 12.14}, at: [3960, 2624]}
+  - {id: xf_109_112, type: transformer, params: {r: 0.1106860804, x: 1.261821317, shift: 30.0, rate: 3.75}, at: [1080, 3040]}
+  - {id: xf_111_113, type: transformer, params: {r: 0.3445523727, x: 2.27404566, shift: 30.0, rate: 2.5}, at: [3960, 3040]}
+  - {id: cb_112, type: breaker, params: {on: xf_111_113}, at: [4144, 3040]}
+  - {id: xf_112_114, type: transformer, params: {r: 0.4967984993, x: 2.831751446, shift: 30.0, rate: 2.0}, at: [1080, 3456]}
+  - {id: xf_112_115, type: transformer, params: {r: 0.4967984993, x: 2.831751446, shift: 30.0, rate: 2.0}, at: [1440, 3456]}
+  - {id: cb_110, type: breaker, params: {on: xf_112_115}, at: [1616, 3456]}
+  - {id: line_115_116, type: line, params: {r: 0.09913589015, x: 0.1543757891, b: 1.6757136e-09}, at: [1800, 3880]}
+  - {id: cb_114, type: breaker, params: {on: line_115_116}, at: [1984, 3880]}
+  # ---- feeder 1: loads: rating (MW, Mvar) at power factor 0.9, times the load factor of the feeder
+  - {id: feeder1_load, type: input, params: {tag: feeder1.load_factor, kind: analog, default: 0.75, min: 0.0, max: 1.2}, at: [0, 1472]}
+  - {id: o_feeder1_load, type: output, params: {tag: feeder1.load_factor}, at: [0, 1568]}
+  - {id: critical_1, type: load, params: {}, at: [88, 3040]}
+  - {id: critical_1_p, type: gain, params: {gain: 1.08}, at: [0, 3152]}
+  - {id: critical_1_q, type: gain, params: {gain: 0.523068}, at: [176, 3152]}
+  - {id: critical_2, type: load, params: {}, at: [1168, 3880]}
+  - {id: critical_2_p, type: gain, params: {gain: 1.35}, at: [1080, 3992]}
+  - {id: critical_2_q, type: gain, params: {gain: 0.653835}, at: [1264, 3992]}
+  - {id: interruptible_1, type: load, params: {}, at: [808, 3040]}
+  - {id: interruptible_1_p, type: gain, params: {gain: 0.27}, at: [720, 3152]}
+  - {id: interruptible_1_q, type: gain, params: {gain: 0.130767}, at: [896, 3152]}
+  - {id: interruptible_2, type: load, params: {}, at: [2608, 3040]}
+  - {id: interruptible_2_p, type: gain, params: {gain: 0.225}, at: [2520, 3152]}
+  - {id: interruptible_2_q, type: gain, params: {gain: 0.108972}, at: [2704, 3152]}
+  - {id: motor_1, type: load, params: {}, at: [1528, 3880]}
+  - {id: motor_1_on, type: input, params: {tag: motor_1.on, kind: binary, default: 0}, at: [1440, 4096]}
+  - {id: o_motor_1_on, type: output, params: {tag: motor_1.on, kind: binary}, at: [1616, 4096]}
+  - {id: motor_1_p, type: gain, params: {gain: 0.13412}, at: [1440, 3992]}
+  - {id: motor_1_q, type: gain, params: {gain: 0.0606}, at: [1616, 3992]}
+  - {id: priority_1, type: load, params: {}, at: [1888, 4304]}
+  - {id: priority_1_p, type: gain, params: {gain: 0.9}, at: [1800, 4408]}
+  - {id: priority_1_q, type: gain, params: {gain: 0.43589}, at: [1984, 4408]}
+  # ---- feeder 2: buses
+  - {id: bus_201, type: bus, params: {number: 201, type: pq, base_kv: 13.8, va: -30.0}, at: [4320, 1680]}
+  - {id: bus_202, type: bus, params: {number: 202, type: pq, base_kv: 13.8, va: -30.0}, at: [4320, 2096]}
+  - {id: bus_203, type: bus, params: {number: 203, type: pq, base_kv: 13.8, va: -30.0}, at: [4320, 2520]}
+  - {id: bus_204, type: bus, params: {number: 204, type: pq, base_kv: 13.8, va: -30.0}, at: [6120, 2520]}
+  - {id: bus_205, type: bus, params: {number: 205, type: pq, base_kv: 13.8, va: -30.0}, at: [7560, 2520]}
+  - {id: bus_206, type: bus, params: {number: 206, type: pq, base_kv: 0.48, va: -60.0}, at: [4320, 2944]}
+  - {id: bus_207, type: bus, params: {number: 207, type: pq, base_kv: 0.48, va: -60.0}, at: [5040, 2944]}
+  - {id: bus_208, type: bus, params: {number: 208, type: pq, base_kv: 0.48, va: -60.0}, at: [5400, 2944]}
+  - {id: bus_209, type: bus, params: {number: 209, type: pq, base_kv: 0.48, va: -60.0}, at: [6120, 2944]}
+  - {id: bus_210, type: bus, params: {number: 210, type: pq, base_kv: 0.48, va: -60.0}, at: [6840, 2944]}
+  - {id: bus_211, type: bus, params: {number: 211, type: pq, base_kv: 0.48, va: -60.0}, at: [7560, 2944]}
+  - {id: bus_212, type: bus, params: {number: 212, type: pq, base_kv: 4.16, va: -60.0}, at: [8640, 2944]}
+  - {id: bus_213, type: bus, params: {number: 213, type: pq, base_kv: 0.208, va: -60.0}, at: [9360, 2944]}
+  - {id: bus_214, type: bus, params: {number: 214, type: pq, base_kv: 0.48, va: -60.0}, at: [4320, 3360]}
+  - {id: bus_215, type: bus, params: {number: 215, type: pq, base_kv: 0.48, va: -60.0}, at: [5040, 3360]}
+  - {id: bus_216, type: bus, params: {number: 216, type: pq, base_kv: 0.48, va: -60.0}, at: [5400, 3360]}
+  - {id: bus_217, type: bus, params: {number: 217, type: pq, base_kv: 0.48, va: -60.0}, at: [6840, 3360]}
+  - {id: bus_218, type: bus, params: {number: 218, type: pv, base_kv: 0.48, va: -60.0}, at: [7920, 3360]}
+  - {id: bus_219, type: bus, params: {number: 219, type: pq, base_kv: 0.48, va: -90.0}, at: [8640, 3360]}
+  - {id: bus_220, type: bus, params: {number: 220, type: pq, base_kv: 0.48, va: -90.0}, at: [9000, 3360]}
+  # ---- feeder 2: cables, transformers and breakers
+  - {id: line_7_201, type: line, params: {r: 0.009595001289, x: 0.01494147378, b: 6.925410113e-06, rate: 12.14}, at: [4320, 1360]}
+  - {id: cb_u2, type: breaker, params: {on: line_7_201}, at: [4496, 1360]}
+  - {id: line_201_202, type: line, params: {r: 0.0131931317, x: 0.02054452846, b: 0.0001523590225, rate: 12.14}, at: [4320, 1776]}
+  - {id: cb_200, type: breaker, params: {on: line_201_202}, at: [4496, 1776]}
+  - {id: cb_200_close, type: input, params: {tag: cb_200.close, kind: binary, default: 1}, at: [4496, 1872]}
+  - {id: o_cb_200_close, type: output, params: {tag: cb_200.close, kind: binary}, at: [4496, 1960]}
+  - {id: line_202_203, type: line, params: {r: 0.02398751217, x: 0.03735368811, b: 0.0002770164045, rate: 12.14}, at: [4320, 2200]}
+  - {id: cb_202, type: breaker, params: {on: line_202_203}, at: [4496, 2200]}
+  - {id: line_202_204, type: line, params: {r: 0.03598126826, x: 0.05603053216, b: 0.0004155246067, rate: 12.14}, at: [6120, 2200]}
+  - {id: cb_203, type: breaker, params: {on: line_202_204}, at: [6304, 2200]}
+  - {id: tie_104_205, type: line, params: {r: 0.04655367474, x: 0.05534973411, b: 2.770164045e-06}, at: [2880, 2624]}
+  - {id: cb_108, type: breaker, params: {on: tie_104_205}, at: [3056, 2624]}
+  - {id: cb_108_close, type: input, params: {tag: cb_108.close, kind: binary, default: 0}, at: [3056, 2712]}
+  - {id: o_cb_108_close, type: output, params: {tag: cb_108.close, kind: binary}, at: [3056, 2800]}
+  - {id: line_202_205, type: line, params: {r: 0.1471308668, x: 0.1134305007, b: 0.0006136137076, rate: 7.82}, at: [7560, 2200]}
+  - {id: cb_201, type: breaker, params: {on: line_202_205}, at: [7744, 2200]}
+  - {id: xf_203_206, type: transformer, params: {r: 1.208692796, x: 5.427030654, shift: 30.0, rate: 1.0}, at: [4320, 2624]}
+  - {id: cb_210, type: breaker, params: {on: xf_203_206}, at: [4496, 2624]}
+  - {id: tie_106_207, type: line, params: {r: 6.578480114, x: 7.882295415, b: 3.3514272e-09}, at: [360, 3040]}
+  - {id: cb_109, type: breaker, params: {on: tie_106_207}, at: [544, 3040]}
+  - {id: cb_109_close, type: input, params: {tag: cb_109.close, kind: binary, default: 0}, at: [544, 3128]}
+  - {id: o_cb_109_close, type: output, params: {tag: cb_109.close, kind: binary}, at: [544, 3216]}
+  - {id: xf_203_207, type: transformer, params: {r: 0.396445645, x: 2.18837996, shift: 30.0, rate: 2.5}, at: [5040, 2624]}
+  - {id: cb_209, type: breaker, params: {on: xf_203_207}, at: [5216, 2624]}
+  - {id: xf_203_208, type: transformer, params: {r: 0.1084765735, x: 0.5901125596, shift: 30.0, rate: 5.0}, at: [5400, 2624]}
+  - {id: cb_211, type: breaker, params: {on: xf_203_208}, at: [5584, 2624]}
+  - {id: xf_204_209, type: transformer, params: {r: 0.4967984993, x: 2.831751446, shift: 30.0, rate: 2.0}, at: [6120, 2624]}
+  - {id: cb_214, type: breaker, params: {on: xf_204_209}, at: [6304, 2624]}
+  - {id: xf_204_210, type: transformer, params: {r: 0.4967984993, x: 2.831751446, shift: 30.0, rate: 2.0}, at: [6840, 2624]}
+  - {id: cb_215, type: breaker, params: {on: xf_204_210}, at: [7024, 2624]}
+  - {id: xf_205_211, type: transformer, params: {r: 0.396445645, x: 2.18837996, shift: 30.0, rate: 2.5}, at: [7560, 2624]}
+  - {id: cb_205, type: breaker, params: {on: xf_205_211}, at: [7744, 2624]}
+  - {id: tie_212_112, type: line, params: {r: 0.1725269172, x: 0.2057730078, b: 2.517294208e-07}, at: [2160, 3456]}
+  - {id: cb_111, type: breaker, params: {on: tie_212_112}, at: [2336, 3456]}
+  - {id: cb_111_close, type: input, params: {tag: cb_111.close, kind: binary, default: 0}, at: [2336, 3552]}
+  - {id: o_cb_111_close, type: output, params: {tag: cb_111.close, kind: binary}, at: [2336, 3640]}
+  - {id: xf_205_212, type: transformer, params: {r: 0.1106860804, x: 1.261821317, shift: 30.0, rate: 3.75}, at: [8640, 2624]}
+  - {id: cb_207, type: breaker, params: {on: xf_205_212}, at: [8816, 2624]}
+  - {id: xf_205_213, type: transformer, params: {r: 1.99960012, x: 9.798040588, shift: 30.0, rate: 0.5}, at: [9360, 2624]}
+  - {id: cb_206, type: breaker, params: {on: xf_205_213}, at: [9536, 2624]}
+  - {id: line_206_214, type: line, params: {r: 0.09913589015, x: 0.1543757891, b: 1.6757136e-09}, at: [4320, 3040]}
+  - {id: cb_212, type: breaker, params: {on: line_206_214}, at: [4496, 3040]}
+  - {id: line_207_215, type: line, params: {r: 0.09913589015, x: 0.1543757891, b: 1.6757136e-09}, at: [5040, 3040]}
+  - {id: cb_219, type: breaker, params: {on: line_207_215}, at: [5216, 3040]}
+  - {id: line_208_216, type: line, params: {r: 0.09913589015, x: 0.1543757891, b: 1.6757136e-09}, at: [5400, 3040]}
+  - {id: cb_252, type: breaker, params: {on: line_208_216}, at: [5584, 3040]}
+  - {id: cb_252_close, type: input, params: {tag: cb_252.close, kind: binary, default: 1}, at: [5584, 3128]}
+  - {id: o_cb_252_close, type: output, params: {tag: cb_252.close, kind: binary}, at: [5584, 3216]}
+  - {id: line_210_217, type: line, params: {r: 0.09913589015, x: 0.1543757891, b: 1.6757136e-09}, at: [6840, 3040]}
+  - {id: cb_218, type: breaker, params: {on: line_210_217}, at: [7024, 3040]}
+  - {id: line_211_218, type: line, params: {r: 0.09913589015, x: 0.1543757891, b: 1.6757136e-09}, at: [7920, 3040]}
+  - {id: cb_251, type: breaker, params: {on: line_211_218}, at: [8096, 3040]}
+  - {id: cb_251_close, type: input, params: {tag: cb_251.close, kind: binary, default: 1}, at: [8096, 3128]}
+  - {id: o_cb_251_close, type: output, params: {tag: cb_251.close, kind: binary}, at: [8096, 3216]}
+  - {id: xf_212_219, type: transformer, params: {r: 0.9963565729, x: 5.469997585, shift: 30.0, rate: 1.0}, at: [8640, 3040]}
+  - {id: cb_208, type: breaker, params: {on: xf_212_219}, at: [8816, 3040]}
+  - {id: xf_212_220, type: transformer, params: {r: 0.6619037066, x: 3.647089423, shift: 30.0, rate: 1.5}, at: [9000, 3040]}
+  - {id: cb_204, type: breaker, params: {on: xf_212_220}, at: [9184, 3040]}
+  # ---- feeder 2: loads: rating (MW, Mvar) at power factor 0.9, times the load factor of the feeder
+  - {id: feeder2_load, type: input, params: {tag: feeder2.load_factor, kind: analog, default: 0.75, min: 0.0, max: 1.2}, at: [4320, 1472]}
+  - {id: o_feeder2_load, type: output, params: {tag: feeder2.load_factor}, at: [4320, 1568]}
+  - {id: critical_3, type: load, params: {}, at: [7648, 3040]}
+  - {id: critical_3_p, type: gain, params: {gain: 0.9}, at: [7560, 3152]}
+  - {id: critical_3_q, type: gain, params: {gain: 0.43589}, at: [7744, 3152]}
+  - {id: critical_4, type: load, params: {}, at: [6208, 3040]}
+  - {id: critical_4_p, type: gain, params: {gain: 0.9}, at: [6120, 3152]}
+  - {id: critical_4_q, type: gain, params: {gain: 0.43589}, at: [6304, 3152]}
+  - {id: interruptible_3, type: load, params: {}, at: [9448, 3040]}
+  - {id: interruptible_3_p, type: gain, params: {gain: 0.27}, at: [9360, 3152]}
+  - {id: interruptible_3_q, type: gain, params: {gain: 0.130767}, at: [9536, 3152]}
+  - {id: interruptible_4, type: load, params: {}, at: [8728, 3456]}
+  - {id: interruptible_4_p, type: gain, params: {gain: 0.54}, at: [8640, 3568]}
+  - {id: interruptible_4_q, type: gain, params: {gain: 0.261534}, at: [8816, 3568]}
+  - {id: interruptible_5, type: load, params: {}, at: [4408, 3456]}
+  - {id: interruptible_5_p, type: gain, params: {gain: 0.36}, at: [4320, 3568]}
+  - {id: interruptible_5_q, type: gain, params: {gain: 0.174356}, at: [4496, 3568]}
+  - {id: priority_2, type: load, params: {}, at: [5128, 3456]}
+  - {id: priority_2_p, type: gain, params: {gain: 0.9}, at: [5040, 3568]}
+  - {id: priority_2_q, type: gain, params: {gain: 0.43589}, at: [5216, 3568]}
+  - {id: priority_3, type: load, params: {}, at: [9088, 3456]}
+  - {id: priority_3_p, type: gain, params: {gain: 0.9}, at: [9000, 3568]}
+  - {id: priority_3_q, type: gain, params: {gain: 0.43589}, at: [9184, 3568]}
+  - {id: priority_5, type: load, params: {}, at: [6928, 3456]}
+  - {id: priority_5_p, type: gain, params: {gain: 0.63}, at: [6840, 3568]}
+  - {id: priority_5_q, type: gain, params: {gain: 0.305123}, at: [7024, 3568]}
+  # ---- feeder 3: buses
+  - {id: bus_301, type: bus, params: {number: 301, type: pq, base_kv: 13.8, va: -30.0}, at: [9720, 1680]}
+  - {id: bus_302, type: bus, params: {number: 302, type: pq, base_kv: 13.8, va: -30.0}, at: [9720, 2096]}
+  - {id: bus_303, type: bus, params: {number: 303, type: pq, base_kv: 13.8, va: -30.0}, at: [9720, 2520]}
+  - {id: bus_304, type: bus, params: {number: 304, type: pq, base_kv: 13.8, va: -30.0}, at: [10440, 2520]}
+  - {id: bus_305, type: bus, params: {number: 305, type: pq, base_kv: 13.8, va: -30.0}, at: [11520, 2520]}
+  - {id: bus_306, type: bus, params: {number: 306, type: pq, base_kv: 13.8, va: -30.0}, at: [12240, 2520]}
+  - {id: bus_307, type: bus, params: {number: 307, type: pq, base_kv: 0.48, va: -60.0}, at: [10080, 2944]}
+  - {id: bus_308, type: bus, params: {number: 308, type: pq, base_kv: 13.8, va: -30.0}, at: [9720, 2944]}
+  - {id: bus_309, type: bus, params: {number: 309, type: pq, base_kv: 0.48, va: -60.0}, at: [11160, 2944]}
+  - {id: bus_310, type: bus, params: {number: 310, type: pv, base_kv: 13.8, va: -30.0}, at: [10440, 2944]}
+  - {id: bus_311, type: bus, params: {number: 311, type: pq, base_kv: 0.48, va: -60.0}, at: [11520, 2944]}
+  - {id: bus_312, type: bus, params: {number: 312, type: pq, base_kv: 0.48, va: -60.0}, at: [12240, 2944]}
+  - {id: bus_313, type: bus, params: {number: 313, type: pq, base_kv: 0.48, va: -60.0}, at: [9720, 3360]}
+  - {id: bus_314, type: bus, params: {number: 314, type: pq, base_kv: 0.48, va: -60.0}, at: [11880, 3360]}
+  - {id: bus_315, type: bus, params: {number: 315, type: pq, base_kv: 0.48, va: -60.0}, at: [12240, 3360]}
+  - {id: bus_316, type: bus, params: {number: 316, type: pq, base_kv: 0.48, va: -60.0}, at: [9720, 3776]}
+  # ---- feeder 3: cables, transformers and breakers
+  - {id: line_8_301, type: line, params: {r: 0.009595001289, x: 0.01494147378, b: 6.925410113e-06, rate: 12.14}, at: [9720, 1360]}
+  - {id: cb_u3, type: breaker, params: {on: line_8_301}, at: [9904, 1360]}
+  - {id: line_301_302, type: line, params: {r: 0.0131931317, x: 0.02054452846, b: 0.0001523590225, rate: 12.14}, at: [9720, 1776]}
+  - {id: cb_300, type: breaker, params: {on: line_301_302}, at: [9904, 1776]}
+  - {id: cb_300_close, type: input, params: {tag: cb_300.close, kind: binary, default: 1}, at: [9904, 1872]}
+  - {id: o_cb_300_close, type: output, params: {tag: cb_300.close, kind: binary}, at: [9904, 1960]}
+  - {id: line_302_303, type: line, params: {r: 0.02998439022, x: 0.04669211014, b: 0.0003462705056, rate: 12.14}, at: [9720, 2200]}
+  - {id: cb_301, type: breaker, params: {on: line_302_303}, at: [9904, 2200]}
+  - {id: line_302_304, type: line, params: {r: 0.05340503332, x: 0.04117259552, b: 0.0002227272986, rate: 7.82}, at: [10440, 2200]}
+  - {id: cb_303, type: breaker, params: {on: line_302_304}, at: [10624, 2200]}
+  - {id: line_302_305, type: line, params: {r: 0.02398751217, x: 0.03735368811, b: 0.0002770164045, rate: 12.14}, at: [11520, 2200]}
+  - {id: cb_304, type: breaker, params: {on: line_302_305}, at: [11696, 2200]}
+  - {id: line_302_306, type: line, params: {r: 0.02014682506, x: 0.01562649176, b: 0.0003354760299, rate: 15.63}, at: [12240, 2200]}
+  - {id: cb_302, type: breaker, params: {on: line_302_306}, at: [12416, 2200]}
+  - {id: tie_210_307, type: line, params: {r: 9.76858428, x: 11.66906733, b: 3.3514272e-09}, at: [7200, 3040]}
+  - {id: cb_216, type: breaker, params: {on: tie_210_307}, at: [7376, 3040]}
+  - {id: cb_216_close, type: input, params: {tag: cb_216.close, kind: binary, default: 0}, at: [7376, 3128]}
+  - {id: o_cb_216_close, type: output, params: {tag: cb_216.close, kind: binary}, at: [7376, 3216]}
+  - {id: xf_303_307, type: transformer, params: {r: 0.4967984993, x: 2.831751446, shift: 30.0, rate: 2.0}, at: [10080, 2624]}
+  - {id: cb_305, type: breaker, params: {on: xf_303_307}, at: [10256, 2624]}
+  - {id: line_303_308, type: line, params: {r: 0.0001199375609, x: 0.0001867684405, b: 1.385082023e-06, rate: 12.14}, at: [9720, 2624]}
+  - {id: xf_304_309, type: transformer, params: {r: 0.9963565729, x: 5.469997585, shift: 30.0, rate: 1.0}, at: [11160, 2624]}
+  - {id: line_304_310, type: line, params: {r: 0.0001199375609, x: 0.0001867684405, b: 1.385082023e-06}, at: [10440, 2624]}
+  - {id: cb_351, type: breaker, params: {on: line_304_310}, at: [10624, 2624]}
+  - {id: cb_351_close, type: input, params: {tag: cb_351.close, kind: binary, default: 1}, at: [10624, 2712]}
+  - {id: o_cb_351_close, type: output, params: {tag: cb_351.close, kind: binary}, at: [10624, 2800]}
+  - {id: tie_311_113, type: line, params: {r: 12.95868845, x: 15.45583925, b: 3.3514272e-09}, at: [3960, 3456]}
+  - {id: cb_113, type: breaker, params: {on: tie_311_113}, at: [4144, 3456]}
+  - {id: cb_113_close, type: input, params: {tag: cb_113.close, kind: binary, default: 0}, at: [4144, 3552]}
+  - {id: o_cb_113_close, type: output, params: {tag: cb_113.close, kind: binary}, at: [4144, 3640]}
+  - {id: xf_305_311, type: transformer, params: {r: 0.3445523727, x: 2.27404566, shift: 30.0, rate: 2.5}, at: [11520, 2624]}
+  - {id: tie_206_312, type: line, params: {r: 9.76858428, x: 11.66906733, b: 3.3514272e-09}, at: [4680, 3040]}
+  - {id: cb_213, type: breaker, params: {on: tie_206_312}, at: [4864, 3040]}
+  - {id: cb_213_close, type: input, params: {tag: cb_213.close, kind: binary, default: 0}, at: [4864, 3128]}
+  - {id: o_cb_213_close, type: output, params: {tag: cb_213.close, kind: binary}, at: [4864, 3216]}
+  - {id: xf_306_312, type: transformer, params: {r: 0.9963565729, x: 5.469997585, shift: 30.0, rate: 1.0}, at: [12240, 2624]}
+  - {id: tie_209_313, type: line, params: {r: 9.76858428, x: 11.66906733, b: 3.3514272e-09}, at: [6480, 3040]}
+  - {id: cb_217, type: breaker, params: {on: tie_209_313}, at: [6656, 3040]}
+  - {id: cb_217_close, type: input, params: {tag: cb_217.close, kind: binary, default: 0}, at: [6656, 3128]}
+  - {id: o_cb_217_close, type: output, params: {tag: cb_217.close, kind: binary}, at: [6656, 3216]}
+  - {id: xf_308_313, type: transformer, params: {r: 0.4967984993, x: 2.831751446, shift: 30.0, rate: 2.0}, at: [9720, 3040]}
+  - {id: cb_306, type: breaker, params: {on: xf_308_313}, at: [9904, 3040]}
+  - {id: line_311_314, type: line, params: {r: 0.09913589015, x: 0.1543757891, b: 1.6757136e-09}, at: [11880, 3040]}
+  - {id: cb_309, type: breaker, params: {on: line_311_314}, at: [12064, 3040]}
+  - {id: line_312_315, type: line, params: {r: 0.09913589015, x: 0.1543757891, b: 1.6757136e-09}, at: [12240, 3040]}
+  - {id: cb_311, type: breaker, params: {on: line_312_315}, at: [12416, 3040]}
+  - {id: line_313_316, type: line, params: {r: 0.09913589015, x: 0.1543757891, b: 1.6757136e-09}, at: [9720, 3456]}
+  - {id: cb_308, type: breaker, params: {on: line_313_316}, at: [9904, 3456]}
+  # ---- feeder 3: loads: rating (MW, Mvar) at power factor 0.9, times the load factor of the feeder
+  - {id: feeder3_load, type: input, params: {tag: feeder3.load_factor, kind: analog, default: 0.75, min: 0.0, max: 1.2}, at: [9720, 1472]}
+  - {id: o_feeder3_load, type: output, params: {tag: feeder3.load_factor}, at: [9720, 1568]}
+  - {id: critical_5, type: load, params: {}, at: [10168, 3040]}
+  - {id: critical_5_p, type: gain, params: {gain: 0.9}, at: [10080, 3152]}
+  - {id: critical_5_q, type: gain, params: {gain: 0.43589}, at: [10256, 3152]}
+  - {id: critical_6, type: load, params: {}, at: [11248, 3040]}
+  - {id: critical_6_p, type: gain, params: {gain: 0.72}, at: [11160, 3152]}
+  - {id: critical_6_q, type: gain, params: {gain: 0.348712}, at: [11344, 3152]}
+  - {id: interruptible_6, type: load, params: {}, at: [9808, 3880]}
+  - {id: interruptible_6_p, type: gain, params: {gain: 0.54}, at: [9720, 3992]}
+  - {id: interruptible_6_q, type: gain, params: {gain: 0.261534}, at: [9904, 3992]}
+  - {id: motor_2, type: load, params: {}, at: [11608, 3040]}
+  - {id: motor_2_on, type: input, params: {tag: motor_2.on, kind: binary, default: 1}, at: [11520, 3264]}
+  - {id: o_motor_2_on, type: output, params: {tag: motor_2.on, kind: binary}, at: [11696, 3264]}
+  - {id: motor_2_p, type: gain, params: {gain: 0.13412}, at: [11520, 3152]}
+  - {id: motor_2_q, type: gain, params: {gain: 0.0606}, at: [11696, 3152]}
+  - {id: priority_4, type: load, params: {}, at: [12328, 3456]}
+  - {id: priority_4_p, type: gain, params: {gain: 0.54}, at: [12240, 3568]}
+  - {id: priority_4_q, type: gain, params: {gain: 0.261534}, at: [12416, 3568]}
+  - {id: priority_6, type: load, params: {}, at: [11968, 3456]}
+  - {id: priority_6_p, type: gain, params: {gain: 0.9}, at: [11880, 3568]}
+  - {id: priority_6_q, type: gain, params: {gain: 0.43589}, at: [12064, 3568]}
+  # ---- feeder 4 (hardware feeder, powers as feeder 3 sees them: times 20): buses
+  - {id: bus_401, type: bus, params: {number: 401, type: pq, base_kv: 4.16, va: -60.0}, at: [12600, 2520]}
+  - {id: bus_402, type: bus, params: {number: 402, type: pq, base_kv: 0.48, va: -60.0}, at: [12600, 2944]}
+  - {id: bus_403, type: bus, params: {number: 403, type: pq, base_kv: 0.48, va: -60.0}, at: [12960, 3360]}
+  - {id: bus_404, type: bus, params: {number: 404, type: pq, base_kv: 0.48, va: -60.0}, at: [14040, 3360]}
+  - {id: bus_405, type: bus, params: {number: 405, type: pq, base_kv: 0.48, va: -60.0}, at: [14400, 3360]}
+  - {id: bus_406, type: bus, params: {number: 406, type: pv, base_kv: 0.48, va: -60.0}, at: [14760, 3360]}
+  - {id: bus_407, type: bus, params: {number: 407, type: pq, base_kv: 0.48, va: -60.0}, at: [15480, 3360]}
+  - {id: bus_408, type: bus, params: {number: 408, type: pq, base_kv: 0.48, va: -60.0}, at: [16200, 3360]}
+  - {id: bus_409, type: bus, params: {number: 409, type: pq, base_kv: 0.208, va: -90.0}, at: [12960, 3776]}
+  - {id: bus_410, type: bus, params: {number: 410, type: pq, base_kv: 0.208, va: -90.0}, at: [13320, 4200]}
+  - {id: bus_411, type: bus, params: {number: 411, type: pq, base_kv: 0.208, va: -90.0}, at: [13680, 4200]}
+  # ---- feeder 4 (hardware feeder, powers as feeder 3 sees them: times 20): cables, transformers and breakers
+  - {id: xf_302_401, type: transformer, params: {r: 0.1722761863, x: 1.13702283, shift: 30.0, rate: 5.0}, at: [12600, 2200]}
+  - {id: cb_310, type: breaker, params: {on: xf_302_401}, at: [12784, 2200]}
+  - {id: line_401_402, type: line, params: {r: 1.487038352, x: 2.315636837, b: 1.00542816e-05, rate: 3.66}, at: [12600, 2624]}
+  - {id: cb_401, type: breaker, params: {on: line_401_402}, at: [12784, 2624]}
+  - {id: line_402_403, type: line, params: {r: 2.207129893, x: 1.701586174, b: 5.389242764e-06}, at: [12960, 3040]}
+  - {id: cb_409, type: breaker, params: {on: line_402_403}, at: [13136, 3040]}
+  - {id: line_402_404, type: line, params: {r: 0.004956794508, x: 0.007718789457, b: 3.3514272e-08}, at: [14040, 3040]}
+  - {id: cb_407, type: breaker, params: {on: line_402_404}, at: [14224, 3040]}
+  - {id: line_402_405, type: line, params: {r: 0.004956794508, x: 0.007718789457, b: 3.3514272e-08}, at: [14400, 3040]}
+  - {id: cb_408, type: breaker, params: {on: line_402_405}, at: [14576, 3040]}
+  - {id: line_402_406, type: line, params: {r: 0.004956794508, x: 0.007718789457, b: 3.3514272e-08}, at: [14760, 3040]}
+  - {id: cb_451, type: breaker, params: {on: line_402_406}, at: [14944, 3040]}
+  - {id: cb_451_close, type: input, params: {tag: cb_451.close, kind: binary, default: 1}, at: [14944, 3128]}
+  - {id: o_cb_451_close, type: output, params: {tag: cb_451.close, kind: binary}, at: [14944, 3216]}
+  - {id: line_402_407, type: line, params: {r: 0.004956794508, x: 0.007718789457, b: 3.3514272e-08}, at: [15480, 3040]}
+  - {id: cb_452, type: breaker, params: {on: line_402_407}, at: [15664, 3040]}
+  - {id: cb_452_close, type: input, params: {tag: cb_452.close, kind: binary, default: 1}, at: [15664, 3128]}
+  - {id: o_cb_452_close, type: output, params: {tag: cb_452.close, kind: binary}, at: [15664, 3216]}
+  - {id: line_402_408, type: line, params: {r: 0.004956794508, x: 0.007718789457, b: 3.3514272e-08}, at: [16200, 3040]}
+  - {id: cb_453, type: breaker, params: {on: line_402_408}, at: [16384, 3040]}
+  - {id: cb_453_close, type: input, params: {tag: cb_453.close, kind: binary, default: 1}, at: [16384, 3128]}
+  - {id: o_cb_453_close, type: output, params: {tag: cb_453.close, kind: binary}, at: [16384, 3216]}
+  - {id: xf_403_409, type: transformer, params: {r: 1.196618956, x: 5.624109092, shift: 30.0, rate: 1.0}, at: [12960, 3456]}
+  - {id: line_409_410, type: line, params: {r: 0.004956794508, x: 0.007718789457, b: 3.3514272e-08}, at: [13320, 3880]}
+  - {id: cb_411, type: breaker, params: {on: line_409_410}, at: [13504, 3880]}
+  - {id: line_409_411, type: line, params: {r: 0.004956794508, x: 0.007718789457, b: 3.3514272e-08}, at: [13680, 3880]}
+  - {id: cb_412, type: breaker, params: {on: line_409_411}, at: [13856, 3880]}
+  # ---- feeder 4 (hardware feeder, powers as feeder 3 sees them: times 20): loads: rating (MW, Mvar) at power factor 0.9, times the load factor of the feeder
+  - {id: feeder4_load, type: input, params: {tag: feeder4.load_factor, kind: analog, default: 0.75, min: 0.0, max: 1.2}, at: [12600, 2312]}
+  - {id: o_feeder4_load, type: output, params: {tag: feeder4.load_factor}, at: [12600, 2408]}
+  - {id: critical_7_9, type: load, params: {}, at: [12688, 3040]}
+  - {id: critical_7_9_p, type: gain, params: {gain: 0.504}, at: [12600, 3152]}
+  - {id: critical_7_9_q, type: gain, params: {gain: 0.244098}, at: [12784, 3152]}
+  - {id: critical_8, type: load, params: {}, at: [13048, 3880]}
+  - {id: critical_8_p, type: gain, params: {gain: 0.36}, at: [12960, 3992]}
+  - {id: critical_8_q, type: gain, params: {gain: 0.174356}, at: [13136, 3992]}
+  - {id: interruptible_7, type: load, params: {}, at: [14488, 3456]}
+  - {id: interruptible_7_p, type: gain, params: {gain: 0.54}, at: [14400, 3568]}
+  - {id: interruptible_7_q, type: gain, params: {gain: 0.261534}, at: [14576, 3568]}
+  - {id: interruptible_8, type: load, params: {}, at: [13768, 4304]}
+  - {id: interruptible_8_p, type: gain, params: {gain: 0.36}, at: [13680, 4408]}
+  - {id: interruptible_8_q, type: gain, params: {gain: 0.174356}, at: [13856, 4408]}
+  - {id: priority_7, type: load, params: {}, at: [14128, 3456]}
+  - {id: priority_7_p, type: gain, params: {gain: 0.18}, at: [14040, 3568]}
+  - {id: priority_7_q, type: gain, params: {gain: 0.087178}, at: [14224, 3568]}
+  - {id: priority_8, type: load, params: {}, at: [13408, 4304]}
+  - {id: priority_8_p, type: gain, params: {gain: 0.18}, at: [13320, 4408]}
+  - {id: priority_8_q, type: gain, params: {gain: 0.087178}, at: [13504, 4408]}
+  # ---- utility source: a stiff grid (inertia and droop chosen so that it holds 60 Hz)
+  - {id: grid, type: generator, params: {pg: 8.0, vg: 1.0, pmin: -1000.0, pmax: 1000.0, qmin: -1000.0, qmax: 1000.0, h_s: 5000.0}, at: [-1104, 0]}
+  - {id: grid_set, type: constant, params: {value: 8.0}, at: [-1104, 112]}
+  - {id: grid_gov, type: governor, params: {r: 0.05, tg: 0.5, rating_mw: 10000.0, p_min: -10000.0, p_max: 10000.0}, at: [-1104, 224]}
+  - {id: system, type: system_frequency, params: {f0: 60.0, base_mva: 10.0, d: 0.5}, at: [-704, 0]}
+  # ---- gensets: diesel 4 MVA, gas CHP 3.5 MVA, feeder 4 diesel 80 kVA (times 20)
+  - {id: gen1, type: generator, params: {pg: 1.5, vg: 1.0, pmin: 0.0, pmax: 4.0, qmin: -2.4, qmax: 2.4, h_s: 0.6}, at: [3240, 3040]}
+  - {id: gen1_gov, type: governor, params: {r: 0.05, tg: 0.5, rating_mw: 4.0, p_min: 0.0, p_max: 4.0}, at: [3240, 3152]}
+  - {id: gen1_set, type: input, params: {tag: gen1.p_set, kind: analog, default: 1.5, min: 0.0, max: 4.0}, at: [3240, 3264]}
+  - {id: o_gen1_set, type: output, params: {tag: gen1.p_set}, at: [3440, 3152]}
+  - {id: o_gen1_p, type: output, params: {tag: gen1.p}, at: [3440, 3264]}
+  - {id: o_gen1_q, type: output, params: {tag: gen1.q}, at: [3440, 3368]}
+  - {id: o_gen1_hz, type: output, params: {tag: gen1.hz}, at: [3440, 3480]}
+  - {id: chp, type: generator, params: {pg: 2.0, vg: 1.0, pmin: 0.0, pmax: 3.5, qmin: -2.1, qmax: 2.1, h_s: 0.525}, at: [10440, 3040]}
+  - {id: chp_gov, type: governor, params: {r: 0.05, tg: 0.5, rating_mw: 3.5, p_min: 0.0, p_max: 3.5}, at: [10440, 3152]}
+  - {id: chp_set, type: input, params: {tag: chp.p_set, kind: analog, default: 2.0, min: 0.0, max: 3.5}, at: [10440, 3264]}
+  - {id: o_chp_set, type: output, params: {tag: chp.p_set}, at: [10640, 3152]}
+  - {id: o_chp_p, type: output, params: {tag: chp.p}, at: [10640, 3264]}
+  - {id: o_chp_q, type: output, params: {tag: chp.q}, at: [10640, 3368]}
+  - {id: o_chp_hz, type: output, params: {tag: chp.hz}, at: [10640, 3480]}
+  - {id: gen3, type: generator, params: {pg: 0.5, vg: 1.0, pmin: 0.0, pmax: 1.6, qmin: -0.96, qmax: 0.96, h_s: 0.24}, at: [14760, 3456]}
+  - {id: gen3_gov, type: governor, params: {r: 0.05, tg: 0.5, rating_mw: 1.6, p_min: 0.0, p_max: 1.6}, at: [14760, 3568]}
+  - {id: gen3_set, type: input, params: {tag: gen3.p_set, kind: analog, default: 0.5, min: 0.0, max: 1.6}, at: [14760, 3680]}
+  - {id: o_gen3_set, type: output, params: {tag: gen3.p_set}, at: [14960, 3568]}
+  - {id: o_gen3_p, type: output, params: {tag: gen3.p}, at: [14960, 3680]}
+  - {id: o_gen3_q, type: output, params: {tag: gen3.q}, at: [14960, 3792]}
+  - {id: o_gen3_hz, type: output, params: {tag: gen3.hz}, at: [14960, 3904]}
+  # ---- batteries: 3 MVA / 600 kWh grid forming on feeder 2, 250 kVA / 600 kWh (times 20) grid following on feeder 4
+  - {id: ess1_bat, type: battery, params: {e_mwh: 0.6, p_dis_max_mw: 3.0, p_chg_max_mw: 3.0, eta_rt: 0.9, soc_init: 1.0}, at: [7920, 3568]}
+  - {id: ess1, type: inverter, params: {mbase: 3.0, mode: forming, h_v: 2.0, droop: 0.05, v_set: 1.0, tg: 0.2}, at: [7920, 3456]}
+  - {id: ess1_neg, type: gain, params: {gain: -1.0}, at: [7920, 3680]}
+  - {id: ess1_set, type: input, params: {tag: ess1.p_set, kind: analog, default: 0.0, min: -3.0, max: 3.0}, at: [7920, 3792]}
+  - {id: o_ess1_set, type: output, params: {tag: ess1.p_set}, at: [8120, 3568]}
+  - {id: o_ess1_p, type: output, params: {tag: ess1.p}, at: [8120, 3680]}
+  - {id: o_ess1_q, type: output, params: {tag: ess1.q}, at: [8120, 3792]}
+  - {id: o_ess1_hz, type: output, params: {tag: ess1.hz}, at: [8120, 3904]}
+  - {id: o_ess1_status, type: output, params: {tag: ess1.status}, at: [8120, 4008]}
+  - {id: o_ess1_soc, type: output, params: {tag: ess1.soc}, at: [8320, 3568]}
+  - {id: ess2_bat, type: battery, params: {e_mwh: 12.0, p_dis_max_mw: 5.0, p_chg_max_mw: 5.0, eta_rt: 0.9, soc_init: 1.0}, at: [15480, 3568]}
+  - {id: ess2, type: inverter, params: {mbase: 5.0, tg: 0.2, fw_db_hz: 0.036, fw_k: 0.05, uf_db_hz: 0.036, uf_k: 0.05}, at: [15480, 3456]}
+  - {id: ess2_neg, type: gain, params: {gain: -1.0}, at: [15480, 3680]}
+  - {id: ess2_set, type: input, params: {tag: ess2.p_set, kind: analog, default: 0.0, min: -5.0, max: 5.0}, at: [15480, 3792]}
+  - {id: o_ess2_set, type: output, params: {tag: ess2.p_set}, at: [15680, 3568]}
+  - {id: o_ess2_p, type: output, params: {tag: ess2.p}, at: [15680, 3680]}
+  - {id: o_ess2_q, type: output, params: {tag: ess2.q}, at: [15680, 3792]}
+  - {id: o_ess2_hz, type: output, params: {tag: ess2.hz}, at: [15680, 3904]}
+  - {id: o_ess2_status, type: output, params: {tag: ess2.status}, at: [15680, 4008]}
+  - {id: o_ess2_soc, type: output, params: {tag: ess2.soc}, at: [15880, 3568]}
+  - {id: ess2_qset, type: input, params: {tag: ess2.q_set, kind: analog, default: 0.0, min: -5.0, max: 5.0}, at: [15480, 3904]}
+  - {id: o_ess2_qset, type: output, params: {tag: ess2.q_set}, at: [15880, 3680]}
+  # ---- solar: 5 MVA on feeder 2, 100 kVA (times 20) on feeder 4, one irradiance for both
+  - {id: irradiance, type: input, params: {tag: pv.irradiance, kind: analog, default: 600.0, min: 0.0, max: 1400.0}, at: [-704, 328]}
+  - {id: o_irradiance, type: output, params: {tag: pv.irradiance}, at: [-496, 328]}
+  - {id: pv1_array, type: pv, params: {kwp: 5000.0}, at: [5400, 3568]}
+  - {id: pv1, type: inverter, params: {mbase: 5.0, tg: 0.2, fw_db_hz: 0.036, fw_k: 0.05}, at: [5400, 3456]}
+  - {id: pv1_set, type: input, params: {tag: pv1.p_set, kind: analog, default: 5.0, min: 0.0, max: 5.0}, at: [5400, 3680]}
+  - {id: o_pv1_set, type: output, params: {tag: pv1.p_set}, at: [5600, 3568]}
+  - {id: o_pv1_p, type: output, params: {tag: pv1.p}, at: [5600, 3680]}
+  - {id: o_pv1_q, type: output, params: {tag: pv1.q}, at: [5600, 3792]}
+  - {id: o_pv1_p_avail, type: output, params: {tag: pv1.p_avail}, at: [5600, 3904]}
+  - {id: o_pv1_status, type: output, params: {tag: pv1.status}, at: [5600, 4008]}
+  - {id: pv2_array, type: pv, params: {kwp: 2000.0}, at: [16200, 3568]}
+  - {id: pv2, type: inverter, params: {mbase: 2.0, tg: 0.2, fw_db_hz: 0.036, fw_k: 0.05}, at: [16200, 3456]}
+  - {id: pv2_set, type: input, params: {tag: pv2.p_set, kind: analog, default: 2.0, min: 0.0, max: 2.0}, at: [16200, 3680]}
+  - {id: o_pv2_set, type: output, params: {tag: pv2.p_set}, at: [16400, 3568]}
+  - {id: o_pv2_p, type: output, params: {tag: pv2.p}, at: [16400, 3680]}
+  - {id: o_pv2_q, type: output, params: {tag: pv2.q}, at: [16400, 3792]}
+  - {id: o_pv2_p_avail, type: output, params: {tag: pv2.p_avail}, at: [16400, 3904]}
+  - {id: o_pv2_status, type: output, params: {tag: pv2.status}, at: [16400, 4008]}
+  - {id: o_system_hz, type: output, params: {tag: system.hz}, at: [-704, 112]}
+wires:
+  - {from: bus_1.t, to: line_1_2.a}
+  - {from: line_1_2.b, to: bus_2.t}
+  - {from: bus_2.t, to: line_2_3.a}
+  - {from: line_2_3.b, to: bus_3.t}
+  - {from: bus_2.t, to: line_2_4.a}
+  - {from: line_2_4.b, to: bus_4.t}
+  - {from: bus_2.t, to: line_2_5.a}
+  - {from: line_2_5.b, to: bus_5.t}
+  - {from: bus_3.t, to: xf_3_6.a}
+  - {from: xf_3_6.b, to: bus_6.t}
+  - {from: bus_4.t, to: xf_4_7.a}
+  - {from: xf_4_7.b, to: bus_7.t}
+  - {from: bus_5.t, to: xf_5_8.a}
+  - {from: xf_5_8.b, to: bus_8.t}
+  - {from: bus_6.t, to: line_6_101.a}
+  - {from: line_6_101.b, to: bus_101.t}
+  - {from: bus_101.t, to: line_101_102.a}
+  - {from: line_101_102.b, to: bus_102.t}
+  - {from: cb_100_close.out, to: o_cb_100_close.in}
+  - {from: cb_100_close.out, to: cb_100.closed}
+  - {from: bus_102.t, to: line_102_103.a}
+  - {from: line_102_103.b, to: bus_103.t}
+  - {from: bus_102.t, to: line_102_104.a}
+  - {from: line_102_104.b, to: bus_104.t}
+  - {from: bus_102.t, to: line_102_105.a}
+  - {from: line_102_105.b, to: bus_105.t}
+  - {from: bus_103.t, to: xf_103_106.a}
+  - {from: xf_103_106.b, to: bus_106.t}
+  - {from: bus_103.t, to: xf_103_107.a}
+  - {from: xf_103_107.b, to: bus_107.t}
+  - {from: bus_104.t, to: xf_104_108.a}
+  - {from: xf_104_108.b, to: bus_108.t}
+  - {from: bus_104.t, to: line_104_109.a}
+  - {from: line_104_109.b, to: bus_109.t}
+  - {from: bus_105.t, to: line_105_110.a}
+  - {from: line_105_110.b, to: bus_110.t}
+  - {from: cb_151_close.out, to: o_cb_151_close.in}
+  - {from: cb_151_close.out, to: cb_151.closed}
+  - {from: bus_105.t, to: line_105_111.a}
+  - {from: line_105_111.b, to: bus_111.t}
+  - {from: bus_109.t, to: xf_109_112.a}
+  - {from: xf_109_112.b, to: bus_112.t}
+  - {from: bus_111.t, to: xf_111_113.a}
+  - {from: xf_111_113.b, to: bus_113.t}
+  - {from: bus_112.t, to: xf_112_114.a}
+  - {from: xf_112_114.b, to: bus_114.t}
+  - {from: bus_112.t, to: xf_112_115.a}
+  - {from: xf_112_115.b, to: bus_115.t}
+  - {from: bus_115.t, to: line_115_116.a}
+  - {from: line_115_116.b, to: bus_116.t}
+  - {from: feeder1_load.out, to: o_feeder1_load.in}
+  - {from: feeder1_load.out, to: critical_1_p.in}
+  - {from: critical_1_p.out, to: critical_1.p}
+  - {from: feeder1_load.out, to: critical_1_q.in}
+  - {from: critical_1_q.out, to: critical_1.q}
+  - {from: critical_1.t, to: bus_106.t}
+  - {from: feeder1_load.out, to: critical_2_p.in}
+  - {from: critical_2_p.out, to: critical_2.p}
+  - {from: feeder1_load.out, to: critical_2_q.in}
+  - {from: critical_2_q.out, to: critical_2.q}
+  - {from: critical_2.t, to: bus_114.t}
+  - {from: feeder1_load.out, to: interruptible_1_p.in}
+  - {from: interruptible_1_p.out, to: interruptible_1.p}
+  - {from: feeder1_load.out, to: interruptible_1_q.in}
+  - {from: interruptible_1_q.out, to: interruptible_1.q}
+  - {from: interruptible_1.t, to: bus_107.t}
+  - {from: feeder1_load.out, to: interruptible_2_p.in}
+  - {from: interruptible_2_p.out, to: interruptible_2.p}
+  - {from: feeder1_load.out, to: interruptible_2_q.in}
+  - {from: interruptible_2_q.out, to: interruptible_2.q}
+  - {from: interruptible_2.t, to: bus_108.t}
+  - {from: motor_1_on.out, to: o_motor_1_on.in}
+  - {from: motor_1_on.out, to: motor_1_p.in}
+  - {from: motor_1_p.out, to: motor_1.p}
+  - {from: motor_1_on.out, to: motor_1_q.in}
+  - {from: motor_1_q.out, to: motor_1.q}
+  - {from: motor_1.t, to: bus_115.t}
+  - {from: feeder1_load.out, to: priority_1_p.in}
+  - {from: priority_1_p.out, to: priority_1.p}
+  - {from: feeder1_load.out, to: priority_1_q.in}
+  - {from: priority_1_q.out, to: priority_1.q}
+  - {from: priority_1.t, to: bus_116.t}
+  - {from: bus_7.t, to: line_7_201.a}
+  - {from: line_7_201.b, to: bus_201.t}
+  - {from: bus_201.t, to: line_201_202.a}
+  - {from: line_201_202.b, to: bus_202.t}
+  - {from: cb_200_close.out, to: o_cb_200_close.in}
+  - {from: cb_200_close.out, to: cb_200.closed}
+  - {from: bus_202.t, to: line_202_203.a}
+  - {from: line_202_203.b, to: bus_203.t}
+  - {from: bus_202.t, to: line_202_204.a}
+  - {from: line_202_204.b, to: bus_204.t}
+  - {from: bus_104.t, to: tie_104_205.a}
+  - {from: tie_104_205.b, to: bus_205.t}
+  - {from: cb_108_close.out, to: o_cb_108_close.in}
+  - {from: cb_108_close.out, to: cb_108.closed}
+  - {from: bus_202.t, to: line_202_205.a}
+  - {from: line_202_205.b, to: bus_205.t}
+  - {from: bus_203.t, to: xf_203_206.a}
+  - {from: xf_203_206.b, to: bus_206.t}
+  - {from: bus_106.t, to: tie_106_207.a}
+  - {from: tie_106_207.b, to: bus_207.t}
+  - {from: cb_109_close.out, to: o_cb_109_close.in}
+  - {from: cb_109_close.out, to: cb_109.closed}
+  - {from: bus_203.t, to: xf_203_207.a}
+  - {from: xf_203_207.b, to: bus_207.t}
+  - {from: bus_203.t, to: xf_203_208.a}
+  - {from: xf_203_208.b, to: bus_208.t}
+  - {from: bus_204.t, to: xf_204_209.a}
+  - {from: xf_204_209.b, to: bus_209.t}
+  - {from: bus_204.t, to: xf_204_210.a}
+  - {from: xf_204_210.b, to: bus_210.t}
+  - {from: bus_205.t, to: xf_205_211.a}
+  - {from: xf_205_211.b, to: bus_211.t}
+  - {from: bus_212.t, to: tie_212_112.a}
+  - {from: tie_212_112.b, to: bus_112.t}
+  - {from: cb_111_close.out, to: o_cb_111_close.in}
+  - {from: cb_111_close.out, to: cb_111.closed}
+  - {from: bus_205.t, to: xf_205_212.a}
+  - {from: xf_205_212.b, to: bus_212.t}
+  - {from: bus_205.t, to: xf_205_213.a}
+  - {from: xf_205_213.b, to: bus_213.t}
+  - {from: bus_206.t, to: line_206_214.a}
+  - {from: line_206_214.b, to: bus_214.t}
+  - {from: bus_207.t, to: line_207_215.a}
+  - {from: line_207_215.b, to: bus_215.t}
+  - {from: bus_208.t, to: line_208_216.a}
+  - {from: line_208_216.b, to: bus_216.t}
+  - {from: cb_252_close.out, to: o_cb_252_close.in}
+  - {from: cb_252_close.out, to: cb_252.closed}
+  - {from: bus_210.t, to: line_210_217.a}
+  - {from: line_210_217.b, to: bus_217.t}
+  - {from: bus_211.t, to: line_211_218.a}
+  - {from: line_211_218.b, to: bus_218.t}
+  - {from: cb_251_close.out, to: o_cb_251_close.in}
+  - {from: cb_251_close.out, to: cb_251.closed}
+  - {from: bus_212.t, to: xf_212_219.a}
+  - {from: xf_212_219.b, to: bus_219.t}
+  - {from: bus_212.t, to: xf_212_220.a}
+  - {from: xf_212_220.b, to: bus_220.t}
+  - {from: feeder2_load.out, to: o_feeder2_load.in}
+  - {from: feeder2_load.out, to: critical_3_p.in}
+  - {from: critical_3_p.out, to: critical_3.p}
+  - {from: feeder2_load.out, to: critical_3_q.in}
+  - {from: critical_3_q.out, to: critical_3.q}
+  - {from: critical_3.t, to: bus_211.t}
+  - {from: feeder2_load.out, to: critical_4_p.in}
+  - {from: critical_4_p.out, to: critical_4.p}
+  - {from: feeder2_load.out, to: critical_4_q.in}
+  - {from: critical_4_q.out, to: critical_4.q}
+  - {from: critical_4.t, to: bus_209.t}
+  - {from: feeder2_load.out, to: interruptible_3_p.in}
+  - {from: interruptible_3_p.out, to: interruptible_3.p}
+  - {from: feeder2_load.out, to: interruptible_3_q.in}
+  - {from: interruptible_3_q.out, to: interruptible_3.q}
+  - {from: interruptible_3.t, to: bus_213.t}
+  - {from: feeder2_load.out, to: interruptible_4_p.in}
+  - {from: interruptible_4_p.out, to: interruptible_4.p}
+  - {from: feeder2_load.out, to: interruptible_4_q.in}
+  - {from: interruptible_4_q.out, to: interruptible_4.q}
+  - {from: interruptible_4.t, to: bus_219.t}
+  - {from: feeder2_load.out, to: interruptible_5_p.in}
+  - {from: interruptible_5_p.out, to: interruptible_5.p}
+  - {from: feeder2_load.out, to: interruptible_5_q.in}
+  - {from: interruptible_5_q.out, to: interruptible_5.q}
+  - {from: interruptible_5.t, to: bus_214.t}
+  - {from: feeder2_load.out, to: priority_2_p.in}
+  - {from: priority_2_p.out, to: priority_2.p}
+  - {from: feeder2_load.out, to: priority_2_q.in}
+  - {from: priority_2_q.out, to: priority_2.q}
+  - {from: priority_2.t, to: bus_215.t}
+  - {from: feeder2_load.out, to: priority_3_p.in}
+  - {from: priority_3_p.out, to: priority_3.p}
+  - {from: feeder2_load.out, to: priority_3_q.in}
+  - {from: priority_3_q.out, to: priority_3.q}
+  - {from: priority_3.t, to: bus_220.t}
+  - {from: feeder2_load.out, to: priority_5_p.in}
+  - {from: priority_5_p.out, to: priority_5.p}
+  - {from: feeder2_load.out, to: priority_5_q.in}
+  - {from: priority_5_q.out, to: priority_5.q}
+  - {from: priority_5.t, to: bus_217.t}
+  - {from: bus_8.t, to: line_8_301.a}
+  - {from: line_8_301.b, to: bus_301.t}
+  - {from: bus_301.t, to: line_301_302.a}
+  - {from: line_301_302.b, to: bus_302.t}
+  - {from: cb_300_close.out, to: o_cb_300_close.in}
+  - {from: cb_300_close.out, to: cb_300.closed}
+  - {from: bus_302.t, to: line_302_303.a}
+  - {from: line_302_303.b, to: bus_303.t}
+  - {from: bus_302.t, to: line_302_304.a}
+  - {from: line_302_304.b, to: bus_304.t}
+  - {from: bus_302.t, to: line_302_305.a}
+  - {from: line_302_305.b, to: bus_305.t}
+  - {from: bus_302.t, to: line_302_306.a}
+  - {from: line_302_306.b, to: bus_306.t}
+  - {from: bus_210.t, to: tie_210_307.a}
+  - {from: tie_210_307.b, to: bus_307.t}
+  - {from: cb_216_close.out, to: o_cb_216_close.in}
+  - {from: cb_216_close.out, to: cb_216.closed}
+  - {from: bus_303.t, to: xf_303_307.a}
+  - {from: xf_303_307.b, to: bus_307.t}
+  - {from: bus_303.t, to: line_303_308.a}
+  - {from: line_303_308.b, to: bus_308.t}
+  - {from: bus_304.t, to: xf_304_309.a}
+  - {from: xf_304_309.b, to: bus_309.t}
+  - {from: bus_304.t, to: line_304_310.a}
+  - {from: line_304_310.b, to: bus_310.t}
+  - {from: cb_351_close.out, to: o_cb_351_close.in}
+  - {from: cb_351_close.out, to: cb_351.closed}
+  - {from: bus_311.t, to: tie_311_113.a}
+  - {from: tie_311_113.b, to: bus_113.t}
+  - {from: cb_113_close.out, to: o_cb_113_close.in}
+  - {from: cb_113_close.out, to: cb_113.closed}
+  - {from: bus_305.t, to: xf_305_311.a}
+  - {from: xf_305_311.b, to: bus_311.t}
+  - {from: bus_206.t, to: tie_206_312.a}
+  - {from: tie_206_312.b, to: bus_312.t}
+  - {from: cb_213_close.out, to: o_cb_213_close.in}
+  - {from: cb_213_close.out, to: cb_213.closed}
+  - {from: bus_306.t, to: xf_306_312.a}
+  - {from: xf_306_312.b, to: bus_312.t}
+  - {from: bus_209.t, to: tie_209_313.a}
+  - {from: tie_209_313.b, to: bus_313.t}
+  - {from: cb_217_close.out, to: o_cb_217_close.in}
+  - {from: cb_217_close.out, to: cb_217.closed}
+  - {from: bus_308.t, to: xf_308_313.a}
+  - {from: xf_308_313.b, to: bus_313.t}
+  - {from: bus_311.t, to: line_311_314.a}
+  - {from: line_311_314.b, to: bus_314.t}
+  - {from: bus_312.t, to: line_312_315.a}
+  - {from: line_312_315.b, to: bus_315.t}
+  - {from: bus_313.t, to: line_313_316.a}
+  - {from: line_313_316.b, to: bus_316.t}
+  - {from: feeder3_load.out, to: o_feeder3_load.in}
+  - {from: feeder3_load.out, to: critical_5_p.in}
+  - {from: critical_5_p.out, to: critical_5.p}
+  - {from: feeder3_load.out, to: critical_5_q.in}
+  - {from: critical_5_q.out, to: critical_5.q}
+  - {from: critical_5.t, to: bus_307.t}
+  - {from: feeder3_load.out, to: critical_6_p.in}
+  - {from: critical_6_p.out, to: critical_6.p}
+  - {from: feeder3_load.out, to: critical_6_q.in}
+  - {from: critical_6_q.out, to: critical_6.q}
+  - {from: critical_6.t, to: bus_309.t}
+  - {from: feeder3_load.out, to: interruptible_6_p.in}
+  - {from: interruptible_6_p.out, to: interruptible_6.p}
+  - {from: feeder3_load.out, to: interruptible_6_q.in}
+  - {from: interruptible_6_q.out, to: interruptible_6.q}
+  - {from: interruptible_6.t, to: bus_316.t}
+  - {from: motor_2_on.out, to: o_motor_2_on.in}
+  - {from: motor_2_on.out, to: motor_2_p.in}
+  - {from: motor_2_p.out, to: motor_2.p}
+  - {from: motor_2_on.out, to: motor_2_q.in}
+  - {from: motor_2_q.out, to: motor_2.q}
+  - {from: motor_2.t, to: bus_311.t}
+  - {from: feeder3_load.out, to: priority_4_p.in}
+  - {from: priority_4_p.out, to: priority_4.p}
+  - {from: feeder3_load.out, to: priority_4_q.in}
+  - {from: priority_4_q.out, to: priority_4.q}
+  - {from: priority_4.t, to: bus_315.t}
+  - {from: feeder3_load.out, to: priority_6_p.in}
+  - {from: priority_6_p.out, to: priority_6.p}
+  - {from: feeder3_load.out, to: priority_6_q.in}
+  - {from: priority_6_q.out, to: priority_6.q}
+  - {from: priority_6.t, to: bus_314.t}
+  - {from: bus_302.t, to: xf_302_401.a}
+  - {from: xf_302_401.b, to: bus_401.t}
+  - {from: bus_401.t, to: line_401_402.a}
+  - {from: line_401_402.b, to: bus_402.t}
+  - {from: bus_402.t, to: line_402_403.a}
+  - {from: line_402_403.b, to: bus_403.t}
+  - {from: bus_402.t, to: line_402_404.a}
+  - {from: line_402_404.b, to: bus_404.t}
+  - {from: bus_402.t, to: line_402_405.a}
+  - {from: line_402_405.b, to: bus_405.t}
+  - {from: bus_402.t, to: line_402_406.a}
+  - {from: line_402_406.b, to: bus_406.t}
+  - {from: cb_451_close.out, to: o_cb_451_close.in}
+  - {from: cb_451_close.out, to: cb_451.closed}
+  - {from: bus_402.t, to: line_402_407.a}
+  - {from: line_402_407.b, to: bus_407.t}
+  - {from: cb_452_close.out, to: o_cb_452_close.in}
+  - {from: cb_452_close.out, to: cb_452.closed}
+  - {from: bus_402.t, to: line_402_408.a}
+  - {from: line_402_408.b, to: bus_408.t}
+  - {from: cb_453_close.out, to: o_cb_453_close.in}
+  - {from: cb_453_close.out, to: cb_453.closed}
+  - {from: bus_403.t, to: xf_403_409.a}
+  - {from: xf_403_409.b, to: bus_409.t}
+  - {from: bus_409.t, to: line_409_410.a}
+  - {from: line_409_410.b, to: bus_410.t}
+  - {from: bus_409.t, to: line_409_411.a}
+  - {from: line_409_411.b, to: bus_411.t}
+  - {from: feeder4_load.out, to: o_feeder4_load.in}
+  - {from: feeder4_load.out, to: critical_7_9_p.in}
+  - {from: critical_7_9_p.out, to: critical_7_9.p}
+  - {from: feeder4_load.out, to: critical_7_9_q.in}
+  - {from: critical_7_9_q.out, to: critical_7_9.q}
+  - {from: critical_7_9.t, to: bus_402.t}
+  - {from: feeder4_load.out, to: critical_8_p.in}
+  - {from: critical_8_p.out, to: critical_8.p}
+  - {from: feeder4_load.out, to: critical_8_q.in}
+  - {from: critical_8_q.out, to: critical_8.q}
+  - {from: critical_8.t, to: bus_409.t}
+  - {from: feeder4_load.out, to: interruptible_7_p.in}
+  - {from: interruptible_7_p.out, to: interruptible_7.p}
+  - {from: feeder4_load.out, to: interruptible_7_q.in}
+  - {from: interruptible_7_q.out, to: interruptible_7.q}
+  - {from: interruptible_7.t, to: bus_405.t}
+  - {from: feeder4_load.out, to: interruptible_8_p.in}
+  - {from: interruptible_8_p.out, to: interruptible_8.p}
+  - {from: feeder4_load.out, to: interruptible_8_q.in}
+  - {from: interruptible_8_q.out, to: interruptible_8.q}
+  - {from: interruptible_8.t, to: bus_411.t}
+  - {from: feeder4_load.out, to: priority_7_p.in}
+  - {from: priority_7_p.out, to: priority_7.p}
+  - {from: feeder4_load.out, to: priority_7_q.in}
+  - {from: priority_7_q.out, to: priority_7.q}
+  - {from: priority_7.t, to: bus_404.t}
+  - {from: feeder4_load.out, to: priority_8_p.in}
+  - {from: priority_8_p.out, to: priority_8.p}
+  - {from: feeder4_load.out, to: priority_8_q.in}
+  - {from: priority_8_q.out, to: priority_8.q}
+  - {from: priority_8.t, to: bus_410.t}
+  - {from: grid.t, to: bus_1.t}
+  - {from: system.dw, to: grid_gov.dw}
+  - {from: grid_gov.pm, to: grid.p_set}
+  - {from: grid_set.out, to: grid_gov.p_set}
+  - {from: gen1.t, to: bus_110.t}
+  - {from: system.dw, to: gen1_gov.dw}
+  - {from: gen1_gov.pm, to: gen1.p_set}
+  - {from: gen1_set.out, to: o_gen1_set.in}
+  - {from: gen1_set.out, to: gen1_gov.p_set}
+  - {from: gen1.p, to: o_gen1_p.in}
+  - {from: gen1.q, to: o_gen1_q.in}
+  - {from: gen1.hz, to: o_gen1_hz.in}
+  - {from: chp.t, to: bus_310.t}
+  - {from: system.dw, to: chp_gov.dw}
+  - {from: chp_gov.pm, to: chp.p_set}
+  - {from: chp_set.out, to: o_chp_set.in}
+  - {from: chp_set.out, to: chp_gov.p_set}
+  - {from: chp.p, to: o_chp_p.in}
+  - {from: chp.q, to: o_chp_q.in}
+  - {from: chp.hz, to: o_chp_hz.in}
+  - {from: gen3.t, to: bus_406.t}
+  - {from: system.dw, to: gen3_gov.dw}
+  - {from: gen3_gov.pm, to: gen3.p_set}
+  - {from: gen3_set.out, to: o_gen3_set.in}
+  - {from: gen3_set.out, to: gen3_gov.p_set}
+  - {from: gen3.p, to: o_gen3_p.in}
+  - {from: gen3.q, to: o_gen3_q.in}
+  - {from: gen3.hz, to: o_gen3_hz.in}
+  - {from: ess1.t, to: bus_218.t}
+  - {from: ess1_set.out, to: o_ess1_set.in}
+  - {from: ess1_set.out, to: ess1.p_set}
+  - {from: ess1_bat.p_dis_avail, to: ess1.p_hi}
+  - {from: ess1_bat.p_chg_avail, to: ess1_neg.in}
+  - {from: ess1_neg.out, to: ess1.p_lo}
+  - {from: ess1.p, to: ess1_bat.p}
+  - {from: ess1.p, to: o_ess1_p.in}
+  - {from: ess1.q, to: o_ess1_q.in}
+  - {from: ess1.hz, to: o_ess1_hz.in}
+  - {from: ess1.status, to: o_ess1_status.in}
+  - {from: ess1_bat.soc, to: o_ess1_soc.in}
+  - {from: ess2.t, to: bus_407.t}
+  - {from: ess2_set.out, to: o_ess2_set.in}
+  - {from: ess2_set.out, to: ess2.p_set}
+  - {from: ess2_bat.p_dis_avail, to: ess2.p_hi}
+  - {from: ess2_bat.p_chg_avail, to: ess2_neg.in}
+  - {from: ess2_neg.out, to: ess2.p_lo}
+  - {from: ess2.p, to: ess2_bat.p}
+  - {from: ess2.p, to: o_ess2_p.in}
+  - {from: ess2.q, to: o_ess2_q.in}
+  - {from: ess2.hz, to: o_ess2_hz.in}
+  - {from: ess2.status, to: o_ess2_status.in}
+  - {from: ess2_bat.soc, to: o_ess2_soc.in}
+  - {from: ess2_qset.out, to: o_ess2_qset.in}
+  - {from: ess2_qset.out, to: ess2.q_set}
+  - {from: irradiance.out, to: o_irradiance.in}
+  - {from: irradiance.out, to: pv1_array.g}
+  - {from: pv1_array.p_dc, to: pv1.p_dc}
+  - {from: pv1.t, to: bus_216.t}
+  - {from: pv1_set.out, to: o_pv1_set.in}
+  - {from: pv1_set.out, to: pv1.p_set}
+  - {from: pv1.p, to: o_pv1_p.in}
+  - {from: pv1.q, to: o_pv1_q.in}
+  - {from: pv1.p_avail, to: o_pv1_p_avail.in}
+  - {from: pv1.status, to: o_pv1_status.in}
+  - {from: irradiance.out, to: pv2_array.g}
+  - {from: pv2_array.p_dc, to: pv2.p_dc}
+  - {from: pv2.t, to: bus_408.t}
+  - {from: pv2_set.out, to: o_pv2_set.in}
+  - {from: pv2_set.out, to: pv2.p_set}
+  - {from: pv2.p, to: o_pv2_p.in}
+  - {from: pv2.q, to: o_pv2_q.in}
+  - {from: pv2.p_avail, to: o_pv2_p_avail.in}
+  - {from: pv2.status, to: o_pv2_status.in}
+  - {from: system.hz, to: o_system_hz.in}

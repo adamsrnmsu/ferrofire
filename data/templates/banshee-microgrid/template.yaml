@@ -1,0 +1,27 @@
+name: banshee-microgrid
+title: Banshee microgrid (NREL GHOST)
+category: power
+form: diagram
+description: >-
+  The full microgrid of NREL's GHOST (Grid Hardware Open Source Testbed): Banshee feeders 1 to 4 behind a 115 kV utility,
+  71 buses, 63 breakers, 7 normally open ties between the feeders and 26 loads, with a 4 MVA diesel, a 3.5 MVA gas CHP, an
+  80 kVA diesel, two batteries and two solar plants. Open the three PCC breakers and it splits into three islands, each
+  with its own frequency; close a tie and two islands become one. Feeder 4 is GHOST's 480 V laboratory feeder, drawn as
+  feeder 3 sees it: its powers are times 20. Cables, transformers, load ratings, breakers and source ratings are GHOST's.
+  Inertia, droop, set points and inverter control modes are not in GHOST's files and are chosen here. Two more files come
+  with the model: the one ending in `-rtu.xml` serves the seven sources over Modbus/TCP (GHOST's register addresses, with our own
+  meaning for each register, because GHOST's sheets give none), and the one ending in `-test.yml` plays GHOST's 45 minute test
+  procedure with `ferrofire probe play`. This is a balanced power flow with droop frequency: there are no faults, relays or
+  automatic load shedding. In this file every impedance comes from GHOST's cable and transformer data, so its feeder 1 does not match
+  the `banshee-feeder1` template, whose MATPOWER case has the same layout and loads but larger cable and smaller transformer impedances.
+source:
+  citation: "NREL GHOST, https://www.osti.gov/biblio/code-11462; Simulink libraries, relay settings, cable data, Modbus sheets and test procedure from github.com/PowerSystemsHIL/EPHCC (master 2f0c93b); J. Salcedo et al., Banshee distribution network benchmark and prototyping platform for hardware-in-the-loop integration of microgrid and device controllers, The Journal of Engineering 2019 (NREL and MIT Lincoln Laboratory, open access)."
+  url: https://github.com/PowerSystemsHIL/EPHCC
+  licence: "MIT, Copyright 2018 Alliance for Sustainable Energy, LLC (GHOST) and Copyright (c) 2016 Massachusetts Institute of Technology (EPHCC); model: MIT (this repository)"
+try_first:
+  - "Write cb_100.close=0, cb_200.close=0 and cb_300.close=0 to leave the grid. The feeders become three islands: gen1.hz settles near 59.0, ess1.hz near 59.0 and chp.hz near 59.8. Now write cb_151.close=0 to lose the diesel. Feeder 1 has no other source, so bus-102.voltage goes to 0, until you close it again."
+  - "Before you open cb_151, write feeder1.load_factor=0.4, feeder2.load_factor=0.4 and cb_108.close=1, which ties feeder 1 to feeder 2. Then the battery (ess1.p) and the solar plant of feeder 2 keep feeder 1 alive without the diesel. At the full 0.75 the battery passes its 3 MVA and ess1.hz falls below 50."
+files:
+  - {from: banshee-microgrid.yaml, as: "{name}.yaml"}
+  - {from: banshee-microgrid-rtu.xml, as: "{name}-rtu.xml"}
+  - {from: banshee-microgrid-test.yml, as: "{name}-test.yml"}

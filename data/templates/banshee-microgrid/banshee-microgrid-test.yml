@@ -1,0 +1,110 @@
+# GHOST's 45 minute test procedure for the Banshee microgrid, as timed writes for `ferrofire probe play`. One step a minute.
+# From TestProcedure_detailed.xlsx (sheet v1) of github.com/PowerSystemsHIL/EPHCC, MIT, Copyright (c) 2016 Massachusetts
+# Institute of Technology. Left out: the faults (minutes 8, 10, 15, 26, 35, 37 and 44), prices, temperature and the commands
+# of the utility, which the model does not have. Minute 1 is named "Lose diesel" but still lists the diesel as on: here
+# it trips at minute 1. Minutes 3 h 45 to 4 h of the sheet only wait for the fuel to run out.
+# 0 min: start: grid closed, diesel on, irradiance 60 %, load 75 %, motor 2 on
+- at: 0
+  write: cb_100.close=1,cb_200.close=1,cb_300.close=1,cb_151.close=1,cb_252.close=1,pv.irradiance=600,feeder*.load_factor=0.75,motor_1.on=0,motor_2.on=1
+# 1 min: lose the diesel
+- at: 60
+  write: cb_151.close=0
+# 3 min: load 100 %, irradiance 30 %
+- at: 180
+  write: pv.irradiance=300,feeder*.load_factor=1
+# 5 min: restore the diesel
+- at: 300
+  write: cb_151.close=1
+# 6 min: irradiance 60 %, load 75 %
+- at: 360
+  write: pv.irradiance=600,feeder*.load_factor=0.75
+# 7 min: lose the solar plant
+- at: 420
+  write: cb_252.close=0
+# 9 min: restore the solar plant, load 50 %
+- at: 540
+  write: cb_252.close=1,feeder*.load_factor=0.5
+# 11 min: load 75 %
+- at: 660
+  write: feeder*.load_factor=0.75
+# 12 min: island: open the three PCC breakers
+- at: 720
+  write: cb_100.close=0,cb_200.close=0,cb_300.close=0
+# 13 min: load 100 %, irradiance 30 %. The feeder 2 battery passes its 3 MVA: the procedure expects a load shed here
+- at: 780
+  write: pv.irradiance=300,feeder*.load_factor=1
+# 14 min: lose the diesel: feeder 1 has no other source and goes dark
+- at: 840
+  write: cb_151.close=0,pv.irradiance=1000,feeder*.load_factor=0.75
+# 16 min: restore the diesel, feeder 1 comes back
+- at: 960
+  write: cb_151.close=1
+# 17 min: start motor 1
+- at: 1020
+  write: motor_1.on=1
+# 18 min: load 50 %, below the solar power
+- at: 1080
+  write: feeder*.load_factor=0.5
+# 19 min: irradiance 60 %
+- at: 1140
+  write: pv.irradiance=600
+# 20 min: load 75 %
+- at: 1200
+  write: feeder*.load_factor=0.75
+# 22 min: lose motor 2, load 100 %
+- at: 1320
+  write: feeder*.load_factor=1,motor_2.on=0
+# 23 min: irradiance 100 %
+- at: 1380
+  write: pv.irradiance=1000
+# 24 min: close the PCC breakers, load 75 %
+- at: 1440
+  write: cb_100.close=1,cb_200.close=1,cb_300.close=1,feeder*.load_factor=0.75
+# 25 min: load 100 %
+- at: 1500
+  write: feeder*.load_factor=1
+# 26 min: irradiance 30 %, load 50 %
+- at: 1560
+  write: pv.irradiance=300,feeder*.load_factor=0.5
+# 27 min: irradiance 60 %, load 75 %
+- at: 1620
+  write: pv.irradiance=600,feeder*.load_factor=0.75
+# 28 min: start motor 2
+- at: 1680
+  write: motor_2.on=1
+# 29 min: load 100 %
+- at: 1740
+  write: feeder*.load_factor=1
+# 31 min: irradiance 100 %
+- at: 1860
+  write: pv.irradiance=1000
+# 32 min: irradiance 30 %, load 50 %
+- at: 1920
+  write: pv.irradiance=300,feeder*.load_factor=0.5
+# 33 min: unplanned island
+- at: 1980
+  write: cb_100.close=0,cb_200.close=0,cb_300.close=0,pv.irradiance=600,feeder*.load_factor=0.75
+# 36 min: lose motor 1, load 100 %
+- at: 2160
+  write: feeder*.load_factor=1,motor_1.on=0
+# 37 min: irradiance 100 %
+- at: 2220
+  write: pv.irradiance=1000
+# 38 min: load 75 %
+- at: 2280
+  write: feeder*.load_factor=0.75
+# 39 min: start motor 1, irradiance 60 %, load 50 %
+- at: 2340
+  write: pv.irradiance=600,feeder*.load_factor=0.5,motor_1.on=1
+# 41 min: close the PCC breakers, irradiance 30 %, load 75 %
+- at: 2460
+  write: cb_100.close=1,cb_200.close=1,cb_300.close=1,pv.irradiance=300,feeder*.load_factor=0.75
+# 42 min: irradiance 60 %
+- at: 2520
+  write: pv.irradiance=600
+# 43 min: lose the solar plant, load 100 %
+- at: 2580
+  write: cb_252.close=0,feeder*.load_factor=1
+# 44 min: island: how long does it last?
+- at: 2640
+  write: cb_100.close=0,cb_200.close=0,cb_300.close=0,cb_252.close=1,feeder*.load_factor=0.75
