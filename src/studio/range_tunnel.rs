@@ -63,7 +63,9 @@ fn mm(namespace: &str, args: &[&str]) -> Result<(ExitStatus, String, String), St
     Ok((out.status, text(&out.stdout), text(&out.stderr)))
 }
 
-/// `mm -e` exits 0 when minimega refuses a command, so any text on stderr is a failure too.
+/// `mm -e` exits 0 when minimega refuses a command, so stderr has to be empty. Text there is not always a refusal: at log
+/// level `info` minimega logs each command to it, and in a cluster each host without the VM says it is not there. Then
+/// `cc tunnel list` tells whether the tunnel is open.
 fn tunnel(namespace: &str, t: &Target, port: u16) -> Result<Result<(), String>, String> {
     let (port, ip, dst) = (
         port.to_string(),
@@ -72,9 +74,8 @@ fn tunnel(namespace: &str, t: &Target, port: u16) -> Result<Result<(), String>, 
     );
     let args = ["cc", "tunnel", &t.vm, &port, &ip, &dst];
     let (status, _, err) = mm(namespace, &args)?;
-    let opened = status.success()
-        && (err.is_empty()
-            || only_not_found(&err, &t.vm) && listed(namespace, &t.vm, [&port, &ip, &dst])?);
+    let opened =
+        status.success() && (err.is_empty() || listed(namespace, &t.vm, [&port, &ip, &dst])?);
     Ok(match opened {
         true => Ok(()),
         false => Err(format!(
@@ -84,14 +85,7 @@ fn tunnel(namespace: &str, t: &Target, port: u16) -> Result<Result<(), String>, 
     })
 }
 
-/// In a cluster `cc tunnel` runs on every host of the namespace, and each host without the VM says it is not there.
-fn only_not_found(err: &str, vm: &str) -> bool {
-    let tail = format!("): vm not found: {vm}");
-    err.lines()
-        .all(|l| l.starts_with("Error (") && l.ends_with(&tail))
-}
-
-/// Whether `cc tunnel list` shows this tunnel, so the host of the VM opened it.
+/// Whether `cc tunnel list` shows this tunnel, so the host of the VM has it open.
 fn listed(namespace: &str, vm: &str, tunnel: [&str; 3]) -> Result<bool, String> {
     let (_, out, _) = mm(namespace, &["cc", "tunnel", "list", vm])?;
     Ok(out.lines().any(|l| {
