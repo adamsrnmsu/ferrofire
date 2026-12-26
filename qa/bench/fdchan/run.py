@@ -40,7 +40,7 @@ def out(*a):
 
 def build():
     sh("docker", "run", "--rm", "--platform", PLAT, *MNT, "-w", "/src", "-e", "CARGO_BUILD_JOBS=8", "-e", "CARGO_INCREMENTAL=0", IMG, "bash", "-c",
-       "CARGO_TARGET_DIR=/src/target-linux cargo build --release && cd qa/bench/fdchan && CARGO_TARGET_DIR=/src/target-linux/fdchan-build cargo build --release")
+       "CARGO_TARGET_DIR=/src/target-linux cargo build --release && cd qa/bench/fdchan && CARGO_TARGET_DIR=/src/target-linux/fdchan-build cargo build --release --locked")
 
 
 def cleanup():
