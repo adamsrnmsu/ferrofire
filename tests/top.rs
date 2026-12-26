@@ -5,7 +5,7 @@ use crate::common::group;
 use crate::common::ports;
 use ports::free_port;
 use std::process::{Child, Command, Output, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_ferrofire");
 const MODEL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models/waterway.yaml");
@@ -220,11 +220,22 @@ fn the_screen_draws_on_a_terminal_and_q_quits() {
         );
         (std::fs::File::from_raw_fd(m), OwnedFd::from_raw_fd(s))
     };
-    let f = std::env::temp_dir().join(format!("ff-top-pty-{}.csv", std::process::id()));
-    std::fs::write(&f, "cycle,t,pty.tag,pty.tag_stale\n1,0.000,42,0\n").unwrap();
+    // The screen sends only the cells that change. When "finished]" replaces the file name in the header, a letter that
+    // both have in the same column is not sent, so this short relative name must share none (macOS: "/var/folders/...").
+    // The row at 0.5 s makes the header change after the first draw, every time.
+    let (dir, f) = (
+        std::env::temp_dir(),
+        format!("top-pty-{}.csv", std::process::id()),
+    );
+    std::fs::write(
+        dir.join(&f),
+        "cycle,t,pty.tag,pty.tag_stale\n1,0.500,42,0\n",
+    )
+    .unwrap();
     let io = |fd: &OwnedFd| Stdio::from(fd.try_clone().unwrap());
     let mut child = Command::new(BIN)
-        .args(["top", "--replay", f.to_str().unwrap()])
+        .current_dir(dir)
+        .args(["top", "--replay", &f])
         .stdin(io(&slave))
         .stdout(io(&slave))
         .stderr(io(&slave))
@@ -232,25 +243,32 @@ fn the_screen_draws_on_a_terminal_and_q_quits() {
         .unwrap();
     drop(slave);
     let (mut seen, mut buf) = (String::new(), [0u8; 4096]);
-    while !seen.contains("finished]") {
-        // the terminal gets cursor moves between words
+    let end = Instant::now() + Duration::from_secs(20);
+    // The screen redraws all the time, and a full terminal blocks its writes: keep reading until it exits, with one time limit.
+    let (mut quit, mut exited) = (false, false);
+    while !exited && Instant::now() < end {
         let mut p = libc::pollfd {
             fd: std::os::fd::AsRawFd::as_raw_fd(&master),
             events: libc::POLLIN,
             revents: 0,
         };
-        assert_eq!(
-            unsafe { libc::poll(&mut p, 1, 10_000) },
-            1,
-            "screen stalled: {seen}"
-        );
-        let n = master.read(&mut buf).unwrap();
-        seen += &String::from_utf8_lossy(&buf[..n]);
+        if unsafe { libc::poll(&mut p, 1, 50) } == 1 {
+            // an error here is the closed terminal (EIO on Linux)
+            let n = master.read(&mut buf).unwrap_or(0);
+            seen += &String::from_utf8_lossy(&buf[..n]);
+        }
+        if !quit && seen.contains("finished]") {
+            master.write_all(b"q").unwrap();
+            quit = true;
+        }
+        exited = child.try_wait().unwrap().is_some();
     }
+    // no effect on a screen that has exited
+    let _ = child.kill();
+    let status = child.wait().unwrap();
     assert!(
-        seen.contains("pty.tag") && seen.contains("42") && seen.contains("[replay"),
+        quit && seen.contains("pty.tag") && seen.contains("42") && seen.contains("[replay"),
         "{seen}"
     );
-    master.write_all(b"q").unwrap();
-    assert!(child.wait().unwrap().success());
+    assert!(status.success(), "q did not end the screen: {status}");
 }
