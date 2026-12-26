@@ -3,11 +3,11 @@
 //! `Y` carries every load piece as its constant-impedance `Yeq`; `comp` replaces that by the model's real current.
 
 use super::file::{yeq, Element, FeederFile, LoadPiece};
-use crate::power::lu::{order, refactor, Csc, Factors, Order};
+use crate::power::lu::{lu_solve, order, refactor, Csc, Factors, Order};
 use num_complex::Complex64 as C;
 
 /// Iterations per `solve_step`, and the stopping rule `max |dV| / max(|V|, 1 V) < TOL`. The hardest switch step of the
-/// IEEE 8500 needs 26.
+/// IEEE 8500 needed 26 before `Anderson`.
 pub const ITER_CAP: usize = 30;
 pub const TOL: f64 = 1e-4;
 /// `TOL` for a feeder with controls: they compare a voltage with a band edge, and the error `TOL` leaves can move the
@@ -15,7 +15,7 @@ pub const TOL: f64 = 1e-4;
 /// No schedule in the repo needs it: all six of `tests/feeder.rs` also match at 1e-5 with `CONTROL_ITER_CAP`.
 pub const CONTROL_TOL: f64 = 1e-7;
 /// `ITER_CAP` for a feeder with controls. At `CONTROL_TOL` the 8500 reached 50 in one solve step (`ferrofire bench`,
-/// 2026-12-24) and 37 in the OpenDSS schedules of `tests/feeder.rs`; twice the larger.
+/// 2026-12-24) and 37 in the OpenDSS schedules of `tests/feeder.rs`; twice the larger. Both were counted before `Anderson`.
 pub const CONTROL_ITER_CAP: usize = 100;
 
 /// One complex entry `(i, j)` of a stamp: `rc` its conductor pair inside the element, `pq` where its real expansion sits
@@ -81,6 +81,64 @@ pub struct Network {
     pub cap: usize,
     dirty: bool,
     refactors: u64,
+}
+
+/// How many past iterations `Anderson` mixes. On the 8500 with controls the most iterations in one solve step of
+/// `ferrofire bench` are 50 with none, then 27, 19 and 15 with 1, 2 and 3; 5 gives 15 again (2026-12-25).
+const DEPTH: usize = 3;
+
+fn minus(a: &[C], b: &[C]) -> Vec<C> {
+    a.iter().zip(b).map(|(a, b)| a - b).collect()
+}
+
+/// Anderson acceleration of the fixed point `V = g(V)`: the next `V` mixes the last iterations' `g` with the weights that
+/// make the mixed step `g - V` smallest, each node relative to its own voltage as in the stopping rule. The fixed point
+/// and the stopping rule stay the same; only the way there is shorter.
+#[derive(Default)]
+struct Anderson {
+    /// The last iteration's step `g - V`, and its `g`.
+    last: Option<(Vec<C>, Vec<C>)>,
+    /// The change of the step and of `g` over each of the last `DEPTH` iterations, oldest first.
+    past: Vec<(Vec<C>, Vec<C>)>,
+}
+
+impl Anderson {
+    /// The next `V`, after `g` came out of `v`.
+    fn next(&mut self, v: &[C], g: Vec<C>) -> Vec<C> {
+        let step = minus(&g, v);
+        if let Some((step0, g0)) = self.last.take() {
+            if self.past.len() == DEPTH {
+                self.past.remove(0);
+            }
+            self.past.push((minus(&step, &step0), minus(&g, &g0)));
+        }
+        let mut next = g.clone();
+        for (w, (_, dg)) in self.weights(&step, &g).iter().zip(&self.past) {
+            for (x, d) in next.iter_mut().zip(dg) {
+                *x -= d * w;
+            }
+        }
+        self.last = Some((step, g));
+        next
+    }
+
+    /// Least squares on `past` (normal equations): what of each past change to take out of `step`. None of it when the
+    /// changes do not tell the weights apart.
+    fn weights(&self, step: &[C], g: &[C]) -> Vec<f64> {
+        let scale: Vec<f64> = g.iter().map(|g| 1.0 / g.norm_sqr().max(1.0)).collect();
+        let dot = |a: &[C], b: &[C]| -> f64 {
+            let terms = a.iter().zip(b).zip(&scale);
+            terms
+                .map(|((a, b), s)| s * (a.re * b.re + a.im * b.im))
+                .sum()
+        };
+        let gram: Vec<f64> = (self.past.iter())
+            .flat_map(|(a, _)| self.past.iter().map(move |(b, _)| (a, b)))
+            .map(|(a, b)| dot(a, b))
+            .collect();
+        let rhs = self.past.iter().map(|(d, _)| dot(d, step)).collect();
+        lu_solve(&gram, self.past.len(), rhs).unwrap_or_default()
+    }
 }
 
 fn put(val: &mut [f64], (p, q): (usize, usize), y: C) {
@@ -378,37 +436,44 @@ impl Network {
         b
     }
 
-    /// One iteration; the change it made, relative as the stopping rule says.
-    fn iterate(&mut self) -> f64 {
+    /// One fixed-point step from the current `V`: where it lands, and how far that is, relative as the stopping rule says.
+    fn step(&self) -> (Vec<C>, f64) {
         let x = self
             .factors
             .as_ref()
             .expect("factored in new")
             .solve(self.rhs());
+        let new: Vec<C> = x.chunks(2).map(|x| C::new(x[0], x[1])).collect();
         let mut err = 0.0f64;
-        for (v, x) in self.v.iter_mut().zip(x.chunks(2)) {
-            let new = C::new(x[0], x[1]);
-            let e = (new - *v).norm() / new.norm().max(1.0);
+        for (v, new) in self.v.iter().zip(&new) {
+            let e = (new - v).norm() / new.norm().max(1.0);
             // f64::max drops a NaN: a diverged step must stay an error
             err = if e.is_finite() {
                 err.max(e)
             } else {
                 f64::INFINITY
             };
-            *v = new;
         }
-        err
+        (new, err)
     }
 
     /// From the current `V`, at most `cap` iterations; stops under `tol`. Returns the iterations used and sets
     /// `converged`. A step that hits the cap carries on from where it stopped on the next call. Restamps must be
     /// `commit`ted first.
     pub fn solve_step(&mut self) -> usize {
+        let mut mix = Anderson::default();
         for k in 1..=self.cap {
-            if self.iterate() < self.tol {
+            let (new, err) = self.step();
+            if err < self.tol {
+                self.v = new;
                 self.converged = true;
                 return k;
             }
+            self.v = if err.is_finite() {
+                mix.next(&self.v, new)
+            } else {
+                new
+            };
         }
         self.converged = false;
         self.cap
@@ -523,4 +588,30 @@ fn replace<T: PartialEq>(slot: &mut T, new: T) -> bool {
     let changed = *slot != new;
     *slot = new;
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mixing_drops_the_oldest_change_first() {
+        let mut mix = Anderson::default();
+        let one = |x: f64| vec![C::new(x, 0.0)];
+        for g in [0.0, 1.0, 3.0, 7.0, 15.0] {
+            mix.next(&one(0.0), one(g));
+        }
+        let kept: Vec<f64> = mix.past.iter().map(|(_, dg)| dg[0].re).collect();
+        assert_eq!(kept, [2.0, 4.0, 8.0]);
+    }
+
+    #[test]
+    fn a_change_equal_to_the_tolerance_is_not_converged() {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/feeder/ieee13.feeder.json");
+        let mut net = Network::new(&crate::power::feeder::read(&p).unwrap()).unwrap();
+        (net.cap, net.tol) = (1, net.step().1);
+        net.solve_step();
+        assert!(!net.converged());
+    }
 }
