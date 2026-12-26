@@ -1265,13 +1265,21 @@ enough. Studio itself runs no minimega command.
   and the command exits 1. An old entry is removed when a new tunnel now holds its address.
 - A tunnel port is open on the minimega host to every machine that reaches that host. The control port and the provider
   have no password. Use a private network.
-- In a cluster a tunnel listens on the host that runs the VM. The other hosts answer `vm not found`, so the command
-  then looks for the tunnel in `cc tunnel list`. It writes the one `--host-ip` for every tunnel. Change the addresses
+- When `mm` prints text on stderr, the command looks for the tunnel in `cc tunnel list`. minimega in the phenix container
+  logs each command there, and in a cluster the hosts without the VM answer `vm not found`.
+- In a cluster a tunnel listens on the host that runs the VM. The command writes the one `--host-ip` for every tunnel. Change the addresses
   in the `reach` map by hand. This is not tested on a real cluster.
 - minimega creates a namespace when a command first names it. A mistyped `--namespace` leaves an empty namespace, and
   every tunnel fails. Remove it with `mm clear namespace NAME`.
 - BACnet is UDP, so it gets no tunnel.
-- A tunnel stays open until you close it, so a second run fails on the ports that are in use. List them with
+- With minimega 3.4.0 a connection through a tunnel stays open in the guest after Studio closes it, also after the tunnel
+  is closed. A DNP3 field device serves one master, so one `Test` in Studio can hold that place until the field device
+  restarts. Do not test a DNP3 device through a tunnel while its real master has to reach it.
+- `Test` always finds a tunneled port reachable, because minimega accepts the connection first. The later steps of the
+  test show whether the device answers. The control port needs a field device that runs with `--control`.
+- `range check --server` does not use the `reach` map. Give it the tunnel address, for example `tcp://192.0.2.10:42000`.
+- A tunnel stays open until you close it. A second run with the same ports keeps the tunnels that are open. A port that
+  something else uses is a failure. List the tunnels with
   `mm namespace EXPERIMENT cc tunnel list all` and close one with `mm namespace EXPERIMENT cc tunnel close VM ID`.
 
 ### What the view shows

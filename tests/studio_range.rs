@@ -1168,7 +1168,24 @@ fn cli_tunnel_reports_a_refused_tunnel_and_keeps_the_rest() {
     );
     let r = load(&d);
     assert!(!r.reach.reach.contains_key("power-provider"));
-    assert_eq!(r.reach.reach.len(), calls.lines().count() - 1);
+    let asked = calls.lines().filter(|l| !l.contains("tunnel list")).count();
+    assert_eq!(r.reach.reach.len(), asked - 1);
+    std::fs::remove_dir_all(&d).ok();
+}
+
+/// The phenix container runs minimega at log level `info`: each command it gets is logged to stderr, also one that
+/// works (seen on a real range, 2026-12-25).
+#[cfg(unix)]
+#[test]
+fn cli_tunnel_opens_when_minimega_logs_to_stderr() {
+    let logs = r#"cd "$(dirname "$0")"
+echo 'INFO main.go:244: got command' >&2
+if [ "$5" = list ]; then cat "rows.$6"; else
+  echo "h | $5 | 1 | $6 | $7 | $8" >> "rows.$5"
+fi"#;
+    let (code, out, _, d) = tunnel("logs", "soap", logs);
+    assert_eq!(code, 0, "{out}");
+    assert!(load(&d).reach.reach.contains_key("power-provider"));
     std::fs::remove_dir_all(&d).ok();
 }
 
