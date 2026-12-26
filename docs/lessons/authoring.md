@@ -65,7 +65,9 @@ learner runs the model and reads numbers.
 - `improved` : optional list of ops applied after the last reference: a solution that beats it.
 
 A step has `title`, `say`, `kind` (`build` or `observe`), `show` (list of ops), `checks`, `hints` (exactly three
-strings) and `learn`.
+strings) and `learn`. When `say` tells the learner to write a tag, add `learner_writes: true` to an `observe` step: the
+checks run their own `writes`, so without it the step passes for a learner who did nothing. Check then also asks for each
+value the checks write.
 
 A check has `text`, optional `blocks` (ids to highlight) and `source` (a `sources` key), and exactly one of:
 

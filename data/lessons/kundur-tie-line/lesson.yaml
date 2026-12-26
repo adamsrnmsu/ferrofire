@@ -9,7 +9,7 @@
 # -17.074 computed (Dynawo agrees) against 10.5, -6.8, -17.0 printed. The bus 8
 # voltage and the flow on each line are not book numbers. The numbers with the line open are computed by ferrofire on
 # this case and are not published anywhere we read.
-# The check button makes its own run with its own writes, so a check does not depend on what the learner wrote.
+# The check button makes its own run with its own writes. Steps 3 and 4 also ask for the learner's own (learner_writes).
 name: kundur-tie-line
 title: Open a tie line in the Kundur two-area system
 goal: >-
@@ -74,6 +74,7 @@ steps:
       load and the losses.
   - title: Open one tie line
     kind: observe
+    learner_writes: true
     say: >-
       First note bus-3.angle (about -6.9 degrees) and bus-8.voltage (about 0.949 pu). Then write
       branch-1_7-8.active = false. This opens the first line. The open line carries nothing, so the other line carries
@@ -107,6 +108,7 @@ steps:
       only the new steady state. It cannot say how the system gets there.
   - title: Close the line again
     kind: observe
+    learner_writes: true
     say: >-
       Write branch-1_7-8.active = true. The two lines share the transfer again, about 200 MW each. Bus 3 goes back to
       about -6.9 degrees and bus 8 to about 0.949 pu.

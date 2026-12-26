@@ -40,6 +40,7 @@ sources:
 steps:
   - title: The gate that will not open
     kind: observe
+    learner_writes: true
     say: >-
       The lock has an upper pool at 15 m and a chamber at 5 m, and a gate between them. Write upper_gate.cmd = 1 and
       watch upper_gate.position and upper_gate.blocked for five minutes. The gate does not move: a gate cannot open
@@ -137,6 +138,7 @@ steps:
 
   - title: A whole lockage
     kind: observe
+    learner_writes: true
     say: >-
       Run the full sequence for a boat going upstream. Open the lower gate (the boat sails in), close it, open the
       filling valve and ask for the upper gate to open. Watch the gate wait until the chamber has risen, then open, and

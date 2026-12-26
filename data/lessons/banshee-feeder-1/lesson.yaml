@@ -100,6 +100,7 @@ steps:
 
   - title: Back the diesel off
     kind: observe
+    learner_writes: true
     say: >-
       Write generator-1_bus-16.mw = 0.5 (the diesel drops from 1.5 MW to 0.5 MW) and run again. The grid now makes up
       the whole 1 MW: generator-1_bus-1.mw rises from 2.55 to 3.54 MW, and bus 16's angle falls from 0.317 to -0.019

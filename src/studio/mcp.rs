@@ -314,9 +314,9 @@ impl StudioMcp {
         description = "Start a lesson: creates the working copy `lesson-<name>` (a diagram, or a model for a run-only lesson) for the learner to build in (edit it like any diagram). Refused when that name is taken, so earlier work is never overwritten."
     )]
     async fn lesson_start(&self, Parameters(a): Parameters<LessonName>) -> Out {
-        text(json!(
-            actions::lesson_start(&self.state.ws, &a.name).map_err(lesson_err)?
-        ))
+        let s = actions::lesson_start(&self.state.ws, &a.name).map_err(lesson_err)?;
+        self.state.runs.forget_writes(&s.diagram);
+        text(json!(s))
     }
 
     #[tool(
@@ -328,15 +328,15 @@ impl StudioMcp {
     }
 
     #[tool(
-        description = "Check the learner's diagram `lesson-<name>` against a step: one result per check with ok, the blocks it concerns and a detail when red. A missing tag is a red check, not an error."
+        description = "Check the learner's diagram `lesson-<name>` against a step: one result per check with ok, the blocks it concerns and a detail when red. A step that tells the learner to write tags also has a result per write, red until it was made with run_write or simulate. A missing tag is a red check, not an error."
     )]
     async fn lesson_check(&self, Parameters(a): Parameters<LessonStep>) -> Out {
-        let src = (self.state.ws.lock().unwrap())
-            .source(&actions::lesson_diagram(&a.name))
-            .map_err(ws)?
-            .0;
-        let dir = self.state.cfg.dir.clone();
-        let results = blocking(move || actions::lesson_check(src, &dir, &a.name, a.step))
+        let diagram = actions::lesson_diagram(&a.name);
+        let (src, _) = (self.state.ws.lock().unwrap())
+            .source(&diagram)
+            .map_err(ws)?;
+        let (dir, wrote) = (self.state.cfg.dir.clone(), self.state.runs.wrote(&diagram));
+        let results = blocking(move || actions::lesson_check(src, &dir, &a.name, a.step, &wrote))
             .await?
             .map_err(lesson_err)?;
         text(json!({ "results": results }))
@@ -541,7 +541,13 @@ impl StudioMcp {
                 .collect(),
             tags: a.tags,
         };
-        match blocking(move || actions::simulate(src, &dir, &req)).await? {
+        let runs = self.state.runs.clone();
+        let sim = blocking(move || {
+            let trace = actions::simulate(src, &dir, &req)?;
+            runs.simulated(&a.name, &req);
+            Ok(trace)
+        });
+        match sim.await? {
             Ok(trace) => text(json!(trace)),
             Err(SimError::Load(issues)) => Err(json!({ "issues": issues }).to_string()),
             Err(SimError::Bad(m)) => Err(m),

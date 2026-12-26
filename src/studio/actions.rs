@@ -745,15 +745,20 @@ pub fn lesson_hint(name: &str, step: usize, level: usize) -> LessonResult<String
         })
 }
 
-/// `step`'s checks on `d`, the learner's diagram or run-only model.
+/// `step`'s checks on `d`, the learner's diagram or run-only model, after a row for each write the step asks the learner
+/// for; `wrote` is what they wrote (`Runs::wrote`).
 pub fn lesson_check(
     d: impl Into<Source>,
     dir: &Path,
     name: &str,
     step: usize,
+    wrote: &[(String, f64)],
 ) -> LessonResult<Vec<CheckResult>> {
     let l = lesson(name)?;
-    Ok(engine::run_checks(d, dir, step_of(&l, step)?, &l))
+    let s = step_of(&l, step)?;
+    let mut rows = engine::write_rows(s, wrote);
+    rows.extend(engine::run_checks(d, dir, s, &l));
+    Ok(rows)
 }
 
 /// The step's `show` ops: the only way the reference leaves the server.
