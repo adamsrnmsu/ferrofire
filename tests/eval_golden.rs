@@ -81,14 +81,16 @@ fn traces_are_bit_identical_to_the_evaluate_everything_code() {
     // (the same writes happen: the new tags are read-only).
     // ferrofire-6zzg: branch amps are worked out at each solve, so a random write to a bus voltage or base kv no longer moves
     // current before the next solve; pump-station and mesh re-recorded (the same writes happen).
+    // ferrofire-f689: a dead bus restarts at the angle of its neighbours, not at 0, so solves after a bus comes back take another
+    // path; pump-station and mesh re-recorded (the same writes happen; the values part only after a bus was dead).
     // osc, waterway: recorded on 16db214 (before ww-1df.36-39), no power flow. pump-station, mesh: re-recorded for ww-1df.49,
     // whose sparse LU rounds the Newton step differently from the dense one (the dense code gave e063122f1af5d474 and
     // 87cd445d380649b8, and those runs matched the evaluate-everything code bit for bit).
     let want = [
         0xb0dc5f075c500166,
         0x9e6fcaedd1cf13c9,
-        0x669756c7557257d1,
-        0xd459050209dceb79,
+        0x9b7058bca93705fe,
+        0x996cc0dce8f89e6b,
     ];
     assert_eq!(got, want, "got {got:016x?}");
 }
