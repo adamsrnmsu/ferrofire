@@ -88,6 +88,12 @@ pub fn tcp_ip(endpoint: &str) -> Result<std::net::SocketAddr, String> {
         .ok_or_else(|| format!("{endpoint} is not tcp://<ip address>:<port>"))
 }
 
+/// Make the close of `s` a reset. minimega 3.4.0 tells the guest about a reset, not about a normal close, so a connection through
+/// `mm cc tunnel` stays open in the guest and holds the one master a DNP3 device has room for.
+pub(super) fn close_with_reset(s: &std::net::TcpStream) {
+    let _ = socket2::SockRef::from(s).set_linger(Some(Duration::ZERO));
+}
+
 impl Connector for Net {
     fn open(&self, endpoint: &str) -> Result<Box<dyn Requester>, String> {
         tcp_ip(endpoint)?;
@@ -97,7 +103,7 @@ impl Connector for Net {
     fn reach(&self, endpoint: &str) -> Result<(), String> {
         let sa = tcp_ip(endpoint)?;
         std::net::TcpStream::connect_timeout(&sa, Duration::from_millis(TIMEOUT_MS as u64))
-            .map(drop)
+            .map(|s| close_with_reset(&s))
             .map_err(|e| e.to_string())
     }
 }
@@ -1016,6 +1022,27 @@ fn host_health(l: &Live, host: &str, now_ms: u64) -> Health {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A normal close reads as 0 bytes, a reset as an error.
+    #[test]
+    fn the_reach_step_closes_with_a_reset() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("tcp://{}", l.local_addr().unwrap());
+        // accept first: macOS drops a connection that was reset before the accept
+        let dev = std::thread::spawn(move || {
+            let mut s = l.accept()?.0;
+            std::io::Read::read(&mut s, &mut [0u8; 1])
+        });
+        Net.reach(&at).unwrap();
+        let got = dev.join().unwrap().map_err(|e| e.kind());
+        assert!(
+            matches!(
+                got,
+                Err(std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted)
+            ),
+            "{got:?}"
+        );
+    }
 
     #[test]
     fn a_tag_seen_a_window_ago_is_dropped_and_history_is_not_kept() {
