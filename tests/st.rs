@@ -203,6 +203,127 @@ fn integer_arithmetic_and_divide_by_zero() {
 }
 
 #[test]
+fn standard_functions() {
+    // an argument is a whole expression, from the lowest operator (OR) up
+    assert_eq!(scan("m := SEL(FALSE OR TRUE, 1, 2);", &["m"]), [2.0]);
+    let body =
+        "n := ABS(-7); m := MIN(9, 4, 6); k := MAX(9, 4, 12, 6); r := ABS(-2.5) + min(1, 2);";
+    assert_eq!(scan(body, &["n", "m", "k", "r"]), [7.0, 4.0, 12.0, 3.5]);
+    let body = "n := LIMIT(0, -5, 10); m := Limit(0, 15, 10); k := LIMIT(0, 5, 10); r := LIMIT(0, 2.5, 10);";
+    assert_eq!(scan(body, &["n", "m", "k", "r"]), [0.0, 10.0, 5.0, 2.5]);
+    // MIN(MAX(IN, MN), MX): with MN above MX the result is MX
+    let body = "n := LIMIT(10, 5, 0); m := LIMIT(10, 20, 0);";
+    assert_eq!(scan(body, &["n", "m"]), [0.0, 0.0]);
+    let body = "n := SEL(FALSE, 1, 2); m := SEL(TRUE, 1, 2); x := SEL(x, TRUE, FALSE); r := SEL(TRUE, 1.5, 2);";
+    assert_eq!(scan(body, &["n", "m", "x", "r"]), [1.0, 2.0, 1.0, 2.0]);
+    let body =
+        "d := MIN(d, T#1s); x := MAX(d, T#2s) = T#2s; q := LIMIT(T#1s, d, T#2s) = SEL(q, d, T#0s);";
+    assert_eq!(scan(body, &["d", "x", "q"]), [1000.0, 1.0, 1.0]);
+    // INT stays INT, so `/` truncates; INT with REAL is REAL
+    let body = "r := MAX(7, 1) / 2; k := MIN(7, 8) / 2;";
+    assert_eq!(scan(body, &["r", "k"]), [3.0, 3.0]);
+    assert_eq!(scan("r := MAX(7, 1.0) / 2;", &["r"]), [3.5]);
+    // ABS(-32768) is 32768 until it is stored
+    let body = "n := -32767 - 1; k := ABS(n); x := ABS(n) > 0; r := ABS(n);";
+    assert_eq!(scan(body, &["k", "x", "r"]), [-32768.0, 1.0, 32768.0]);
+}
+
+#[test]
+fn functions_take_named_inputs() {
+    let body = "n := LIMIT(MX := 10, IN := 15, mn := 0); m := SEL(IN1 := 2, G := TRUE, IN0 := 1);
+k := MAX(IN2 := 3, IN1 := 8); r := ABS(IN := -1.5);";
+    assert_eq!(scan(body, &["n", "m", "k", "r"]), [10.0, 2.0, 8.0, 1.5]);
+}
+
+#[test]
+fn a_variable_may_share_a_function_name() {
+    let body = "abs := -3; n := ABS(abs) - abs; m := min.CV + MIN(sel, 2); sel := 1;";
+    let mut model = load(&st("  abs, sel : INT; min : CTU;", body));
+    step(&mut model);
+    assert_eq!([var(&model, "n"), var(&model, "m")], [6.0, 0.0]);
+    assert_eq!([var(&model, "abs"), var(&model, "sel")], [-3.0, 1.0]);
+}
+
+#[test]
+fn a_divide_by_zero_or_nan_in_a_function_keeps_the_old_value() {
+    for f in [
+        "MIN(1, 4 / n)",
+        "MAX(1, 4 / n)",
+        "ABS(4 / n)",
+        "LIMIT(0, 4 / n, 9)",
+        "SEL(TRUE, 4 / n, 1)",
+        "SEL(FALSE, 1, 4 / n)",
+    ] {
+        assert_eq!(scan(&format!("m := {f};"), &["m"]), [5.0], "{f}");
+    }
+    assert_eq!(scan("m := MIN(3, 4 MOD n);", &["m"]), [0.0]);
+    let nan = "(1e308 * 10.0 - 1e308 * 10.0)";
+    for f in [
+        "MIN(1.0, NAN)",
+        "MIN(NAN, 1.0)",
+        "MAX(1.0, NAN, 2.0)",
+        "MAX(NAN, 1.0)",
+        "LIMIT(0.0, NAN, 9.0)",
+        "LIMIT(NAN, 1.0, 9.0)",
+        "ABS(NAN)",
+    ] {
+        let body = format!("r := 5.0; r := {};", f.replace("NAN", nan));
+        assert_eq!(scan(&body, &["r"]), [5.0], "{f}");
+    }
+    // the rule is on the result: a bounded infinity is stored
+    assert_eq!(scan("r := MIN(1e308 * 10.0, 2.0);", &["r"]), [2.0]);
+}
+
+#[test]
+fn functions_count_toward_the_bounds() {
+    let max = |n: usize| format!("n := MAX({});", vec!["1"; n].join(","));
+    bound(&st("", &max(256)), &st("", &max(257)), "over 256 operands");
+    let sum = |n: usize| format!("n := {};", vec!["ABS(1)"; n].join("+"));
+    bound(&st("", &sum(128)), &st("", &sum(129)), "over 256 operators");
+    let deep = |n: usize| format!("n := {}1{};", "ABS(".repeat(n), ")".repeat(n));
+    bound(&st("", &deep(32)), &st("", &deep(33)), "nesting is over 32");
+    let many = format!("FOR k := 1 TO 40 DO {} END_FOR;", max(200));
+    let e = err(&st("", &many));
+    assert!(e.contains("over 10000 signals"), "{e}");
+}
+
+#[test]
+fn refusals_of_functions() {
+    let at = |body: &str, column, message: &str| refused(body, 15, column, message);
+    at("n := ABS();", 6, "`ABS` takes 1 input");
+    at("n := ABS(1, 2);", 6, "`ABS` takes 1 input");
+    at("n := MIN(1);", 6, "`MIN` takes 2 or more inputs");
+    at("n := LIMIT(1, 2);", 6, "`LIMIT` takes 3 inputs");
+    at("n := SEL(x, 1, 2, 3);", 6, "`SEL` takes 3 inputs");
+    at("n := ABS(d);", 10, "`ABS` cannot take TIME");
+    at("x := ABS(x);", 10, "`ABS` cannot take BOOL");
+    at("x := MIN(x, x);", 10, "`MIN` cannot take BOOL");
+    at("n := MAX(1, d);", 13, "`MAX` cannot take TIME after INT");
+    at(
+        "n := LIMIT(1, x, 2);",
+        15,
+        "`LIMIT` cannot take BOOL after INT",
+    );
+    at("n := SEL(1, 2, 3);", 10, "`SEL` takes BOOL as G");
+    at("x := SEL(x, x, 3);", 16, "`SEL` cannot take INT after BOOL");
+    at(
+        "n := MIN(1.0, 2);",
+        6,
+        "cannot assign REAL to INT variable `n`",
+    );
+    let named = "`LIMIT` takes its inputs by position or all named: MN, IN, MX";
+    at("n := LIMIT(0, IN := 1, 2);", 12, named);
+    at("n := LIMIT(MN := 0, 1, MX := 2);", 21, named);
+    at("n := LIMIT(MN := 0, IN := 1, IN := 2);", 30, named);
+    at("n := LIMIT(MN := 0, IN := 1, G := 2);", 30, named);
+    at("n := MIN(1, 2;", 14, "expected `)`");
+    for (name, read) in [("t1", "t1.Q"), ("s", "s.Q1")] {
+        let m = format!("`{name}`: a function block call is a statement; read `{read}`");
+        at(&format!("x := {name}(IN := x);"), 6, &m);
+    }
+}
+
+#[test]
 fn an_int_only_overflow_keeps_the_old_value() {
     let product = vec!["32767"; 80].join(" * ");
     assert_eq!(scan(&format!("m := {product};"), &["m"]), [5.0]);
@@ -447,8 +568,15 @@ fn refusals_name_line_and_column() {
     at("x := x < x;", 8, "`<` cannot take BOOL and BOOL");
     at("x := NOT n;", 6, "`NOT` cannot take INT");
     at("d := -d;", 6, "`-` cannot take TIME");
-    at("n := ABS(n);", 6, "`abs`: functions are not supported");
-    at("foo(1);", 1, "`foo`: functions are not supported");
+    let known = "ABS, LIMIT, SEL, MIN, MAX";
+    at(
+        "n := SQRT(n);",
+        6,
+        &format!("`sqrt`: this function is not supported ({known})"),
+    );
+    let statement = "is not a function block instance; a function goes inside an expression";
+    at("foo(1);", 1, &format!("`foo` {statement} ({known})"));
+    at("abs(n);", 1, &format!("`abs` {statement} ({known})"));
     at("x := t1;", 8, "expected `.`");
     at("x := t1.CV;", 9, "`t1` has no such output");
     at("x := (x;", 8, "expected `)`");

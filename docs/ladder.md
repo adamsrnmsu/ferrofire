@@ -128,6 +128,23 @@ such as `t1 : TON;`.
 
 **Statements.** Assignment, `IF`, `ELSIF`, `ELSE`, `CASE` (integers, lists and ranges), `FOR` and function block calls.
 
+**Functions.** An expression may call these IEC 61131-3 functions.
+
+| Function | Value | Inputs |
+|---|---|---|
+| `ABS(IN)` | the absolute value | a number |
+| `MIN(IN1, IN2, ...)`, `MAX(IN1, IN2, ...)` | the smallest or largest of two or more | numbers, or all `TIME` |
+| `LIMIT(MN, IN, MX)` | `MIN(MAX(IN, MN), MX)`, so `MX` when `MN` is above `MX` | numbers, or all `TIME` |
+| `SEL(G, IN0, IN1)` | `IN1` when `G` is true, else `IN0` | `G` is `BOOL`; `IN0` and `IN1` have one type, or are `INT` and `REAL` |
+
+- `INT` and `REAL` mix and give `REAL`. All `INT` gives `INT`, so `/` on the result cuts toward zero.
+- Inputs are given by position, or all by name (`LIMIT(MN := 0, IN := n, MX := 9)`) in any order.
+- A divide by zero in any input keeps the old value of the assignment. This includes the input that `SEL` does not take.
+- A NaN input of `ABS`, `MIN`, `MAX` or `LIMIT` gives NaN. A NaN in the input that `SEL` does not take is dropped.
+- `ABS(-32768)` is 32768 inside the expression. It wraps to -32768 when it is stored in an `INT`.
+- A variable may have the name of a function. The name followed by `(` in an expression is the function.
+- A function is not a statement. Its value must be used.
+
 **Operators**, from low to high: `OR`; `XOR`; `AND` or `&`; `=` `<>`; `<` `>` `<=` `>=`; `+` `-`; `*` `/` `MOD`; `NOT`
 and unary `-`. Literals are `TRUE`, `FALSE`, integers, reals, `T#<n>ms` and `T#<n>s`.
 
@@ -158,13 +175,14 @@ to 32767, and `BY` is not 0. The control variable is an `INT` with no `%I` or `%
 it. After the loop it holds the first value past the end.
 
 **Errors** read `line L, column C: message`. The first error stops. Studio does not save a program with an error.
-`WHILE`, `REPEAT`, `EXIT`, `RETURN`, arrays, structs, pointers, standard functions and your own functions or function
-blocks are refused.
+`WHILE`, `REPEAT`, `EXIT`, `RETURN`, arrays, structs, pointers, other standard functions (such as `SQRT`, `MUX` and
+type conversions) and your own functions or function blocks are refused.
 
-**Bounds.** Text 64 KiB. Nesting 32 levels. 256 operands and 256 operators in one expression, and 256 values in one
+**Bounds.** Text 64 KiB. Nesting 32 levels, function calls included. 256 operands and 256 operators in one expression,
+where a function call counts as an operator, and 256 values in one
 `CASE` label list. The unrolled program is at most 1000: each statement, `ELSIF` and `CASE` branch counts 1, and each
-turn of a `FOR` counts 1 plus its body. The compiled program makes at most 10000 signals: a `/` or `MOD` makes three, and
-a plain assignment makes one or two.
+turn of a `FOR` counts 1 plus its body. The compiled program makes at most 10000 signals: a `/` or `MOD` makes three,
+`MIN` and `MAX` make two for each input after the first, `LIMIT` makes four, and a plain assignment makes one or two.
 
 An ST program has no TC6 form, so studio refuses to export it.
 
