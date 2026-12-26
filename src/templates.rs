@@ -102,6 +102,24 @@ const TABLE: &[Row] = &[
         )],
     ),
     (
+        "banshee-microgrid",
+        include_str!("../data/templates/banshee-microgrid/template.yaml"),
+        &[
+            (
+                "banshee-microgrid.yaml",
+                include_str!("../data/templates/banshee-microgrid/banshee-microgrid.yaml"),
+            ),
+            (
+                "banshee-microgrid-rtu.xml",
+                include_str!("../data/templates/banshee-microgrid/banshee-microgrid-rtu.xml"),
+            ),
+            (
+                "banshee-microgrid-test.yml",
+                include_str!("../data/templates/banshee-microgrid/banshee-microgrid-test.yml"),
+            ),
+        ],
+    ),
+    (
         "ieee13",
         include_str!("../data/templates/ieee13/template.yaml"),
         &[(

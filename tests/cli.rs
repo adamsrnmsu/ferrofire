@@ -624,6 +624,7 @@ fn template_list_prints_every_template() {
     let out = text(&o.stdout);
     for n in [
         "banshee-feeder1",
+        "banshee-microgrid",
         "ieee123",
         "ieee13",
         "ieee14",

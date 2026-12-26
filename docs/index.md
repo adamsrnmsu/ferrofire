@@ -26,7 +26,7 @@ serves the values to field devices, and ships the editor, tools and field device
 
 - **[Templates](templates.md)**
 
-    Thirteen starter models: IEEE grids, the Kundur two-area system, a wind farm collector, a lock and dam, a pump station, a water distribution network, the quadruple tank.
+    Fourteen starter models: IEEE grids, the Kundur two-area system, a wind farm collector, a lock and dam, a pump station, a water distribution network, the quadruple tank.
 
 - **[Model format](model-format.md)**
 

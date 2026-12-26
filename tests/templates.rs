@@ -1018,11 +1018,201 @@ fn banshee_feeder1_has_19_buses_and_18_branches() {
     assert_eq!(count("breaker"), 18);
 }
 
+// ---- banshee-microgrid (bead ferrofire-6zx.9) ------------------------------------------------------------------------
+
+const BANSHEE_TIES: [&str; 7] = [
+    "cb_108", "cb_109", "cb_111", "cb_113", "cb_213", "cb_216", "cb_217",
+];
+/// Bus, voltage (pu), angle (degrees) from PYPOWER 5.1.19 (Newton, 1e-10) on branches, loads and source outputs taken
+/// from GHOST's files, not from the diagram: a scratch script. Every one of the 71 buses matched to 5e-7 pu.
+const MICROGRID_GRID: [(i64, f64, f64); 10] = [
+    (102, 0.999288, -30.212376),
+    (106, 0.986811, -61.165753),
+    (114, 0.963146, -93.089037),
+    (116, 0.968755, -92.596824),
+    (209, 0.983371, -61.211799),
+    (220, 0.968186, -92.381376),
+    (307, 0.985349, -61.189381),
+    (316, 0.989888, -60.804046),
+    (402, 0.999913, -59.972202),
+    (411, 0.949668, -92.286226),
+];
+/// The same with the seven ties closed and feeder 2's PCC breaker open.
+const MICROGRID_TIED: [(i64, f64, f64); 10] = [
+    (102, 0.999065, -30.314132),
+    (106, 0.985944, -61.239556),
+    (114, 0.962637, -93.001928),
+    (116, 0.968249, -92.509197),
+    (209, 0.980912, -61.222028),
+    (220, 0.966136, -92.741724),
+    (307, 0.98505, -61.16899),
+    (316, 0.989012, -60.904719),
+    (402, 0.999913, -59.966322),
+    (411, 0.949668, -92.280346),
+];
+
+fn assert_microgrid_matches(m: &Model, rows: &[(i64, f64, f64)], grid: (f64, f64)) {
+    for (i, vm, va) in rows {
+        let v = analog(m, &format!("bus-{i}.voltage"));
+        let a = analog(m, &format!("bus-{i}.angle"));
+        assert!((v - vm).abs() < 5e-6, "bus {i} voltage {v} vs {vm}");
+        assert!((a - va).abs() < 5e-5, "bus {i} angle {a} vs {va}");
+    }
+    let (p, q) = (analog(m, "bus-1.gen_mw"), analog(m, "bus-1.gen_mvar"));
+    assert!(
+        (p - grid.0).abs() < 1e-4 && (q - grid.1).abs() < 1e-4,
+        "{p} {q}"
+    );
+}
+fn switch(m: &mut Model, breakers: &[&str], closed: bool) {
+    let w: Vec<_> = (breakers.iter())
+        .map(|b| (format!("{b}.close"), Value::Binary(closed)))
+        .collect();
+    assert!(m.apply_writes(&w).is_empty(), "{breakers:?}");
+}
+
 #[test]
-fn thirteen_templates_ship() {
+fn banshee_microgrid_matches_pypower() {
+    let (mut m, _) = load("banshee-microgrid");
+    run(&mut m, 30.0);
+    assert_microgrid_matches(&m, &MICROGRID_GRID, (3.26071283, 0.73162943));
+    let (mut m, _) = load("banshee-microgrid");
+    switch(&mut m, &BANSHEE_TIES, true);
+    switch(&mut m, &["cb_200"], false);
+    run(&mut m, 30.0);
+    assert_microgrid_matches(&m, &MICROGRID_TIED, (3.26732594, -0.14834683));
+}
+
+/// Off the grid each feeder runs alone at its own frequency. Without its diesel feeder 1 is dark, unless a tie joins it
+/// to feeder 2 first and both shed load.
+#[test]
+fn banshee_microgrid_splits_into_islands_and_a_tie_keeps_feeder_1_alive() {
+    for tied in [false, true] {
+        let (mut m, _) = load("banshee-microgrid");
+        run(&mut m, 5.0);
+        switch(&mut m, &["cb_100", "cb_200", "cb_300"], false);
+        run(&mut m, 60.0);
+        let hz = ["gen1.hz", "ess1.hz", "chp.hz"].map(|t| analog(&m, t));
+        for (h, want) in hz.iter().zip([59.01, 58.97, 59.75]) {
+            assert!((h - want).abs() < 0.02, "{hz:?}");
+        }
+        if tied {
+            // the battery cannot carry both feeders at 75 %
+            write(&mut m, "feeder1.load_factor", 0.4);
+            write(&mut m, "feeder2.load_factor", 0.4);
+            switch(&mut m, &["cb_108"], true);
+            run(&mut m, 30.0);
+            let (a, b) = (analog(&m, "gen1.hz"), analog(&m, "ess1.hz"));
+            assert!((a - b).abs() < 1e-3, "{a} {b}");
+        }
+        switch(&mut m, &["cb_151"], false);
+        run(&mut m, 30.0);
+        let v = ["bus-102.voltage", "bus-202.voltage", "bus-302.voltage"].map(|t| analog(&m, t));
+        assert_eq!(v.map(|v| v > 0.9), [tied, true, true], "{v:?}");
+        let p = analog(&m, "ess1.p");
+        assert!(p < 3.0, "the battery is over its rating: {p}");
+    }
+}
+
+/// Closing a breaker onto a dead bus 60 degrees behind the grid: the solve once took V = 0 there and then failed for good.
+#[test]
+fn banshee_microgrid_solar_plant_comes_back_after_its_breaker_opened() {
+    let (mut m, _) = load("banshee-microgrid");
+    run(&mut m, 1.0);
+    switch(&mut m, &["cb_252"], false);
+    run(&mut m, 1.0);
+    assert_eq!(analog(&m, "bus-216.voltage"), 0.0);
+    switch(&mut m, &["cb_252"], true);
+    run(&mut m, 0.1);
+    assert!(analog(&m, "bus-216.voltage") > 0.9);
+    run(&mut m, 5.0);
+    assert!(matches!(
+        m.get("bus-alert.active"),
+        Some(Value::Binary(false))
+    ));
+    assert!(analog(&m, "pv1.p") > 2.9);
+}
+
+/// Counts and the feeder 1 loads against the independent EPHCC case behind `banshee-feeder1`, and two impedances worked
+/// out by hand from GHOST's data on 100 MVA: 2500 kVA, 5.56 %, X/R 5.52, and 1800 ft of 500 kcmil at 13.8 kV.
+#[test]
+fn banshee_microgrid_has_the_network_of_its_source() {
+    let parse = |n: &str| diagram::parse(files_of(&find(n).unwrap())[0].1).unwrap();
+    let (d, f1) = (parse("banshee-microgrid"), parse("banshee-feeder1"));
+    let count = |ty: &str| d.blocks.iter().filter(|b| b.ty == ty).count();
+    assert_eq!(
+        (count("bus"), count("line") + count("transformer")),
+        (71, 77)
+    );
+    assert_eq!((count("transformer"), count("breaker")), (27, 63));
+    assert_eq!((count("load"), count("generator")), (26, 4));
+    let num = |d: &diagram::Diagram, id: &str, p: &str| match d
+        .blocks
+        .iter()
+        .find(|b| b.id == id)
+        .and_then(|b| b.params.get(p))
+    {
+        Some(diagram::Param::Num(x)) => *x,
+        x => panic!("{id}.{p}: {x:?}"),
+    };
+    for (load, bus) in [
+        ("interruptible_1", 4),
+        ("critical_1", 5),
+        ("critical_2", 12),
+        ("interruptible_2", 9),
+    ] {
+        let (p, gs) = (
+            num(&d, &format!("{load}_p"), "gain"),
+            num(&f1, &format!("bus_{bus}"), "gs"),
+        );
+        assert!((p - gs).abs() < 0.01 * p, "{load}: {p} vs {gs}");
+    }
+    let r = 0.0556 * 100.0 / 2.5 / (1.0f64 + 5.52 * 5.52).sqrt();
+    let c = 1800.0 / 5280.0 / (13.8 * 13.8 / 100.0);
+    for (id, p, want) in [
+        ("xf_103_106", "r", r),
+        ("xf_103_106", "x", 5.52 * r),
+        ("line_102_103", "r", 0.1206 * c),
+        ("line_102_103", "x", 0.1878 * c),
+    ] {
+        let x = num(&d, id, p);
+        assert!((x - want).abs() < 1e-6 * want, "{id}.{p}: {x} vs {want}");
+    }
+}
+
+/// The RTU file and the test script name only tags the provider has, and the script's writes pass its own checks.
+#[test]
+fn banshee_microgrid_rtu_and_test_script_fit_the_model() {
+    let (m, dir) = load("banshee-microgrid");
+    let xml = std::fs::read_to_string(dir.join("banshee-microgrid-rtu.xml")).unwrap();
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let points: Vec<_> = (doc.descendants())
+        .filter(|n| n.has_tag_name("analog") || n.has_tag_name("binary"))
+        .map(|n| {
+            let name = n.children().find(|c| c.has_tag_name("name"));
+            name.and_then(|c| c.text()).unwrap().to_string()
+        })
+        .collect();
+    assert_eq!(points.len(), 45);
+    for p in &points {
+        assert!(m.get(p).is_some(), "{p}");
+    }
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_ferrofire"))
+        .args(["probe", "play", "--dry-run", "--model"])
+        .args(["banshee-microgrid.yaml", "banshee-microgrid-test.yml"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(out.matches("would send").count(), 35, "{out}");
+}
+
+#[test]
+fn fourteen_templates_ship() {
     let mut names: Vec<String> = all().into_iter().map(|t| t.manifest.name).collect();
     names.sort();
-    let mut want = "ieee9 ieee14 ieee13 ieee123 ieee8500 waterway lock-and-dam pump-station quadruple-tank banshee-feeder1 kundur-two-area wind-collector water-network"
+    let mut want = "ieee9 ieee14 ieee13 ieee123 ieee8500 waterway lock-and-dam pump-station quadruple-tank banshee-feeder1 banshee-microgrid kundur-two-area wind-collector water-network"
         .split(' ')
         .map(String::from)
         .collect::<Vec<_>>();
