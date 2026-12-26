@@ -187,7 +187,7 @@ A model with `publish_full_rate` or `publish_slices` is benched as `run` publish
 it times one refactor, one solver iteration, one derive and one publish tick (the slices and one full-set share) and prints
 `Info: predicted worst tick X ms (P% of dt D)`, plus a `Warn:` above the p99 limit of the bench (25% of dt, or 30% with controls). The worst tick is `refactor + 30 * iteration +
 derive + publish`: a typical busy tick, not an upper bound (it leaves out a dead-section search, restamps and the second
-solve of a step where a control acts, and it counts 30 iterations also with controls), so it can sit below the
+solve of a step where a control acts, and it always counts 30 iterations, where the 8500 needs at most 15), so it can sit below the
 measured worst; `ferrofire bench` measures that.
 
 ## Log

@@ -505,29 +505,27 @@ fn stressed_123(x: f64) -> Network {
     Network::new(&f).unwrap()
 }
 
-/// The hardest switch steps of the IEEE 8500 need up to 26 iterations; so does 3.1 times the load here. One call must
-/// finish them. (From a flat or zero start the stock case needs 4.)
+/// 3.1 times the load is a hard step: the plain fixed point needs 26 iterations, the mixed one 10.
 #[test]
-fn a_26_iteration_step_finishes_in_one_call() {
+fn a_hard_step_takes_10_iterations_not_26() {
     let mut net = stressed_123(3.1);
-    assert_eq!(net.solve_step(), 26);
+    assert_eq!(net.solve_step(), 10);
     assert!(net.converged());
 }
 
-/// At 3.18 times the load a flat start needs 40 iterations, so the first call stops at the cap.
+/// At 3.18 times the load a flat start needs more than 5 iterations, so with a cap of 5 the first call stops there.
 #[test]
 fn iteration_cap_carries_over() {
     let mut net = stressed_123(3.18);
+    net.cap = 5;
     let flat = net.voltages().to_vec();
-    assert_eq!(net.solve_step(), ITER_CAP);
+    assert_eq!(net.solve_step(), 5);
     assert!(!net.converged());
     let carried = net.voltages().to_vec();
     assert!(carried != flat);
+    net.cap = ITER_CAP;
     let k = net.solve_step();
-    assert!(
-        net.converged() && (1..ITER_CAP).contains(&k),
-        "second call used {k}"
-    );
+    assert!(net.converged() && k < 11, "second call used {k}");
     // converged: the next step is a fixed point, not a reset
     assert!(net.solve_step() <= 2 && net.converged());
 }
