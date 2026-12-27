@@ -909,8 +909,8 @@ impl<'a> Parser<'a> {
             let m = "is not a function block instance; a function goes inside an expression";
             return self.err_at(at, format!("`{inst}` {m} ({FUNCTIONS})"));
         };
-        if self.depth > 0 {
-            return self.err_at(at, "call a function block outside IF, CASE and FOR");
+        if !self.loops.is_empty() {
+            return self.err_at(at, "call a function block outside FOR");
         }
         if !self.called.insert(inst.clone()) {
             return self.err_at(at, format!("`{inst}` is called twice"));
@@ -1494,7 +1494,7 @@ fn statement(s: &mut Scan, x: &Stmt, p: &str) -> R<()> {
     match x {
         Stmt::Assign(to, e) => assign(s, to, e, p),
         Stmt::Call(c) => {
-            call(s, c);
+            guarded(s, c, p);
             Ok(())
         }
         Stmt::If(arms, other) => branches(s, arms, other, p),
@@ -1564,7 +1564,32 @@ fn operand(c: &Call, name: &str) -> Operand {
     }
 }
 
-/// One function block call, always solved: it is at the top level.
+/// One function block call while the guard `p` is true. On a scan that skips it every member holds, but the time of a
+/// running timer goes on, so the gap counts at the next call. matiec does the same: its timers read a clock.
+fn guarded(s: &mut Scan, c: &Call, p: &str) {
+    if p == "1" {
+        return call(s, c);
+    }
+    let old: Vec<(String, String)> = (c.fb.states().iter())
+        .map(|k| format!("{}.{k}", c.inst))
+        .map(|key| (key.clone(), s.cur[&key].clone()))
+        .collect();
+    let skipped = |i: usize| match (c.fb, i) {
+        // the count of a running timer: `acc`, then `q`, are its first members
+        (Fb::Ton, 0) => format!("{0} + ({0} > 0)", old[0].1),
+        (Fb::Tof, 0) => format!("{0} + ({0} > 0 && {1} != 0)", old[0].1, old[1].1),
+        (Fb::Tp, 0) => format!("{} + ({} != 0)", old[0].1, old[1].1),
+        _ => old[i].1.clone(),
+    };
+    call(s, c);
+    for (i, (key, _)) in old.iter().enumerate() {
+        let e = format!("({p} ? {} : {})", s.cur[key], skipped(i));
+        let sym = s.emit(key, e);
+        s.cur.insert(key.clone(), sym);
+    }
+}
+
+/// One function block call, solved on every scan.
 fn call(s: &mut Scan, c: &Call) {
     match c.fb {
         Fb::Ton => timer(s, c, TimerKind::Ton),
