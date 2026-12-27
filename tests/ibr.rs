@@ -1014,6 +1014,74 @@ fn volt_var_adds_to_q_set() {
     near(peek(&m, "x.q"), 3.2, 1e-3);
 }
 
+/// `olrt` is the time to 90% of a volt-var change; the active power set point does not wait for it.
+#[test]
+fn olrt_is_the_time_to_90_percent_of_a_volt_var_change() {
+    for (olrt, tg) in [(5.0, ""), (10.0, ""), (5.0, ", tg: 0.5")] {
+        let at = |secs: f64| {
+            let p = format!("{VV}, olrt: {olrt}{tg}");
+            let m = stiff(0.92, &p, &[("p_set", 5.0)], secs);
+            (peek(&m, "x.q"), peek(&m, "x.p"))
+        };
+        near(at(olrt).0, 0.9 * 4.4, 0.05);
+        assert!(at(olrt / 2.0).0 < 0.75 * 4.4, "{:?}", at(olrt / 2.0));
+        near(at(8.0 * olrt).0, 4.4, 1e-3);
+        near(at(4.0).1, 5.0, 1e-2);
+    }
+    // no frequency-watt param, so nothing trails the power target
+    let m = stiff(0.92, &format!("{VV}, olrt: 5"), &[("p_set", 5.0)], 1.0);
+    assert_eq!((m.peek("x.pgr"), m.peek("x.qgr").is_some()), (None, true));
+    // shorter than the diagram can show: two steps, and it still settles
+    let m = stiff(0.92, &format!("{VV}, olrt: 0.01"), &[("p_set", 0.0)], 3.0);
+    near(peek(&m, "x.q"), 4.4, 1e-3);
+}
+
+/// The frequency-watt change trails the frequency by the lag of `olrt` and ends where it does without `olrt`.
+#[test]
+fn olrt_slows_frequency_watt_and_not_its_end() {
+    for (k, unit) in [("fw_k", 14.0), ("uf_k", 10.0)] {
+        let blocks = format!(
+            "{{id: x, type: inverter, params: {{mbase: 20, {k}: 0.05, olrt: 5}}}}, {{id: sf, type: system_frequency, params: {{}}}}, \
+             {{id: gp, type: constant, params: {{value: {unit}}}}}, {{id: sp, type: constant, params: {{value: 8}}}}"
+        );
+        let wires =
+            "{from: b2.t, to: x.t}, {from: gp.out, to: g1.p_set}, {from: sp.out, to: x.p_set}";
+        let mut m = plant(&blocks, wires, true);
+        // the same lag by hand: 90% in 5 s, less the 0.2 s that `tg` takes
+        let tau = 4.8 / 10.0f64.ln();
+        let (mut want, mut widest) = (0.0, 0.0f64);
+        for _ in 0..1200 {
+            let off = peek(&m, "x.hz") - 60.0;
+            let full = -off.signum() * 20.0 * (off.abs() - 0.036).max(0.0) / 3.0;
+            m.step(m.dt);
+            want += (full - want) * (1.0 - (-m.dt / tau).exp());
+            near(peek(&m, "x.pgr"), want, 0.05);
+            widest = widest.max((full - want).abs());
+        }
+        assert!(widest > 0.2, "{k}: the lag never showed: {widest}");
+        let fast = over(&format!("mbase: 20, {k}: 0.05"), &[("p_set", 8.0)], unit);
+        near(peek(&m, "x.p"), peek(&fast, "x.p"), 1e-3);
+        assert!((peek(&m, "x.p") - 8.0).abs() > 0.5);
+    }
+}
+
+#[test]
+fn olrt_checks() {
+    let x = |p: &str| one("inverter", &format!("mbase: 10{p}"), &["p_set"]);
+    fails(&x(", olrt: 5"), &["olrt", "vv_v", "fw_k"]);
+    for grid in [
+        "vv_v: [0.9, 1, 1.1, 1.2], vv_q: [1, 0, 0, -1]",
+        "fw_k: 0.05",
+        "uf_db_hz: 0.036",
+    ] {
+        passes(&x(&format!(", {grid}, olrt: 5")));
+        fails(
+            &x(&format!(", {grid}, olrt: 0")),
+            &["olrt", "greater than 0"],
+        );
+    }
+}
+
 /// An over-frequency feeder: `system_frequency` and a unit set point `pset` MW above its share.
 fn over(params: &str, ins: &[(&str, f64)], pset: f64) -> Model {
     let mut blocks = format!(
@@ -1896,6 +1964,7 @@ fn forming_checks() {
         "fw_k: 1",
         "uf_db_hz: 1",
         "uf_k: 1",
+        "olrt: 5",
         "qmax: 1",
         "qmin: -1",
     ] {
@@ -1970,6 +2039,7 @@ fn wecc_refusals() {
         "fw_k: 0.05",
         "uf_db_hz: 0.036",
         "uf_k: 0.05",
+        "olrt: 5",
         "rrpwr_dn: 0.1",
     ] {
         let name = p.split(':').next().unwrap();

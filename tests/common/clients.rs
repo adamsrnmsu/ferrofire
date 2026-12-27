@@ -273,8 +273,7 @@ impl Tap {
 /// A pty for a server's serial endpoint: the server opens the returned slave path, and the one TCP client of the returned port
 /// reaches it.
 pub async fn pty_from() -> (String, u16) {
-    let (mut master, slave) = tokio_serial::SerialStream::pair().expect("pty pair");
-    let path = tokio_serial::SerialPort::name(&slave).expect("pty name");
+    let (mut master, slave, path) = super::pty::serial();
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
     tokio::spawn(async move {
@@ -289,8 +288,7 @@ pub async fn pty_from() -> (String, u16) {
 /// to the tap (which keeps what the client wrote). The pair stays open until the runtime ends.
 #[cfg(feature = "proto-serial")]
 pub fn pty_to(tap_port: u16) -> String {
-    let (mut master, slave) = tokio_serial::SerialStream::pair().expect("pty pair");
-    let path = tokio_serial::SerialPort::name(&slave).expect("pty name");
+    let (mut master, slave, path) = super::pty::serial();
     tokio::spawn(async move {
         let _slave = slave;
         let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", tap_port))

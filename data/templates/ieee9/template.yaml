@@ -7,9 +7,9 @@ description: >-
   governors and a shared AGC loop, three loads, nine lines and a breaker per line. Bus voltages and angles match a
   PYPOWER AC power flow to 1e-4 pu and 1e-3 degrees. Imported with `ferrofire import-case`, then extended by hand.
 source:
-  citation: "PYPOWER case9 (BSD-3-Clause); J. H. Chow, Power System Toolbox, WSCC 9-bus test system. Case data: no explicit licence found (unverified)."
+  citation: "PYPOWER case9 (BSD-3-Clause); J. H. Chow, Power System Toolbox, WSCC 9-bus test system. Inertia H: P. M. Anderson and A. A. Fouad, Power System Control and Stability, nine-bus generator data."
   url: https://github.com/rwl/PYPOWER/blob/master/pypower/case9.py
-  licence: "model: MIT (this repository); case data: no explicit licence found (unverified)"
+  licence: "model: MIT (this repository); power flow data: as in PYPOWER 5.1.19 case9 (BSD-3-Clause, PSERC, see NOTICE); inertia H: Anderson and Fouad, no licence found"
 try_first:
   - "Write generator-1_bus-3.active=false (trips generator 3) and watch freq.hz fall, then settle as the governors and AGC respond."
 files:

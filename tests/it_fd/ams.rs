@@ -2,6 +2,7 @@
 //! No real AMS was used: nothing here shows what one accepts.
 #![cfg(feature = "proto-serial")]
 
+use crate::common::pty;
 use ferrofire::hw;
 use ferrofire::model::diagram::{block_ports, parse, Dir};
 use ferrofire::model::{Model, Value};
@@ -10,7 +11,7 @@ use ferrofire::studio::run::hardware_check;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, WriteHalf};
-use tokio_serial::{SerialPort, SerialStream};
+use tokio_serial::SerialStream;
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
 
@@ -75,13 +76,12 @@ struct Peer {
     got: Arc<Mutex<Vec<u8>>>,
     tx: WriteHalf<SerialStream>,
     reader: tokio::task::JoinHandle<()>,
-    _held: SerialStream,
+    _held: std::fs::File,
 }
 
 impl Peer {
     fn new() -> Peer {
-        let (master, held) = SerialStream::pair().expect("pty pair");
-        let path = held.name().expect("pty name");
+        let (master, held, path) = pty::serial();
         let got = Arc::new(Mutex::new(vec![]));
         let (mut rx, tx) = tokio::io::split(master);
         let log = got.clone();

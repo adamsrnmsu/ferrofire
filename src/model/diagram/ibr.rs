@@ -104,13 +104,26 @@ fn limits(b: &Block) -> Result<(), String> {
     ordered(b, ("qmin", -1.0), ("qmax", 1.0))
 }
 
-/// Frequency-watt droops above 0 and deadbands not negative, over-frequency (`fw`) and under (`uf`).
+/// Frequency-watt droops above 0 and deadbands not negative, over-frequency (`fw`) and under (`uf`), and their `olrt`.
 fn watt_checks(b: &Block) -> Result<(), String> {
     for (k, db) in [("fw_k", "fw_db_hz"), ("uf_k", "uf_db_hz")] {
         must(b, k, |v| v > 0.0, "must be greater than 0")?;
         must(b, db, |v| v >= 0.0, "must not be negative")?;
     }
-    Ok(())
+    response_time(b)
+}
+
+/// `olrt` above 0, and something for it to slow.
+fn response_time(b: &Block) -> Result<(), String> {
+    let grid = ["vv_v", "fw_db_hz", "fw_k", "uf_db_hz", "uf_k"];
+    if b.params.contains_key("olrt") && !grid.iter().any(|k| b.params.contains_key(*k)) {
+        return bad(
+            b,
+            "olrt",
+            "needs volt-var (`vv_v`) or frequency-watt (`fw_k`, `uf_k`)",
+        );
+    }
+    must(b, "olrt", |v| v > 0.0, "must be greater than 0")
 }
 
 /// `mode` and the params that belong to other modes only.
@@ -128,7 +141,7 @@ fn mode(b: &Block) -> Result<(), String> {
 /// The groups of params that the block's `mode` refuses, each with its reason.
 fn refused(b: &Block) -> Result<&'static [(&'static [&'static str], &'static str)], String> {
     const FOLLOWING: &[&str] = &[
-        "rrpwr_dn", "vv_v", "vv_q", "fw_db_hz", "fw_k", "uf_db_hz", "uf_k",
+        "rrpwr_dn", "vv_v", "vv_q", "fw_db_hz", "fw_k", "uf_db_hz", "uf_k", "olrt",
     ];
     const NOT_FORMING: &[&str] = &["priority", "rrpwr", "qmax", "qmin", "dc_limit"];
     const FORMING: &[&str] = &["h_v", "droop", "v_set"];
@@ -523,9 +536,13 @@ fn inverter_lower(
     let unit = |k: &str, default: f64| format!("{} * {mb}", freq::opt(b, k, default));
     let (avail, want, floor, ceil) = p_target(b, drv, &mb);
     let (hz, f0) = hz_of(d, n)?;
-    let want = freq_watt(b, &want, &floor, &ceil, &hz, &f0);
+    let full = freq_watt(b, &want, &floor, &ceil, &hz, &f0);
+    let want = slow_watt(d, b, doc, &live, (&want, full, &floor, &ceil));
     let vv = match (list(b, "vv_v"), list(b, "vv_q")) {
-        (Some(xs), Some(ys)) => format!(" + {mb} * {}", pwl(&volt, xs, ys)),
+        (Some(xs), Some(ys)) => {
+            let q = format!("{mb} * {}", pwl(&volt, xs, ys));
+            format!(" + {}", slowed(d, b, doc, &live, "qgr", q))
+        }
         _ => String::new(),
     };
     let q = clamp(
@@ -672,6 +689,50 @@ fn freq_watt(b: &Block, want: &str, floor: &str, ceil: &str, hz: &str, f0: &str)
             format!("({dip} > 0 ? min(({want}) + {mb} * {dip} / ({f0} * {k}), {ceil}) : ({want}))");
     }
     want
+}
+
+/// `e`, a change that volt-var or frequency-watt asks for, behind the open loop response time `olrt` (s to 90% of a
+/// step) in the state `<id>.<x>`; `e` itself when `olrt` is absent. The lag `tg` comes after it and delays the answer by
+/// about `tg`, so this lag gets the rest: `(olrt - tg) / ln 10`, at least two steps.
+fn slowed(d: &Diagram, b: &Block, doc: &mut Doc, live: &str, x: &str, e: String) -> String {
+    if !b.params.contains_key("olrt") {
+        return e;
+    }
+    let (x, olrt, tg) = (
+        format!("{}.{x}", b.id),
+        num_text(b, "olrt"),
+        lag_time(d, b, "tg"),
+    );
+    let t = format!(
+        "max(({olrt} - {tg}) / {:?}, {:?})",
+        std::f64::consts::LN_10,
+        2.0 * d.dt
+    );
+    signal::ode(
+        doc,
+        &x,
+        "0".into(),
+        format!("(({live} ? {e} : 0) - {x}) / {t}"),
+    );
+    x
+}
+
+/// The P target `full` of `freq_watt` with its change from `want` behind `olrt`; `want` itself moves at once. The late
+/// change keeps to the bounds of `freq_watt`: down no lower than `floor`, up no higher than `ceil`.
+fn slow_watt(
+    d: &Diagram,
+    b: &Block,
+    doc: &mut Doc,
+    live: &str,
+    (want, full, floor, ceil): (&str, String, &str, &str),
+) -> String {
+    if !b.params.contains_key("olrt") || full == want {
+        return full;
+    }
+    let x = slowed(d, b, doc, live, "pgr", format!("({full} - ({want}))"));
+    format!(
+        "({x} < 0 ? min(({want}), max(({want}) + {x}, {floor})) : min(({want}) + {x}, max(({want}), {ceil})))"
+    )
 }
 
 /// The P state's derivative limited to `rrpwr` pu of `mbase` per second up and `rrpwr_dn` (default `rrpwr`) down.

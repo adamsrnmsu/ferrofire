@@ -4,16 +4,17 @@
 
 use crate::common::clients::{listening, Device};
 use crate::common::ports::free_port;
-use crate::range_fake::gob;
+use crate::range_fake::{gob, node};
 use ferrofire::fd::proto::REGISTRY;
 use ferrofire::model::Kind;
-use ferrofire::studio::range::{load_text, Range, Reach};
-use ferrofire::studio::range_live::{Net, RangeHub};
+use ferrofire::studio::range::{load_text, Endpoints, Health, Range, Reach};
+use ferrofire::studio::range_live::{Net, RangeEvent, RangeHub};
 use ferrofire::studio::range_poll::{bacnet_reply, bacnet_request};
 use ferrofire::studio::range_test::{ladder, Poll, Step};
 use std::collections::BTreeMap;
-use std::net::{TcpListener, UdpSocket};
-use std::sync::Arc;
+use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
 /// `(analog-input address, its tag)` lets a test give Studio a point map that differs from the device's.
@@ -459,4 +460,155 @@ fn dnp3_acknowledges_a_link_reset_and_confirmed_user_data() {
     let got = ferrofire::studio::range_poll::dnp3(at, 10);
     outstation.join().unwrap();
     assert_eq!(got, Ok(Default::default()));
+}
+
+/// A forwarder in front of a peer, as the `mm cc` tunnel is: it counts the connections made and those still open.
+#[derive(Default)]
+struct Tunnel {
+    port: u16,
+    accepts: AtomicUsize,
+    open: AtomicUsize,
+    socks: Mutex<Vec<TcpStream>>,
+}
+
+impl Tunnel {
+    fn to(peer: u16) -> Arc<Tunnel> {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let t = Arc::new(Tunnel {
+            port: l.local_addr().unwrap().port(),
+            ..Default::default()
+        });
+        let me = t.clone();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let mut c = c.unwrap();
+                let mut p = TcpStream::connect(("127.0.0.1", peer)).unwrap();
+                me.accepts.fetch_add(1, SeqCst);
+                me.open.fetch_add(1, SeqCst);
+                me.socks.lock().unwrap().push(c.try_clone().unwrap());
+                let (mut c2, mut p2) = (c.try_clone().unwrap(), p.try_clone().unwrap());
+                std::thread::spawn(move || std::io::copy(&mut p2, &mut c2));
+                let me = me.clone();
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut c, &mut p);
+                    let _ = p.shutdown(Shutdown::Both);
+                    me.open.fetch_sub(1, SeqCst);
+                });
+            }
+        });
+        t
+    }
+
+    /// Drop every connection, as a device that restarts does.
+    fn cut(&self) {
+        for s in self.socks.lock().unwrap().drain(..) {
+            let _ = s.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn accepts(&self) -> usize {
+        self.accepts.load(SeqCst)
+    }
+
+    /// The connections still open once the closes that are on their way arrived.
+    fn left(&self, want: usize) -> usize {
+        let t0 = std::time::Instant::now();
+        while self.open.load(SeqCst) != want && t0.elapsed().as_secs() < 3 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        self.open.load(SeqCst)
+    }
+}
+
+#[test]
+fn polls_keep_one_connection_for_each_endpoint_until_disconnect() {
+    let (peer, mute) = (free_port(), Arc::new(AtomicBool::new(false)));
+    let m = mute.clone();
+    ferrofire::transport::serve(
+        &format!("tcp://127.0.0.1:{peer}"),
+        Box::new(move |req| {
+            if m.load(SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+            }
+            match req {
+                b"STATUS" => b"ACK={\"provider_ok\":true,\"cycle\":1}\0".to_vec(),
+                _ => b"ACK=[]\0".to_vec(),
+            }
+        }),
+    )
+    .unwrap();
+    let (rep, control) = (Tunnel::to(peer), Tunnel::to(peer));
+    let at = |t: &Tunnel| Some(format!("tcp://127.0.0.1:{}", t.port));
+    let provider = Endpoints {
+        rep: at(&rep),
+        ..Default::default()
+    };
+    let rtu = Endpoints {
+        rep: at(&rep),
+        control: at(&control),
+        ..Default::default()
+    };
+    let r = Range {
+        name: "t".into(),
+        nodes: vec![
+            node("prov", "provider", provider, &[]),
+            node("rtu", "fd-server", rtu, &["x"]),
+        ],
+        ..Default::default()
+    };
+    let hub = Arc::new(RangeHub::new(Arc::new(Net)));
+    let _c = hub.client();
+    hub.connect(|| None);
+    let polls = |n: usize| {
+        for _ in 0..n {
+            assert!(hub.tick(&r, hub.now_ms()));
+            hub.retry(&r, hub.now_ms());
+        }
+    };
+    let made = || (rep.accepts(), control.accepts());
+    polls(5);
+    assert_eq!(made(), (1, 1), "after 5 polls");
+    // ticks from several threads share the sockets, and each gets its own replies
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| polls(5));
+        }
+    });
+    assert_eq!(made(), (1, 1), "after polls side by side");
+    assert_eq!(hub.healths(&r)["rtu"], Health::Ok);
+    // a lost reply leaves a REQ socket stuck: the next request has a new one
+    mute.store(true, SeqCst);
+    hub.tick(&r, hub.now_ms());
+    mute.store(false, SeqCst);
+    // the peer is still on the requests that were given up: wait until it answers
+    let peer = format!("tcp://127.0.0.1:{peer}");
+    let mut direct = ferrofire::transport::requester(&peer, 10_000).unwrap();
+    direct.call(b"STATUS").unwrap();
+    polls(2);
+    // the provider read is tried twice (`read_chunk`), so its socket was replaced twice
+    assert_eq!(made(), (3, 2), "after a timeout");
+    assert_eq!((rep.left(1), control.left(1)), (1, 1), "old ones closed");
+    // and so after a connection that was dropped
+    rep.cut();
+    control.cut();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let (mut rx, after) = (hub.subscribe(), made());
+    polls(3);
+    assert_eq!(made(), (after.0 + 1, after.1 + 1), "after a cut");
+    let mut details = vec![];
+    while let Ok(e) = rx.try_recv() {
+        if let RangeEvent::Status { host, detail, .. } = e.ev {
+            details.push((host, detail));
+        }
+    }
+    println!("status events after the cut: {details:?}");
+    // a new range without the device: its socket goes, the provider's stays
+    let mut less = r.clone();
+    less.nodes.truncate(1);
+    let before = made();
+    hub.tick(&less, hub.now_ms());
+    assert_eq!((rep.left(1), control.left(0)), (1, 0), "after a new range");
+    assert_eq!(made(), before, "after a new range");
+    hub.disconnect();
+    assert_eq!((rep.left(0), control.left(0)), (0, 0), "after disconnect");
 }

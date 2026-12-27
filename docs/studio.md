@@ -394,7 +394,7 @@ The `ibr` palette group (inverter-based resources). `pv` and `wind_turbine` are 
 | `wind_turbine` | in `v` (m/s); out `p_dc`, `p_avail` (same number), `status` | `cut_in`, `rated_speed`, `p_rated_mw`, `cut_out`; or `curve_v` and `curve_p` with `cut_out`; optional wake: `upstream`, `spacing_m`, `rotor_m`, `ct`, `wake_k` (0.075); literal numbers |
 | `battery` | in `p` (MW, discharge positive); out `soc` (0 to 1), `p_dis_avail`, `p_chg_avail` (MW), `status` | `e_mwh`, `p_dis_max_mw`, `p_chg_max_mw`, `eta_rt` (0.9), `soc_min` (0), `soc_max` (1), `soc_init` (0.5) |
 | `sun` | in `hour` (local standard time, h), `dni`, `dhi` (W/m2, optional); out `g`, `dni`, `dhi` (W/m2), `cos_zenith`, `cos_aoi` | `lat`, `lon` (degrees, north and east positive), `day` (1 to 366), `utc_offset` (0 h), `tilt` (0), `azimuth` (180), `albedo` (0.25); literal numbers |
-| `inverter` | terminal `t` (a `pq` bus; `pv` or `slack` when forming); in `p_dc`, `p_set`, `p_hi`, `p_lo`, `q_set`, `enable` (all optional); out `p`, `q`, `p_avail`, `p_curt`, `status`, `hz`, `v` | `mbase` (MVA), `pmax` (1), `pmin` (-1), `qmax` (1), `qmin` (-1) in pu of `mbase`, `tg` (0.02 s), `priority` (`p`), `dc_limit` (`lagged`), `rrpwr`, `rrpwr_dn` (pu of `mbase` per s; numbers, not expressions), `vv_v`, `vv_q`, `fw_db_hz`, `fw_k`, `uf_db_hz`, `uf_k`, `mode` (`following`, `forming` or `wecc`; see [WECC-style control mode](#wecc-style-control-mode) for its params), and for `mode: forming` `h_v` (s), `droop` (0.05), `v_set` (1.0) |
+| `inverter` | terminal `t` (a `pq` bus; `pv` or `slack` when forming); in `p_dc`, `p_set`, `p_hi`, `p_lo`, `q_set`, `enable` (all optional); out `p`, `q`, `p_avail`, `p_curt`, `status`, `hz`, `v` | `mbase` (MVA), `pmax` (1), `pmin` (-1), `qmax` (1), `qmin` (-1) in pu of `mbase`, `tg` (0.02 s), `priority` (`p`), `dc_limit` (`lagged`), `rrpwr`, `rrpwr_dn` (pu of `mbase` per s; numbers, not expressions), `vv_v`, `vv_q`, `fw_db_hz`, `fw_k`, `uf_db_hz`, `uf_k`, `olrt` (s, off by default), `mode` (`following`, `forming` or `wecc`; see [WECC-style control mode](#wecc-style-control-mode) for its params), and for `mode: forming` `h_v` (s), `droop` (0.05), `v_set` (1.0) |
 
 `pv`: `p_dc = kwp/1000 * (G/1000) * (1 + gamma * (Tcell - 25))`, with `G` and the temperature factor each floored at
 0. `Tcell` is `t_cell` if wired, else `t_amb + (noct - 20) / 800 * G`, else 25. `status` is 1 while `G > 0`. `gamma`
@@ -501,6 +501,12 @@ else `pmax * mbase`. Wire `p_hi` from the battery `p_dis_avail` so that the stat
 battery first charges less, then discharges, and an idle one (a target of 0) discharges. The ramp and the MVA limit act
 after it. The base is `mbase`, the same as for over-frequency.
 
+Response time: `olrt` is the open loop response time of volt-var and frequency-watt, in seconds to 90% of a change. It
+is off by default. It slows only what these two functions ask for. A set point and a change of `p_dc` still follow with
+the lag `tg` alone. It needs `vv_v`, a frequency-watt or an under-frequency param. The shortest time that shows is about
+eight diagram steps. IEEE 1547-2018 defaults: `olrt: 5` for Category B volt-var and for frequency-droop, `olrt: 10` for
+Category A volt-var. One `olrt` serves both functions.
+
 Ramp: `rrpwr` limits dP/dt up to that many pu of `mbase` per second, `rrpwr_dn` (default `rrpwr`) down; P only, inside
 the `tg` lag. Both must be literal numbers. Order: volt-var Q, frequency-watt P, ramp, MVA limit.
 
@@ -512,7 +518,7 @@ The errata does not give the deadband 0.036 Hz and droop 0.05. Those follow clau
 is the present target, not the output frozen when the frequency leaves the deadband, and the base is `mbase`, since the
 block has no separate active power rating.
 
-Volt-var has no default curve. IEEE 1547-2018 Table 8 defaults, as reproduced in [NREL 88609](https://docs.nlr.gov/docs/fy24osti/88609.pdf) Table 2, a [Sandia webinar](https://www.sandia.gov/app/uploads/sites/273/2023/11/2023_Vermont_Webinar_Vartanian1.pdf) and EPRI's [OpenDER](https://github.com/epri-dev/OpenDER), are: Category A `vv_v: [0.9, 1, 1, 1.1]`, `vv_q: [0.25, 0, 0, -0.25]`; Category B `vv_v: [0.92, 0.98, 1.02, 1.08]`, `vv_q: [0.44, 0, 0, -0.44]`. The Category A curve repeats the point 1.0, which `vv_v` refuses (it must strictly increase), so write it as `[0.9, 0.999, 1.001, 1.1]`. The Table 24 frequency-droop defaults (0.036 Hz, 0.05, the same for Categories I to III) are also in the [NERC guideline](https://www.nerc.com/globalassets/who-we-are/standing-committees/rstc/spiderwg/guideline-ieee_1547-2018_bps_perspectives_postpubs.pdf) Table 1.6 and the [MISO guideline](https://cdn.misoenergy.org/MISO%20Guideline%20for%20IEEE%20Std%201547388042.pdf) Table 8. The standard's default open loop response is 5 s for frequency-droop and Category B volt-var, and 10 s for Category A volt-var. The block's `tg` default of 0.02 s is much faster; `tg` of about 2.2 s reaches 90% in 5 s. The standard itself was not read.
+Volt-var has no default curve. IEEE 1547-2018 Table 8 defaults, as reproduced in [NREL 88609](https://docs.nlr.gov/docs/fy24osti/88609.pdf) Table 2, a [Sandia webinar](https://www.sandia.gov/app/uploads/sites/273/2023/11/2023_Vermont_Webinar_Vartanian1.pdf) and EPRI's [OpenDER](https://github.com/epri-dev/OpenDER), are: Category A `vv_v: [0.9, 1, 1, 1.1]`, `vv_q: [0.25, 0, 0, -0.25]`; Category B `vv_v: [0.92, 0.98, 1.02, 1.08]`, `vv_q: [0.44, 0, 0, -0.44]`. The Category A curve repeats the point 1.0, which `vv_v` refuses (it must strictly increase), so write it as `[0.9, 0.999, 1.001, 1.1]`. The Table 24 frequency-droop defaults (0.036 Hz, 0.05, the same for Categories I to III) are also in the [NERC guideline](https://www.nerc.com/globalassets/who-we-are/standing-committees/rstc/spiderwg/guideline-ieee_1547-2018_bps_perspectives_postpubs.pdf) Table 1.6 and the [MISO guideline](https://cdn.misoenergy.org/MISO%20Guideline%20for%20IEEE%20Std%201547388042.pdf) Table 8. The standard's default open loop response is 5 s for frequency-droop and Category B volt-var, and 10 s for Category A volt-var. Set `olrt` for that response. Do not raise `tg` for it: `tg` is the converter lag (`Tg` of REGC_A, typical value 0.02 s in the [WECC solar model specification](https://www.wecc.org/sites/default/files/documents/meeting/2024/WECC-Solar-PV-Dynamic-Model-Specification-September-2012.pdf) of September 2012) and slows every change, so a solar plant would give more than its panels do after a cloud. The standard itself was not read.
 
 Injection rule (a deliberate deviation from the design's one load row per inverter, so that diagrams without an
 inverter publish unchanged bytes): the bus has one load device, `load-1_bus-N`, so its `mw` and `mvar` are driven as the bus's own load (its `load` block, else 0) less every
@@ -900,9 +906,9 @@ work. A `pump` or `valve` with an end on a junction is part of the network. Betw
 `valve` works as in the table above. The junction heads and link flows are solved together by the global gradient
 algorithm (Todini and Pilati). This is the method that EPANET uses.
 
-- The head loss of a pipe is `h = r q |q|^0.852`, with `r = 10.667 * length / (c^1.852 * diameter^4.871)`. `length` and
-  `diameter` are in m, `q` is in m3/s and `c` is the Hazen-Williams coefficient. The constant 10.667 is the US form
-  `4.727` (ft, cfs) converted. The 4.727 comes from memory of the EPANET 2.2 manual and is **unverified**. Where
+- The head loss of a pipe is `h = r q |q|^0.852`, with `r = 10.66683 * length / (c^1.852 * diameter^4.871)`. `length` and
+  `diameter` are in m, `q` is in m3/s and `c` is the Hazen-Williams coefficient. The constant is the `4.727` (ft, cfs)
+  of EPANET 2.2 (`src/hydcoeffs.c`) in SI units: `4.727 * 0.3048^-0.685 = 10.666829488930048`. Where
   `dh/dq` would be below 1e-2 s/m2, the loss is a straight line from zero. This is near zero flow, but for a short, wide
   pipe it includes ordinary flows: up to about 0.3 m3/s at `length` 10, `diameter` 1 and `c` 120.
 - A pump in the network follows `h(a) - h(b) = k q |q| - shutoff_head * n^2`, with `n` and `k` as in Pump and motor

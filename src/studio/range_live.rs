@@ -80,6 +80,42 @@ impl Requester for Limited {
     }
 }
 
+/// The socket the poll keeps for one address. The lock holds a request and its reply together.
+type Slot = Arc<Mutex<Option<Box<dyn Requester>>>>;
+
+/// A requester on a kept socket. A socket that failed (a REQ is stuck after a lost reply) is dropped, so the next call
+/// opens a new one.
+struct Kept {
+    conn: Arc<dyn Connector>,
+    at: String,
+    slot: Slot,
+}
+
+impl Requester for Kept {
+    fn call(&mut self, req: &[u8]) -> Result<Vec<u8>, String> {
+        let mut slot = self.slot.lock().unwrap();
+        let mut q = match slot.take() {
+            Some(q) => q,
+            None => self.conn.open(&self.at)?,
+        };
+        let res = q.call(req);
+        if res.is_ok() {
+            *slot = Some(q);
+        }
+        res
+    }
+}
+
+/// The reply of a device to `req`.
+fn ask(q: Result<Box<dyn Requester>, String>, req: &str) -> Result<String, String> {
+    update_msg(&q?.call(req.as_bytes())?)
+}
+
+/// What a field device says about itself (`STATUS`).
+fn status_of(q: Result<Box<dyn Requester>, String>) -> Result<Value, String> {
+    serde_json::from_str(&ask(q, "STATUS")?).map_err(|e| e.to_string())
+}
+
 /// `tcp://<ip>:<port>` as an address. A name is refused: a range can come from a POST, and a name would make Studio do a
 /// DNS lookup for whoever wrote the range.
 pub fn tcp_ip(endpoint: &str) -> Result<std::net::SocketAddr, String> {
@@ -470,6 +506,11 @@ pub struct RangeHub {
     /// Which connect the poll thread belongs to; a thread of an older connect ends.
     epoch: AtomicU64,
     sem: Arc<Sem>,
+    /// The sockets of the poll, one for each address, from its first use until the range drops the address or
+    /// `disconnect`. A test, a sync or a write
+    /// opens its own, so a poll that waits does not hold it up.
+    /// ponytail: each holds a few file descriptors; hundreds of devices need a higher `ulimit -n`.
+    kept: Mutex<BTreeMap<String, Slot>>,
     st: Mutex<Live>,
 }
 
@@ -515,6 +556,7 @@ impl RangeHub {
                 free: Mutex::new(IN_FLIGHT),
                 cv: Condvar::new(),
             }),
+            kept: Mutex::default(),
             st: Mutex::default(),
         }
     }
@@ -578,6 +620,9 @@ impl RangeHub {
 
     pub fn disconnect(&self) {
         self.connected.store(false, SeqCst);
+        let kept = std::mem::take(&mut *self.kept.lock().unwrap());
+        // off this thread: a socket has a runtime of its own, which cannot be dropped in the async route
+        std::thread::spawn(move || drop(kept));
     }
 
     /// The current health of each host. A host that never answered is `unreachable`, a host that Studio never asks (no
@@ -623,15 +668,52 @@ impl RangeHub {
         allowed(r, ep)
     }
 
+    /// The address to dial for `ep`, if the range lists it.
+    fn dial(&self, r: &Range, ep: &str) -> Result<String, String> {
+        match allowed(r, ep) {
+            true => Ok(r.dial(ep)),
+            false => Err(format!("{ep} is not an address of the range")),
+        }
+    }
+
+    fn limited(&self, q: Box<dyn Requester>) -> Box<dyn Requester> {
+        Box::new(Limited(q, self.sem.clone()))
+    }
+
     /// A requester for `ep`, if the range lists it.
     pub fn open(&self, r: &Range, ep: &str) -> Result<Box<dyn Requester>, String> {
-        if !allowed(r, ep) {
-            return Err(format!("{ep} is not an address of the range"));
-        }
-        Ok(Box::new(Limited(
-            self.conn.open(&r.dial(ep))?,
-            self.sem.clone(),
-        )))
+        Ok(self.limited(self.conn.open(&self.dial(r, ep)?)?))
+    }
+
+    /// `open` for the poll: on the socket kept for the address. After `disconnect` nothing is kept, so a poll that
+    /// was on its way leaves no socket behind.
+    fn polled(&self, r: &Range, ep: &str) -> Result<Box<dyn Requester>, String> {
+        let at = self.dial(r, ep)?;
+        let slot = {
+            let mut kept = self.kept.lock().unwrap();
+            match self.connected() {
+                true => kept.entry(at.clone()).or_default().clone(),
+                false => Slot::default(),
+            }
+        };
+        let conn = self.conn.clone();
+        Ok(self.limited(Box::new(Kept { conn, at, slot })))
+    }
+
+    /// Close the kept sockets of addresses that `r` does not have: the range may change while Studio is connected.
+    fn evict(&self, r: &Range) {
+        let eps = (r.nodes.iter()).flat_map(|n| [&n.endpoints.rep, &n.endpoints.control]);
+        let live: BTreeSet<String> = eps.flatten().map(|ep| r.dial(ep)).collect();
+        let old = {
+            let mut kept = self.kept.lock().unwrap();
+            let (keep, old): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut *kept)
+                .into_iter()
+                .partition(|(at, _)| live.contains(at));
+            *kept = keep;
+            old
+        };
+        // outside the lock: closing a socket takes a moment
+        drop(old);
     }
 
     /// The address a master of this process dials for `ep`, if the range lists it, and one of the request slots.
@@ -640,23 +722,14 @@ impl RangeHub {
         r: &Range,
         ep: &str,
     ) -> Result<(std::net::SocketAddr, impl Drop + '_), String> {
-        if !allowed(r, ep) {
-            return Err(format!("{ep} is not an address of the range"));
-        }
-        Ok((tcp_ip(&r.dial(ep))?, self.sem.take()))
+        Ok((tcp_ip(&self.dial(r, ep)?)?, self.sem.take()))
     }
 
     /// A TCP connect to `ep`, if the range lists it.
     pub fn reach(&self, r: &Range, ep: &str) -> Result<(), String> {
-        if !allowed(r, ep) {
-            return Err(format!("{ep} is not an address of the range"));
-        }
+        let at = self.dial(r, ep)?;
         let _p = self.sem.take();
-        self.conn.reach(&r.dial(ep))
-    }
-
-    fn ask(&self, r: &Range, ep: &str, req: &str) -> Result<String, String> {
-        update_msg(&self.open(r, ep)?.call(req.as_bytes())?)
+        self.conn.reach(&at)
     }
 
     /// The tags the provider at `rep` serves (`QUERY=`).
@@ -666,7 +739,7 @@ impl RangeHub {
 
     /// What a field device says about itself (`STATUS`).
     pub fn status(&self, r: &Range, control: &str) -> Result<Value, String> {
-        serde_json::from_str(&self.ask(r, control, "STATUS")?).map_err(|e| e.to_string())
+        status_of(self.open(r, control))
     }
 
     fn emit(&self, l: &mut Live, ev: RangeEvent) {
@@ -719,6 +792,7 @@ impl RangeHub {
         if !self.watched() {
             return false;
         }
+        self.evict(r);
         let (fds, next) = (self.devices(r, false), AtomicUsize::new(0));
         // the provider is read while the devices are polled; what it says is applied after them, so a write seen in
         // this poll still starts its watch from the values of the poll before
@@ -780,7 +854,7 @@ impl RangeHub {
 
     fn poll_fd(&self, r: &Range, n: &RNode, now_ms: u64) {
         let ep = n.endpoints.control.as_deref().unwrap_or_default();
-        let st = self.status(r, ep);
+        let st = status_of(self.polled(r, ep));
         let res = (st.as_ref()).map(|s| provider_ok(s).map_or_else(|e| e, |_| "ok".into()));
         self.report(&n.host, self.stamp(now_ms), res.map_err(|e| e.clone()));
         if let Ok(s) = &st {
@@ -805,7 +879,7 @@ impl RangeHub {
         let tags: BTreeSet<&String> = c.tags.iter().chain(&c.outputs).collect();
         let tags: Vec<String> = tags.into_iter().cloned().collect();
         let Ok((vals, _)) = self
-            .open(r, ep)
+            .polled(r, ep)
             .and_then(|mut q| read_values(&mut *q, &tags))
         else {
             return;
@@ -831,7 +905,7 @@ impl RangeHub {
         let since = log.since();
         drop(l);
         // a device without the LOG verb answers an error: it has no ledger to show
-        let Ok(text) = self.ask(r, ep, &format!("LOG={since}")) else {
+        let Ok(text) = ask(self.polled(r, ep), &format!("LOG={since}")) else {
             return;
         };
         let Ok(Value::Array(entries)) = serde_json::from_str(&text) else {
@@ -976,7 +1050,7 @@ impl RangeHub {
         let tags: Vec<String> = tags.into_iter().collect();
         let mut gone = self.st.lock().unwrap().gone.clone();
         let res = self
-            .open(r, rep)
+            .polled(r, rep)
             .and_then(|mut q| read_present(&mut *q, &tags, &mut gone));
         self.st.lock().unwrap().gone = gone;
         Some(Fetched {

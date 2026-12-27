@@ -35,7 +35,7 @@ def build():
     sh("docker", "build", "-q", "-t", IMG, "-f", str(ROOT / "qa/bench/Dockerfile"), str(ROOT / "qa/bench"), stdout=subprocess.DEVNULL)
     sh("docker", "volume", "create", "ffbench-cargo", stdout=subprocess.DEVNULL)
     run = ["docker", "run", "--rm", *MNT, "-w", "/src", "-v", "ffbench-cargo:/root/.cargo/registry", "-e", "CARGO_TARGET_DIR=/src/target-linux", IMG]
-    sh(*run, "bash", "-c", "cargo build --release && cd qa/bench/client && CARGO_TARGET_DIR=/src/target-linux/bench cargo build --release")
+    sh(*run, "bash", "-c", "cargo build --release && cd qa/bench/client && CARGO_TARGET_DIR=/src/target-linux/bench cargo build --release --locked")
     for n in ["800"] if MODE != "push1" else NS:
         (ROOT / f"qa/bench/models/m{n}.yaml").write_text(sh("python3", str(ROOT / "qa/bench/gen_model.py"), n, capture_output=True).stdout)
 

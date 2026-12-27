@@ -1,6 +1,6 @@
 //! PLCopen TC6 import and export of the LD subset (plan task 6). The fixture is hand-written from the schema, not saved
 //! by OpenPLC Editor; namespace and element names are unverified (bead ferrofire-d5o).
-use ferrofire::model::diagram::ladder::Program;
+use ferrofire::model::diagram::ladder::{solo_model, Program};
 use ferrofire::model::diagram::tc6::{export, import};
 
 const NS: &str = "http://www.plcopen.org/xml/tc6_0201";
@@ -449,19 +449,19 @@ fn unconnected_and_misconnected_elements_are_refused() {
 }
 
 #[test]
-fn a_coil_cannot_feed_another_element() {
+fn a_coil_feeds_the_next_element_and_round_trips() {
     let ld = format!(
-        "{}{}{}{}",
+        "{}{}{}{}{}",
         left(1, 0),
         contact(2, "a", "1"),
         coil(3, "x", "2"),
-        contact(4, "b", "3")
+        contact(4, "b", "3"),
+        coil(5, "y", "4")
     );
-    let e = err(&pou(BITS, &ld));
-    assert_eq!(
-        e,
-        "pou \"p\": localId 3: a coil cannot feed another element"
-    );
+    let p = one(&pou(BITS, &ld));
+    let want = prog("vars: []\nrungs:\n  - [{contact: a}, {coil: x}, {contact: b}, {coil: y}]\n");
+    assert_eq!(p.rungs, want.rungs);
+    assert_eq!(one(&export("p", &p)), p);
 }
 
 #[test]
@@ -813,10 +813,10 @@ fn a_timer_needs_its_pieces() {
         err(&bad_inst),
         "pou \"p\": localId 3: `T 1` is not a valid variable name (letters, digits and _, starting with a letter; case is ignored and folded to lowercase; `pw` is reserved)"
     );
-    let bad_type = timer_xml("TON", "", "T#1s", "").replace("TON", "SR");
+    let bad_type = timer_xml("TON", "", "T#1s", "").replace("TON", "SEMA");
     assert_eq!(
         err(&bad_type),
-        "pou \"p\": localId 3: block type `SR` is not supported"
+        "pou \"p\": localId 3: block type `SEMA` is not supported"
     );
     let no_type = timer_xml("TON", "", "T#1s", "").replace(" typeName=\"TON\"", "");
     assert_eq!(
@@ -917,7 +917,10 @@ fn counters_read_preset_and_reset() {
         "<expression>12</expression>",
         "<expression>many</expression>",
     );
-    assert_eq!(err(&bad), "pou \"p\": localId 3: `many` is not a number");
+    assert_eq!(
+        err(&bad),
+        "pou \"p\": localId 3: `many` is not a number (a counter preset from a variable is not supported)"
+    );
     let named = counter_xml(
         "CTU",
         &format!(
@@ -990,7 +993,7 @@ fn math_and_compare_blocks() {
     // an outVariable fed by something that is not a block, or with no expression, is not a destination
     let stray = format!(
         "<outVariable localId=\"9\">{}<expression>y</expression></outVariable>",
-        conns("2")
+        conns("4")
     );
     assert_eq!(
         err(&math_xml("MUL", "b", "3", &format!("{dest}{stray}"))),
@@ -1079,10 +1082,10 @@ fn empty_programs_and_rungs_round_trip() {
 
 #[test]
 fn an_outvariable_must_take_the_out_output() {
-    let bad = math_xml("MUL", "b", "3", &out_var(6, "y", 3, "ENO"));
+    let bad = math_xml("MUL", "b", "3", &out_var(6, "y", 3, "Q"));
     assert_eq!(
         err(&bad),
-        "pou \"p\": localId 6: output `ENO` of localId 3 is not the destination output (use `OUT`)"
+        "pou \"p\": localId 6: output `Q` of localId 3 is not the destination output (use `OUT`)"
     );
     let bare = math_xml(
         "MUL",
@@ -1128,7 +1131,7 @@ fn no_desc_keeps_bytes() {
 fn desc_roundtrips_tc6_both_forms() {
     let p = prog("vars:\n  - {name: a, address: '%IX0.0', type: BOOL, desc: 'Start <button> & co'}\n  - {name: q, type: BOOL}\nrungs:\n  - - {contact: a}\n    - {coil: q}\n");
     let xml = export("p", &p);
-    assert!(xml.contains("<documentation><xhtml xmlns=\"http://www.w3.org/1999/xhtml\">Start &lt;button&gt; &amp; co</xhtml></documentation>"));
+    assert!(xml.contains("<documentation><p xmlns=\"http://www.w3.org/1999/xhtml\">Start &lt;button&gt; &amp; co</p></documentation>"));
     assert_eq!(one(&xml), p);
     // the bare form and the xhtml form read the same; blank text is no description
     let ld = "";
@@ -1640,21 +1643,279 @@ fn modifiers_on_block_pins_and_operands_are_refused() {
     assert!(err(&ctu("falling")).contains("is not supported"));
 }
 
-/// `openplc_blanchette_mit.xml` was saved by OpenPLC Editor (Dan Blanchette, 2023, MIT, see NOTICE).
+/// `openplc_blanchette_mit.xml` was saved by OpenPLC Editor (Dan Blanchette, 2023, MIT, see NOTICE). Its counters take
+/// `PV` from a variable, which the model cannot hold; with a literal there the rest of the file (`RS`, `ET` and `CV`
+/// copies, contacts into an `outVariable`, coils feeding coils) imports and loads.
 #[test]
-fn a_real_openplc_file_with_rs_blocks_is_refused_by_name() {
+fn a_real_openplc_file_needs_only_literal_counter_presets() {
     let xml = std::fs::read_to_string("tests/fixtures/tc6/openplc_blanchette_mit.xml").unwrap();
-    assert_eq!(
-        err(&xml),
-        "pou \"BigProjV1\": variable `RS0`: type RS is not supported (BOOL, INT, REAL and TIME only)"
+    let e = err(&xml);
+    assert!(
+        e.ends_with("(a counter preset from a variable is not supported)"),
+        "{e}"
+    );
+    let literal = xml.replace(
+        "<expression>PresetValue_99</expression>",
+        "<expression>99</expression>",
+    );
+    let p = one(&literal);
+    solo_model(&p, 0.1).unwrap();
+    assert_eq!(one(&export("p", &p)).rungs, p.rungs);
+}
+
+/// An `RS` or `SR` block `t1`: contact `a` on its set input, variable `b` through an `inVariable` on its reset input,
+/// coil `x` on `Q1`. The block sits above the reset input, as the editor draws it.
+fn bistable_xml(ty: &str, set: &str, reset: &str) -> String {
+    let vars = format!(
+        "{BITS}<variable name=\"T1\"><type><derived name=\"{ty}\"/></type>\
+         <documentation><p>latch</p></documentation></variable>"
+    );
+    let ld = format!(
+        "{}{}<inVariable localId=\"3\"><expression>b</expression></inVariable>\
+         <block localId=\"4\" typeName=\"{ty}\" instanceName=\"T1\"><inputVariables>\
+         <variable formalParameter=\"{set}\">{}</variable><variable formalParameter=\"{reset}\">{}</variable>\
+         </inputVariables></block>{}",
+        left(1, 0),
+        contact(2, "a", "1"),
+        conns("2"),
+        conns("3"),
+        coil(5, "x", "4")
+    );
+    pou(&vars, &ld)
+}
+
+#[test]
+fn rs_and_sr_blocks_are_set_and_reset_coils_in_dominance_order() {
+    let set = "  - [{contact: a}, {coil: t1, mode: set}]\n";
+    let reset = "  - [{contact: b}, {coil: t1, mode: reset}]\n";
+    let read = "  - [{contact: t1}, {coil: x}]\n";
+    for (ty, s, r, first, second) in [("RS", "S", "R1", set, reset), ("SR", "S1", "R", reset, set)]
+    {
+        let p = one(&bistable_xml(ty, s, r));
+        let want = prog(&format!("vars: []\nrungs:\n{first}{second}{read}"));
+        assert_eq!(p.rungs, want.rungs, "{ty}");
+        let var = p.vars.iter().find(|v| v.name == "t1").unwrap();
+        assert_eq!(var.desc.as_deref(), Some("latch"));
+        solo_model(&p, 0.1).unwrap();
+        assert_eq!(one(&export("p", &p)), p, "{ty}");
+    }
+}
+
+/// `EN` from the `ENO` of a block that a contact gates would lose the contact; from one on the rail it is always on.
+#[test]
+fn an_enable_that_carries_logic_is_refused_and_not_dropped() {
+    let xml = |src: &str| {
+        let en = |c: &str| format!("<variable formalParameter=\"EN\">{c}</variable>");
+        let add = format!(
+            "{}<inVariable localId=\"31\"><expression>b</expression></inVariable>\
+             <block localId=\"32\" typeName=\"MOVE\"><inputVariables>{}<variable formalParameter=\"IN\">{}</variable>\
+             </inputVariables></block><outVariable localId=\"33\"><expression>y</expression>\
+             <connectionPointIn><connection refLocalId=\"32\" formalParameter=\"OUT\"/></connectionPointIn></outVariable></LD>",
+            contact(30, "c", "1"),
+            en(&conns(src)),
+            conns("31"),
+        );
+        let eno = "<connectionPointIn><connection refLocalId=\"32\" formalParameter=\"ENO\"/></connectionPointIn>";
+        bistable_xml("RS", "S", "R1")
+            .replacen(
+                "<variable formalParameter=\"S\">",
+                &format!("{}<variable formalParameter=\"S\">", en(eno)),
+                1,
+            )
+            .replace("</LD>", &add)
+    };
+    assert!(one(&xml("1")).rungs.len() >= 3);
+    // only `ENO` is the enable chain: another output of the block is a value
+    assert!(
+        err(&xml("1").replace("\"ENO\"", "\"OUT\"")).contains("block RS input `EN` must come from")
+    );
+    let e = err(&xml("30"));
+    assert!(
+        e.contains("localId 4: block RS input `EN` must come from"),
+        "{e}"
     );
 }
 
-/// Manual: a file with no stated licence, so it is never in the tree (see bead ferrofire-a5q). It is refused because it
-/// copies a counter's `CV` to a variable.
+/// Only a block has a member to copy: another element that says it is a timer is refused, also with no rung at all.
+#[test]
+fn a_member_copy_from_what_is_not_a_block_is_refused() {
+    let ld = format!(
+        "<inVariable localId=\"3\" typeName=\"TON\" instanceName=\"t1\"><expression>a</expression></inVariable>{}",
+        out_var(6, "n", 3, "ET")
+    );
+    let xml = pou(&var("n", "", "INT"), &ld);
+    assert_eq!(
+        err(&xml),
+        "pou \"p\": localId 6: outVariable must be fed by a block"
+    );
+}
+
+#[test]
+fn a_bistable_refuses_what_it_cannot_order_or_read() {
+    let e = err(&bistable_xml("RS", "S", "R"));
+    assert_eq!(e, "pou \"p\": localId 4: block RS has no input `R`");
+    // its own output on its reset input is a loop
+    let looped = bistable_xml("RS", "S", "R1").replace(
+        &format!("<variable formalParameter=\"R1\">{}", conns("3")),
+        &format!("<variable formalParameter=\"R1\">{}", conns("4")),
+    );
+    assert!(import(&looped).is_err());
+    // fed by variables alone, the output takes the body's only rail; with two there is no telling which
+    let loose = bistable_xml("RS", "S", "R1").replace(
+        &format!("<variable formalParameter=\"S\">{}</variable>", conns("2")),
+        "",
+    );
+    assert_eq!(
+        one(&loose.replace(&contact(2, "a", "1"), "")).rungs.len(),
+        2
+    );
+    let two = loose
+        .replace(&contact(2, "a", "1"), "")
+        .replace("<LD>", &format!("<LD>{}", left(9, 100)));
+    assert!(err(&two).contains("has no input wired from a left power rail"));
+}
+
+#[test]
+fn contacts_wired_into_an_outvariable_are_a_coil() {
+    let ld = format!(
+        "{}{}{}<outVariable localId=\"4\">{}<expression>y</expression></outVariable>",
+        left(1, 0),
+        contact(2, "a", "1"),
+        contact(3, "b", "1"),
+        conns("2,3")
+    );
+    let p = one(&pou(BITS, &ld));
+    let want = prog(
+        "vars: []\nrungs:\n  - - parallel: [[{contact: a}], [{contact: b}]]\n    - {coil: y}\n",
+    );
+    assert_eq!(p.rungs, want.rungs);
+    assert_eq!(one(&export("p", &p)), p);
+}
+
+/// A timer or counter `t1` fed by contact `a`, with `member` copied to `dest` and coil `x` on its `Q`.
+fn copy_xml(ty: &str, member: &str, dest: &str) -> String {
+    let (power, preset, value) = match ty {
+        "TON" => ("IN", "PT", "T#1s"),
+        _ => ("CU", "PV", "5"),
+    };
+    let ld = format!(
+        "{}{}<inVariable localId=\"3\"><expression>{value}</expression></inVariable>\
+         <block localId=\"4\" typeName=\"{ty}\" instanceName=\"t1\"><inputVariables>\
+         <variable formalParameter=\"{power}\">{}</variable><variable formalParameter=\"{preset}\">{}</variable>\
+         </inputVariables></block>{}{}",
+        left(1, 0),
+        contact(2, "a", "1"),
+        conns("2"),
+        conns("3"),
+        out_var(5, dest, 4, member),
+        coil(6, "x", "4")
+    );
+    let n = var("n", "", "INT");
+    pou(&format!("{BITS}{n}"), &ld)
+}
+
+#[test]
+fn et_and_cv_into_an_outvariable_are_a_move_in_the_next_rung() {
+    for (ty, member) in [("TON", "ET"), ("CTU", "CV")] {
+        let p = one(&copy_xml(ty, member, "n"));
+        assert_eq!(p.rungs.len(), 2, "{ty}");
+        let want = prog(&format!(
+            "vars: []\nrungs:\n  - [{{move: t1.{member}, to: n}}]\n"
+        ));
+        assert_eq!(p.rungs[1], want.rungs[0], "{ty}");
+        solo_model(&p, 0.1).unwrap();
+        assert_eq!(one(&export("p", &p)), p, "{ty}");
+    }
+    // the rung of the block reads the target: it would see the value of the scan before
+    assert_eq!(
+        err(&copy_xml("TON", "ET", "x")),
+        "pou \"p\": `x` takes a value of `t1` and is used in the rung of `t1`: not supported"
+    );
+    // a counter has no `ET`
+    assert!(err(&copy_xml("CTU", "ET", "n")).contains("is not the destination output"));
+}
+
+#[test]
+fn a_description_is_written_as_openplc_writes_it() {
+    let p = prog("vars: [{name: a, type: BOOL, desc: 'x<y'}]\nrungs: []\n");
+    let xml = export("p", &p);
+    assert!(
+        xml.contains(
+            "<documentation><p xmlns=\"http://www.w3.org/1999/xhtml\">x&lt;y</p></documentation>"
+        ),
+        "{xml}"
+    );
+    assert_eq!(one(&xml), p);
+}
+
+/// Manual: a file with no stated licence, so it is never in the tree (see bead ferrofire-a5q). It is refused because one
+/// network is not series/parallel: a timer's `Q` joins another contact on the input of a second timer and also feeds a
+/// coil.
 #[test]
 #[ignore]
 fn a_real_openplc_file_without_a_licence_is_refused() {
     let xml = std::fs::read_to_string("target/refdata/a5q-nolicence/plc.xml").unwrap();
-    assert!(err(&xml).contains("is not the destination output"));
+    assert!(err(&xml).contains("is not series/parallel reducible"));
+}
+
+#[test]
+fn only_a_wired_power_output_makes_an_outvariable_a_coil() {
+    // a link to nothing is not power
+    let ld = format!(
+        "{}<outVariable localId=\"2\">{}<expression>y</expression></outVariable>",
+        left(1, 0),
+        conns("9")
+    );
+    assert!(err(&pou(BITS, &ld)).contains("outVariable must be fed by a block"));
+    // the unnamed output of a MOVE is its `OUT`, the value
+    let bare = out_var(6, "y", 3, "").replace(" formalParameter=\"\"", "");
+    let p = one(&move_xml(&bare));
+    let want = prog("vars: []\nrungs:\n  - [{contact: a}, {move: b, to: y}, {coil: x}]\n");
+    assert_eq!(p.rungs, want.rungs);
+}
+
+#[test]
+fn a_bistable_input_variable_takes_no_modifier() {
+    let xml = bistable_xml("RS", "S", "R1").replace(
+        "<inVariable localId=\"3\">",
+        "<inVariable localId=\"3\" edge=\"rising\">",
+    );
+    assert!(err(&xml).contains("block pin or variable is not supported"));
+}
+
+#[test]
+fn rungs_that_read_a_bistable_keep_their_order() {
+    let more = format!(
+        "{}{}{}{}</LD>",
+        contact(20, "T1", "1"),
+        coil(21, "y", "20"),
+        contact(22, "c", "1"),
+        coil(23, "y", "22")
+    );
+    let p = one(&bistable_xml("RS", "S", "R1").replace("</LD>", &more));
+    let want = prog(
+        "vars: []\nrungs:\n  - [{contact: a}, {coil: t1, mode: set}]\n  - [{contact: b}, {coil: t1, mode: reset}]\n  \
+         - [{contact: t1}, {coil: x}]\n  - [{contact: t1}, {coil: y}]\n  - [{contact: c}, {coil: y}]\n",
+    );
+    assert_eq!(p.rungs, want.rungs);
+}
+
+#[test]
+fn a_copy_follows_the_rung_of_its_own_instance() {
+    let first = format!(
+        "{}<inVariable localId=\"11\"><expression>T#1s</expression></inVariable>\
+         <block localId=\"12\" typeName=\"TON\" instanceName=\"t0\"><inputVariables>\
+         <variable formalParameter=\"IN\">{}</variable><variable formalParameter=\"PT\">{}</variable>\
+         </inputVariables></block>",
+        left(10, 0),
+        conns("10"),
+        conns("11")
+    );
+    let xml = copy_xml("TON", "ET", "n").replace(&left(1, 0), &format!("{first}{}", left(1, 100)));
+    let p = one(&xml);
+    let want = prog(
+        "vars: []\nrungs:\n  - [{timer: TON, instance: t0, preset_ms: 1000}]\n  \
+         - [{contact: a}, {timer: TON, instance: t1, preset_ms: 1000}, {coil: x}]\n  - [{move: t1.ET, to: n}]\n",
+    );
+    assert_eq!(p.rungs, want.rungs);
 }

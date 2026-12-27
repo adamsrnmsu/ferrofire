@@ -61,7 +61,7 @@ def out(*a):
 def build():
     """cargo on the default daemon, sized for the 7.7 GB VM: 2 jobs, no incremental (the link OOMs otherwise)."""
     run = ["docker", "run", "--rm", "--platform", PLAT, *MNT, "-w", "/src", "-e", "CARGO_BUILD_JOBS=2", "-e", "CARGO_INCREMENTAL=0", IMG]
-    sh(*run, "bash", "-c", "CARGO_TARGET_DIR=/src/target-linux cargo build --release && cd qa/bench/control && CARGO_TARGET_DIR=/src/target-linux/ctl cargo build --release")
+    sh(*run, "bash", "-c", "CARGO_TARGET_DIR=/src/target-linux cargo build --release && cd qa/bench/control && CARGO_TARGET_DIR=/src/target-linux/ctl cargo build --release --locked")
 
 
 def grid():

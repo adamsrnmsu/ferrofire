@@ -1032,10 +1032,22 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// Whether the timer was done at the last scan and its input `p` has not changed since.
+    fn finished(&self, t: &Timer, p: &str) -> String {
+        let m = |k: &str| &self.cur[&format!("{}.{k}", t.instance)];
+        let q = m("q");
+        match t.timer {
+            TimerKind::Ton => format!("(({p}) && {q} != 0)"),
+            TimerKind::Tof => format!("(!({p}) && {q} == 0)"),
+            TimerKind::Tp => format!("(({p}) && {q} == 0 && {} != 0)", m("in")),
+        }
+    }
+
     /// A timer box (IEC 61131-3 timers, 3rd ed. 2013, clause 6.6.3.5: unverified), power in `p`, power out `Q`.
     /// Time counts in whole scans (`acc`), so `PT` rounds up to the next scan. The scan where `IN` changes counts 1
     /// but adds no time for TON and TOF (as OpenPLC does): `ET` is `acc - 1` scans in ms there, `acc` for TP.
-    /// `ET` is capped at `PT`; with `PT <= 0` it stays 0.
+    /// `ET` is capped at `PT`; with `PT <= 0` it stays 0. A timer that is done stays done and keeps its `ET` until `IN`
+    /// changes, also when `PT` changes, as in matiec.
     fn timer(&mut self, t: &Timer, p: &str) -> String {
         let i = &t.instance;
         let m = |s: &Self, k: &str| s.cur[&format!("{i}.{k}")].clone();
@@ -1046,12 +1058,13 @@ impl<'a> Scan<'a> {
             Operand::Num(x) => format!("({x:?})"),
             Operand::Var(n) => format!("({})", self.cur[n]),
         };
+        let done = self.finished(t, p);
         let up = self.counted(t.timer, &acc);
         let (acc_next, q_next, lag) = match t.timer {
             // TON: counts while the input is true and clears when it drops; Q once the count after the edge scan reaches PT
             TimerKind::Ton => (
                 format!("(({p}) ? {up} : 0)"),
-                format!("(({p}) && ACC > 1 && (ACC - 1) * {ms} >= {pt})"),
+                format!("({done} || (({p}) && ACC > 1 && (ACC - 1) * {ms} >= {pt}))"),
                 1,
             ),
             // TOF: Q at once; after the input drops it counts (only while Q) and Q clears when the count after the edge scan reaches PT
@@ -1072,7 +1085,8 @@ impl<'a> Scan<'a> {
         };
         let acc_sym = self.emit(&format!("{i}.acc"), acc_next);
         let q_sym = self.emit(&format!("{i}.q"), q_next.replace("ACC", &acc_sym));
-        let et = format!("min(max({acc_sym} - {lag}, 0) * {ms}, max({pt}, 0))");
+        let held = m(self, "et");
+        let et = format!("({done} ? {held} : min(max({acc_sym} - {lag}, 0) * {ms}, max({pt}, 0)))");
         let et_sym = self.emit(&format!("{i}.et"), et);
         let mut set = vec![("acc", acc_sym), ("q", q_sym.clone()), ("et", et_sym)];
         if t.timer == TimerKind::Tp {

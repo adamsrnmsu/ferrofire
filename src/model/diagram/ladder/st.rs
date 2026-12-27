@@ -1603,7 +1603,6 @@ fn call(s: &mut Scan, c: &Call, p: &str) {
     }
 }
 
-/// A timer that is done stays done and keeps its ET until IN changes, also when this call gives another PT, as in matiec.
 fn timer(s: &mut Scan, c: &Call, kind: TimerKind) {
     let t = Timer {
         timer: kind,
@@ -1611,24 +1610,7 @@ fn timer(s: &mut Scan, c: &Call, kind: TimerKind) {
         preset_ms: operand(c, "pt"),
     };
     let power = input(s, c, "in");
-    let (q, et) = (format!("{}.q", c.inst), format!("{}.et", c.inst));
-    let (was, held) = (s.cur[&q].clone(), s.cur[&et].clone());
-    let done = match kind {
-        TimerKind::Ton => format!("({power} != 0 && {was} != 0)"),
-        TimerKind::Tof => format!("({power} == 0 && {was} == 0)"),
-        TimerKind::Tp => {
-            let last = &s.cur[&format!("{}.in", c.inst)];
-            format!("({power} != 0 && {was} == 0 && {last} != 0)")
-        }
-    };
-    let done = temp(s, done);
     s.timer(&t, &power);
-    if kind == TimerKind::Ton {
-        let on = s.emit(&q, format!("({done} != 0 || {} != 0)", s.cur[&q]));
-        s.cur.insert(q, on);
-    }
-    let kept = s.emit(&et, format!("({done} != 0 ? {held} : {})", s.cur[&et]));
-    s.cur.insert(et, kept);
 }
 
 fn counter(s: &mut Scan, c: &Call, kind: CounterKind, (count, reset): (&str, &str)) {

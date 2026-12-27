@@ -44,7 +44,8 @@ type is refused too. Operands of different types can be mixed. The destination t
 
 `{timer: TON|TOF|TP, instance: t1, preset_ms: n}` is a series box: power in is `IN`, power out is `Q`. `n` is a number
 of milliseconds or the name of a `TIME` variable (not an `INT`, not `t1.ET`). A variable preset is read at every scan
-where the box is solved, so a change applies to a running timer, and `ET` is capped at the current preset. `t1.Q` and
+where the box is solved, so a change applies to a running timer, and `ET` is capped at the current preset. A timer that
+is done stays done and keeps its `ET` until `IN` changes, also when the preset changes, as in Structured Text. `t1.Q` and
 `t1.ET` can be read by contacts like a variable (rung order applies: a rung above the timer sees last scan's value).
 Time counts in whole scans, as in OpenPLC. For TON and TOF the scan where `IN` changes starts the time and adds none.
 `ET` is the scans after that one, in ms, capped at `PT`, and `Q` follows once `ET` reaches `PT`. So `PT` rounds up to the
@@ -414,7 +415,25 @@ an `ENO`) and a right rail's `ENO` link are read and dropped; an `EN` wired from
 would lose the gate. One left rail with many pins serves a whole diagram, split into rungs as described below. Only `program` pous are imported: `function`
 and `functionBlock` pous are skipped, and a file with no program pou with an LD body is refused saying so.
 
-Two more saved files were tried (one MIT, `tests/fixtures/tc6/openplc_blanchette_mit.xml`; one with no stated licence, not in the tree). Neither imports: the first uses `RS` blocks, the second copies a counter's `CV` to a variable. Saved files also use a coil feeding a coil, contacts wired into an `outVariable`, `ET` to an `outVariable` and a variable `PV`; all are refused. A comparison drawn without `EN` is read as fed by the left rail when the body has exactly one. A `negated`, `edge` or `storage` mark on a block pin, `inVariable` or `outVariable` is refused, except a rising edge on a counter's `CU` or `CD`. A saved file writes a variable's description as `<documentation><p xmlns="http://www.w3.org/1999/xhtml">` with CDATA, which import reads. The description of a timer or counter instance is dropped.
+Two more saved files were tried (one MIT, `tests/fixtures/tc6/openplc_blanchette_mit.xml`; one with no stated licence,
+not in the tree). Neither imports. The first sets counter `PV` from a variable, which the program cannot hold. With a
+literal in its place it imports and loads. The second has a network that is not series/parallel. A comparison drawn
+without `EN` is read as fed by the left rail when the body has exactly one. A `negated`, `edge` or `storage` mark on a
+block pin, `inVariable` or `outVariable` is refused, except a rising edge on a counter's `CU` or `CD`. A saved file
+writes a variable's description as `<documentation><p xmlns="http://www.w3.org/1999/xhtml">` with CDATA, which import
+reads and export writes. The description of a timer or counter instance is dropped, as a program has no place for it.
+
+**What maps to other elements.** These are read, and export writes the elements they became:
+
+- An `RS` or `SR` block becomes a `BOOL` variable with the instance's name (and its description). Each wired input is a
+  rung that drives a set or reset coil on that variable, and `Q1` is a contact on it. `RS` writes set then reset, so
+  reset wins. `SR` writes reset then set, so set wins. An input may come from power elements or an `inVariable`. These
+  rungs come before the rungs that read `Q1`. The block needs an input wired from a left rail, or a body with one rail.
+- An `outVariable` fed by contacts, coils or a block's power output is a coil on that variable.
+- An `outVariable` fed by a timer's `ET` or a counter's `CV` is a `move` in a rung of its own, right after the block's
+  rung. It runs with or without power. It is refused if the block's rung also uses the target variable, because that
+  rung would see the value of the scan before.
+- A coil may feed another element. A coil passes its power on.
 
 **Names.** IEC 61131-3 identifiers ignore case ("Case shall not be significant in identifiers"; 6.1.2 in the third
 edition, 2.1.2 in the second; the clause numbers are those of the published contents pages, the wording is unverified), so the importer folds every pou, variable,
@@ -434,14 +453,13 @@ comes from PLCopen and IEC 61131-3 only, with no OpenPLC code.
 - `interface`: `localVars`, `inputVars` and `outputVars` variables (`name`, `address`, BOOL, INT, REAL or TIME,
   `initialValue/simpleValue`; TRUE and FALSE read as 1 and 0, and the value of a TIME may be `T#3s` or `T#250ms`). A
   variable of type `TON`, `TOF`, `TP`, `CTU` or `CTD` is an instance and is implied by its block, so it is not a
-  program variable. A variable's optional `desc` is its `documentation`, written as `<documentation><xhtml
-  xmlns="http://www.w3.org/1999/xhtml">text</xhtml></documentation>` and read from that form or a bare
-  `<documentation>text</documentation>` (trimmed; blank is none). The element name and both forms are unverified until
-  a saved file from the editor is read. A program with no `desc` exports byte-identically to before.
+  program variable. A variable's optional `desc` is its `documentation`, written as `<documentation><p
+  xmlns="http://www.w3.org/1999/xhtml">text</p></documentation>` and read from any text inside `documentation`
+  (trimmed; blank is none). A program with no `desc` exports byte-identically to before.
 - `leftPowerRail`, `rightPowerRail`, `contact` (`negated`, `edge` none, rising or falling, child `variable`), `coil` (`storage` none, set or reset, child
   `variable`), `block`, `inVariable` and `outVariable` (child `expression`), links by `connectionPointIn/connection
   refLocalId`. `comment` is ignored.
-- Blocks: `TON`/`TOF`/`TP` (`IN`, `PT` as `T#3s`, `T#250ms` or a variable name; power out `Q`), `CTU` (`CU`, `R`,
+- Blocks: `RS` (`S`, `R1`) and `SR` (`S1`, `R`) with power out `Q1`; `TON`/`TOF`/`TP` (`IN`, `PT` as `T#3s`, `T#250ms` or a variable name; power out `Q`), `CTU` (`CU`, `R`,
   `PV`) and `CTD` (`CD`, `LD`, `PV`) with power out `Q`; `GT GE LT LE EQ NE` (`EN`, `IN1`, `IN2`; power out `OUT`);
   `ADD SUB MUL DIV` (`EN`, `IN1`, `IN2`) and `MOVE` (`EN`, `IN`) with power out `ENO` and the destination an
   `outVariable` fed by `OUT`. Operands are `inVariable` expressions: a number, a `T#` literal (read as milliseconds)
@@ -467,7 +485,8 @@ comes from PLCopen and IEC 61131-3 only, with no OpenPLC code.
 **What is refused**, naming the `localId` or the variable and never guessing:
 
 - a graph that is not series/parallel reducible (a bridge, a cycle, a bypass wire): the message lists the `localId`s left
-  over; an element not connected to a left rail; two rails in one network; a coil that feeds another element;
+  over; an element not connected to a left rail; two rails in one network;
+- a counter `PV` that is not a number literal;
 - edge coils, a negated edge contact, negated coils, coil storage other than none, set or reset;
 - `STRING` and `WSTRING` (the simulation holds numbers only), `TOD` and every other type but BOOL, INT, REAL and TIME;
   `%ML` and any address outside the supported ranges; interface groups other than local, input and output;
@@ -477,7 +496,7 @@ comes from PLCopen and IEC 61131-3 only, with no OpenPLC code.
   identifier as written and never renamed), two spellings of one name, a duplicate `localId`, a dangling `refLocalId`.
 
 **Checked here and not here.** Import checks structure only. A `rightPowerRail`'s links must name power elements (the
-rail otherwise only joins the legs that share a pin), and an `outVariable` must take its block's `OUT`. Values (a
+rail otherwise only joins the legs that share a pin), and an `outVariable` fed by a block takes its `OUT`, its power output, `ET` or `CV`. Values (a
 negative or fractional counter preset, two blocks with one `instanceName`, a counter reset naming an undeclared
 variable) are left to `ladder::check`, which runs on load. It accepts a negative timer `PT`: the `ET` of that timer
 stays 0. A body with no left rail is an empty program and a rail with nothing on it an empty rung.

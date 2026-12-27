@@ -46,8 +46,8 @@ What differs from GHOST is listed at the top of the model file.
 
 ## Sources and licences
 
-- `ieee9`: <https://github.com/rwl/PYPOWER/blob/master/pypower/case9.py>. Licence: model: MIT (this repository); case data: no explicit licence found (unverified).
-- `ieee14`: <https://github.com/MATPOWER/matpower/blob/master/data/case14.m>. Licence: model: MIT (this repository); case data: no explicit licence found (unverified); attribution kept.
+- `ieee9`: <https://github.com/rwl/PYPOWER/blob/master/pypower/case9.py>. Licence: model: MIT (this repository); power flow data: as in PYPOWER 5.1.19 case9 (BSD-3-Clause, PSERC, see NOTICE); inertia H: Anderson and Fouad, no licence found.
+- `ieee14`: <https://github.com/MATPOWER/matpower/blob/master/data/case14.m>. Licence: model: MIT (this repository); case data: as in PYPOWER 5.1.19 case14 (BSD-3-Clause, PSERC); branch, load and shunt values also in PGLib-OPF case14_ieee (CC BY 4.0, Richard D. Christie); see NOTICE.
 - `kundur-two-area`: <https://colib.net/testCases/kundur_two_area_system/>. Kundur, Example 12.6. Licence: model: MIT (this repository); case data: CC-BY-4.0 as tabulated on Colib (M. Franke, Fraunhofer IEE).
 - `wind-collector`: <https://github.com/adamsrnmsu/ferrofire>. Licence: MIT.
 - `ieee13`: <https://github.com/dss-extensions/electricdss-tst>. Licence: repository code BSD-3 (EPRI, DSS-Extensions); no licence found for the IEEE data itself (unverified): fetched, not bundled.

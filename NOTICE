@@ -98,6 +98,21 @@ and AC optimal power flow (src/power/opf.rs, src/power/opf/ac.rs) are ported fro
   NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
   SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+Case data of the ieee9 and ieee14 templates (compared 2026-12-27):
+
+  Every power flow and cost value in data/models/ieee9.yaml and data/templates/ieee14/ieee14.yaml equals the one in
+  case9.py and case14.py of PYPOWER 5.1.19, whose headers put them under the BSD 3-clause licence printed above
+  (Copyright (c) 1996-2015 PSERC). tests/golden/committed/case9.py and case14.py are copies of those files.
+  PYPOWER is a port of MATPOWER, and MATPOWER's LICENSE says that its case files are not covered by its BSD licence.
+
+  The ieee14 branch r, x, b and tap values, loads and bus shunt are also in pglib_opf_case14_ieee.m of PGLib-OPF,
+  https://github.com/power-grid-lib/pglib-opf: Copyright (c) 1999 by Richard D. Christie, University of Washington,
+  Creative Commons Attribution 4.0 International, http://creativecommons.org/licenses/by/4.0/. PGLib-OPF's generator
+  limits and set points differ from ferrofire's, which are PYPOWER's.
+
+  The inertia constants of ieee9 (H = 23.64, 6.40, 3.01 s) are not in that power flow data. They are from
+  P. M. Anderson and A. A. Fouad, Power System Control and Stability. No licence for them was found.
+
 No MATPOWER case files are vendored. bennu / pybennu (GPL-3.0-or-later) are not
 derived from: wire formats and tag names are matched from observed behaviour only.
 

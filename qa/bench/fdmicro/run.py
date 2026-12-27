@@ -37,7 +37,7 @@ def out(*a):
 def build():
     """cargo on the default daemon, sized for the 7.7 GB VM: 2 jobs, no incremental. ferrofire's release binary (as run_control.py builds it), then the harness."""
     sh("docker", "run", "--rm", "--platform", PLAT, *MNT, "-w", "/src", "-e", "CARGO_BUILD_JOBS=2", "-e", "CARGO_INCREMENTAL=0", IMG, "bash", "-c",
-       "CARGO_TARGET_DIR=/src/target-linux cargo build --release && cd qa/bench/fdmicro && CARGO_TARGET_DIR=/src/target-linux/fdmicro-build cargo build --release")
+       "CARGO_TARGET_DIR=/src/target-linux cargo build --release && cd qa/bench/fdmicro && CARGO_TARGET_DIR=/src/target-linux/fdmicro-build cargo build --release --locked")
 
 
 def cleanup():

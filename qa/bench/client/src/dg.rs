@@ -98,8 +98,7 @@ fn reject_idx(r: &Reject) -> usize {
     match r {
         Reject::Garbage => 0,
         Reject::WrongGroup => 1,
-        Reject::Truncated => 2,
-        Reject::Stale => 3,
+        Reject::Stale => 2,
     }
 }
 
@@ -117,7 +116,7 @@ pub struct Log {
     known: HashSet<String>,
     tol: HashMap<(u64, u64), usize>,
     complete_tol: Vec<u64>,
-    rejects: [u64; 4],
+    rejects: [u64; 3],
     accepted: u64,
     seq: SeqTrack,
     /// (left, rejoined) epoch ns of a subscriber restart
@@ -272,7 +271,7 @@ fn summary(l: &Log, st: &Stream, w: (u64, u64), period: f64, events: bool) -> Va
     v["transit"] = stats::summary_us(&mut tr);
     v["datagrams"] = json!({"seen": got, "lost": lost, "loss_pct": 100.0 * lost as f64 / (got + lost).max(1) as f64,
                             "accepted": l.accepted, "provider_restarts": l.seq.restarts});
-    v["rejects"] = json!({"garbage": l.rejects[0], "wrong_group": l.rejects[1], "truncated": l.rejects[2], "stale": l.rejects[3]});
+    v["rejects"] = json!({"garbage": l.rejects[0], "wrong_group": l.rejects[1], "stale": l.rejects[2]});
     v["name"] = json!(st.name);
     v["kind"] = json!(st.kind);
     v["tags_per_cycle"] = json!(st.tags.len());
@@ -472,7 +471,7 @@ mod tests {
     fn injector_kinds_are_all_refused() {
         let group = group_for("udp://239.0.0.1:40000");
         let mut rx = Receiver::new(&group, ["sim.t"]);
-        let (mut rng, mut seen) = (7u64, [0u64; 4]);
+        let (mut rng, mut seen) = (7u64, [0u64; 3]);
         rx.accept(&frame(&group, b"sim.t:1,_ff.seq:9,_ff.cyc:0,_ff.t:9,\0")).unwrap(); // newer than the replay
         for i in 0..KINDS * 3 {
             let d = bad_datagram(i, &group, &mut rng);
@@ -490,7 +489,7 @@ mod tests {
         let d = |seq, body: &str| frame(&group, format!("{body}_ff.seq:{seq},_ff.cyc:0,_ff.t:{},\0", 5 + seq).as_bytes());
         log.on_datagram(&mut rx, &group, 2, &d(1, "a:2,"), 100); // seq 1 first ...
         log.on_datagram(&mut rx, &group, 2, &d(0, "sim.t:1,"), 101); // ... then seq 0: reordered, not stale (ww-d4a)
-        assert_eq!((log.complete.len(), log.rejects[3]), (1, 0));
+        assert_eq!((log.complete.len(), log.rejects[2]), (1, 0));
         assert_eq!((log.complete.clone(), log.complete_tol.clone()), (vec![101], vec![101]));
         assert_eq!(log.seq.totals(), (2, 0));
     }
