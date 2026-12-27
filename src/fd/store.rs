@@ -3,7 +3,7 @@
 //! never holds a number and vice versa. A write only queues; the value lands in the store when the provider ACKs
 //! (external) or at the end of the scan cycle (internal), exactly as the stock device does (SPEC 3.2).
 
-use super::ledger::{Entry, Ledger, State};
+use super::ledger::{Entry, Ledger, State, LOCAL};
 use crate::hint::lock;
 use crate::model::{Kind, Value};
 use foldhash::fast::RandomState;
@@ -269,8 +269,9 @@ impl Store {
         if asked {
             s.asked.insert(tag.to_string(), (v, Instant::now()));
         }
-        if who.is_some() && s.is_noop(tag, cur, v) {
-            return Ok(()); // a device-local tag that already holds `v`: no entry, so a loop of such writes cannot flush the ring
+        if let Some((by, via)) = who.filter(|_| s.is_noop(tag, cur, v)) {
+            s.ledger.repeat(by, via, tag, v);
+            return Ok(());
         }
         s.enqueue(tag, v);
         if let Some((by, via)) = who {
@@ -511,8 +512,7 @@ impl Store {
                 Some(slot) => {
                     *slot = v;
                     if let Some(seq) = s.noted.remove(&tag) {
-                        // "local": the write took effect here and never went to the provider
-                        s.ledger.set_state(seq, State::Acked, "local");
+                        s.ledger.set_state(seq, State::Acked, LOCAL);
                     }
                 }
                 None => {
@@ -892,16 +892,25 @@ mod tests {
     }
 
     #[test]
-    fn a_device_local_write_that_changes_nothing_adds_no_ledger_entry() {
+    fn a_device_local_write_that_changes_nothing_is_logged_and_queues_nothing() {
         let s = store();
         s.write_via("n", Value::Analog(7.0), "a", "tui").unwrap();
-        assert!(s.log_since(0).is_empty() && !s.is_queued("n"));
+        assert!(!s.is_queued("n"));
+        let got = s.log_since(0);
+        assert_eq!(states(&s), [(1, State::Acked, "local".into())]);
+        assert_eq!((got[0].by.as_str(), got[0].via), ("a", "tui"));
+        assert_eq!(
+            (got[0].tag.as_str(), got[0].value),
+            ("n", Value::Analog(7.0))
+        );
+        // back to the stored value: a real write, it replaces the queued one
         s.write_via("n", Value::Analog(1.0), "a", "tui").unwrap();
-        s.write_via("n", Value::Analog(7.0), "a", "tui").unwrap(); // back to the stored value: replaces the queued one
-        assert_eq!(s.log_since(0).len(), 2);
+        s.write_via("n", Value::Analog(7.0), "a", "tui").unwrap();
+        assert_eq!(s.log_since(0).len(), 3);
         assert_eq!(s.queued("n"), Some(Value::Analog(7.0)));
         s.write_via("to", Value::Analog(0.0), "a", "tui").unwrap(); // a provider tag: always sent
-        assert_eq!(s.log_since(0).len(), 3);
+        assert_eq!(s.log_since(0).len(), 4);
+        assert!(s.is_queued("to"));
     }
 
     #[test]
@@ -992,10 +1001,10 @@ mod tests {
         assert_eq!(look(false), Some(on));
         assert_eq!(look(true), Some(on));
         assert_eq!(look(false), None);
-        // an operator write that changes nothing gets no ledger entry, and is a command all the same
+        // an operator write that changes nothing queues nothing, and is a command all the same
         s.apply_internal();
         s.write_via("s", on, "me", "tui").unwrap();
-        assert!(!s.is_queued("s") && s.log_since(0).is_empty());
+        assert!(!s.is_queued("s"));
         assert_eq!(look(true), Some(on));
     }
 

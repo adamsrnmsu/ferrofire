@@ -3,7 +3,7 @@ use crate::range_fake as fake;
 use fake::*;
 use ferrofire::studio::range::{Endpoints, Health, RNode, Range};
 use ferrofire::studio::range_live::{
-    frame, read_values, Connector, RangeEvent, RangeHub, Stamped, ValuesOut, TIMEOUT_MS,
+    frame, read_values, Connector, RangeEvent, RangeHub, Stamped, ValuesOut, LOG_CAP, TIMEOUT_MS,
 };
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering::SeqCst;
@@ -1211,6 +1211,58 @@ fn moves(ev: &[RangeEvent]) -> Vec<(u64, String, f64, f64, u64)> {
 }
 
 #[test]
+fn a_repeated_command_replaces_the_event_of_the_one_before() {
+    let mut w = world(&["x"]);
+    w.log(entry(1, "x", json!(1.0), "acked"));
+    let rep = |seq: u64, tag: &str, count: u64| {
+        let mut e = entry(seq, tag, json!(1.0), "acked");
+        (e["first"], e["count"], e["reason"]) = (json!(2), json!(count), json!("local"));
+        e
+    };
+    w.log(rep(2, "x", 1));
+    w.log(rep(3, "y", 1));
+    w.tick(0);
+    w.log(rep(6, "x", 4));
+    let ev = w.tick(500);
+    let RangeEvent::Write {
+        seq, first, count, ..
+    } = writes(&ev)[0]
+    else {
+        panic!()
+    };
+    assert_eq!((*seq, *first, *count), (6, Some(2), Some(4)));
+    let kept: Vec<u64> = (w.h.events_since(0).0.iter())
+        .filter_map(|e| match e.ev {
+            RangeEvent::Write { seq, .. } => Some(seq),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kept, [1, 3, 6], "a loop cannot flush the log");
+}
+
+#[test]
+fn repeats_of_many_tags_leave_the_other_events_in_the_log() {
+    let mut w = world(&["x"]);
+    w.log(entry(1, "x", json!(1.0), "acked"));
+    for i in 2..1_000 {
+        // each one starts a run of its own: another tag, or the same tag by somebody else
+        let mut e = entry(i, &format!("t{}", i % 90), json!(1.0), "acked");
+        (e["first"], e["count"]) = (json!(i), json!(1));
+        (e["by"], e["reason"]) = (json!(format!("by{i}")), json!("local"));
+        w.log(e);
+    }
+    w.tick(0);
+    let kept: Vec<u64> = (w.h.events_since(0).0.iter())
+        .filter_map(|e| match e.ev {
+            RangeEvent::Write { seq, .. } => Some(seq),
+            _ => None,
+        })
+        .collect();
+    assert_eq!((kept[0], *kept.last().unwrap()), (1, 999));
+    assert_eq!(kept.len(), 1 + LOG_CAP / 4);
+}
+
+#[test]
 fn write_event_for_each_ledger_entry_once() {
     let mut w = world(&["x"]);
     w.log(entry(1, "x", json!(80.0), "acked"));
@@ -1225,6 +1277,8 @@ fn write_event_for_each_ledger_entry_once() {
         value,
         state,
         reason,
+        first: None,
+        count: None,
     } = writes(&ev)[0].clone()
     else {
         panic!()
@@ -1755,6 +1809,8 @@ fn write_event_json_shape() {
             value: json!(true),
             state: "acked".into(),
             reason: String::new(),
+            first: None,
+            count: None,
         },
     };
     assert_eq!(

@@ -1320,6 +1320,7 @@ enough. Studio itself runs no minimega command.
 - The Arm tab arms the same-value test (below) and the config push (see "Push a config"), and shows the audit lines.
 - The write feed lists each write that a field device received, newest first, with the person (`BY=`), the way it came in
   (`tui`, `modbus`, `dnp3`), the tag, the value and the state. It also lists the tags that moved after the write.
+  `repeat 3` marks a command that came three times for a value the tag already held. Such a run is one row, with the time of the last one.
 - The impact plot shows the last 120 s of the written tag and the 3 tags that moved most, with a dashed marker at each
   write of those tags. A switch in the plot picks the source. "Since page open" draws the changes the page has seen and
   starts empty after a reload. "Server history" reads `GET /api/range/history`: Studio keeps the last 120 s of each tag

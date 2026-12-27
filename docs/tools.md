@@ -49,7 +49,8 @@ A value that just changed is bold yellow for a second. Keys: `/` filter (substri
   - `w` opens a prompt for the selected tag. A switch toggles when you press Enter. A number needs a finite number.
   - Enter checks the value. The screen then asks `write sp 60 -> 80 ? [y/N]`. Press `y` to send, or `n` or Esc to cancel.
   - `u` writes the last value back, with the same question.
-  - `e` shows the history pane: each write with its state, and the tags that moved after an acked write.
+  - `e` shows the history pane: each write with its state, and the tags that moved after an acked write. `repeat 3` marks a command
+    that came three times for a value the tag already held.
   The `w` column marks the newest write of each tag: `..` queued, `ok` acked, `!!` rejected, `??` no reply. Each write goes to the
   device as `BY=<your login>;WRITE=tag:value`. An ack means the write is queued at the provider, not that the process moved.
   The `--stream`, `--replay` and local sources are read-only, and `w` says so.

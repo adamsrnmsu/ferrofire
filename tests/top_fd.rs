@@ -372,6 +372,7 @@ fn row(seq: u64, tag: &str, state: &str, reason: &str) -> LedgerRow {
         state: state.into(),
         reason: reason.into(),
         by: "ann".into(),
+        repeat: None,
     }
 }
 
@@ -538,9 +539,48 @@ fn effect_line_when_provider_value_moves() {
 }
 
 #[test]
+fn a_repeated_command_is_one_history_line_and_is_watched_once_at_a_time() {
+    let (mut a, _rx) = app(true);
+    let rep = |seq, name: &str, n| LedgerRow {
+        repeat: Some((2, n)),
+        ..row(seq, name, "acked", "local")
+    };
+    a.msg(Msg::Ledger(vec![row(1, "sp", "acked", "")]));
+    a.msg(Msg::Ledger(vec![rep(2, "co", 1)]));
+    a.msg(tag("zz", 7.0, 2.0));
+    a.msg(Msg::Ledger(vec![rep(5, "co", 4)])); // its watch still runs
+    a.msg(tag("zz", 9.0, 3.0));
+    press_key(&mut a, KeyCode::Char('e'));
+    let pane = screen(&a, 3.0).join("\n");
+    assert!(pane.contains("#1 ann sp=1 acked"), "{pane}");
+    assert!(pane.contains("#5 ann co=1 acked (local) repeat 4"));
+    assert!(
+        !pane.contains("#2 ") && !pane.contains("zz 7 -> 9"),
+        "{pane}"
+    );
+    // a repeat after that window is watched again
+    a.msg(tag("zz", 9.0, 40.0));
+    a.msg(Msg::Ledger(vec![rep(6, "co", 5)]));
+    a.msg(tag("zz", 11.0, 41.0));
+    assert!(screen(&a, 41.0).join("\n").contains("zz 9 -> 11"));
+}
+
+#[test]
+fn repeats_of_many_tags_leave_the_real_writes_in_the_history() {
+    let (mut a, _rx) = app(true);
+    a.msg(Msg::Ledger(vec![row(1, "sp", "acked", "")]));
+    let rep = |seq| LedgerRow {
+        repeat: Some((seq, 1)),
+        ..row(seq, "co", "acked", "local")
+    };
+    a.msg(Msg::Ledger((2..500).map(rep).collect()));
+    assert_eq!(a.writes_kept(), 65);
+}
+
+#[test]
 fn log_replies_parse_and_the_next_poll_starts_below_the_oldest_queued() {
     let mut req = fake(&[Ok(
-        r#"ACK=[{"seq":4,"t_ms":1,"by":"ann","via":"tui","tag":"co","value":true,"state":"acked","reason":null},{"seq":5,"by":"x","tag":"sp","value":2.5,"state":"rejected","reason":"nope"},{"tag":"bad"}]"#,
+        r#"ACK=[{"seq":4,"t_ms":1,"by":"ann","via":"tui","tag":"co","value":true,"state":"acked","reason":null},{"seq":5,"by":"x","tag":"sp","value":2.5,"state":"rejected","reason":"nope","first":2,"count":3},{"tag":"bad"}]"#,
     )]);
     let rows = fd_log(&mut req, 3).unwrap();
     assert_eq!(req.seen, ["LOG=3"]);
@@ -549,6 +589,7 @@ fn log_replies_parse_and_the_next_poll_starts_below_the_oldest_queued() {
         (rows[0].value, rows[0].state.as_str(), rows[0].by.as_str()),
         (1.0, "acked", "ann")
     );
+    assert_eq!((rows[0].repeat, rows[1].repeat), (None, Some((2, 3))));
     assert_eq!((rows[1].value, rows[1].reason.as_str()), (2.5, "nope"));
     assert!(fd_log(&mut fake(&[Ok("ACK=oops")]), 0).is_err());
     assert!(fd_log(&mut fake(&[Ok("ERR=x")]), 0).is_err());

@@ -21,6 +21,9 @@ export interface WriteRow {
   value: unknown;
   state: string;
   reason?: string;
+  /** a repeated command: the row takes the place of the one with the same host, tag and `first` */
+  first?: number;
+  count?: number;
   moved: Moved[];
   /** the number of the event that set this row */
   n: number;
@@ -52,6 +55,12 @@ export type RangeAction =
 
 export const rangeInitial: RangeState = { range: undefined, connected: false, health: {}, detail: {}, values: {}, trace: {}, writes: [], last: 0, stale: false };
 const KEEP = 200;
+
+/** Repeats keep a quarter of the rows at most, so a client that repeats many tags in a loop leaves the real writes. */
+const room = (writes: WriteRow[]) => {
+  let n = 0;
+  return writes.filter((w) => w.first === undefined || ++n <= KEEP / 4);
+};
 
 const same = (w: WriteRow, host: string, seq: number) => w.host === host && w.seq === seq;
 
@@ -91,9 +100,13 @@ export function rangeReducer(s: RangeState, a: RangeAction): RangeState {
           return { ...t, values: { ...t.values, ...e.values }, trace: pushTrace(t.trace, e.values, Date.now()) };
         case "write": {
           const { kind: _k, ...w } = e;
-          const old = t.writes.find((x) => same(x, e.host, e.seq));
+          const run = (x: WriteRow) => e.first !== undefined && x.first === e.first && x.host === e.host && x.tag === e.tag && x.seq !== e.seq;
+          // a replay can hold an older one of the run than the live stream brought
+          if (t.writes.some((x) => run(x) && x.n > e.n)) return t;
+          const writes = t.writes.filter((x) => !run(x));
+          const old = writes.find((x) => same(x, e.host, e.seq));
           const row: WriteRow = { ...w, moved: old?.moved ?? [] };
-          return { ...t, writes: old ? t.writes.map((x) => (x === old ? row : x)) : [row, ...t.writes].slice(0, KEEP) };
+          return { ...t, writes: old ? writes.map((x) => (x === old ? row : x)) : room([row, ...writes]).slice(0, KEEP) };
         }
         case "moved": {
           const { tag, before, after, dt_ms, rel, by_time } = e;
