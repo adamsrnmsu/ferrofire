@@ -887,7 +887,7 @@ mod tests {
         m.quiet().await;
     }
 
-    /// After `sent`, one poll still showing the old value is let pass; the poll that shows the write settles it.
+    /// After `sent`, a poll still showing the old value is let pass; the poll that shows the write settles it.
     #[tokio::test]
     async fn sent_ok_then_poll_settles() {
         let s = store();

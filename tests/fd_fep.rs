@@ -88,8 +88,13 @@ struct Rig {
 }
 
 async fn rig(more: &str) -> Rig {
+    rig_cycle(more, 20).await
+}
+
+/// `rig` with an RTU whose cycle takes `ms`: a write shows in what it serves only when the cycle ends.
+async fn rig_cycle(more: &str, ms: u32) -> Rig {
     let (rtu_port, serve) = (free_port(), free_port());
-    let rtu = device(&rtu_xml(rtu_port));
+    let rtu = device(&rtu_xml(rtu_port).replace("<cycle-time>20<", &format!("<cycle-time>{ms}<")));
     listening(rtu_port, true).await;
     let tap = tap(rtu_port).await;
     let fep = device(&fep_xml(tap.port, serve, more));
@@ -328,6 +333,53 @@ async fn a_nan_is_never_sent_and_a_value_past_the_range_is_clamped() {
     r.fep.store.write("setpoint", Analog(-1e9)).unwrap();
     until("the low clamp", S(2), || requests(&r.tap, 6).len() == 2).await;
     assert_eq!(requests(&r.tap, 6)[1], [6, 0x9c, 0x40, 0, 0]);
+}
+
+/// The RTU ends a cycle every 500 ms and is polled every 100 ms, so several polls after a write still show the old value.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_rtus_old_value_does_not_come_back_into_a_tag_just_written() {
+    let r = rig_cycle("", 500).await;
+    until("up", S(3), || r.fep.store.get_bool("rtu-up") == Some(true)).await;
+    for asked in [1e9, 300.0, 1e9] {
+        r.fep.store.write("setpoint", Analog(asked)).unwrap();
+        until("the tag", S(1), || {
+            r.fep.store.get_f64("setpoint") == Some(asked)
+        })
+        .await;
+        for _ in 0..80 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            assert_eq!(r.fep.store.get_f64("setpoint"), Some(asked));
+        }
+        assert!(near(
+            r.rtu.store.get_f64("setpoint"),
+            f64::min(asked, 1000.0)
+        ));
+    }
+    assert_eq!(requests(&r.tap, 6).len(), 3, "each value went down once");
+}
+
+/// Quick open and close commands to one coil of a slow RTU: each goes down once and in order, and the tag shows the last one.
+#[tokio::test(flavor = "multi_thread")]
+async fn rapid_flips_all_go_down_in_order_and_the_tag_keeps_the_last() {
+    let r = rig_cycle("", 500).await;
+    let f = &r.fep.store;
+    until("up", S(3), || f.get_bool("rtu-up") == Some(true)).await;
+    let flips = [true, false, true, false, true, false, true];
+    for (i, on) in flips.into_iter().enumerate() {
+        f.write("pump", Binary(on)).unwrap();
+        until("the command", S(1), || requests(&r.tap, 5).len() == i + 1).await;
+        for _ in 0..12 {
+            assert_eq!(f.get_bool("pump"), Some(on), "flip {i}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    for _ in 0..250 {
+        assert_eq!(f.get_bool("pump"), Some(true));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(r.rtu.store.get_bool("pump"), Some(true));
+    let sent: Vec<bool> = requests(&r.tap, 5).iter().map(|p| p[3] == 0xff).collect();
+    assert_eq!(sent, flips);
 }
 
 #[tokio::test(flavor = "multi_thread")]

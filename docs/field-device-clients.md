@@ -152,8 +152,9 @@ left out with a WARN (an error under `--strict`). In `fep` mode `<min-value>` eq
   station may take longer than that in all; one that is late drops the connection). A failed poll leaves the tags at their last values and turns `<status-tag>` false; the next attempts come 1, 2, 4 ... s
   apart (Modbus up to 30 s, DNP3 up to 60 s as in `bennu` mode, 104 up to 60 s). Local changes made meanwhile are not
   queued one by one: when the device returns, the newest value of each changed tag is sent, before anything is read. A write the device
-  answers but refuses (an exception, a DNP3 status other than success, a negative ACT_CON) is not repeated; a later poll puts the device's value back. The first poll after a write is not believed when it still shows
-  another value (a device may answer a write before its read-back changes).
+  answers but refuses (an exception, a DNP3 status other than success, a negative ACT_CON) is not repeated; a later poll puts the device's value back. After a write that the device took, a poll that shows
+  another value is not believed for 2 s (a device may answer a write before its read-back changes). The first poll after those 2 s is
+  skipped too. A poll that shows the written value ends the wait. A change that somebody else makes on the device in that time reaches the tag after it.
 - **What is never sent.** NaN (a WARN). A number past a register's range is clamped to the range's end.
 - **The command interface** answers `READ` from the tag and takes a `WRITE` to an output of the tag's kind (`true`/`false` for a binary
   tag, a number for an analog one); it goes down like any other local change.

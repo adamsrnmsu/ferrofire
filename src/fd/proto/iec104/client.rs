@@ -349,7 +349,7 @@ impl Poller {
                 "iec60870-5-104-client: {}: tag `{tag}` is NaN; not sent",
                 self.name
             );
-            return self.settle(tag, Some(v));
+            return self.refused(tag, v);
         }
         let Ok(cmd) = self.master.command(tag, v) else {
             return self.settle(tag, None);
@@ -419,8 +419,16 @@ impl Poller {
                 "iec60870-5-104-client: {}: tag `{tag}` = {v:?} was refused by the server",
                 self.name
             );
+            return self.refused(&tag, v);
         }
         self.settle(&tag, Some(v));
+    }
+
+    /// `v` was not taken for `tag`: it is not sent again, and the next value the server shows counts.
+    fn refused(&mut self, tag: &str, v: Value) {
+        if let Some(o) = self.outs.get_mut(tag) {
+            o.echo.put_ok(v);
+        }
     }
 
     fn polled(&mut self, tag: String, v: Value) {

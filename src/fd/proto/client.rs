@@ -10,6 +10,7 @@ use crate::model::{Kind, Value};
 use roxmltree::Node;
 use std::collections::BTreeMap;
 use std::time::Duration;
+use tokio::time::Instant;
 
 /// `<mode>`: a stock bennu fd-client (the default), or a front-end processor that polls into tags and writes changes down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,9 +110,13 @@ pub struct Echo {
     last_sent: Option<Value>,
     last_polled: Option<Value>,
     pending: bool,
-    /// A write was just answered: the next poll may still show the value from before it.
-    fresh: bool,
+    /// When a write was answered: until a poll shows it, polls may still show the value from before it.
+    fresh: Option<Instant>,
 }
+
+/// How long polls that disagree with an answered write are not believed. A device may take the write into its points only at
+/// the end of its own cycle, which is 1 s by default for a field device.
+pub const GRACE: Duration = Duration::from_secs(2);
 
 impl Echo {
     /// `initial` is the value the tag starts with: it counts as sent, so a FEP does not open by zeroing every output.
@@ -120,7 +125,7 @@ impl Echo {
             last_sent: Some(initial),
             last_polled: None,
             pending: false,
-            fresh: false,
+            fresh: None,
         }
     }
 
@@ -128,11 +133,18 @@ impl Echo {
         slot.as_ref().is_some_and(|s| same(s, v))
     }
 
-    /// A poll read `v`. `false`: a local write is pending and the poll is ignored. A value other than the one last sent means
-    /// the device moved on, so that value may be sent again.
+    /// A poll read `v`. `false`: the poll is ignored, because a local write is pending or was answered a moment ago and does
+    /// not show yet. A value other than the one last sent means the device moved on, so that value may be sent again.
     pub fn polled(&mut self, v: Value) -> bool {
-        // a device may answer a write and show the old value for a moment longer: that one poll does not count
-        let early = std::mem::take(&mut self.fresh) && !Echo::is(&self.last_sent, &v);
+        self.polled_at(v, Instant::now())
+    }
+
+    fn polled_at(&mut self, v: Value, now: Instant) -> bool {
+        let early = self.fresh.is_some() && !Echo::is(&self.last_sent, &v);
+        // the first poll past the grace is still ignored, so a scan slower than it skips one poll too
+        if !early || self.fresh.is_some_and(|t| now - t >= GRACE) {
+            self.fresh = None;
+        }
         if self.pending || early {
             return false;
         }
@@ -155,15 +167,16 @@ impl Echo {
     /// The write under way was answered: `v` is what the device now has from us.
     pub fn sent_ok(&mut self, v: Value) {
         self.put_ok(v);
-        self.fresh = true;
+        self.fresh = Some(Instant::now());
     }
 
-    /// `v` was written to the device outside the echo rule (the command interface) and answered: it counts as sent. No poll is
-    /// skipped: the next one shows what the device holds now.
+    /// `v` was written to the device outside the echo rule (the command interface), or the device refused it: it counts as
+    /// sent. No poll is skipped: the next one shows what the device holds now.
     pub fn put_ok(&mut self, v: Value) {
         self.last_sent = Some(v);
         // what a poll showed before this write is stale: the tag going back to it must be sent
         self.last_polled = None;
+        self.fresh = None;
         self.sent_failed();
     }
 
@@ -603,11 +616,15 @@ mod tests {
         let mut e = Echo::new(Binary(false));
         assert_eq!(e.due(Binary(true)), Some(Binary(true)));
         e.sent_ok(Binary(true));
+        let late = Instant::now() + GRACE;
         assert!(
-            !e.polled(Binary(false)),
+            !e.polled_at(Binary(false), late),
             "the first poll after a write may still show the old value"
         );
-        assert!(e.polled(Binary(false)), "someone else switched it off");
+        assert!(
+            e.polled_at(Binary(false), late),
+            "someone else switched it off"
+        );
         assert_eq!(e.due(Binary(false)), None);
         assert_eq!(e.due(Binary(true)), Some(Binary(true)));
     }
@@ -864,14 +881,15 @@ mod tests {
         assert_eq!(s.get("t"), Some(Analog(9.0)));
     }
 
-    /// A device may answer a write and show the old value for a moment longer: the poll right after a write does not
-    /// count when it disagrees with what was sent. The one after it does.
+    /// A device may answer a write and show the old value for a moment longer: polls that disagree with what was sent do not
+    /// count until one shows it, or until the grace is over.
     #[test]
-    fn the_first_poll_after_a_write_is_ignored_when_it_still_shows_another_value() {
+    fn polls_after_a_write_are_ignored_while_they_still_show_another_value() {
         let mut e = Echo::new(Analog(0.0));
         assert_eq!(e.due(Analog(6.0)), Some(Analog(6.0)));
         e.sent_ok(Analog(6.0));
         assert!(!e.polled(Analog(0.0)), "read back too early");
+        assert!(!e.polled(Analog(0.0)), "and again: the device is slow");
         assert_eq!(
             e.due(Analog(6.0)),
             None,
@@ -884,5 +902,41 @@ mod tests {
         e.sent_ok(Analog(7.0));
         assert!(e.polled(Analog(7.0)));
         assert!(e.polled(Analog(1.0)));
+    }
+
+    #[test]
+    fn each_write_starts_the_grace_again_and_a_poll_of_an_earlier_one_is_not_sent_back() {
+        let (on, off) = (Binary(true), Binary(false));
+        let mut e = Echo::new(off);
+        e.sent_ok(on);
+        let first = e.fresh.unwrap();
+        assert_eq!(e.due(off), Some(off), "back before any poll showed `on`");
+        e.sent_ok(off);
+        assert!(e.fresh.unwrap() >= first);
+        assert!(!e.polled(on), "the first write shows only now");
+        assert_eq!(e.due(on), Some(on));
+        e.sent_ok(on);
+        // a device that works through its writes one by one: `on` is the first write, not the third
+        assert!(e.polled(on));
+        assert!(e.polled(off), "the second is taken for the device's own");
+        assert_eq!(e.due(off), None, "but never sent back");
+        assert!(e.polled(on));
+        assert_eq!(e.due(on), None);
+    }
+
+    #[test]
+    fn a_device_that_never_shows_the_write_is_believed_after_the_grace() {
+        let mut e = Echo::new(Analog(0.0));
+        e.sent_ok(Analog(6.0));
+        let sent = e.fresh.unwrap();
+        let ms = Duration::from_millis(1);
+        assert!(!e.polled_at(Analog(0.0), sent + GRACE - ms));
+        assert!(!e.polled_at(Analog(0.0), sent + GRACE), "ends the grace");
+        assert!(e.polled_at(Analog(0.0), sent + GRACE), "believed");
+        assert_eq!(e.due(Analog(6.0)), Some(Analog(6.0)), "may be sent again");
+        // a refused write leaves no grace, not even that of the write before it
+        e.sent_ok(Analog(7.0));
+        e.put_ok(Analog(8.0));
+        assert!(e.polled(Analog(7.0)));
     }
 }
