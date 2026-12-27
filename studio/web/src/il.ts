@@ -221,17 +221,21 @@ export function parseIl(text: string): { rungs: Node[][]; marks: Mark[]; starts:
       if (!allowed.includes(key) || key in got) failAt(p, `unknown or repeated parameter \`${p.t}\``);
       expect(":=");
       if (key === "PT") got[key] = readTime();
-      else if (key === "PV") {
-        const v = next("a number");
-        got[key] = isNumber(v.t) ? Number(v.t) : failAt(v, "`PV` is a number");
-      } else got[key] = variable(false);
+      else if (key === "PV") got[key] = readCount();
+      else got[key] = variable(false);
       sep = next("`)`");
       if (sep.t !== "," && sep.t !== ")") failAt(sep, `expected \`,\` or \`)\`, not \`${sep.t}\``);
     } while (sep.t === ",");
     const x = got[main] ?? failAt(sep, `missing \`${main}\``);
     if (timer) return { timer: kind, instance, preset_ms: x };
     const reset = got[kind === "CTU" ? "R" : "LD"] as string | undefined;
-    return { counter: kind as "CTU" | "CTD", instance, preset: x as number, ...(reset !== undefined && { reset }) };
+    return { counter: kind as "CTU" | "CTD", instance, preset: x, ...(reset !== undefined && { reset }) };
+  };
+  /** A number or a variable. */
+  const readCount = (): Operand => {
+    const v = next("a count");
+    if (/^T#/i.test(v.t)) failAt(v, "`PV` is a number or an INT variable");
+    return value(v);
   };
   /** `T#<n>ms`, `T#<n>s`, a number of ms, or a variable. */
   const readTime = (): Operand => {
@@ -316,11 +320,27 @@ export function parseIl(text: string): { rungs: Node[][]; marks: Mark[]; starts:
 
 // ---- check ----------------------------------------------------------------------------------------------------------
 
+/** IL has no place for a timer's or counter's description: each instance takes its stored one, by name. */
+function keepDesc(stored: Node[][], rungs: Node[][]): Node[][] {
+  const desc = new Map<string, string>();
+  const collect = (n: Node): void => {
+    if ("parallel" in n) n.parallel.forEach((leg) => leg.forEach(collect));
+    else if (("timer" in n || "counter" in n) && n.desc) desc.set(n.instance, n.desc);
+  };
+  stored.forEach((r) => r.forEach(collect));
+  const give = (n: Node): Node => {
+    if ("parallel" in n) return { parallel: n.parallel.map((leg) => leg.map(give)) };
+    const d = "timer" in n || "counter" in n ? desc.get(n.instance) : undefined;
+    return d === undefined ? n : ({ ...n, desc: d } as Node);
+  };
+  return rungs.map((r) => r.map(give));
+}
+
 /** The text as a program with the stored variables, refused like a drawing gesture, with the place of the complaint. */
 export function checkIl(stored: Program, text: string): { program: Program } | { error: string } {
   const r = parseIl(text);
   if ("error" in r) return r;
-  const program = { ...stored, rungs: r.rungs };
+  const program = { ...stored, rungs: keepDesc(stored.rungs, r.rungs) };
   const e = gesture(stored, () => program);
   if (!("error" in e)) return { program };
   // only a rung's complaint can be new: the variables are the stored ones

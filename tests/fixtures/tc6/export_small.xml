@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- written by ferrofire; the namespace and element names are unverified against a file OpenPLC Editor saved -->
+<!-- written by ferrofire; checked with OpenPLC Editor's loader and code generator, not in its window -->
 <project xmlns="http://www.plcopen.org/xml/tc6_0201">
 <fileHeader companyName="ferrofire" productName="ferrofire" productVersion="1" creationDateTime="2000-01-01T00:00:00"/>
 <contentHeader name="small"><coordinateInfo><fbd><scaling x="0" y="0"/></fbd><ld><scaling x="0" y="0"/></ld><sfc><scaling x="0" y="0"/></sfc></coordinateInfo></contentHeader>
@@ -7,12 +7,12 @@
 <variable name="a" address="%IX0.0"><type><BOOL/></type><initialValue><simpleValue value="1"/></initialValue></variable>
 <variable name="q" address="%QW0"><type><INT/></type></variable>
 </localVars></interface><body><LD>
-<leftPowerRail localId="1" height="40" width="60"><position x="0" y="0"/><connectionPointOut formalParameter=""/></leftPowerRail>
-<contact localId="2" height="40" width="60" negated="true" edge="none"><position x="100" y="0"/><connectionPointIn><connection refLocalId="1"/></connectionPointIn><connectionPointOut/><variable>a</variable></contact>
-<inVariable localId="4" height="40" width="60"><position x="200" y="20"/><connectionPointOut/><expression>4</expression></inVariable>
-<block localId="3" height="40" width="60" typeName="MOVE"><position x="200" y="0"/><inputVariables><variable formalParameter="EN"><connectionPointIn><connection refLocalId="2"/></connectionPointIn></variable><variable formalParameter="IN"><connectionPointIn><connection refLocalId="4"/></connectionPointIn></variable></inputVariables><inOutVariables/><outputVariables><variable formalParameter="OUT"><connectionPointOut/></variable><variable formalParameter="ENO"><connectionPointOut/></variable></outputVariables></block>
-<outVariable localId="5" height="40" width="60"><position x="200" y="40"/><connectionPointIn><connection refLocalId="3" formalParameter="OUT"/></connectionPointIn><expression>q</expression></outVariable>
-<rightPowerRail localId="6" height="40" width="60"><position x="300" y="0"/><connectionPointIn><connection refLocalId="3" formalParameter="ENO"/></connectionPointIn></rightPowerRail>
+<leftPowerRail localId="1" height="40" width="10"><position x="0" y="0"/><connectionPointOut formalParameter=""><relPosition x="10" y="20"/></connectionPointOut></leftPowerRail>
+<contact localId="2" height="40" width="60" negated="true" edge="none"><position x="140" y="0"/><connectionPointIn><relPosition x="0" y="20"/><connection refLocalId="1"><position x="140" y="20"/><position x="10" y="20"/></connection></connectionPointIn><connectionPointOut><relPosition x="60" y="20"/></connectionPointOut><variable>a</variable></contact>
+<inVariable localId="4" height="20" width="60"><position x="300" y="30"/><connectionPointOut><relPosition x="60" y="10"/></connectionPointOut><expression>4</expression></inVariable>
+<block localId="3" height="60" width="60" typeName="MOVE"><position x="380" y="0"/><inputVariables><variable formalParameter="EN"><connectionPointIn><relPosition x="0" y="20"/><connection refLocalId="2"><position x="380" y="20"/><position x="200" y="20"/></connection></connectionPointIn></variable><variable formalParameter="IN"><connectionPointIn><relPosition x="0" y="40"/><connection refLocalId="4"><position x="380" y="40"/><position x="360" y="40"/></connection></connectionPointIn></variable></inputVariables><inOutVariables/><outputVariables><variable formalParameter="ENO"><connectionPointOut><relPosition x="60" y="20"/></connectionPointOut></variable><variable formalParameter="OUT"><connectionPointOut><relPosition x="60" y="40"/></connectionPointOut></variable></outputVariables></block>
+<outVariable localId="5" height="20" width="60"><position x="460" y="30"/><connectionPointIn><relPosition x="0" y="10"/><connection refLocalId="3" formalParameter="OUT"><position x="460" y="40"/><position x="440" y="40"/></connection></connectionPointIn><expression>q</expression></outVariable>
+<rightPowerRail localId="6" height="40" width="10"><position x="620" y="0"/><connectionPointIn><relPosition x="0" y="20"/><connection refLocalId="3" formalParameter="ENO"><position x="620" y="20"/><position x="440" y="20"/></connection></connectionPointIn></rightPowerRail>
 </LD></body></pou></pous></types>
 <instances><configurations/></instances>
 </project>

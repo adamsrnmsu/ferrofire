@@ -43,7 +43,7 @@ function generator(seed: number) {
       () => ({ coil: name }),
       () => ({ coil: name, mode: pick(["normal", "set", "reset"] as const) }),
       () => ({ timer: pick(["TON", "TOF", "TP"] as const), instance: pick(NAMES), preset_ms: operand() }),
-      () => ({ counter: pick(["CTU", "CTD"] as const), instance: pick(NAMES), preset: pick(NUMBERS), ...(next() < 0.5 && { reset: name }) }),
+      () => ({ counter: pick(["CTU", "CTD"] as const), instance: pick(NAMES), preset: operand(), ...(next() < 0.5 && { reset: name }) }),
       () => ({ compare: pick([">", ">=", "==", "!=", "<", "<="]), a: operand(), b: operand() }),
       () => ({ move: operand(), to: name }),
       () => ({ math: pick(["ADD", "SUB", "MUL", "DIV"] as const), a: operand(), b: operand(), to: name }),
@@ -122,8 +122,18 @@ describe("fixed cases", () => {
     ]]],
     ["a hex time in seconds", "CAL TON t(PT := T#0x10s)", [[{ timer: "TON", instance: "t", preset_ms: 16000 }]]],
     ["counter parameters in any order", "CAL CTD c(LD := l, PV := 3)", [[{ counter: "CTD", instance: "c", preset: 3, reset: "l" }]]],
+    ["a counter preset from a variable", "CAL CTU c(PV := n)", [[{ counter: "CTU", instance: "c", preset: "n" }]]],
   ])("reads %s", (_n, t, rungs) => {
     expect(tree(t)).toEqual(rungs);
+  });
+
+  it("Apply keeps each timer's and counter's description, which IL has no place for", () => {
+    const stored: Program = {
+      vars: [{ name: "a", type: "BOOL" }],
+      rungs: [[{ parallel: [[{ timer: "TON", instance: "t1", preset_ms: 5, desc: "fill" }], [{ counter: "CTU", instance: "c1", preset: 2, desc: "batches" }]] }], [{ timer: "TOF", instance: "t2", preset_ms: 1 }]],
+    };
+    const r = checkIl(stored, "LD a\nCAL CTU c1(PV := 3)\nCAL TON t1(PT := 6)\nCAL TOF t2(PT := 1)");
+    expect("program" in r && r.program.rungs).toEqual([[{ contact: "a" }, { counter: "CTU", instance: "c1", preset: 3, desc: "batches" }, { timer: "TON", instance: "t1", preset_ms: 6, desc: "fill" }, { timer: "TOF", instance: "t2", preset_ms: 1 }]]);
   });
 
   it("returns the names and the first line of each rung", () => {
@@ -156,7 +166,7 @@ describe("errors", () => {
     ["CAL CTU k(PV := 1, LD := x)", "line 1, column 20: unknown or repeated parameter `LD`"],
     ["CAL CTU k(PV := 1, PV := 2)", "line 1, column 20: unknown or repeated parameter `PV`"],
     ["CAL CTU k(R := x)", "line 1, column 17: missing `PV`"],
-    ["CAL CTU k(PV := n)", "line 1, column 17: `PV` is a number"],
+    ["CAL CTU k(PV := T#5ms)", "line 1, column 17: `PV` is a number or an INT variable"],
     ["CAL TON t(PT := T#5m)", "line 1, column 17: bad time literal `T#5m` (T#<n>ms or T#<n>s)"],
     ["CAL TON t(PT := T#1e306s)", "line 1, column 17: bad time literal `T#1e306s` (T#<n>ms or T#<n>s)"],
     ["CAL TON t(PT := 1", "line 1, column 18: missing `)`"],

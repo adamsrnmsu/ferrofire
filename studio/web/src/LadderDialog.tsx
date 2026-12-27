@@ -455,14 +455,13 @@ export function Ladder({ name: first, block, onClose }: { name: string; block: s
 function Props({ p, path, refEl, send }: { p: Program; path: string; refEl: React.RefObject<HTMLDivElement | null>; send(e: Edited): void }) {
   const n = leaf(p, path);
   if (!n || "parallel" in n) return null;
-  const text = (label: string, value: string | number | undefined, set: (v: string) => Edited, number = false) => (
+  const text = (label: string, value: string | number | undefined, set: (v: string) => Edited) => (
     <label key={label}>
       {label}{" "}
       <input
         key={`${label}=${value}`}
         className="in"
         aria-label={label}
-        inputMode={number ? "decimal" : undefined}
         defaultValue={value ?? ""}
         onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), send(set(e.currentTarget.value)))}
         onBlur={(e) => e.currentTarget.value !== String(value ?? "") && send(set(e.currentTarget.value))}
@@ -482,7 +481,7 @@ function Props({ p, path, refEl, send }: { p: Program; path: string; refEl: Reac
   const f = (field: string) => (v: string) => setOperand(p, path, field, v);
   let fields: React.ReactNode = null;
   if ("timer" in n) fields = text("Preset (ms or TIME tag)", n.preset_ms, (v) => setPreset(p, path, v)); // a number or a TIME variable
-  else if ("counter" in n) fields = [text("Preset", n.preset, (v) => setPreset(p, path, Number(v)), true), text("Reset", n.reset, f("reset"))];
+  else if ("counter" in n) fields = [text("Preset (count or INT tag)", n.preset, (v) => setPreset(p, path, v)), text("Reset", n.reset, f("reset"))];
   else if ("compare" in n) fields = [text("A", n.a, f("a")), pick("Operator", n.compare, OPS, f("compare")), text("B", n.b, f("b"))];
   else if ("move" in n) fields = [text("From", n.move, f("move")), text("To", n.to, f("to"))];
   else if ("math" in n) fields = [text("A", n.a, f("a")), pick("Operator", n.math, MATH, f("math")), text("B", n.b, f("b")), text("To", n.to, f("to"))];

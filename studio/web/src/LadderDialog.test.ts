@@ -453,6 +453,16 @@ describe("ladder dialog", () => {
     expect(program().rungs).toEqual([[]]);
   });
 
+  it("a counter preset takes an INT variable", async () => {
+    set({ vars: [...vars, { name: "lim", type: "INT" }], rungs: [[{ counter: "CTU", instance: "c1", preset: 3 }]] });
+    await mount();
+    await click(at("r0.0"));
+    const preset = host.querySelector<HTMLInputElement>('[aria-label="Preset (count or INT tag)"]')!;
+    await type(preset, "lim");
+    await act(async () => void preset.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(program().rungs[0]![0]).toEqual({ counter: "CTU", instance: "c1", preset: "lim" });
+  });
+
   it("presets and operands edit in place", async () => {
     set({ vars, rungs: [[{ timer: "TON", instance: "t1", preset_ms: 5 }, { compare: ">", a: "start", b: 2 }, { coil: "motor" }]] });
     await mount();

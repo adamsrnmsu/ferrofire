@@ -505,6 +505,23 @@ fn a_timer_called_in_several_places_counts_each_scan_once() {
 }
 
 #[test]
+fn a_counter_takes_pv_from_an_int_variable() {
+    let body = "IF a THEN m := 1; END_IF; c1(CU := b, PV := m); x := c1.Q;";
+    let mut model = load(&st("  c1 : CTU;", body));
+    for (a, b, want) in [
+        (false, true, (1, 0)),
+        (false, false, (1, 0)),
+        (true, false, (1, 1)),
+    ] {
+        set(&mut model, "a", a);
+        set(&mut model, "b", b);
+        step(&mut model);
+        let got = (member(&model, "c1.cv") as i32, var(&model, "x") as i32);
+        assert_eq!(got, want, "a={a} b={b}");
+    }
+}
+
+#[test]
 fn counters_triggers_and_latches_called_in_several_places_go_on_from_the_last_call() {
     let body = "IF b THEN
 c1(CU := a, PV := 9); c2(CD := a, PV := 5, LD := FALSE); up(CLK := a); down(CLK := a); s(S1 := a, R := FALSE); z(S := a, R1 := FALSE);
@@ -910,20 +927,22 @@ fn refusals_of_calls_cases_and_loops() {
         19,
         "`PT` takes a T# literal or a TIME variable",
     );
-    at(
-        "c1(CU := x, PV := n);",
-        19,
-        "`PV` takes an integer literal in 0..32767",
-    );
+    for bad in ["d", "r", "n + 1", "c1.CV"] {
+        at(
+            &format!("c1(CU := x, PV := {bad});"),
+            19,
+            "`PV` takes an integer literal in 0..32767 or an INT variable",
+        );
+    }
     at(
         "c1(CU := x, PV := 32768);",
         19,
-        "`PV` takes an integer literal in 0..32767",
+        "`PV` takes an integer literal in 0..32767 or an INT variable",
     );
     at(
         "c1(CU := x, PV := -1);",
         19,
-        "`PV` takes an integer literal in 0..32767",
+        "`PV` takes an integer literal in 0..32767 or an INT variable",
     );
     at("IF n THEN END_IF;", 4, "a condition must be BOOL");
     at("IF x END_IF;", 6, "expected `THEN`");

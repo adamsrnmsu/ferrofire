@@ -511,10 +511,14 @@ fn preset_time(e: &Expr) -> bool {
     e.ty == VarType::Time && single(e).is_some() && !member
 }
 
-/// An integer literal in 0..32767.
+/// An integer literal in 0..32767, or an `INT` variable (not `instance.CV`).
 fn preset_count(e: &Expr) -> bool {
-    let whole = matches!(single(e), Some(Ins::Lit(x)) if (0.0..=32767.0).contains(x));
-    e.ty == VarType::Int && whole
+    let ok = match single(e) {
+        Some(Ins::Lit(x)) => (0.0..=32767.0).contains(x),
+        Some(Ins::Read(n)) => !n.contains('.'),
+        _ => false,
+    };
+    e.ty == VarType::Int && ok
 }
 
 /// Where the first argument that does not name a new one of `names` starts.
@@ -954,7 +958,10 @@ impl<'a> Parser<'a> {
     fn param_ok(&self, param: &str, e: &Expr, at: usize) -> R<()> {
         let (ok, want) = match param {
             "pt" => (preset_time(e), "a T# literal or a TIME variable"),
-            "pv" => (preset_count(e), "an integer literal in 0..32767"),
+            "pv" => (
+                preset_count(e),
+                "an integer literal in 0..32767 or an INT variable",
+            ),
             _ => (e.ty == VarType::Bool, "BOOL"),
         };
         match ok {
@@ -1608,17 +1615,16 @@ fn timer(s: &mut Scan, c: &Call, kind: TimerKind) {
         timer: kind,
         instance: c.inst.clone(),
         preset_ms: operand(c, "pt"),
+        desc: None,
     };
     let power = input(s, c, "in");
     s.timer(&t, &power);
 }
 
 fn counter(s: &mut Scan, c: &Call, kind: CounterKind, (count, reset): (&str, &str)) {
-    let Operand::Num(pv) = operand(c, "pv") else {
-        unreachable!("PV: checked");
-    };
+    let pv = operand(c, "pv");
     let (power, flag) = (input(s, c, count), input(s, c, reset));
-    s.count(kind, &c.inst, pv, flag, &power);
+    s.count(kind, &c.inst, &pv, flag, &power);
 }
 
 /// R_TRIG and F_TRIG compare CLK with its value at the previous scan (0 at start), as ladder `P` and `N` contacts do.
