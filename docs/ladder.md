@@ -40,6 +40,12 @@ type is refused too. Operands of different types can be mixed. The destination t
   The IEC text is unverified here.
 - **Parallel.** Each branch starts with the power at the branch point; the power out is true if any branch is.
 
+## Timer and counter descriptions
+
+A timer or counter element takes an optional `desc`. A blank one is not written. TC6 import and export keep it as the
+`documentation` of the instance variable. Structured Text and Instruction List have no place for it. Apply of
+Instruction List in the studio keeps the stored `desc` of each instance that keeps its name.
+
 ## Timers
 
 `{timer: TON|TOF|TP, instance: t1, preset_ms: n}` is a series box: power in is `IN`, power out is `Q`. `n` is a number
@@ -73,6 +79,11 @@ Each timer keeps held states `P.t.<inst>.acc`, `.q`, `.et` (and `.in` for TP's e
 | `{compare: '>', a: x, b: y}` | any | in AND (a op b) | ops `< <= > >= == !=`; reads, never writes |
 | `{move: x, to: v}` | any | unchanged | copies `x` to `v` only while power is true |
 | `{math: ADD\|SUB\|MUL\|DIV, a: x, b: y, to: v}` | any | unchanged | runs only while power is true |
+
+A counter preset `n` is a whole number from 0 to 32767 or the name of an `INT` variable (not `c1.CV`). A variable
+preset is read at every scan where the box is solved. So `CTU` `Q` is `CV >= PV` with the value of now: `Q` drops when
+`PV` grows past `CV`, and a smaller `PV` keeps `CV`. `CTD` takes the new value at the next load. A negative variable
+value is not refused: `CTU` `Q` is then true at once.
 
 `c1.CV` and `c1.Q` read like variables (rung order applies, as for timers); counters keep held states `P.t.<inst>.cv`,
 `.q` and `.in` (the previous `CU`/`CD`, for the edge). Operands are a variable or a number.
@@ -162,7 +173,7 @@ infinity or NaN. This also applies to a program with only `BOOL` and `INT`.
 
 **Function blocks.** `TON`, `TOF` and `TP` take `IN` and `PT` and give `Q` and `ET`. `PT` is a `T#` literal or a `TIME`
 variable. `CTU` takes `CU`, `PV` and `R`, and `CTD` takes `CD`, `PV` and `LD`. Both give `Q` and `CV`. `PV` is a whole
-number from 0 to 32767. `R` and `LD` may be left out. `R_TRIG` and `F_TRIG` take `CLK` and give `Q`. `SR` takes `S1` and
+number from 0 to 32767 or an `INT` variable. `R` and `LD` may be left out. `R_TRIG` and `F_TRIG` take `CLK` and give `Q`. `SR` takes `S1` and
 `R`, and `RS` takes `S` and `R1`. Both give `Q1`. Inputs are named (`IN := x`).
 
 - A call is allowed inside `IF` and `CASE`, but not inside `FOR`. One instance may have calls in several places, such as
@@ -287,7 +298,7 @@ These are written the same in any position:
 - Timers, an own form of `CAL`: `CAL TON t1(PT := T#1000ms)`, also `TOF` and `TP`. `PT` takes `T#<n>ms`, `T#<n>s`,
   a number of milliseconds or a `TIME` variable. The printer writes `T#<n>ms`.
 - Counters, an own form of `CAL`: `CAL CTU c1(PV := 10, R := rst)` and `CAL CTD c2(PV := 10, LD := load)`. `PV` is a
-  number. `R` (CTU only) and `LD` (CTD only) are optional and are the reset of the counter.
+  number or an `INT` variable name. `R` (CTU only) and `LD` (CTD only) are optional and are the reset of the counter.
 
 A group is a rung, or the inside of `LD(`, `AND(` or `OR(` up to its `)`.
 
@@ -416,12 +427,12 @@ would lose the gate. One left rail with many pins serves a whole diagram, split 
 and `functionBlock` pous are skipped, and a file with no program pou with an LD body is refused saying so.
 
 Two more saved files were tried (one MIT, `tests/fixtures/tc6/openplc_blanchette_mit.xml`; one with no stated licence,
-not in the tree). Neither imports. The first sets counter `PV` from a variable, which the program cannot hold. With a
-literal in its place it imports and loads. The second has a network that is not series/parallel. A comparison drawn
+not in the tree). The first imports and loads. The second has a network that is not series/parallel because a timer's `Q`
+fans out. It imports, split into rungs as described below. A comparison drawn
 without `EN` is read as fed by the left rail when the body has exactly one. A `negated`, `edge` or `storage` mark on a
 block pin, `inVariable` or `outVariable` is refused, except a rising edge on a counter's `CU` or `CD`. A saved file
 writes a variable's description as `<documentation><p xmlns="http://www.w3.org/1999/xhtml">` with CDATA, which import
-reads and export writes. The description of a timer or counter instance is dropped, as a program has no place for it.
+reads and export writes. A timer or counter instance keeps its description the same way (`desc` on its element).
 
 **What maps to other elements.** These are read, and export writes the elements they became:
 
@@ -434,6 +445,13 @@ reads and export writes. The description of a timer or counter instance is dropp
   rung. It runs with or without power. It is refused if the block's rung also uses the target variable, because that
   rung would see the value of the scan before.
 - A coil may feed another element. A coil passes its power on.
+- A network that is not series/parallel is split when the `Q` of a timer or counter feeds several elements. The box
+  ends its own rung. Each element it fed reads `inst.Q` through a contact, in a rung after it. No variable is added,
+  and export writes the split rungs. It is still refused if one of those elements is also wired to the box's own rung,
+  or if a part still does not reduce. It is also refused if a latch would move a reading rung above the box's rung.
+  A rung after the box may not write a bit that the box's rung reads, unless the box feeds that coil, because the box
+  would see the bit one scan late. A network with more than 100 timers and counters is not split.
+  Compare, math and move boxes have no `Q` to read, so they are not split.
 
 **Names.** IEC 61131-3 identifiers ignore case ("Case shall not be significant in identifiers"; 6.1.2 in the third
 edition, 2.1.2 in the second; the clause numbers are those of the published contents pages, the wording is unverified), so the importer folds every pou, variable,
@@ -442,11 +460,23 @@ instance and reference name to lowercase: OpenPLC's `Start_PB`, `Motor` and `TON
 only in case, are refused with both spellings in the message. Export writes ferrofire's (lowercase) names, so an export
 of an import is not byte-identical to the OpenPLC file; names do not round-trip into mixed case.
 
-**Provenance (unverified).** No file saved by OpenPLC Editor is in the tree. The namespace
-(`http://www.plcopen.org/xml/tc6_0201`) and every element and attribute name below follow the published PLCopen TC6
-schema from memory and are unverified. The test fixture `tests/fixtures/tc6/start_stop_ton.xml` is labelled
+**Provenance.** The namespace (`http://www.plcopen.org/xml/tc6_0201`) and the element and attribute names below follow
+the published PLCopen TC6 schema. The test fixture `tests/fixtures/tc6/start_stop_ton.xml` is labelled
 "hand-written from schema, not saved by OpenPLC Editor"; a real saved file would replace it. Behaviour
-comes from PLCopen and IEC 61131-3 only, with no OpenPLC code.
+comes from PLCopen and IEC 61131-3, with no OpenPLC code copied.
+
+**Building an export in OpenPLC Editor.** Export places every element, every pin (`relPosition`) and every wire
+(`position` points, from the input pin back to the source pin), so the editor can draw and build the file. The three
+`export_*.xml` test fixtures were checked with the loader and code generator of OpenPLC Editor (editor `d18889e`) and
+its compiler `iec2c`: they load, generate ST and compile. The drawing was not looked at in the editor's window. The
+ST differs from ferrofire in these cases:
+
+- A block whose output reaches no coil and no `outVariable` (a rung that ends in a timer, say) is called after all the
+  other rungs. A later rung that reads its `Q` sees the value of the scan before. End such a rung with a coil.
+- ST reads a variable again at each use. If a coil or a box writes a variable that the same rung already read, a later
+  part of that rung sees the new value.
+- IEC 61131-3 has typed values. A program that mixes types in one box (an `INT` or `CV` compared with a `TIME` or `ET`,
+  for example) exports, but `iec2c` refuses it.
 
 **What is read.**
 
@@ -460,13 +490,13 @@ comes from PLCopen and IEC 61131-3 only, with no OpenPLC code.
   `variable`), `block`, `inVariable` and `outVariable` (child `expression`), links by `connectionPointIn/connection
   refLocalId`. `comment` is ignored.
 - Blocks: `RS` (`S`, `R1`) and `SR` (`S1`, `R`) with power out `Q1`; `TON`/`TOF`/`TP` (`IN`, `PT` as `T#3s`, `T#250ms` or a variable name; power out `Q`), `CTU` (`CU`, `R`,
-  `PV`) and `CTD` (`CD`, `LD`, `PV`) with power out `Q`; `GT GE LT LE EQ NE` (`EN`, `IN1`, `IN2`; power out `OUT`);
+  `PV` as a number or a variable name) and `CTD` (`CD`, `LD`, `PV`) with power out `Q`; `GT GE LT LE EQ NE` (`EN`, `IN1`, `IN2`; power out `OUT`);
   `ADD SUB MUL DIV` (`EN`, `IN1`, `IN2`) and `MOVE` (`EN`, `IN`) with power out `ENO` and the destination an
   `outVariable` fed by `OUT`. Operands are `inVariable` expressions: a number, a `T#` literal (read as milliseconds)
   or a variable, `inst.Q`, `inst.ET` or `inst.CV`. The `instanceName` is the timer or counter instance. Using
-  `EN`/`ENO` for power in boxes is the importer's reading of the schema, unverified.
+  `EN`/`ENO` for power in boxes is how OpenPLC Editor's code generator reads them.
 - Literals on export: in a compare, `MOVE`, `ADD` or `SUB`, a number is written `T#<n>ms` when the other operand or
-  the destination is a `TIME` variable. Otherwise a number beside a `REAL` variable (operand or destination) is written
+  the destination is a `TIME` variable or a timer's `ET`. Otherwise a number beside a `REAL` variable (operand or destination) is written
   with a decimal point, also in `MUL` and `DIV`, where it is a scale factor and never `T#`. Every other operand of
   these boxes is written plain.
 - A rung is a network of elements linked to each other, with the rails taken out: elements that only touch the same
@@ -486,7 +516,7 @@ comes from PLCopen and IEC 61131-3 only, with no OpenPLC code.
 
 - a graph that is not series/parallel reducible (a bridge, a cycle, a bypass wire): the message lists the `localId`s left
   over; an element not connected to a left rail; two rails in one network;
-- a counter `PV` that is not a number literal;
+- a counter `PV` that is neither a number nor a variable name;
 - edge coils, a negated edge contact, negated coils, coil storage other than none, set or reset;
 - `STRING` and `WSTRING` (the simulation holds numbers only), `TOD` and every other type but BOOL, INT, REAL and TIME;
   `%ML` and any address outside the supported ranges; interface groups other than local, input and output;

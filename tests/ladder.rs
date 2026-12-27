@@ -394,6 +394,39 @@ fn counter_presets_at_the_edges_load() {
     checks_pass(&ctr("32767"));
 }
 
+#[test]
+fn a_counter_preset_variable_must_be_an_int_variable() {
+    let ctr = |vars: &str, p: &str| {
+        mutated(
+            "{coil: motor}",
+            &format!("{{counter: CTU, instance: c1, preset: {p}}} ;; {{coil: motor}}"),
+        )
+        .replace(
+            "{name: seal, type: BOOL}",
+            &format!("{{name: seal, type: BOOL}}{vars}"),
+        )
+    };
+    checks_pass(&ctr("\n      - {name: lim, type: INT}", "lim"));
+    for (vars, p, want) in [
+        ("", "ghost", "`ghost` is not a variable"),
+        ("", "seal", "preset `seal` must be an INT variable"),
+        (
+            "\n      - {name: lim, type: REAL}",
+            "lim",
+            "preset `lim` must be an INT variable",
+        ),
+        (
+            "\n      - {name: lim, type: TIME}",
+            "lim",
+            "preset `lim` must be an INT variable",
+        ),
+        ("", "c1.CV", "`c1.CV` is not a variable"),
+    ] {
+        let e = err(&ctr(vars, p));
+        assert!(e.contains("rung 1") && e.contains(want), "{p}: {e}");
+    }
+}
+
 // ---- scan engine (plan task 2) ----------------------------------------------------------------------------------
 
 use ferrofire::model::Value;
@@ -903,6 +936,45 @@ fn ctu_counts_to_preset_and_saturates() {
         (1., 3.),
     ];
     assert_eq!(got, want);
+}
+
+/// The preset is read at every scan where the box is solved: `Q` is `CV >= PV` for CTU, and CTD loads the value of now.
+#[test]
+fn a_counter_preset_variable_is_read_every_scan() {
+    let vars = "[{name: x, address: '%IX0.0', type: BOOL}, {name: r, address: '%IX0.1', type: BOOL}, {name: pv, address: '%IW0', type: INT}, {name: q, address: '%QX0.0', type: BOOL}, {name: n, address: '%QW0', type: INT}]";
+    let run = |kind: &str, xs: &[(f64, f64, f64)]| {
+        let rungs = format!(
+            "[[{{contact: x}}, {{counter: {kind}, instance: c1, preset: pv, reset: r}}, {{coil: q}}], [{{move: c1.CV, to: n}}]]"
+        );
+        let mut m = rig(0.1, 1, vars, &rungs, &["x", "r", "pv"], &["q", "n"]);
+        xs.iter()
+            .map(|&(x, r, pv)| {
+                set(&mut m, "pv", pv);
+                count(&mut m, &[(x, r)])[0]
+            })
+            .collect::<Vec<_>>()
+    };
+    let ctu = run(
+        "CTU",
+        &[
+            (1., 0., 2.),
+            (0., 0., 2.),
+            (1., 0., 2.),
+            (0., 0., 3.),
+            (1., 0., 3.),
+            (0., 0., 1.),
+        ],
+    );
+    // Q drops when PV grows, counting goes on; a smaller PV keeps CV and sets Q
+    assert_eq!(
+        ctu,
+        [(0., 1.), (0., 1.), (1., 2.), (0., 2.), (1., 3.), (1., 3.)]
+    );
+    let ctd = run(
+        "CTD",
+        &[(0., 1., 2.), (1., 0., 5.), (0., 1., 5.), (1., 0., 0.)],
+    );
+    assert_eq!(ctd, [(0., 2.), (0., 1.), (0., 5.), (0., 4.)]);
 }
 
 #[test]

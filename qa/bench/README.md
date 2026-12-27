@@ -76,7 +76,8 @@ raw data are untouched (the new report only reads them for the "before" age numb
   `--whole` = one multicast stream with every tag, `--slices R --k K` = R per-RTU multicast groups (ports 41000+i), `--pull R --k K` =
   R real `ferrofire pull-bridge` processes republishing on client-side loopback (42000+i). `--restart-at S --restart-gap S` makes
   subscribers leave/rejoin and respawns the bridges; `--events` stores every complete-cycle arrival time (epoch ms) for post-hoc analysis.
-- `ffbench inject --rate 100 --secs S` sends seven kinds of bad datagram into the multicast group; `ffbench req REQUEST...` sends requests.
+- `ffbench inject --rate 100 --secs S` sends seven kinds of bad datagram into the multicast group (noise, cut inside
+  the group name, another group, not UTF-8, an old replay, empty, cut inside a UTF-8 character); `ffbench req REQUEST...` sends requests.
 - Cycles are assembled by `_ff.cyc` (not by finding `sim.t`), so a lost first chunk does not merge two cycles. A cycle is complete when every
   tag of the stream has arrived. `staleness` = gap between consecutive complete cycles (with the lead-in and tail of the window); `probe_gap` =
   arrival gaps of 8 tags spread over the chunks. `datagrams.lost` = `_ff.seq` span minus distinct seqs seen (order independent; a reordered

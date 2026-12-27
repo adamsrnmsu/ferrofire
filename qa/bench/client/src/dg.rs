@@ -369,12 +369,12 @@ pub fn bad_datagram(i: usize, group: &str, rng: &mut u64) -> Vec<u8> {
     *rng ^= *rng << 17;
     match i % KINDS {
         0 => (0..1 + *rng % 200).map(|j| (*rng >> (j % 56)) as u8 ^ j as u8).collect(), // noise
-        1 => frame(group, b"sim.t:1,bench.in0:2"),                                      // cut before the NUL
+        1 => frame(group, b"")[..group.len() / 2].to_vec(),                             // cut inside the group
         2 => frame("deadbeef", b"sim.t:1,\0"),                                          // another endpoint's group
         3 => frame(group, &[0xff, 0xfe, 0]),                                            // not UTF-8
         4 => frame(group, b"sim.t:1,_ff.seq:1,_ff.cyc:0,_ff.t:1,\0"),                   // an old replay
         5 => vec![],                                                                    // empty datagram
-        _ => frame(group, b"sim.t:1,ben\0"),                                            // cut mid point, NUL kept
+        _ => frame(group, b"sim.t:1,b\xc3"),                                            // cut inside a UTF-8 character
     }
 }
 
@@ -472,7 +472,7 @@ mod tests {
         let group = group_for("udp://239.0.0.1:40000");
         let mut rx = Receiver::new(&group, ["sim.t"]);
         let (mut rng, mut seen) = (7u64, [0u64; 3]);
-        rx.accept(&frame(&group, b"sim.t:1,_ff.seq:9,_ff.cyc:0,_ff.t:9,\0")).unwrap(); // newer than the replay
+        rx.accept(&frame(&group, b"sim.t:1,_ff.seq:999,_ff.cyc:0,_ff.t:9,\0")).unwrap(); // past the replay's reorder window
         for i in 0..KINDS * 3 {
             let d = bad_datagram(i, &group, &mut rng);
             // noise may by chance parse as a datagram of another group; it must never be accepted

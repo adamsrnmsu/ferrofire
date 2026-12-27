@@ -74,19 +74,23 @@ export function mirrorCheck(p: Program): string[] {
   const write = (n: string) => (inputs.has(n) ? `\`${n}\` is an input (%I) and cannot be written` : names.has(n) ? undefined : read(n) && `\`${n}\` is not a variable of this program`);
   const finite = (x: number) => (Number.isFinite(x) ? undefined : `${x} is not a finite number`);
   const operand = (o: Operand) => (typeof o === "number" ? finite(o) : read(o));
-  const times = new Set(p.vars.filter((v) => v.type === "TIME").map((v) => v.name));
-  const preset = (o: Operand) => {
+  const typed = (type: VarType) => new Set(p.vars.filter((v) => v.type === type).map((v) => v.name));
+  const times = typed("TIME");
+  const ints = typed("INT");
+  /** a number, or a variable of `of`, which `want` names in the complaint */
+  const preset = (o: Operand, of: Set<string>, want: string) => {
     if (typeof o === "number") return finite(o);
     if (!names.has(o)) return `\`${o}\` is not a variable of this program`;
-    return times.has(o) ? undefined : `preset \`${o}\` must be a TIME variable`;
+    return of.has(o) ? undefined : `preset \`${o}\` must be ${want} variable`;
   };
   const node = (n: Node): (string | undefined)[] => {
     if ("contact" in n) return [read(n.contact)];
     if ("coil" in n) return [write(n.coil)];
-    if ("timer" in n) return [preset(n.preset_ms)];
+    if ("timer" in n) return [preset(n.preset_ms, times, "a TIME")];
     if ("counter" in n) {
       const x = n.preset;
-      return [finite(x), Number.isFinite(x) && !(Number.isInteger(x) && x >= 0 && x <= 32767) ? `counter preset ${x} must be a whole number in 0..32767` : undefined, n.reset === undefined ? undefined : read(n.reset)];
+      const range = typeof x === "number" && Number.isFinite(x) && !(Number.isInteger(x) && x >= 0 && x <= 32767);
+      return [preset(x, ints, "an INT"), range ? `counter preset ${x} must be a whole number in 0..32767` : undefined, n.reset === undefined ? undefined : read(n.reset)];
     }
     if ("compare" in n) return [OPS.includes(n.compare) ? undefined : `compare \`${n.compare}\` is not one of ${OPS.join(" ")}`, operand(n.a), operand(n.b)];
     if ("move" in n) return [operand(n.move), write(n.to)];
@@ -283,16 +287,14 @@ function updateLeaf(p: Program, path: string, f: (n: Node) => Node): Program {
   return inSeries(p, w.rung, w.pairs, (s) => (s[w.i] === undefined ? fail("no such element") : s.map((n, i) => (i === w.i ? f(n) : n))));
 }
 
-/** A timer takes a number or a variable name (a numeric string is a number); a counter takes a number. */
+/** A timer or counter takes a number or a variable name (a numeric string is a number). */
 export function setPreset(p: Program, path: string, v: number | string): Edited {
   return gesture(p, () =>
     updateLeaf(p, path, (n) => {
-      if ("timer" in n) {
-        if (typeof v === "string" && v.trim() === "") fail("a timer preset is a number or a TIME variable name");
-        return { ...n, preset_ms: Number.isFinite(Number(v)) ? Number(v) : v };
-      }
-      if (!("counter" in n)) return fail("this element has no preset");
-      return typeof v === "number" && Number.isFinite(v) ? { ...n, preset: v } : fail(`${v} is not a finite number`);
+      if (!("timer" in n || "counter" in n)) return fail("this element has no preset");
+      if (typeof v === "string" && v.trim() === "") fail("timer" in n ? "a timer preset is a number or a TIME variable name" : "a counter preset is a number or an INT variable name");
+      const x = Number.isFinite(Number(v)) ? Number(v) : v;
+      return "timer" in n ? { ...n, preset_ms: x } : { ...n, preset: x };
     }),
   );
 }

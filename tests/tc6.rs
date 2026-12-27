@@ -1,5 +1,5 @@
-//! PLCopen TC6 import and export of the LD subset (plan task 6). The fixture is hand-written from the schema, not saved
-//! by OpenPLC Editor; namespace and element names are unverified (bead ferrofire-d5o).
+//! PLCopen TC6 import and export of the LD subset (plan task 6). `start_stop_ton.xml` is hand-written from the schema, not
+//! saved by OpenPLC Editor.
 use ferrofire::model::diagram::ladder::{solo_model, Program};
 use ferrofire::model::diagram::tc6::{export, import};
 
@@ -116,7 +116,8 @@ rungs:
     - {counter: CTU, instance: c1, preset: 5, reset: b}
     - {counter: CTD, instance: c2, preset: 3}
     - {compare: '>=', a: w, b: 3}
-    - {compare: '!=', a: c1.CV, b: t3.ET}
+    - {compare: '!=', a: c1.CV, b: c2.CV}
+    - {compare: '<', a: t3.ET, b: 500}
     - {move: w, to: q}
     - {math: ADD, a: q, b: 1, to: q}
     - {coil: out1}
@@ -177,6 +178,64 @@ fn export_pins_the_bytes_of_every_element_kind() {
     let p = prog(EVERYTHING);
     let want = std::fs::read_to_string("tests/fixtures/tc6/export_everything.xml").unwrap();
     assert_eq!(export("everything", &p), want);
+}
+
+type Pt = (i64, i64);
+
+fn pt(n: roxmltree::Node, tag: &str) -> Pt {
+    let p = n.children().find(|c| c.has_tag_name(tag)).unwrap();
+    let get = |a| p.attribute(a).unwrap().parse::<i64>().unwrap();
+    (get("x"), get("y"))
+}
+
+/// The absolute position of the pin `cp` of the element `el`.
+fn pin(el: roxmltree::Node, cp: roxmltree::Node) -> Pt {
+    let (a, b) = (pt(el, "position"), pt(cp, "relPosition"));
+    (a.0 + b.0, a.1 + b.1)
+}
+
+/// OpenPLC Editor draws each wire from its `position` points and finds a block's output pin by the last one.
+#[test]
+fn every_wire_runs_from_its_input_pin_to_its_source_pin() {
+    let doc_text = export("everything", &prog(EVERYTHING));
+    let doc = roxmltree::Document::parse(&doc_text).unwrap();
+    let ld = doc.descendants().find(|n| n.has_tag_name("LD")).unwrap();
+    let els: Vec<_> = ld.children().filter(|n| n.is_element()).collect();
+    let mut out = std::collections::BTreeMap::new();
+    for &el in &els {
+        for cp in (el.descendants()).filter(|n| n.has_tag_name("connectionPointOut")) {
+            let p = cp.parent().unwrap().attribute("formalParameter");
+            out.insert(
+                (el.attribute("localId").unwrap(), p.unwrap_or("")),
+                pin(el, cp),
+            );
+        }
+    }
+    let mut wires = 0;
+    for &el in &els {
+        for cp in (el.descendants()).filter(|n| n.has_tag_name("connectionPointIn")) {
+            for c in cp.children().filter(|n| n.has_tag_name("connection")) {
+                let id = c.attribute("refLocalId").unwrap();
+                let param = c.attribute("formalParameter").unwrap_or("");
+                let points: Vec<Pt> = (c.children().filter(|n| n.has_tag_name("position")))
+                    .map(|n| {
+                        let get = |a| n.attribute(a).unwrap().parse::<i64>().unwrap();
+                        (get("x"), get("y"))
+                    })
+                    .collect();
+                let at = format!("{:?} <- {id} {param}", el.attribute("localId"));
+                assert_eq!(points.first(), Some(&pin(el, cp)), "{at}");
+                assert_eq!(points.last(), out.get(&(id, param)), "{at}");
+                // right angles only, and the signal flows left to right
+                for w in points.windows(2) {
+                    assert!(w[0].0 == w[1].0 || w[0].1 == w[1].1, "{at}: {points:?}");
+                    assert!(w[0].0 >= w[1].0, "{at}: {points:?}");
+                }
+                wires += 1;
+            }
+        }
+    }
+    assert!(wires > 30, "{wires}");
 }
 
 #[test]
@@ -913,14 +972,20 @@ fn counters_read_preset_and_reset() {
             format!("pou \"p\": localId 3: block {ty} needs input `PV`")
         );
     }
-    let bad = counter_xml("CTU", &pv).replace(
-        "<expression>12</expression>",
-        "<expression>many</expression>",
-    );
+    let bad = counter_xml("CTU", &pv)
+        .replace("<expression>12</expression>", "<expression>1x</expression>");
     assert_eq!(
         err(&bad),
-        "pou \"p\": localId 3: `many` is not a number (a counter preset from a variable is not supported)"
+        "pou \"p\": localId 3: `1x` is not a valid variable name (letters, digits and _, starting with a letter; case is ignored and folded to lowercase; `pw` is reserved)"
     );
+    // a PV from a variable, also written back
+    let named = xml_pv(&counter_xml("CTU", &pv), "Limit");
+    let p = one(&named);
+    let want = prog("vars: []\nrungs:\n  - - {contact: a}\n    - {counter: CTU, instance: c1, preset: limit}\n    - {coil: x}\n");
+    assert_eq!(p.rungs, want.rungs);
+    let out = export("p", &p);
+    assert!(out.contains("<expression>limit</expression>"), "{out}");
+    assert_eq!(one(&out).rungs, p.rungs);
     let named = counter_xml(
         "CTU",
         &format!(
@@ -1171,7 +1236,7 @@ rungs:
     - {contact: stop_pb, nc: true}
     - {coil: motor}
   - - {contact: motor}
-    - {timer: TON, instance: ton0, preset_ms: 3000}
+    - {timer: TON, instance: ton0, preset_ms: 3000, desc: Run delay before the lamp}
     - {coil: alarm_lamp}
 ";
 
@@ -1498,6 +1563,15 @@ rungs: [[{timer: TON, instance: t1, preset_ms: d}, {timer: TON, instance: t2, pr
     }
 }
 
+/// `ET` is a TIME, so iec2c takes only a TIME literal beside it.
+#[test]
+fn a_literal_beside_an_elapsed_time_is_a_time() {
+    let p = prog("vars:\n  - {name: a, type: BOOL}\nrungs:\n  - - {contact: a}\n    - {timer: TON, instance: t, preset_ms: 900}\n    - {compare: '<', a: t.ET, b: 500}\n    - {coil: a}\n");
+    let xml = export("p", &p);
+    assert!(xml.contains("<expression>T#500ms</expression>"), "{xml}");
+    assert_eq!(one(&xml), p);
+}
+
 #[test]
 fn real_and_time_round_trip_with_typed_literals() {
     let p = prog(
@@ -1525,7 +1599,7 @@ rungs:
         .collect();
     assert_eq!(
         pins,
-        ["2.0", "T#10ms", "5", "T#7ms", "8.0", "9", "T#11ms", "12.0", "2", "4.0", "3"],
+        ["2.0", "T#10ms", "T#5ms", "T#7ms", "8.0", "9", "T#11ms", "12.0", "2", "4.0", "3"],
         "{xml}"
     );
     assert_eq!(one(&xml), p);
@@ -1643,22 +1717,20 @@ fn modifiers_on_block_pins_and_operands_are_refused() {
     assert!(err(&ctu("falling")).contains("is not supported"));
 }
 
+fn xml_pv(xml: &str, pv: &str) -> String {
+    xml.replace(
+        "<expression>12</expression>",
+        &format!("<expression>{pv}</expression>"),
+    )
+}
+
 /// `openplc_blanchette_mit.xml` was saved by OpenPLC Editor (Dan Blanchette, 2023, MIT, see NOTICE). Its counters take
-/// `PV` from a variable, which the model cannot hold; with a literal there the rest of the file (`RS`, `ET` and `CV`
-/// copies, contacts into an `outVariable`, coils feeding coils) imports and loads.
+/// `PV` from a variable, beside `RS`, `ET` and `CV` copies, contacts into an `outVariable` and coils feeding coils.
 #[test]
-fn a_real_openplc_file_needs_only_literal_counter_presets() {
+fn a_real_openplc_file_imports_with_a_counter_preset_variable() {
     let xml = std::fs::read_to_string("tests/fixtures/tc6/openplc_blanchette_mit.xml").unwrap();
-    let e = err(&xml);
-    assert!(
-        e.ends_with("(a counter preset from a variable is not supported)"),
-        "{e}"
-    );
-    let literal = xml.replace(
-        "<expression>PresetValue_99</expression>",
-        "<expression>99</expression>",
-    );
-    let p = one(&literal);
+    let p = one(&xml);
+    assert!(format!("{:?}", p.rungs).contains("preset: Var(\"presetvalue_99\")"));
     solo_model(&p, 0.1).unwrap();
     assert_eq!(one(&export("p", &p)).rungs, p.rungs);
 }
@@ -1848,14 +1920,14 @@ fn a_description_is_written_as_openplc_writes_it() {
     assert_eq!(one(&xml), p);
 }
 
-/// Manual: a file with no stated licence, so it is never in the tree (see bead ferrofire-a5q). It is refused because one
-/// network is not series/parallel: a timer's `Q` joins another contact on the input of a second timer and also feeds a
-/// coil.
+/// Manual: a file with no stated licence, so it is never in the tree (see bead ferrofire-a5q). One network is not
+/// series/parallel (a timer's `Q` joins another contact on the input of a second timer and also feeds a coil), so it
+/// is split into rungs.
 #[test]
 #[ignore]
-fn a_real_openplc_file_without_a_licence_is_refused() {
+fn a_real_openplc_file_without_a_licence_imports() {
     let xml = std::fs::read_to_string("target/refdata/a5q-nolicence/plc.xml").unwrap();
-    assert!(err(&xml).contains("is not series/parallel reducible"));
+    assert!(import(&xml).is_ok());
 }
 
 #[test]
@@ -1918,4 +1990,507 @@ fn a_copy_follows_the_rung_of_its_own_instance() {
          - [{contact: a}, {timer: TON, instance: t1, preset_ms: 1000}, {coil: x}]\n  - [{move: t1.ET, to: n}]\n",
     );
     assert_eq!(p.rungs, want.rungs);
+}
+
+/// A timer or counter instance keeps its description (the `documentation` of its variable) through import and export;
+/// a blank one is left out of the program.
+#[test]
+fn timer_and_counter_descriptions_round_trip() {
+    let p = prog(
+        "vars: []\nrungs:\n  - - parallel:\n        - [{timer: TON, instance: t1, preset_ms: 5, desc: 'fill <delay>'}]\n        - [{counter: CTU, instance: c1, preset: 2, desc: batches}]\n    - {timer: TOF, instance: t2, preset_ms: 5, desc: ' '}\n",
+    );
+    let out = export("p", &p);
+    assert!(
+        out.contains(">fill &lt;delay&gt;</p></documentation>"),
+        "{out}"
+    );
+    let back = serde_json::to_string(&one(&out).rungs).unwrap();
+    assert!(back.contains(r#""desc":"fill <delay>""#), "{back}");
+    assert!(back.contains(r#""desc":"batches""#), "{back}");
+    assert_eq!(back.matches("desc").count(), 2, "{back}");
+    let written = serde_json::to_string(&p.rungs).unwrap();
+    assert_eq!(written.matches("desc").count(), 2, "{written}");
+    // the file's own case of the instance name does not matter
+    let named = out
+        .replace("<variable name=\"c1\">", "<variable name=\"C1\">")
+        .replace("instanceName=\"c1\"", "instanceName=\"C1\"");
+    assert_eq!(one(&named).rungs, one(&out).rungs);
+}
+
+/// Both programs, scan by scan on the same inputs, give the same `outs`. Bit `n` of a step sets `ins[n]`. Gives what
+/// the first of `outs` held after each step.
+fn same_scans(
+    got: &Program,
+    want: &Program,
+    ins: &[&str],
+    outs: &[&str],
+    steps: &[u32],
+) -> Vec<f64> {
+    use ferrofire::model::Value;
+    let mut a = solo_model(got, 0.1).unwrap();
+    let mut b = solo_model(want, 0.1).unwrap();
+    let mut seen = vec![];
+    for (i, bits) in steps.iter().enumerate() {
+        for m in [&mut a, &mut b] {
+            let writes: Vec<_> = (ins.iter().enumerate())
+                .map(|(n, t)| (t.to_string(), Value::Binary(bits >> n & 1 == 1)))
+                .collect();
+            assert!(m.apply_writes(&writes).is_empty());
+            m.step(m.dt);
+        }
+        for t in outs {
+            assert_eq!(a.get(t), b.get(t), "{t} at step {i}");
+        }
+        match a.get(outs[0]) {
+            Some(Value::Binary(v)) => seen.push(f64::from(u8::from(v))),
+            v => panic!("{}: {v:?}", outs[0]),
+        }
+    }
+    seen
+}
+
+/// `vars` with `ins` at `%IX0.n` and `outs` at `%QX0.n`, all BOOL.
+fn io_vars(ins: &[&str], outs: &[&str]) -> String {
+    let at = |d: char, names: &[&str]| -> String {
+        (names.iter().enumerate())
+            .map(|(n, v)| var(v, &format!("%{d}X0.{n}"), "BOOL"))
+            .collect()
+    };
+    at('I', ins) + &at('Q', outs)
+}
+
+/// A latch `t1` of `ty` whose legs both pass the contact `c`, then `set` and `reset` through the contacts `a` and `b`,
+/// the reset leg's written first. With `bare_set` the set leg is the shared contact alone.
+fn shared_contact_xml(ty: &str, set: &str, reset: &str, bare_set: bool) -> String {
+    let vars = format!(
+        "{}<variable name=\"T1\"><type><derived name=\"{ty}\"/></type></variable>",
+        io_vars(&["a", "b", "c"], &["x"])
+    );
+    let (a, from) = if bare_set {
+        (String::new(), "2")
+    } else {
+        (contact(6, "a", "2"), "6")
+    };
+    let ld = format!(
+        "{}{}{}{a}<block localId=\"4\" typeName=\"{ty}\" instanceName=\"T1\"><inputVariables>\
+         <variable formalParameter=\"{set}\">{}</variable><variable formalParameter=\"{reset}\">{}</variable>\
+         </inputVariables></block>{}",
+        left(1, 0),
+        contact(2, "c", "1"),
+        contact(3, "b", "2"),
+        conns(from),
+        conns("3"),
+        coil(5, "x", "4")
+    );
+    pou(&vars, &ld)
+}
+
+#[test]
+fn a_contact_shared_by_set_and_reset_keeps_the_dominance() {
+    // every input combination from both states of the latch
+    let steps: Vec<u32> = (0..64).flat_map(|i| [i / 8, i % 8]).collect();
+    for bare_set in [false, true] {
+        for (ty, s, r, both) in [("RS", "S", "R1", 0.0), ("SR", "S1", "R", 1.0)] {
+            let got = one(&shared_contact_xml(ty, s, r, bare_set));
+            let set = if bare_set { "" } else { "{contact: a}, " };
+            let set = format!("[{set}{{coil: t1, mode: set}}]");
+            let reset = "[{contact: b}, {coil: t1, mode: reset}]";
+            let legs = match ty {
+                "RS" => format!("{set}, {reset}"),
+                _ => format!("{reset}, {set}"),
+            };
+            let want = prog(&format!(
+                "vars:\n  - {{name: a, address: '%IX0.0', type: BOOL}}\n  - {{name: b, address: '%IX0.1', type: BOOL}}\n  \
+                 - {{name: c, address: '%IX0.2', type: BOOL}}\n  - {{name: x, address: '%QX0.0', type: BOOL}}\n  \
+                 - {{name: t1, type: BOOL}}\nrungs:\n  - [{{contact: c}}, {{parallel: [{legs}]}}]\n  - [{{contact: t1}}, {{coil: x}}]\n"
+            ));
+            assert_eq!(got.rungs, want.rungs, "{ty} {bare_set}");
+            // all three on, long enough for the output to show it
+            let mut all = steps.clone();
+            all.extend([7, 7, 7]);
+            let x = same_scans(&got, &want, &["a", "b", "c"], &["x"], &all);
+            assert_eq!(x.last(), Some(&both), "{ty} {bare_set}");
+            assert!(x.contains(&0.0) && x.contains(&1.0));
+        }
+    }
+}
+
+/// Legs that are already in write order stay where the file has them, also around another leg and another latch.
+#[test]
+fn legs_already_in_write_order_keep_their_places() {
+    let vars = format!(
+        "{BITS}<variable name=\"T1\"><type><derived name=\"RS\"/></type></variable>\
+         <variable name=\"T2\"><type><derived name=\"RS\"/></type></variable>"
+    );
+    let block = |id: u32, name: &str, s: &str, r: &str| {
+        format!(
+            "<block localId=\"{id}\" typeName=\"RS\" instanceName=\"{name}\"><inputVariables>\
+             <variable formalParameter=\"S\">{}</variable><variable formalParameter=\"R1\">{}</variable>\
+             </inputVariables></block>",
+            conns(s),
+            conns(r)
+        )
+    };
+    let ld = [
+        left(1, 0),
+        contact(2, "c", "1"),
+        contact(3, "a", "2"),
+        coil(4, "y", "2"),
+        contact(5, "b", "2"),
+        contact(6, "x", "2"),
+        contact(7, "y", "2"),
+        block(8, "T1", "3", "5"),
+        block(9, "T2", "6", "7"),
+    ]
+    .concat();
+    let want = prog(
+        "vars: []\nrungs:\n  - [{contact: c}, {parallel: [[{contact: a}, {coil: t1, mode: set}], [{coil: y}], \
+         [{contact: b}, {coil: t1, mode: reset}], [{contact: x}, {coil: t2, mode: set}], \
+         [{contact: y}, {coil: t2, mode: reset}]]}]\n  - [{contact: t1}]\n  - [{contact: t2}]\n",
+    );
+    assert_eq!(one(&pou(&vars, &ld)).rungs, want.rungs);
+}
+
+/// A timer block with `PT` of one second, taking power from `srcs`.
+fn second_timer(id: u32, ty: &str, name: &str, srcs: &str) -> String {
+    let pt = id + 100;
+    format!(
+        "<inVariable localId=\"{pt}\"><expression>T#1s</expression></inVariable>\
+         <block localId=\"{id}\" typeName=\"{ty}\" instanceName=\"{name}\"><inputVariables>\
+         <variable formalParameter=\"IN\">{}</variable><variable formalParameter=\"PT\">{}</variable>\
+         </inputVariables></block>",
+        conns(srcs),
+        conns(&pt.to_string())
+    )
+}
+
+/// `io_vars` and more variables of `ty`.
+fn typed(mut vars: String, names: &[&str], ty: &str) -> String {
+    names.iter().for_each(|n| vars += &var(n, "", ty));
+    vars
+}
+
+/// The hand-written program over the inputs `a`, `b`, `c`, the outputs `x`, `y`, `z` and helper bits.
+fn by_hand(more: &str, rungs: &str) -> Program {
+    let io: String = [
+        ("a", "IX0.0"),
+        ("b", "IX0.1"),
+        ("c", "IX0.2"),
+        ("x", "QX0.0"),
+        ("y", "QX0.1"),
+        ("z", "QX0.2"),
+    ]
+    .map(|(n, at)| format!("  - {{name: {n}, address: '%{at}', type: BOOL}}\n"))
+    .concat();
+    prog(&format!("vars:\n{io}{more}rungs:\n{rungs}"))
+}
+
+/// Inputs held for stretches shorter and longer than the one second presets (ten scans).
+fn held_steps() -> Vec<u32> {
+    (0..1500u32).map(|i| ((i / 7) * 5 + i / 31) % 8).collect()
+}
+
+fn run_both(got: &Program, want: &Program) {
+    let ins = ["a", "b", "c"];
+    for out in ["x", "y", "z"] {
+        let seen = same_scans(got, want, &ins, &[out], &held_steps());
+        assert!(seen.contains(&0.0) && seen.contains(&1.0), "{out} moves");
+    }
+}
+
+const HELPERS: &str = "  - {name: h, type: BOOL}\n  - {name: k, type: BOOL}\n";
+
+/// `TOF.Q` feeds a coil and, ORed with a contact, a later `TP`: the box ends its own rung and both read `t1.Q`.
+#[test]
+fn a_box_output_that_fans_out_into_an_or_is_split_into_rungs() {
+    let vars = typed(io_vars(&["a", "b", "c"], &["x", "y", "z"]), &["n"], "INT");
+    let ld = [
+        left(1, 0),
+        contact(2, "a", "1"),
+        second_timer(3, "TOF", "t1", "2"),
+        coil(4, "y", "3"),
+        contact(5, "b", "1"),
+        second_timer(6, "TP", "t2", "3,5"),
+        coil(7, "x", "6"),
+        out_var(8, "n", 3, "ET"),
+        contact(9, "c", "1"),
+        coil(10, "z", "9"),
+    ]
+    .concat();
+    let got = one(&pou(&vars, &ld));
+    let want = prog(
+        "vars: []\nrungs:\n  - [{contact: a}, {timer: TOF, instance: t1, preset_ms: 1000}]\n  - [{move: t1.ET, to: n}]\n  \
+         - [{contact: t1.Q}, {coil: y}]\n  \
+         - [{parallel: [[{contact: t1.Q}], [{contact: b}]]}, {timer: TP, instance: t2, preset_ms: 1000}, {coil: x}]\n  \
+         - [{contact: c}, {coil: z}]\n",
+    );
+    assert_eq!(got.rungs, want.rungs);
+    let hand = by_hand(
+        &format!("{HELPERS}  - {{name: n, type: INT}}\n"),
+        "  - [{contact: a}, {timer: TOF, instance: u1, preset_ms: 1000}, {coil: h}]\n  - [{contact: h}, {coil: y}]\n  \
+         - [{parallel: [[{contact: h}], [{contact: b}]]}, {timer: TP, instance: u2, preset_ms: 1000}, {coil: x}]\n  \
+         - [{contact: c}, {coil: z}]\n",
+    );
+    run_both(&got, &hand);
+    assert_eq!(one(&export("p", &got)), got);
+}
+
+/// Two boxes in a row, each with a coil of its own, and a last contact ORed with both of them.
+#[test]
+fn chained_boxes_that_fan_out_are_each_split() {
+    let ld = [
+        left(1, 0),
+        contact(2, "a", "1"),
+        second_timer(3, "TOF", "t1", "2"),
+        coil(4, "y", "3"),
+        contact(5, "b", "1"),
+        second_timer(6, "TON", "t2", "3,5"),
+        coil(7, "z", "6"),
+        contact(8, "c", "1"),
+        coil(9, "x", "3,6,8"),
+    ]
+    .concat();
+    let got = one(&pou(&io_vars(&["a", "b", "c"], &["x", "y", "z"]), &ld));
+    let hand = by_hand(
+        HELPERS,
+        "  - [{contact: a}, {timer: TOF, instance: u1, preset_ms: 1000}, {coil: h}]\n  - [{contact: h}, {coil: y}]\n  \
+         - [{parallel: [[{contact: h}], [{contact: b}]]}, {timer: TON, instance: u2, preset_ms: 1000}, {coil: k}]\n  \
+         - [{contact: k}, {coil: z}]\n  - [{parallel: [[{contact: h}], [{contact: k}], [{contact: c}]]}, {coil: x}]\n",
+    );
+    run_both(&got, &hand);
+}
+
+/// A counter's `Q` is split the same way. The reading rungs keep the document order, also with a `localId` of 0.
+#[test]
+fn a_counter_output_that_fans_out_is_split_into_rungs() {
+    let ld = format!(
+        "{}{}<inVariable localId=\"20\"><expression>3</expression></inVariable>\
+         <block localId=\"3\" typeName=\"CTU\" instanceName=\"n1\"><inputVariables>\
+         <variable formalParameter=\"CU\">{}</variable><variable formalParameter=\"PV\">{}</variable>\
+         </inputVariables></block>{}{}{}",
+        left(1, 0),
+        contact(2, "a", "1"),
+        conns("2"),
+        conns("20"),
+        contact(5, "b", "1"),
+        coil(6, "x", "3,5"),
+        coil(0, "y", "3"),
+    );
+    let got = one(&pou(&io_vars(&["a", "b"], &["x", "y"]), &ld));
+    let want = prog(
+        "vars: []\nrungs:\n  - [{contact: a}, {counter: CTU, instance: n1, preset: 3}]\n  - [{parallel: [[{contact: n1.Q}], [{contact: b}]]}, {coil: x}]\n  \
+         - [{contact: n1.Q}, {coil: y}]\n",
+    );
+    assert_eq!(got.rungs, want.rungs);
+    solo_model(&got, 0.1).unwrap();
+}
+
+/// A reader that also takes power from what drives the box would sit in the box's own rung: still refused.
+#[test]
+fn a_reader_that_shares_the_box_network_is_refused() {
+    let ld = [
+        left(1, 0),
+        contact(2, "a", "1"),
+        second_timer(3, "TOF", "t1", "2"),
+        coil(4, "y", "3"),
+        contact(5, "b", "2"),
+        coil(6, "x", "3,5"),
+    ]
+    .concat();
+    assert_eq!(
+        err(&pou(&io_vars(&["a", "b"], &["x", "y"]), &ld)),
+        "pou \"p\": rung at leftPowerRail localId 1 is not series/parallel reducible (localIds 2, 3, 4, 5, 6)"
+    );
+}
+
+/// A part that stays irreducible after the split keeps the refusal of the whole network.
+#[test]
+fn a_split_that_leaves_a_bridge_is_refused() {
+    let ld = [
+        left(1, 0),
+        second_timer(2, "TOF", "t1", "1"),
+        contact(3, "a", "1"),
+        contact(4, "b", "2,3"),
+        coil(5, "x", "4"),
+        coil(6, "y", "3,4"),
+        coil(7, "z", "2"),
+    ]
+    .concat();
+    let e = err(&pou(&io_vars(&["a", "b"], &["x", "y", "z"]), &ld));
+    assert!(
+        e.ends_with("not series/parallel reducible (localIds 2, 3, 4, 5, 6, 7)"),
+        "{e}"
+    );
+}
+
+/// The box waits for a latch written further down, so a rung reading its output would run before it: refused.
+#[test]
+fn a_reader_that_cannot_follow_its_box_is_refused() {
+    let vars = typed(io_vars(&["a", "b"], &["x", "y"]), &["q"], "BOOL")
+        + "<variable name=\"T9\"><type><derived name=\"RS\"/></type></variable>";
+    let ld = [
+        left(1, 0),
+        contact(2, "T9", "1"),
+        second_timer(3, "TOF", "t1", "2"),
+        coil(4, "y", "3"),
+        contact(5, "b", "1"),
+        coil(6, "x", "3,5"),
+        left(10, 100),
+        contact(11, "a", "10"),
+        format!(
+            "<block localId=\"12\" typeName=\"RS\" instanceName=\"T9\"><inputVariables>\
+             <variable formalParameter=\"S\">{}</variable></inputVariables></block>",
+            conns("11")
+        ),
+    ]
+    .concat();
+    assert_eq!(
+        err(&pou(&vars, &ld)),
+        "pou \"p\": `t1.Q` feeds a rung that would run before the rung of `t1`: not supported"
+    );
+}
+
+/// A timer chain where each `Q` feeds the next `IN` and, ORed with a contact, a coil: one split for each timer. A file may
+/// have any number of them, so a long chain is refused and does not use up the stack.
+#[test]
+fn a_long_chain_of_splits_is_refused() {
+    let chain = |n: u32| {
+        let mut ld = vec![left(1, 0), contact(2, "a", "1"), contact(3, "b", "1")];
+        for i in 0..n {
+            let (id, from) = (1000 + i, if i == 0 { 2 } else { 999 + i });
+            ld.push(
+                second_timer(id, "TON", &format!("t{i}"), &from.to_string()).replace(
+                    &format!("\"{}\"", id + 100),
+                    &format!("\"{}\"", id + 100_000),
+                ),
+            );
+            ld.push(contact(10_000 + i, "b", "1"));
+            ld.push(coil(20_000 + i, "x", &format!("{id},{}", 10_000 + i)));
+        }
+        pou(BITS, &ld.concat())
+    };
+    // the last timer still has one reader, so it stays in one rung with its coil
+    assert!(import(&chain(100)).is_ok());
+    for n in [101, 3000] {
+        assert!(err(&chain(n)).contains("not series/parallel reducible"));
+    }
+}
+
+/// A description goes to one block, also when a file names one instance on many.
+#[test]
+fn a_description_is_given_once() {
+    let doc = "<variable name=\"t1\"><type><derived name=\"TON\"/></type><documentation>fill</documentation></variable>";
+    let ld = [
+        left(1, 0),
+        contact(2, "a", "1"),
+        second_timer(3, "TON", "t1", "2"),
+        coil(4, "x", "3"),
+        left(5, 100),
+        contact(6, "b", "5"),
+        second_timer(7, "TON", "t1", "6"),
+        coil(8, "y", "7"),
+    ]
+    .concat();
+    let p = one(&pou(&format!("{BITS}{doc}"), &ld));
+    let rungs = serde_json::to_string(&p.rungs).unwrap();
+    assert_eq!(rungs.matches("fill").count(), 1, "{rungs}");
+}
+
+/// A long rung before a box that very many elements read: each reader becomes one rung.
+#[test]
+fn a_box_with_a_long_rung_and_many_readers_is_split() {
+    let n = 3000;
+    let mut ld = vec![left(1, 0), contact(2, "a", "1")];
+    for i in 0..n {
+        let from = if i == 0 { 2 } else { 9_999 + i };
+        ld.push(contact(10_000 + i, "a", &from.to_string()));
+        ld.push(contact(20_000 + i, "b", "1"));
+        ld.push(coil(30_000 + i, "x", &format!("4,{}", 20_000 + i)));
+    }
+    ld.push(second_timer(4, "TON", "t1", &(9_999 + n).to_string()));
+    let p = one(&pou(BITS, &ld.concat()));
+    assert_eq!(p.rungs.len(), n as usize + 1);
+}
+
+/// Which box is split at does not depend on the `localId`s: the first may still be linked to its readers.
+#[test]
+fn any_box_of_a_network_may_be_the_one_to_split_at() {
+    for (u1, u2) in [(3, 10), (10, 3)] {
+        let (q1, q2) = (u1.to_string(), u2.to_string());
+        let ld = [
+            left(1, 0),
+            contact(2, "a", "1"),
+            second_timer(u2, "TOF", "u2", "2"),
+            coil(4, "y", &q2),
+            contact(5, "b", &q2),
+            second_timer(u1, "TON", "u1", &q2),
+            coil(7, "z", &q1),
+            coil(8, "x", &format!("{q1},5")),
+        ]
+        .concat();
+        let got = one(&pou(&io_vars(&["a", "b", "c"], &["x", "y", "z"]), &ld));
+        let hand = by_hand(
+            HELPERS,
+            "  - [{contact: a}, {timer: TOF, instance: v2, preset_ms: 1000}, {coil: h}]\n  - [{contact: h}, {coil: y}]\n  \
+             - [{contact: h}, {timer: TON, instance: v1, preset_ms: 1000}, {coil: k}]\n  - [{contact: k}, {coil: z}]\n  \
+             - [{parallel: [[{contact: k}], [{contact: h}, {contact: b}]]}, {coil: x}]\n",
+        );
+        run_both(&got, &hand);
+    }
+}
+
+/// A coil in a reading rung that the box does not feed runs after the box once split. When the box's input reads what it
+/// writes, the box would see it one scan late: refused. A coil that the box feeds is a seal and keeps its order.
+#[test]
+fn a_split_that_would_delay_a_bit_the_box_reads_is_refused() {
+    let xml = |input: &str| {
+        let ld = [
+            left(1, 0),
+            contact(2, input, "1"),
+            second_timer(3, "TOF", "t1", "2"),
+            coil(4, "y", "3"),
+            contact(5, "b", "1"),
+            coil(6, "z", "5"),
+            coil(7, "x", "3,6"),
+        ]
+        .concat();
+        pou(&io_vars(&["a", "b"], &["x", "y", "z"]), &ld)
+    };
+    assert!(err(&xml("z")).contains("not series/parallel reducible"));
+    for fine in ["a", "b", "x", "y"] {
+        assert!(import(&xml(fine)).is_ok(), "{fine}");
+    }
+    // the same with a coil that only the box of an earlier split feeds
+    let twice = |input: &str| {
+        let ld = [
+            left(1, 0),
+            contact(2, "a", "1"),
+            second_timer(3, "TOF", "t1", "2"),
+            contact(5, input, "3"),
+            second_timer(6, "TON", "t2", "5"),
+            coil(7, "z", "3"),
+            coil(8, "x", "6,7"),
+            coil(9, "y", "6"),
+        ]
+        .concat();
+        pou(&io_vars(&["a", "b"], &["x", "y", "z"]), &ld)
+    };
+    assert!(err(&twice("z")).contains("not series/parallel reducible"));
+    assert!(import(&twice("b")).is_ok());
+}
+
+/// Only a `Q` that feeds several elements is split at: a box that is the cross link of a bridge stays refused.
+#[test]
+fn a_box_output_with_one_reader_is_not_split_at() {
+    let ld = [
+        left(1, 0),
+        contact(2, "a", "1"),
+        coil(3, "x", "2"),
+        second_timer(4, "TOF", "t1", "2"),
+        contact(5, "b", "1"),
+        coil(6, "y", "4,5"),
+    ]
+    .concat();
+    let e = err(&pou(&io_vars(&["a", "b"], &["x", "y"]), &ld));
+    assert!(e.contains("not series/parallel reducible"), "{e}");
 }

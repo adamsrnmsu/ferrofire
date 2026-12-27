@@ -345,6 +345,8 @@ pub struct Timer {
     pub instance: String,
     /// Milliseconds, or the name of a `TIME` variable.
     pub preset_ms: Operand,
+    #[serde(default, skip_serializing_if = "blank")]
+    pub desc: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -352,9 +354,17 @@ pub struct Timer {
 pub struct Counter {
     pub counter: CounterKind,
     pub instance: String,
-    pub preset: f64,
+    /// A count, or the name of an `INT` variable.
+    pub preset: Operand,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<String>,
+    #[serde(default, skip_serializing_if = "blank")]
+    pub desc: Option<String>,
+}
+
+/// An instance description that is not written.
+fn blank(desc: &Option<String>) -> bool {
+    desc.as_deref().is_none_or(|d| d.trim().is_empty())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -585,6 +595,8 @@ struct Scope<'a> {
     inputs: Vec<&'a str>,
     /// Variables of type `TIME`: the ones a timer preset may name.
     times: Vec<&'a str>,
+    /// Variables of type `INT`: the ones a counter preset may name.
+    ints: Vec<&'a str>,
     inst: BTreeMap<&'a str, bool>,
 }
 
@@ -660,15 +672,24 @@ impl<'a> Scope<'a> {
         }
     }
 
-    fn preset(&self, o: &Operand) -> Result<(), String> {
+    /// A number, or a variable of `of`, which `want` names in the refusal.
+    fn preset(&self, o: &Operand, of: &[&str], want: &str) -> Result<(), String> {
         match o {
             Operand::Num(x) => finite(*x),
             Operand::Var(n) if !self.vars.contains(&n.as_str()) => Self::bad(n),
-            Operand::Var(n) if !self.times.contains(&n.as_str()) => {
-                Err(format!("preset `{n}` must be a TIME variable"))
+            Operand::Var(n) if !of.contains(&n.as_str()) => {
+                Err(format!("preset `{n}` must be {want} variable"))
             }
             Operand::Var(_) => Ok(()),
         }
+    }
+
+    fn counter(&self, c: &Counter) -> Result<(), String> {
+        self.preset(&c.preset, &self.ints, "an INT")?;
+        if let Operand::Num(x) = c.preset {
+            nonneg(x)?;
+        }
+        c.reset.as_deref().map_or(Ok(()), |r| self.read(r))
     }
 
     fn compare(&self, c: &Compare) -> Result<(), String> {
@@ -694,10 +715,8 @@ impl<'a> Scope<'a> {
         match n {
             Node::Contact(c) => self.contact(c),
             Node::Coil(c) => self.write(&c.coil),
-            Node::Timer(t) => self.preset(&t.preset_ms),
-            Node::Counter(c) => finite(c.preset)
-                .and(nonneg(c.preset))
-                .and(c.reset.as_deref().map_or(Ok(()), |r| self.read(r))),
+            Node::Timer(t) => self.preset(&t.preset_ms, &self.times, "a TIME"),
+            Node::Counter(c) => self.counter(c),
             Node::Compare(c) => self.compare(c),
             Node::Move(m) => self.operand(&m.from).and(self.write(&m.to)),
             Node::Math(m) => self
@@ -749,16 +768,18 @@ pub(super) fn check(d: &Diagram, b: &Block) -> Result<(), String> {
 
 /// The variables and every rung of the ladder program `p` are valid.
 fn check_rungs(p: &Program, at: &str) -> Result<(), String> {
+    let of = |ty| {
+        let vars = p.vars.iter().filter(move |v| v.ty == ty);
+        vars.map(|v| v.name.as_str()).collect()
+    };
     let mut scope = Scope {
         vars: Scope::vars(p).map_err(|e| format!("{at}: {e}"))?,
         inputs: (p.vars.iter())
             .filter(|v| v.address.as_deref().and_then(place) == Some(Place::In))
             .map(|v| v.name.as_str())
             .collect(),
-        times: (p.vars.iter())
-            .filter(|v| v.ty == VarType::Time)
-            .map(|v| v.name.as_str())
-            .collect(),
+        times: of(VarType::Time),
+        ints: of(VarType::Int),
         inst: BTreeMap::new(),
     };
     for (i, rung) in p.rungs.iter().enumerate() {
@@ -1053,11 +1074,7 @@ impl<'a> Scan<'a> {
         let m = |s: &Self, k: &str| s.cur[&format!("{i}.{k}")].clone();
         let (acc, q) = (m(self, "acc"), m(self, "q"));
         let ms = format!("{:?}", self.ms);
-        // `check` saw that a named preset is a variable
-        let pt = match &t.preset_ms {
-            Operand::Num(x) => format!("({x:?})"),
-            Operand::Var(n) => format!("({})", self.cur[n]),
-        };
+        let pt = self.preset_value(&t.preset_ms);
         let done = self.finished(t, p);
         let up = self.counted(t.timer, &acc);
         let (acc_next, q_next, lag) = match t.timer {
@@ -1096,6 +1113,14 @@ impl<'a> Scan<'a> {
             self.cur.insert(format!("{i}.{k}"), sym);
         }
         q_sym
+    }
+
+    /// A box preset now, as an expression; `check` saw that a named one is a variable.
+    fn preset_value(&self, o: &Operand) -> String {
+        match o {
+            Operand::Num(x) => format!("({x:?})"),
+            Operand::Var(n) => format!("({})", self.cur[n]),
+        }
     }
 
     /// A number or a variable's value now, as an expression.
@@ -1155,20 +1180,21 @@ impl<'a> Scan<'a> {
     /// A counter box (IEC 61131-3 counters, 3rd ed. 2013, clause 6.6.3.6: unverified), power in `CU` (CTU) or `CD`
     /// (CTD), power out `Q`; `reset` is `R` for CTU and `LD` for CTD. A rising edge counts once per scan. CTU counts up
     /// to `PV` (`Q` at `PV`), reset wins and clears; CTD counts down to 0 (`Q` at 0), load wins and sets `PV`.
-    /// A CTD with no `reset` is never loaded and stays at 0.
+    /// A CTD with no `reset` is never loaded and stays at 0. A variable `PV` is read at every scan where the box is
+    /// solved.
     fn counter(&mut self, c: &Counter, p: &str) -> Result<String, String> {
         let flag = match &c.reset {
             Some(r) => format!("({} != 0)", self.read(r)?),
             None => "0".into(),
         };
-        Ok(self.count(c.counter, &c.instance, c.preset, flag, p))
+        Ok(self.count(c.counter, &c.instance, &c.preset, flag, p))
     }
 
     /// `counter` with the reset (or load) flag as any expression.
-    fn count(&mut self, kind: CounterKind, i: &str, pv: f64, flag: String, p: &str) -> String {
+    fn count(&mut self, kind: CounterKind, i: &str, pv: &Operand, flag: String, p: &str) -> String {
         let m = |s: &Self, k: &str| s.cur[&format!("{i}.{k}")].clone();
         let (cv, prev) = (m(self, "cv"), m(self, "in"));
-        let pv = format!("({pv:?})");
+        let pv = self.preset_value(pv);
         let rise = format!("(({p}) && {prev} == 0)");
         let (cv_next, q_next) = match kind {
             CounterKind::Ctu => (

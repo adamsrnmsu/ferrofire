@@ -131,7 +131,11 @@ describe("edit functions", () => {
     expect(bad(setPreset(p, "r0.1", -1))).toMatch(/preset/);
     expect(bad(setPreset(p, "r0.1", 1.5))).toMatch(/preset/);
     expect(bad(setPreset(p, "r0.4", 1))).toMatch(/preset/);
-    expect(bad(setPreset(p, "r0.1", "7"))).toMatch(/finite/);
+    expect(ok(setPreset(p, "r0.1", "7")).rungs[0]![1]).toEqual({ counter: "CTU", instance: "c1", preset: 7 });
+    expect(ok(setPreset(p, "r0.1", "level")).rungs[0]![1]).toEqual({ counter: "CTU", instance: "c1", preset: "level" });
+    expect(bad(setPreset(p, "r0.1", "start"))).toMatch(/preset `start` must be an INT variable/);
+    expect(bad(setPreset(p, "r0.1", " "))).toMatch(/number or an INT variable/);
+    expect(bad(setPreset(p, "r0.1", Number.NaN))).toMatch(/NaN is not a finite number/);
     expect(bad(setPreset(p, "r0.0", " "))).toMatch(/number or a TIME variable/);
     expect(ok(setPreset(p, "r0.0", "250")).rungs[0]![0]).toEqual({ timer: "TON", instance: "t1", preset_ms: 250 });
     expect(bad(setPreset(p, "r0.0", "level"))).toMatch(/TIME variable/);
@@ -255,6 +259,8 @@ describe("mirrorCheck", () => {
     ["[], [{ name: \"a\", address: \"%MD0\", type: \"BOOL\" }]", () => c([], [{ name: "a", address: "%MD0", type: "BOOL" }]), /fit type Bool \(X is BOOL, W is INT, D is REAL or TIME\)/],
     ["[], [{ name: \"a\", address: \"%IW1\", type: \"REAL\" }]", () => c([], [{ name: "a", address: "%IW1", type: "REAL" }]), /fit type Real/],
     ["[], [{ name: \"a\", type: \"REAL\", init: Infinity }]", () => c([], [{ name: "a", type: "REAL", init: Infinity }]), /init Infinity is not a valid Real/],
+    ["counter preset naming no variable", () => c([[{ counter: "CTU", instance: "k", preset: "zz" }]]), /`zz` is not a variable/],
+    ["counter preset naming a BOOL", () => c([[{ counter: "CTU", instance: "k", preset: "start" }]]), /preset `start` must be an INT variable/],
     ["timer preset naming no variable", () => c([[{ timer: "TON", instance: "t", preset_ms: "zz" }]]), /`zz` is not a variable/],
     ["timer preset naming an INT", () => c([[{ timer: "TON", instance: "t", preset_ms: "level" }]]), /preset `level` must be a TIME variable/],
     ["timer preset naming ET", () => c([[{ timer: "TON", instance: "t", preset_ms: "t.ET" }]]), /`t.ET` is not a variable/],

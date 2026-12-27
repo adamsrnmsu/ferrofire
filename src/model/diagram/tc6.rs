@@ -1,12 +1,13 @@
 //! PLCopen TC6 import and export of the LD subset a ladder `Program` can hold (docs/ladder.md, "PLCopen TC6").
 //!
-//! Provenance: the namespace and element names below follow the published PLCopen TC6 schema (`tc6_0201`) from memory
-//! and are UNVERIFIED against a file OpenPLC Editor saved (bead ferrofire-d5o). Behaviour comes from PLCopen and
-//! IEC 61131-3 only; no OpenPLC code is used.
+//! Provenance: the namespace and element names below follow the published PLCopen TC6 schema (`tc6_0201`).
+//! OpenPLC Editor loads the test exports and builds them; the pin and wire positions written are what its code
+//! generator reads. Behaviour comes from PLCopen and IEC 61131-3; no OpenPLC code is copied.
 //!
 //! Import rebuilds the rung tree from the links: a power element with several `connection`s is an OR join, an element
 //! feeding several others is a fan-out, and the graph is reduced by series and parallel steps. A graph that does not
-//! reduce is refused naming the `localId`s left over, never guessed.
+//! reduce is split after a timer or counter whose `Q` fans out; else it is refused naming the `localId`s left over,
+//! never guessed.
 
 use super::is_id;
 use super::ladder::{
@@ -272,7 +273,9 @@ fn pou_program(pou: N, ld: N, into: Option<&str>) -> R<(String, Program)> {
     };
     check_collisions(pou).map_err(wrap)?;
     let vars = read_vars(pou).map_err(wrap)?;
-    let rungs = read_rungs(ld).map_err(wrap)?;
+    let mut rungs = read_rungs(ld).map_err(wrap)?;
+    let mut docs = instance_docs(pou);
+    rungs.iter_mut().for_each(|r| describe(r, &mut docs));
     Ok((
         program,
         Program {
@@ -281,6 +284,26 @@ fn pou_program(pou: N, ld: N, into: Option<&str>) -> R<(String, Program)> {
             st: None,
         },
     ))
+}
+
+/// The description of each variable by folded name: where a timer or counter instance keeps its own.
+fn instance_docs(pou: N) -> BTreeMap<String, String> {
+    let groups = child(pou, "interface").into_iter();
+    let vars = groups.flat_map(|i| i.children()).flat_map(|g| g.children());
+    vars.filter_map(|v| Some((fold(v.attribute("name")?)?, read_desc(v)?)))
+        .collect()
+}
+
+/// Moves each description to the first block of its instance, so a file cannot have one copied many times.
+fn describe(rung: &mut [Node], docs: &mut BTreeMap<String, String>) {
+    for n in rung {
+        match n {
+            Node::Timer(t) => t.desc = docs.remove(&t.instance),
+            Node::Counter(c) => c.desc = docs.remove(&c.instance),
+            Node::Parallel(p) => p.parallel.iter_mut().for_each(|l| describe(l, docs)),
+            _ => {}
+        }
+    }
 }
 
 fn read_vars(pou: N) -> R<Vec<Var>> {
@@ -548,6 +571,7 @@ fn destination(e: &El, from: &[Ref]) -> R<String> {
 }
 
 /// A power element: what it is in the rung model and where it takes power from.
+#[derive(Clone)]
 struct Pw {
     node: Node,
     srcs: Vec<Ref>,
@@ -957,16 +981,16 @@ fn timer(b: &Blk, kind: TimerKind) -> R<Node> {
         timer: kind,
         instance: instance(b.e)?,
         preset_ms,
+        desc: None,
     }))
 }
 
 fn counter(b: &Blk, kind: CounterKind) -> R<Node> {
     let pv = b.need("PV")?;
-    let preset = number(pv).ok_or_else(|| {
-        b.e.err(format!(
-            "`{pv}` is not a number (a counter preset from a variable is not supported)"
-        ))
-    })?;
+    let preset = match number(pv) {
+        Some(n) => Operand::Num(n),
+        None => Operand::Var(check_name(pv).map_err(|m| b.e.err(m))?),
+    };
     let reset = b.ops.get("R").or_else(|| b.ops.get("LD"));
     let reset = reset.map(|r| check_name(r).map_err(|m| b.e.err(m)));
     let reset = reset.transpose()?;
@@ -975,6 +999,7 @@ fn counter(b: &Blk, kind: CounterKind) -> R<Node> {
         instance: instance(b.e)?,
         preset,
         reset,
+        desc: None,
     }))
 }
 
@@ -1019,9 +1044,10 @@ fn read_rungs(ld: N) -> R<Vec<Rung>> {
     let outs = outputs(&els)?;
     let (pw, bistables) = power_els(&els, &outs)?;
     check_right_rails(&els)?;
-    let (rungs, seen) = rungs_of(&left_rails(&els)?, &els, &pw)?;
+    let mut later = vec![];
+    let (rungs, seen) = rungs_of(&left_rails(&els)?, &els, &pw, &mut later)?;
     all_reached(&pw, &seen)?;
-    with_copies(ordered(rungs, &bistables)?, outs.copies)
+    with_copies(ordered(rungs, &bistables, &later)?, outs.copies)
 }
 
 fn all_reached(pw: &BTreeMap<i64, Pw>, seen: &BTreeSet<i64>) -> R<()> {
@@ -1061,7 +1087,7 @@ fn before(a: &Rung, b: &Rung, bistables: &[(String, Bistable)]) -> bool {
 }
 
 /// The rungs in diagram order, except that each bistable's coils come in write order and before its contact.
-fn ordered(mut rest: Vec<Rung>, bistables: &[(String, Bistable)]) -> R<Vec<Rung>> {
+fn ordered(mut rest: Vec<Rung>, bistables: &[(String, Bistable)], later: &Later) -> R<Vec<Rung>> {
     let mut out: Vec<Rung> = vec![];
     while !rest.is_empty() {
         let free = |r: &Rung| !rest.iter().any(|s| s != r && before(s, r, bistables));
@@ -1077,18 +1103,34 @@ fn ordered(mut rest: Vec<Rung>, bistables: &[(String, Bistable)]) -> R<Vec<Rung>
             ));
         }
     }
+    taps_follow(&out, later)?;
     Ok(out)
+}
+
+/// A rung that reads a split box's output still comes after the box's rung, so it sees the value of this scan.
+fn taps_follow(rungs: &[Rung], later: &Later) -> R<()> {
+    for (inst, readers) in later {
+        let mut before = rungs.iter().take_while(|r| !holds(r, inst));
+        if before.any(|r| readers.contains(r)) {
+            return Err(format!(
+                "`{inst}.Q` feeds a rung that would run before the rung of `{inst}`: not supported"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `r` holds the block of the timer or counter `inst`.
+fn holds(r: &Rung, inst: &str) -> bool {
+    let mut found = vec![];
+    instances(r, &mut found);
+    found.iter().any(|f| f.0 == inst)
 }
 
 /// Each `ET` or `CV` copy as a rung of its own, so it runs with or without power, right after its block's rung.
 fn with_copies(mut rungs: Vec<Rung>, copies: Vec<(String, Node)>) -> R<Vec<Rung>> {
     for (inst, node) in copies.into_iter().rev() {
-        let holds = |r: &Rung| {
-            let mut found = vec![];
-            instances(r, &mut found);
-            found.iter().any(|f| f.0 == inst)
-        };
-        let i = rungs.iter().position(holds);
+        let i = rungs.iter().position(|r| holds(r, &inst));
         let i = i.ok_or_else(|| format!("no rung holds the block of `{inst}`"))?;
         if let Node::Move(m) = &node {
             // any use of the target in that rung would see the value of the scan before
@@ -1132,7 +1174,12 @@ fn join_pins(mut nets: Vec<Vec<i64>>, pins: &[Vec<i64>]) -> Vec<Vec<i64>> {
 /// so several rungs may share one left rail and a rail with nothing on it is an empty rung.
 /// Order: by `position` y, which is the left rail's when it feeds one network or its elements have none, else the
 /// network's top-most element; ties by the rails' document order, then the network's smallest localId.
-fn rungs_of(rails: &[i64], els: &Els, pw: &BTreeMap<i64, Pw>) -> R<(Vec<Rung>, BTreeSet<i64>)> {
+fn rungs_of(
+    rails: &[i64],
+    els: &Els,
+    pw: &BTreeMap<i64, Pw>,
+    later: &mut Later,
+) -> R<(Vec<Rung>, BTreeSet<i64>)> {
     let adj = adjacency(pw);
     let (mut seen, mut nets) = (BTreeSet::new(), BTreeMap::<i64, Vec<Vec<i64>>>::new());
     for &start in pw.keys() {
@@ -1157,6 +1204,7 @@ fn rungs_of(rails: &[i64], els: &Els, pw: &BTreeMap<i64, Pw>) -> R<(Vec<Rung>, B
             join_pins(nets.remove(&l).unwrap_or_default(), &pins),
             pw,
             rails,
+            later,
         )?);
         seen.insert(l);
     }
@@ -1174,6 +1222,7 @@ fn rail_rungs(
     nets: Vec<Vec<i64>>,
     pw: &BTreeMap<i64, Pw>,
     rails: &[i64],
+    later: &mut Later,
 ) -> R<Vec<(Key, Rung)>> {
     let ry = pos_y(rail).unwrap_or(0.0);
     let several = nets.len() > 1;
@@ -1186,7 +1235,8 @@ fn rail_rungs(
         } else {
             (ry, rail.ord, 0)
         };
-        out.push((key, reduce(rail.id, &members, pw, rails)?));
+        let rungs = rungs_in(rail.id, &members, pw, rails, later)?;
+        out.extend(rungs.into_iter().map(|r| (key, r)));
     }
     if nets.is_empty() {
         out.push(((ry, rail.ord, 0), vec![]));
@@ -1237,6 +1287,167 @@ fn network(start: i64, adj: &BTreeMap<i64, Vec<i64>>, seen: &mut BTreeSet<i64>) 
         }
     }
     members
+}
+
+/// Added to a reader's key for the contact that stands for the box output it was wired to.
+const TAP: i64 = 3 << 32;
+
+/// A split box's instance and the rungs that read its output: they must stay after the box's rung.
+type Later = Vec<(String, Vec<Rung>)>;
+
+/// The rungs of one network: one when it reduces, else what `split` makes of it, else the refusal.
+fn rungs_in(
+    l: i64,
+    members: &[i64],
+    pw: &BTreeMap<i64, Pw>,
+    rails: &[i64],
+    later: &mut Later,
+) -> R<Vec<Rung>> {
+    reduce(l, members, pw, rails)
+        .map(|r| vec![r])
+        .or_else(|e| split(l, members, pw, rails, later).ok_or(e))
+}
+
+/// Most timers and counters a network may have to be split: each split goes one level deeper, and a file may hold any
+/// number of them.
+const MAX_BOXES: usize = 100;
+
+/// The box ends its own rung and every element it fed reads `inst.Q` from the rail, in rungs after it. `None` when no
+/// timer or counter can be cut off, when a part still does not reduce, or when a rung after the box writes what the
+/// box's rung reads.
+fn split(
+    l: i64,
+    members: &[i64],
+    pw: &BTreeMap<i64, Pw>,
+    rails: &[i64],
+    later: &mut Later,
+) -> Option<Vec<Rung>> {
+    let (inst, net, taps, parts) = cut(l, members, pw)?;
+    let (first, rest) = parts.split_first()?;
+    let mut out = rungs_in(l, first, &net, rails, later).ok()?;
+    if writes_back(&net, taps, rest, &out) {
+        return None;
+    }
+    let mut readers = vec![];
+    for part in rest {
+        readers.extend(rungs_in(l, part, &net, rails, later).ok()?);
+    }
+    later.push((inst.to_string(), readers.clone()));
+    out.extend(readers);
+    Some(out)
+}
+
+/// The instance of a timer or counter.
+fn box_name(n: &Node) -> Option<&str> {
+    match n {
+        Node::Timer(t) => Some(&t.instance),
+        Node::Counter(c) => Some(&c.instance),
+        _ => None,
+    }
+}
+
+/// A network cut after one of its boxes: the box's instance, the rewired elements, the new contacts on its `Q`, and the
+/// parts, the box's own first.
+type Cut<'a> = (&'a str, BTreeMap<i64, Pw>, Vec<i64>, Vec<Vec<i64>>);
+
+/// The first cut that works.
+fn cut<'a>(l: i64, members: &[i64], pw: &'a BTreeMap<i64, Pw>) -> Option<Cut<'a>> {
+    let boxes: Vec<_> = (members.iter())
+        .filter_map(|&m| Some((m, box_name(&pw[&m].node)?)))
+        .collect();
+    if boxes.len() > MAX_BOXES {
+        return None;
+    }
+    boxes.iter().find_map(|&b| cut_off(l, members, pw, b))
+}
+
+/// `None` when the box does not feed several elements, or when one of them stays linked to the box's own part.
+fn cut_off<'a>(
+    l: i64,
+    members: &[i64],
+    pw: &BTreeMap<i64, Pw>,
+    (from, inst): (i64, &'a str),
+) -> Option<Cut<'a>> {
+    let reads = |r: &&i64| pw[*r].srcs.iter().any(|s| s.0 == from);
+    let readers: Vec<i64> = members.iter().filter(reads).copied().collect();
+    if readers.len() < 2 {
+        return None;
+    }
+    let mut net = members.iter().map(|&m| (m, pw[&m].clone())).collect();
+    let taps = tap(&mut net, l, (from, inst), &readers);
+    let parts = parts(&net, from);
+    let apart = !taps.iter().any(|t| parts[0].contains(t));
+    apart.then_some((inst, net, taps, parts))
+}
+
+/// Whether a coil of `parts` that the box does not feed (through its `taps`) writes a variable that `rungs` read. The rungs would then see it
+/// one scan late.
+fn writes_back(
+    net: &BTreeMap<i64, Pw>,
+    mut todo: Vec<i64>,
+    parts: &[Vec<i64>],
+    rungs: &[Rung],
+) -> bool {
+    let mut fed = BTreeSet::new();
+    let mut readers = BTreeMap::<i64, Vec<i64>>::new();
+    for (&k, p) in net {
+        p.srcs
+            .iter()
+            .for_each(|s| readers.entry(s.0).or_default().push(k));
+    }
+    while let Some(k) = todo.pop() {
+        if fed.insert(k) {
+            todo.extend(readers.get(&k).into_iter().flatten());
+        }
+    }
+    let text = format!("{rungs:?}");
+    let own = parts.iter().flatten().filter(|m| !fed.contains(m));
+    own.filter_map(|m| match &net[m].node {
+        Node::Coil(c) => Some(format!("\"{}\"", c.coil)),
+        _ => None,
+    })
+    .any(|name| text.contains(&name))
+}
+
+/// Rewires each reader of the box `from` to its own `inst.Q` contact on the rail; gives the new keys.
+fn tap(
+    net: &mut BTreeMap<i64, Pw>,
+    rail: i64,
+    (from, inst): (i64, &str),
+    readers: &[i64],
+) -> Vec<i64> {
+    let ord = net[&from].ord;
+    let mut taps = vec![];
+    for &r in readers {
+        // a reader of two split boxes gets two
+        let mut key = r + TAP;
+        while net.contains_key(&key) {
+            key += TAP;
+        }
+        let srcs = net.get_mut(&r).into_iter().flat_map(|p| &mut p.srcs);
+        srcs.filter(|s| s.0 == from).for_each(|s| *s = (key, None));
+        let node = contact_on(format!("{inst}.Q"));
+        let srcs = vec![(rail, None)];
+        net.insert(key, Pw { node, srcs, ord });
+        taps.push(key);
+    }
+    taps
+}
+
+/// The networks of `net`: the one holding `from` first, the others in the document order of their elements.
+fn parts(net: &BTreeMap<i64, Pw>, from: i64) -> Vec<Vec<i64>> {
+    let (adj, mut seen) = (adjacency(net), BTreeSet::new());
+    let mut out = vec![];
+    for &k in net.keys() {
+        if !seen.contains(&k) {
+            let mut members = network(k, &adj, &mut seen);
+            members.sort_unstable();
+            out.push(members);
+        }
+    }
+    let first = |p: &Vec<i64>| p.iter().filter(|&&m| m < TAP).map(|m| net[m].ord).min();
+    out.sort_by_key(|p| (!p.contains(&from), first(p)));
+    out
 }
 
 /// The rung graph: vertices are series chains of elements, edges are power links. `SRC` is the rail, `END` the sink.
@@ -1342,6 +1553,24 @@ fn relink(g: &mut G, node: i64, from: &[i64], to: i64) {
     n.preds.insert(to);
 }
 
+/// The bistable and write place of the first coil the leg `v` holds.
+fn write_of(v: &V) -> Option<(i64, i64)> {
+    let coils = v.ids.iter().filter(|i| (1..=2).contains(&(**i >> 32)));
+    coils.map(|i| (i & ID, i >> 32)).min()
+}
+
+/// Where the leg `k` goes among `legs`: document order, but a bistable's second coil never before its first.
+fn leg_key(g: &G, legs: &[i64], k: i64) -> (usize, Option<i64>) {
+    let own = write_of(&g[&k]);
+    // the legs of the same bistable written up to this one, itself included
+    let upto = |o: &&i64| {
+        let pair = own.zip(write_of(&g[*o]));
+        pair.is_some_and(|(a, b)| a.0 == b.0 && b.1 <= a.1)
+    };
+    let ord = legs.iter().filter(upto).map(|o| g[o].ord).max();
+    (ord.unwrap_or(g[&k].ord), own.map(|w| w.1))
+}
+
 /// Vertices with the same single predecessor and the same single successor: branches of one parallel.
 fn parallel(g: &mut G) -> bool {
     let mut groups: BTreeMap<(i64, i64), Vec<i64>> = BTreeMap::new();
@@ -1353,7 +1582,8 @@ fn parallel(g: &mut G) -> bool {
     let Some(((p, s), mut ks)) = groups.into_iter().find(|(_, ks)| ks.len() > 1) else {
         return false;
     };
-    ks.sort_by_key(|k| g[k].ord);
+    let legs = ks.clone();
+    ks.sort_by_key(|&k| leg_key(g, &legs, k));
     let first = ks[0];
     let mut merged = V {
         preds: BTreeSet::from([p]),
@@ -1382,9 +1612,17 @@ fn parallel(g: &mut G) -> bool {
 // ---------------------------------------------------------------- export
 
 const HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-<!-- written by ferrofire; the namespace and element names are unverified against a file OpenPLC Editor saved -->\n";
+<!-- written by ferrofire; checked with OpenPLC Editor's loader and code generator, not in its window -->\n";
 
 type Types<'a> = BTreeMap<&'a str, VarType>;
+
+/// The type of an operand: a declared variable's, or `TIME` for a timer's `ET`.
+fn type_of(types: &Types, v: &str) -> Option<VarType> {
+    match v.split_once('.') {
+        Some((_, "ET")) => Some(VarType::Time),
+        _ => types.get(v).copied(),
+    }
+}
 
 /// The operand expressions of a compare, math or move box. A literal takes its form from the variables beside it (the
 /// other operand and the destination `to`): `T#<n>ms` beside a TIME unless the box scales (`MUL`, `DIV`), else with a
@@ -1399,9 +1637,9 @@ fn texts(
         Operand::Var(v) => Some(v.as_str()),
         Operand::Num(_) => None,
     });
-    let beside: Vec<_> = vars.chain(to).filter_map(|v| types.get(v)).collect();
-    let time = !scale && beside.contains(&&VarType::Time);
-    let real = beside.contains(&&VarType::Real);
+    let beside: Vec<_> = vars.chain(to).filter_map(|v| type_of(types, v)).collect();
+    let time = !scale && beside.contains(&VarType::Time);
+    let real = beside.contains(&VarType::Real);
     let text = |o: &Operand| match o {
         Operand::Num(n) if time => format!("T#{n}ms"),
         Operand::Num(n) if real => format!("{n:?}"),
@@ -1411,22 +1649,62 @@ fn texts(
     ops.iter().map(|(p, o)| (*p, text(o))).collect()
 }
 
-/// An element id and the `formalParameter` its power output is read from (empty: the element has just one).
-type Out = (usize, &'static str);
+/// A point or a size, in the editor's pixels.
+type Pt = (usize, usize);
 
-/// `<connectionPointIn>` with one `connection` per source (several sources are an OR join).
-fn cin(ins: &[Out]) -> String {
+/// A power output: element id, the `formalParameter` it is read from (empty: the element has just one), pin position.
+type Out = (usize, &'static str, Pt);
+
+/// The distance between two columns and between two rows, and the height of a pin below the top of its row. A column
+/// holds a box with its `inVariable`s on the left and its `outVariable` on the right.
+const COL: usize = 240;
+const ROW: usize = 100;
+const PIN: usize = 20;
+/// Contacts and coils, and the box of a block.
+const SIZE: Pt = (60, 40);
+const RAIL: Pt = (10, 40);
+const VAR: Pt = (60, 20);
+
+fn rel((x, y): Pt) -> String {
+    format!("<relPosition x=\"{x}\" y=\"{y}\"/>")
+}
+
+fn cout(pin: Pt) -> String {
+    format!("<connectionPointOut>{}</connectionPointOut>", rel(pin))
+}
+
+/// The corners of a wire from the input pin `to` back to the output pin `from`. A fan-out bends just after its source,
+/// an OR join (`join`) just before its target.
+fn wire(to: Pt, from: Pt, join: bool) -> String {
+    let x = if join { to.0 - 10 } else { from.0 + 10 };
+    let bent = [to, (x, to.1), (x, from.1), from];
+    let straight = [to, from];
+    let points = if to.1 == from.1 {
+        &straight[..]
+    } else {
+        &bent[..]
+    };
+    (points.iter())
+        .map(|(x, y)| format!("<position x=\"{x}\" y=\"{y}\"/>"))
+        .collect()
+}
+
+/// `<connectionPointIn>` of the pin on the left edge, `y` below the top, of an element at `at`, with one `connection` per source (several sources are
+/// an OR join).
+fn cin(at: Pt, y: usize, ins: &[Out]) -> String {
+    let to = (at.0, at.1 + y);
     let c: String = (ins.iter())
-        .map(|(id, p)| {
+        .map(|&(id, p, from)| {
             let fp = if p.is_empty() {
                 String::new()
             } else {
                 format!(" formalParameter=\"{p}\"")
             };
-            format!("<connection refLocalId=\"{id}\"{fp}/>")
+            let points = wire(to, from, ins.len() > 1);
+            format!("<connection refLocalId=\"{id}\"{fp}>{points}</connection>")
         })
         .collect();
-    format!("<connectionPointIn>{c}</connectionPointIn>")
+    format!("<connectionPointIn>{}{c}</connectionPointIn>", rel((0, y)))
 }
 
 /// A block to write: its type, instance, operand inputs (parameter, expression) and the variable its `OUT` feeds.
@@ -1448,7 +1726,7 @@ struct W<'a> {
 }
 
 fn gx(col: usize) -> usize {
-    100 + 100 * col
+    140 + COL * col
 }
 
 impl W<'_> {
@@ -1457,25 +1735,27 @@ impl W<'_> {
         self.next
     }
 
-    fn el(&mut self, tag: &str, id: usize, attrs: &str, (x, y): (usize, usize), inner: &str) {
+    fn el(&mut self, tag: &str, id: usize, attrs: &str, (x, y): Pt, (w, h): Pt, inner: &str) {
         self.lines.push(format!(
-            "<{tag} localId=\"{id}\" height=\"40\" width=\"60\"{attrs}><position x=\"{x}\" y=\"{y}\"/>{inner}</{tag}>"
+            "<{tag} localId=\"{id}\" height=\"{h}\" width=\"{w}\"{attrs}><position x=\"{x}\" y=\"{y}\"/>{inner}</{tag}>"
         ));
     }
 
     fn rung(&mut self, r: &Rung) {
         let (l, y) = (self.id(), self.y);
-        self.el(
-            "leftPowerRail",
-            l,
-            "",
-            (0, y),
-            "<connectionPointOut formalParameter=\"\"/>",
+        let pin = (RAIL.0, PIN);
+        let inner = format!(
+            "<connectionPointOut formalParameter=\"\">{}</connectionPointOut>",
+            rel(pin)
         );
-        let (outs, cols, rows) = self.series(r, vec![(l, "")], 0, 0);
+        self.el("leftPowerRail", l, "", (0, y), RAIL, &inner);
+        let from = vec![(l, "", (pin.0, y + pin.1))];
+        let (outs, cols, rows) = self.series(r, from, 0, 0);
         let rr = self.id();
-        self.el("rightPowerRail", rr, "", (gx(cols), y), &cin(&outs));
-        self.y += 80 * rows;
+        let at = (gx(cols), y);
+        let inner = cin(at, PIN, &outs);
+        self.el("rightPowerRail", rr, "", at, RAIL, &inner);
+        self.y += ROW * rows;
     }
 
     /// Writes `r` after `ins`; gives its outputs, columns and rows.
@@ -1497,7 +1777,7 @@ impl W<'_> {
     }
 
     fn node(&mut self, n: &Node, ins: &[Out], col: usize, row: usize) -> (Vec<Out>, usize, usize) {
-        let at = (gx(col), self.y + 80 * row);
+        let at = (gx(col), self.y + ROW * row);
         let one = |o| (vec![o], 1, 1);
         match n {
             Node::Parallel(p) => self.branches(&p.parallel, ins, col, row),
@@ -1539,67 +1819,85 @@ impl W<'_> {
         (outs, w, rows)
     }
 
-    fn simple(
-        &mut self,
-        tag: &str,
-        attrs: &str,
-        at: (usize, usize),
-        ins: &[Out],
-        var: &str,
-    ) -> Out {
+    fn simple(&mut self, tag: &str, attrs: &str, at: Pt, ins: &[Out], var: &str) -> Out {
         let id = self.id();
+        let out = (SIZE.0, PIN);
         let inner = format!(
-            "{}<connectionPointOut/><variable>{}</variable>",
-            cin(ins),
+            "{}{}<variable>{}</variable>",
+            cin(at, PIN, ins),
+            cout(out),
             esc(var)
         );
-        self.el(tag, id, attrs, at, &inner);
-        (id, "")
+        self.el(tag, id, attrs, at, SIZE, &inner);
+        (id, "", (at.0 + out.0, at.1 + out.1))
     }
 
-    fn block(&mut self, b: &WBlock, (x, y): (usize, usize), ins: &[Out]) -> Out {
-        let id = self.id();
-        let s = spec(b.ty);
-        let power = s.map_or("", |s| s.1);
-        let mut inputs = format!(
-            "<variable formalParameter=\"{power}\">{}</variable>",
-            cin(ins)
-        );
-        for (k, (p, e)) in b.args.iter().enumerate() {
+    /// The pins of a block's operands, each fed by an `inVariable` of its own on its left.
+    fn operands(&mut self, args: &[(&str, String)], at: Pt) -> String {
+        let mut pins = String::new();
+        for (k, (p, e)) in args.iter().enumerate() {
             let v = self.id();
-            let inner = format!("<connectionPointOut/><expression>{}</expression>", esc(e));
-            self.el("inVariable", v, "", (x, y + 20 * (k + 1)), &inner);
-            inputs += &format!(
+            let y = PIN * (k + 2);
+            let pos = (at.0 - 80, at.1 + y - VAR.1 / 2);
+            let pin = (VAR.0, VAR.1 / 2);
+            let inner = format!("{}<expression>{}</expression>", cout(pin), esc(e));
+            self.el("inVariable", v, "", pos, VAR, &inner);
+            let from = (v, "", (pos.0 + pin.0, pos.1 + pin.1));
+            pins += &format!(
                 "<variable formalParameter=\"{p}\">{}</variable>",
-                cin(&[(v, "")])
+                cin(at, y, &[from])
             );
         }
+        pins
+    }
+
+    /// The `outVariable` that takes the `OUT` of block `id`.
+    fn destination(&mut self, d: &str, id: usize, from: Pt) {
+        let v = self.id();
+        let at = (from.0 + 20, from.1 - VAR.1 / 2);
+        let wire = cin(at, VAR.1 / 2, &[(id, "OUT", from)]);
+        let inner = format!("{wire}<expression>{}</expression>", esc(d));
+        self.el("outVariable", v, "", at, VAR, &inner);
+    }
+
+    fn block(&mut self, b: &WBlock, at: Pt, ins: &[Out]) -> Out {
+        let id = self.id();
+        let power = spec(b.ty).map_or("", |s| s.1);
+        let inputs = format!(
+            "<variable formalParameter=\"{power}\">{}</variable>{}",
+            cin(at, PIN, ins),
+            self.operands(&b.args, at)
+        );
         let out = out_param(b.ty);
-        let names = if b.dest.is_some() {
-            vec!["OUT", out]
-        } else {
-            vec![out]
+        // OpenPLC Editor reads a block drawn with `EN` as one whose first output is `ENO`
+        let names = match (power, out) {
+            ("EN", "ENO") => vec!["ENO", "OUT"],
+            ("EN", _) => vec!["ENO", out],
+            _ => vec![out],
+        };
+        let pin = |n: &str| {
+            let k = names.iter().position(|x| *x == n).unwrap_or_default();
+            (SIZE.0, PIN * (k + 1))
         };
         let outputs: String = (names.iter())
-            .map(|n| format!("<variable formalParameter=\"{n}\"><connectionPointOut/></variable>"))
+            .map(|n| {
+                format!(
+                    "<variable formalParameter=\"{n}\">{}</variable>",
+                    cout(pin(n))
+                )
+            })
             .collect();
         let inst =
             (b.inst.as_ref()).map_or(String::new(), |i| format!(" instanceName=\"{}\"", esc(i)));
         let attrs = format!(" typeName=\"{}\"{inst}", b.ty);
         let inner = format!("<inputVariables>{inputs}</inputVariables><inOutVariables/><outputVariables>{outputs}</outputVariables>");
-        self.el("block", id, &attrs, (x, y), &inner);
+        let size = (SIZE.0, PIN * (1 + names.len().max(1 + b.args.len())));
+        self.el("block", id, &attrs, at, size, &inner);
+        let abs = |n| (at.0 + pin(n).0, at.1 + pin(n).1);
         if let Some(d) = &b.dest {
-            let v = self.id();
-            let inner = format!("{}<expression>{}</expression>", cin(&[(id, "OUT")]), esc(d));
-            self.el(
-                "outVariable",
-                v,
-                "",
-                (x, y + 20 * (b.args.len() + 1)),
-                &inner,
-            );
+            self.destination(d, id, abs("OUT"));
         }
-        (id, out)
+        (id, out, abs(out))
     }
 }
 
@@ -1618,21 +1916,7 @@ fn blk(n: &Node, types: &Types) -> WBlock {
             args: vec![("PT", preset(&t.preset_ms))],
             dest: None,
         },
-        Node::Counter(c) => {
-            let reset = if c.counter == CounterKind::Ctu {
-                "R"
-            } else {
-                "LD"
-            };
-            let mut args = vec![("PV", c.preset.to_string())];
-            args.extend(c.reset.iter().map(|r| (reset, r.clone())));
-            WBlock {
-                ty: name_of(&COUNTERS, c.counter),
-                inst: Some(c.instance.clone()),
-                args,
-                dest: None,
-            }
-        }
+        Node::Counter(c) => counter_blk(c),
         Node::Compare(c) => {
             let ty = CMP.iter().find(|e| e.1 == c.compare).map_or("", |e| e.0);
             let args = texts(types, &[("IN1", &c.a), ("IN2", &c.b)], None, false);
@@ -1652,12 +1936,43 @@ fn blk(n: &Node, types: &Types) -> WBlock {
     }
 }
 
+/// The block a counter is written as; its reset pin is `R` for CTU and `LD` for CTD.
+fn counter_blk(c: &Counter) -> WBlock {
+    let reset = if c.counter == CounterKind::Ctu {
+        "R"
+    } else {
+        "LD"
+    };
+    let pv = match &c.preset {
+        Operand::Num(x) => x.to_string(),
+        Operand::Var(n) => n.clone(),
+    };
+    let mut args = vec![("PV", pv)];
+    args.extend(c.reset.iter().map(|r| (reset, r.clone())));
+    WBlock {
+        ty: name_of(&COUNTERS, c.counter),
+        inst: Some(c.instance.clone()),
+        args,
+        dest: None,
+    }
+}
+
 /// A timer's `PT`: a time literal, or the variable's name.
 fn preset(o: &Operand) -> String {
     match o {
         Operand::Num(ms) => format!("T#{ms}ms"),
         Operand::Var(n) => n.clone(),
     }
+}
+
+/// The `documentation` of a variable; nothing for a blank description.
+fn doc_xml(desc: Option<&str>) -> String {
+    (desc.filter(|d| !d.trim().is_empty())).map_or(String::new(), |d| {
+        format!(
+            "<documentation><p xmlns=\"http://www.w3.org/1999/xhtml\">{}</p></documentation>",
+            esc(d)
+        )
+    })
 }
 
 fn var_xml(v: &Var) -> String {
@@ -1675,24 +1990,28 @@ fn var_xml(v: &Var) -> String {
             init(i)
         )
     });
-    let doc = (v.desc.as_ref().filter(|d| !d.trim().is_empty())).map_or(String::new(), |d| {
-        format!(
-            "<documentation><p xmlns=\"http://www.w3.org/1999/xhtml\">{}</p></documentation>",
-            esc(d)
-        )
-    });
+    let doc = doc_xml(v.desc.as_deref());
     format!(
         "<variable name=\"{}\"{address}><type><{ty}/></type>{init}{doc}</variable>",
         esc(&v.name)
     )
 }
 
-/// The timer and counter instances of `r` as (name, type), first use first.
-fn instances(r: &Rung, out: &mut Vec<(String, &'static str)>) {
+/// A timer or counter instance as (name, type, description).
+type Instance = (String, &'static str, Option<String>);
+
+/// The timer and counter instances of `r`, first use first.
+fn instances(r: &Rung, out: &mut Vec<Instance>) {
     for n in r {
         let found = match n {
-            Node::Timer(t) => Some((t.instance.clone(), name_of(&TIMERS, t.timer))),
-            Node::Counter(c) => Some((c.instance.clone(), name_of(&COUNTERS, c.counter))),
+            Node::Timer(t) => {
+                let ty = name_of(&TIMERS, t.timer);
+                Some((t.instance.clone(), ty, t.desc.clone()))
+            }
+            Node::Counter(c) => {
+                let ty = name_of(&COUNTERS, c.counter);
+                Some((c.instance.clone(), ty, c.desc.clone()))
+            }
             Node::Parallel(p) => {
                 p.parallel.iter().for_each(|b| instances(b, out));
                 None
@@ -1715,10 +2034,11 @@ pub fn export(name: &str, p: &Program) -> String {
     let mut inst = vec![];
     p.rungs.iter().for_each(|r| instances(r, &mut inst));
     let vars: String = (p.vars.iter().map(var_xml))
-        .chain(inst.iter().map(|(n, t)| {
+        .chain(inst.iter().map(|(n, t, desc)| {
             format!(
-                "<variable name=\"{}\"><type><derived name=\"{t}\"/></type></variable>",
-                esc(n)
+                "<variable name=\"{}\"><type><derived name=\"{t}\"/></type>{}</variable>",
+                esc(n),
+                doc_xml(desc.as_deref())
             )
         }))
         .map(|l| l + "\n")

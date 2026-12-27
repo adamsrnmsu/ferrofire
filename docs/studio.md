@@ -285,7 +285,8 @@ rung); the tools that name a variable open a tag picker, a combobox over names, 
 reads) timer and counter members such as `t1.Q`, `t1.ET`, `c1.CV`; a coil's picker offers outputs and internals only.
 "New tag…" asks for name, BOOL, INT, REAL or TIME, input, output or internal, address (proposed: the next free `%IX` or
 `%QX` for BOOL, `%IW` or `%QW` for INT, `%ID` or `%QD` for REAL and TIME) and description, and the new variable and the
-element go in one `set_program`. A timer's preset field takes milliseconds or the name of a `TIME` variable. The form
+element go in one `set_program`. A timer's preset field takes milliseconds or the name of a `TIME` variable. A counter's takes a count or the
+name of an `INT` variable. The form
 has no initial value: set `init` of a `TIME` preset variable in "Advanced: JSON". Branch (`b`) wraps the
 selected series in a parallel and selects the empty second leg; Add leg (`l`) appends a leg to the enclosing parallel;
 Delete (Delete or Backspace) removes the element or an empty leg, a leg left empty goes, and a parallel with one leg left

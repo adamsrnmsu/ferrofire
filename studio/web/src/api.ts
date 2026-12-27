@@ -36,8 +36,8 @@ export type Operand = number | string;
 export type Node =
   | { contact: string; nc?: boolean; edge?: "p" | "n" }
   | { coil: string; mode?: "normal" | "set" | "reset" }
-  | { timer: "TON" | "TOF" | "TP"; instance: string; preset_ms: number | string }
-  | { counter: "CTU" | "CTD"; instance: string; preset: number; reset?: string }
+  | { timer: "TON" | "TOF" | "TP"; instance: string; preset_ms: number | string; desc?: string }
+  | { counter: "CTU" | "CTD"; instance: string; preset: Operand; reset?: string; desc?: string }
   | { compare: string; a: Operand; b: Operand }
   | { move: Operand; to: string }
   | { math: "ADD" | "SUB" | "MUL" | "DIV"; a: Operand; b: Operand; to: string }
