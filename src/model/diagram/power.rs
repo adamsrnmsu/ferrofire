@@ -15,10 +15,7 @@ const BASE_MVA: f64 = 100.0;
 const DEG: f64 = std::f64::consts::PI / 180.0;
 
 pub(super) fn is_power(ty: &str) -> bool {
-    matches!(
-        ty,
-        "bus" | "line" | "transformer" | "breaker" | "generator" | "load" | "feeder"
-    )
+    super::group(ty) == "power"
 }
 
 fn opt(b: &Block, k: &str, default: f64) -> f64 {

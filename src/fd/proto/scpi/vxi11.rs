@@ -5,12 +5,13 @@
 //! clearing it); the interrupt channel, locks and DOCMD are refused with error 8, "operation not supported".
 
 use super::device::{stb_of, Instrument, Scope, Session, Shared};
+use crate::fd::net;
 use crate::fd::store::Store;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::{TcpStream, UdpSocket};
 use tokio_util::sync::CancellationToken;
 
@@ -20,7 +21,6 @@ pub use crate::scpi::rpc::{
 const IPPROTO_TCP: u32 = 6;
 /// `max_recv_size` of create_link: the most one device_write may carry.
 pub const MAX_RECV: u32 = 1 << 20;
-const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 // VXI-11 error codes (VXI-11 table B.2) and read reasons.
 const OK: i32 = 0;
@@ -413,7 +413,7 @@ async fn answer(s: &mut TcpStream, recs: &mut Records, svc: &Vxi11, conn: u64) -
         match recs.take() {
             Ok(Some(rec)) => {
                 if let Some(reply) = svc.call(conn, &rec) {
-                    if !send(s, &record(&reply)).await {
+                    if !net::write(s, &record(&reply)).await {
                         return false;
                     }
                 }
@@ -439,13 +439,6 @@ pub async fn serve_tcp(mut s: TcpStream, svc: &Vxi11, idle: Duration, stop: &Can
         }
     }
     svc.close(conn);
-}
-
-async fn send(s: &mut TcpStream, bytes: &[u8]) -> bool {
-    matches!(
-        tokio::time::timeout(WRITE_TIMEOUT, s.write_all(bytes)).await,
-        Ok(Ok(()))
-    )
 }
 
 /// The portmapper over UDP: a call datagram in, a reply datagram out. Calls are connection 0's, and make no links to clean up.

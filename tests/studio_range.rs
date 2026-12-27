@@ -404,11 +404,10 @@ fn q(tags: &[&str]) -> Query {
     }
 }
 
-fn t(host: &str, name: &str, output: bool) -> Tag {
+fn t(host: &str, name: &str) -> Tag {
     Tag {
         host: host.into(),
         name: name.into(),
-        output,
     }
 }
 
@@ -416,10 +415,10 @@ fn t(host: &str, name: &str, output: bool) -> Tag {
 fn diff_one_case_per_drift_kind() {
     // QUERY lists names only, so the diff cannot know which tags are writable: no read_only_output, no unowned_output_tag
     let tags = [
-        t("a", "ok.in", false),
-        t("a", "gone", false),
-        t("a", "ok.out", true),
-        t("b", "free", false),
+        t("a", "ok.in"),
+        t("a", "gone"),
+        t("a", "ok.out"),
+        t("b", "free"),
     ];
     let items = diff(&tags, &q(&["ok.in", "ok.out", "free", "extra"]));
     let got: Vec<_> = items

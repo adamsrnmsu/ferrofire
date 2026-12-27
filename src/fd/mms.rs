@@ -28,8 +28,6 @@ pub type AssocId = u64;
 /// PDUs ready to go out unasked, and the association each belongs to.
 pub type Due = Vec<(AssocId, Vec<u8>)>;
 
-/// A reply that cannot be written within this long ends the association.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a closed association waits for the peer's own FIN, see `linger`.
 const LINGER: Duration = Duration::from_secs(1);
 /// The association checks its own deadlines (handshake, request timeouts) at this pace; the handler's tick runs at `TICK` (1 ms: GOOSE retransmits at T1, a few ms, and a coarser tick lumps frames together).
@@ -183,15 +181,7 @@ impl<H: Handler> Mms<H> {
                 tokio::spawn(connection(self.clone(), id, stream, rx, stop.clone()));
             }
         };
-        // out of descriptors or memory
-        let report = |e: &std::io::Error| {
-            log.log(
-                "error",
-                "mms accept",
-                format!("accept failed: {e}; retrying"),
-            )
-        };
-        net::accept_loop(&listener, &stop, on_conn, report).await;
+        net::accept_loop(&listener, &stop, on_conn, &log, "mms").await;
     }
 }
 
@@ -251,10 +241,7 @@ fn drain_events<H: Handler>(
 /// Write what the association has queued. False when the peer is gone or too slow.
 async fn flush(assoc: &mut Association, stream: &mut TcpStream) -> bool {
     while let Some(p) = assoc.poll_transmit() {
-        if !matches!(
-            tokio::time::timeout(WRITE_TIMEOUT, stream.write_all(p)).await,
-            Ok(Ok(()))
-        ) {
+        if !net::write(stream, p).await {
             return false;
         }
     }

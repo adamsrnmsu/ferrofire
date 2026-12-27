@@ -23,13 +23,11 @@ use roxmltree::Node;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-/// A reply that cannot be written within this long ends the connection.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_ENDPOINT: &str = "tcp://0.0.0.0:5025";
 const DEFAULT_HISLIP: &str = "tcp://0.0.0.0:4880";
 const DEFAULT_VXI11_CORE: &str = "tcp://0.0.0.0:4881";
@@ -355,14 +353,7 @@ impl Transports {
                 });
             }
         };
-        let report = |e: &std::io::Error| {
-            self.log.log(
-                "error",
-                format!("{what} accept"),
-                format!("accept failed: {e}; retrying"),
-            )
-        };
-        net::accept_loop(l, &self.stop, on_conn, report).await;
+        net::accept_loop(l, &self.stop, on_conn, &self.log, what).await;
     }
 
     /// VXI-11: the core channel on `core`, the portmapper on `pm` (TCP and UDP) telling clients where it is.
@@ -452,8 +443,8 @@ async fn serve(
             Ok(Ok(_)) => (session.eof(ins, store), true),
             _ => return,
         };
-        let sent = tokio::time::timeout(WRITE_TIMEOUT, stream.write_all(&out)).await;
-        if last || !matches!(sent, Ok(Ok(()))) {
+        let sent = net::write(&mut stream, &out).await;
+        if last || !sent {
             return;
         }
     }

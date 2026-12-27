@@ -2,12 +2,13 @@
 //! serial device.
 //! No wildcard is assumed, as stock: the address in the config is the address bound.
 
+use super::eventlog::EventLog;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio_util::sync::CancellationToken;
 
@@ -124,19 +125,31 @@ pub fn keepalive(stream: &TcpStream) {
     let _ = SockRef::from(stream).set_tcp_keepalive(&ka);
 }
 
+/// A reply that cannot be written within this long ends the connection.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Write `bytes`; `false` when the peer has not taken them within `WRITE_TIMEOUT` or the socket failed.
+pub async fn write(s: &mut (impl AsyncWrite + Unpin), bytes: &[u8]) -> bool {
+    matches!(
+        tokio::time::timeout(WRITE_TIMEOUT, s.write_all(bytes)).await,
+        Ok(Ok(()))
+    )
+}
+
 /// Pause after a failed `accept`: 100 ms, doubling to 1 s while it keeps failing.
 fn backoff(pause: Duration) -> Duration {
     (pause * 2).min(Duration::from_secs(1))
 }
 
-/// Accept connections until `stop`, handing each to `on_conn`. A failed accept (out of descriptors or memory) goes to `report`
-/// once per run of failures, is waited out with a growing pause and retried: the listener is never given up on, so a burst of
-/// connections that used every descriptor costs service only while it lasts (bennu #79 stopped accepting for good).
+/// Accept connections until `stop`, handing each to `on_conn`. A failed accept (out of descriptors or memory) is logged as
+/// `<name> accept` once per run of failures, is waited out with a growing pause and retried: the listener is never given up on, so a
+/// burst of connections that used every descriptor costs service only while it lasts (bennu #79 stopped accepting for good).
 pub async fn accept_loop(
     listener: &TcpListener,
     stop: &CancellationToken,
     mut on_conn: impl FnMut(TcpStream),
-    report: impl Fn(&std::io::Error),
+    log: &EventLog,
+    name: &str,
 ) {
     const FIRST: Duration = Duration::from_millis(100);
     let mut pause = None;
@@ -150,7 +163,11 @@ pub async fn accept_loop(
             }
             Err(e) => {
                 if pause.is_none() {
-                    report(&e);
+                    log.log(
+                        "error",
+                        format_args!("{name} accept"),
+                        format_args!("accept failed: {e}; retrying"),
+                    );
                 }
                 let p = pause.map_or(FIRST, backoff);
                 pause = Some(p);
@@ -643,7 +660,8 @@ mod tests {
                 &l,
                 &s2,
                 |s| tx.send(s).unwrap(),
-                |_| panic!("no error expected"),
+                &EventLog::to("test", Box::new(std::io::sink())),
+                "test",
             )
             .await
         });

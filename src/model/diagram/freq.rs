@@ -6,7 +6,7 @@ use crate::expr;
 use crate::model::Kind;
 
 pub(super) fn is_freq(ty: &str) -> bool {
-    matches!(ty, "system_frequency" | "governor" | "agc")
+    super::group(ty) == "frequency"
 }
 
 pub(super) fn opt(b: &Block, k: &str, default: f64) -> String {

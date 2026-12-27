@@ -6,7 +6,7 @@ use super::{
 };
 
 pub(super) fn is_ibr(ty: &str) -> bool {
-    matches!(ty, "pv" | "wind_turbine" | "battery" | "inverter" | "sun")
+    super::group(ty) == "ibr"
 }
 
 fn list<'a>(b: &'a Block, k: &str) -> Option<&'a [f64]> {

@@ -18,7 +18,7 @@ const BELT_MODES: [&str; 4] = ["ok", "jam", "slip", "overload"];
 const NOISE: [&str; 3] = ["none", "jitter", "gaussian"];
 
 pub(super) fn is_industrial(ty: &str) -> bool {
-    matches!(ty, "sensor" | "actuator" | "belt" | "motor")
+    super::group(ty) == "industrial"
 }
 
 /// Block-specific parameter checks, after the generic ones.

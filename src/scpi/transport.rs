@@ -953,6 +953,18 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_has_the_timeouts_and_nodelay_set() {
+        let (_l, port) = listener();
+        let s = connect_to("127.0.0.1", port, WAIT).unwrap();
+        assert_eq!(s.read_timeout().unwrap(), Some(WAIT));
+        assert_eq!(s.write_timeout().unwrap(), Some(WAIT));
+        assert!(s.nodelay().unwrap());
+        assert!(connect_to("127.0.0.1", 1, WAIT)
+            .unwrap_err()
+            .contains("connect 127.0.0.1:1"));
+    }
+
+    #[test]
     fn a_raw_socket_response_may_be_an_empty_line_and_its_end_is_the_instrument_closing() {
         let mut l = Lines {
             rd: Cursor::new(b"\nab\r\n".to_vec()),
