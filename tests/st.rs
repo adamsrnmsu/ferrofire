@@ -393,6 +393,142 @@ x := t1.Q; n := c1.CV; d := t1.ET;";
     }
 }
 
+/// The timers of matiec (`lib/timer.txt`), written out by hand: they read a clock, so a gap between two calls counts.
+#[derive(Default)]
+struct Clocked {
+    state: u8,
+    prev: bool,
+    start: i32,
+    q: bool,
+    et: i32,
+}
+
+impl Clocked {
+    /// One call at the time `now` in ms. `on` is the level of `IN` the timer runs at: false for TOF.
+    fn call(&mut self, kind: &str, input: bool, pt: i32, now: i32) {
+        let on = input == (kind != "TOF");
+        if self.state == 0 && self.prev != input && on {
+            (self.state, self.start) = (1, now);
+        } else if !on && kind != "TP" {
+            (self.state, self.et) = (0, 0);
+        } else if self.state == 1 {
+            self.et = (now - self.start).min(pt);
+            self.state += u8::from(self.et == pt);
+        }
+        self.q = match kind {
+            "TON" => self.state == 2,
+            "TOF" => input || self.state == 1,
+            _ => self.state == 1,
+        };
+        if kind == "TP" && self.state == 2 && !input {
+            (self.state, self.et) = (0, 0);
+        }
+        self.prev = input;
+    }
+}
+
+/// `b` guards the call and `a` is `IN`: on the called scans the timer gives what the clock gives, and between them it holds.
+#[test]
+fn a_skipped_timer_holds_and_the_gap_counts() {
+    for kind in ["TON", "TOF", "TP"] {
+        let body = "IF b THEN f(IN := a, PT := T#70ms); END_IF; x := f.Q;";
+        let mut model = load(&st(&format!("  f : {kind};"), body));
+        let mut clock = Clocked::default();
+        let (mut seed, mut a, mut b, mut late) = (1u32, false, false, 0);
+        for k in 0..5000 {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            let r = seed >> 16;
+            a ^= r % 7 == 0;
+            b ^= (r >> 5) % 3 == 0;
+            set(&mut model, "a", a);
+            set(&mut model, "b", b);
+            step(&mut model);
+            let before = clock.q;
+            if b {
+                clock.call(kind, a, 70, k * 10);
+            }
+            late += i32::from(before != clock.q);
+            let q = f64::from(u8::from(clock.q));
+            assert_eq!(member(&model, "f.q"), q, "{kind} Q, scan {k}");
+            assert_eq!(var(&model, "x"), q, "{kind} Q read, scan {k}");
+            // a pulse that ends with IN off shows PT for that one scan
+            if kind != "TP" || clock.state != 0 {
+                let et = member(&model, "f.et");
+                assert!(
+                    (et - f64::from(clock.et)).abs() < 1e-6,
+                    "{kind} ET {et}, scan {k}"
+                );
+            }
+        }
+        assert!(late > 100, "{kind}: Q changed only {late} times");
+    }
+}
+
+#[test]
+fn a_timer_skipped_past_its_preset_is_done_at_the_next_call() {
+    let body = "CASE w OF 1: t1(IN := TRUE, PT := T#50ms); END_CASE; x := t1.Q;";
+    let mut model = load(&st("  t1 : TON;", body));
+    let mut run = |w: f64, scans: usize| {
+        let bad = model.apply_writes(&[("w".into(), Value::Analog(w))]);
+        assert!(bad.is_empty());
+        (0..scans).for_each(|_| step(&mut model));
+        (member(&model, "t1.q"), member(&model, "t1.et"))
+    };
+    assert_eq!(run(1.0, 3), (0.0, 20.0));
+    assert_eq!(run(0.0, 8), (0.0, 20.0));
+    assert_eq!(run(1.0, 1), (1.0, 50.0));
+}
+
+#[test]
+fn a_finished_off_delay_does_not_time_while_skipped() {
+    let body = "d := T#10ms * w; IF b THEN f(IN := a, PT := d); END_IF;";
+    let mut model = load(&st("  f : TOF;", body));
+    let mut run = |a: bool, b: bool, w: f64, scans: usize| {
+        set(&mut model, "a", a);
+        set(&mut model, "b", b);
+        let bad = model.apply_writes(&[("w".into(), Value::Analog(w))]);
+        assert!(bad.is_empty());
+        (0..scans).for_each(|_| step(&mut model));
+        (member(&model, "f.q"), member(&model, "f.et"))
+    };
+    assert_eq!(run(true, true, 2.0, 1), (1.0, 0.0));
+    assert_eq!(run(false, true, 2.0, 3), (0.0, 20.0));
+    assert_eq!(run(false, false, 2.0, 5), (0.0, 20.0));
+    // a longer PT does not show the skipped time
+    assert_eq!(run(false, true, 9.0, 1), (0.0, 20.0));
+}
+
+#[test]
+fn skipped_counters_triggers_and_latches_hold() {
+    let body = "IF x THEN n := 1; ELSIF b THEN
+c1(CU := a, PV := 9); c2(CD := a, PV := 5, LD := NOT a);
+up(CLK := a); down(CLK := a); s(S1 := a, R := NOT a); z(S := a, R1 := NOT a);
+END_IF;";
+    let more = "  c1 : CTU; c2 : CTD; up : R_TRIG; down : F_TRIG; s : SR; z : RS;";
+    let mut model = load(&st(more, body));
+    let names = ["c1.cv", "c2.cv", "up.q", "down.q", "s.q1", "z.q1"];
+    let expect = [
+        // (a, b), then the members after the scan
+        ((true, false), [0, 0, 0, 0, 0, 0]),
+        ((false, true), [0, 5, 0, 0, 0, 0]),
+        ((true, false), [0, 5, 0, 0, 0, 0]),
+        // the edge came while the call was skipped: it counts against the last called scan
+        ((true, true), [1, 4, 1, 0, 1, 1]),
+        ((false, false), [1, 4, 1, 0, 1, 1]),
+        // off and on again between two calls is not seen
+        ((true, true), [1, 4, 0, 0, 1, 1]),
+        ((false, true), [1, 5, 0, 1, 0, 0]),
+        ((true, false), [1, 5, 0, 1, 0, 0]),
+    ];
+    for (i, ((a, b), want)) in expect.into_iter().enumerate() {
+        set(&mut model, "a", a);
+        set(&mut model, "b", b);
+        step(&mut model);
+        let got: Vec<i32> = names.iter().map(|n| member(&model, n) as i32).collect();
+        assert_eq!(got, want, "scan {i}");
+    }
+}
+
 #[test]
 fn an_uncalled_instance_stays_at_rest() {
     let src = st(
@@ -590,13 +726,21 @@ fn refusals_name_line_and_column() {
 #[test]
 fn refusals_of_calls_cases_and_loops() {
     let at = |body: &str, column, message: &str| refused(body, 15, column, message);
-    let inside = "call a function block outside IF, CASE and FOR";
-    at("IF x THEN t1(IN := x, PT := d); END_IF;", 11, inside);
-    at("CASE n OF 0: s(S1 := x, R := x); END_CASE;", 14, inside);
+    let inside = "call a function block outside FOR";
     at(
         "FOR n := 1 TO 2 DO s(S1 := x, R := x); END_FOR;",
         20,
         inside,
+    );
+    at(
+        "FOR n := 1 TO 2 DO IF x THEN s(S1 := x, R := x); END_IF; END_FOR;",
+        30,
+        inside,
+    );
+    at(
+        "IF x THEN s(S1 := x, R := x); ELSE s(S1 := x, R := x); END_IF;",
+        36,
+        "`s` is called twice",
     );
     at(
         "s(S1 := x, R := x); s(S1 := x, R := x);",

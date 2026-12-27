@@ -27,6 +27,8 @@ device and studio take it. It runs on the SAME solver as rungs: ST lowers throug
   from the `VAR` blocks when the program is read (given `vars` are replaced). It is still serialized, so ports, wires,
   the live view, `<map>` and the web code work unchanged. Without `st`, `vars` and `rungs` stay required, with today's
   errors. Text whose declarations do not parse gives empty `vars`, and `check` reports the error.
+- **Calls inside `IF` and `CASE` were added on 2026-12-27** (`ferrofire-bprr`): outputs hold while skipped and the time of
+  a running timer goes on, as in the matiec source. `FOR` stays refused. The rule as first built:
 - **Calls of function blocks are top level only** (not in `IF`, `CASE` or `FOR`), and each instance is called at most
   once. A timer that is not called would need its own time rule. Refused with line and column. All inputs are
   required, except `R` of `CTU` and `LD` of `CTD` (the `R` of `SR` is required).
@@ -105,7 +107,7 @@ programs:
 
 All syntax and type errors read `line L, column C: message`, 1-based, columns in characters. The first error stops.
 `check` and `set_program` put `block.program: ` or `program: ` in front. Examples: `WHILE is not supported`,
-`call a function block outside IF, CASE and FOR`, `cannot assign REAL to INT variable \`n\``.
+`call a function block outside FOR`, `cannot assign REAL to INT variable \`n\``.
 
 Bounds, each with its own message: text 64 KiB; nesting (statements, parentheses, unary operators) 32; 256 operands and
 256 operators in one expression; 256 values in one label list (a range counts 2); unrolled size 1000. The unrolled size

@@ -116,7 +116,7 @@ END_PROGRAM
 ```
 
 The dialect follows IEC 61131-3 ST as OpenPLC takes it. No copy of the standard or of the OpenPLC compiler (matiec) was
-checked, so this is unverified.
+checked, so this is unverified, except where a rule below says so.
 
 **Text.** One `PROGRAM name` ... `END_PROGRAM` per text. The name in the text is not used. A `CONFIGURATION` block after
 it is skipped. Keywords and names ignore case. Names fold to lowercase. Comments are `(* *)` and `//`. Pragmas `{ }`
@@ -164,7 +164,11 @@ variable. `CTU` takes `CU`, `PV` and `R`, and `CTD` takes `CD`, `PV` and `LD`. B
 number from 0 to 32767. `R` and `LD` may be left out. `R_TRIG` and `F_TRIG` take `CLK` and give `Q`. `SR` takes `S1` and
 `R`, and `RS` takes `S` and `R1`. Both give `Q1`. Inputs are named (`IN := x`).
 
-- A call is allowed only outside `IF`, `CASE` and `FOR`, and each instance is called at most once.
+- A call is allowed inside `IF` and `CASE`, but not inside `FOR`. Each instance has at most one call in the program, so
+  the same timer in both `IF` and `ELSE` is refused.
+- On a scan that skips the call, every output holds, and an edge is compared with the last scan that made the call.
+- The time of a running timer goes on while its call is skipped. A 5 s `TON` that runs for 2 s and is then skipped for 8 s
+  sets `Q` at the next call if `IN` is still true. This is what the matiec source does (read, not run).
 - Every declared instance exists. One that is not called stays at rest.
 - The previous `CLK` of a trigger starts false, so `F_TRIG` gives no pulse on the first scan. matiec may differ
   (unverified).
@@ -182,7 +186,8 @@ type conversions) and your own functions or function blocks are refused.
 where a function call counts as an operator, and 256 values in one
 `CASE` label list. The unrolled program is at most 1000: each statement, `ELSIF` and `CASE` branch counts 1, and each
 turn of a `FOR` counts 1 plus its body. The compiled program makes at most 10000 signals: a `/` or `MOD` makes three,
-`MIN` and `MAX` make two for each input after the first, `LIMIT` makes four, and a plain assignment makes one or two.
+`MIN` and `MAX` make two for each input after the first, `LIMIT` makes four, and a plain assignment makes one or two. A function block
+call inside `IF` or `CASE` makes one more for each member it holds, four at most.
 
 An ST program has no TC6 form, so studio refuses to export it.
 
