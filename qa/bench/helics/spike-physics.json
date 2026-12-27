@@ -1,3 +1,0 @@
-{"name":"tank","coreType":"zmq","period":0.1,"uninterruptible":true,
- "publications":[{"key":"tank/level","type":"double","global":true}],
- "endpoints":[{"name":"tank/cmd","global":true}]}

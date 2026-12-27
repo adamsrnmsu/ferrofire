@@ -38,10 +38,7 @@ pub struct ChannelParam {
 }
 
 pub(super) fn is_hw(ty: &str) -> bool {
-    matches!(
-        ty,
-        "modbus_device" | "labjack_t4" | "arduino_modbus" | "sel_ams"
-    )
+    super::group(ty) == "hardware"
 }
 
 /// A device as a block describes it: what `hardware:` needs apart from the expressions of the `out` points.

@@ -1041,12 +1041,11 @@ fn config_paths(dir: &Path, t: &TNode) -> Vec<std::path::PathBuf> {
 
 // ---- sync diff -------------------------------------------------------------------------------------------------
 
-/// One tag of one field device config. `output` is true for an `<output>` point.
+/// One tag of one field device config.
 #[derive(Debug, Clone)]
 pub struct Tag {
     pub host: String,
     pub name: String,
-    pub output: bool,
 }
 
 /// What the provider serves. QUERY lists names only, so nothing here says which tags are writable.
@@ -1091,21 +1090,16 @@ impl Range {
 
     /// The tags of the devices whose provider REP is `rep` (all devices when `None`).
     pub fn config_tags_for(&self, rep: Option<&str>) -> Vec<Tag> {
-        let mk = |n: &RNode, names: &[String], output| {
-            names
-                .iter()
-                .map(|t| Tag {
-                    host: n.host.clone(),
-                    name: t.clone(),
-                    output,
-                })
-                .collect::<Vec<_>>()
-        };
         self.nodes
             .iter()
             .filter(|n| rep.is_none() || n.endpoints.rep.as_deref() == rep)
             .filter_map(|n| Some((n, n.config.as_ref()?)))
-            .flat_map(|(n, c)| [mk(n, &c.tags, false), mk(n, &c.outputs, true)].concat())
+            .flat_map(|(n, c)| {
+                c.tags.iter().chain(&c.outputs).map(|t| Tag {
+                    host: n.host.clone(),
+                    name: t.clone(),
+                })
+            })
             .collect()
     }
 

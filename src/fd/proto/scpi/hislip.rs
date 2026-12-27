@@ -4,12 +4,13 @@
 //! What is and is not implemented is in docs/field-device-scpi.md. Protocol version 1.0 only, synchronized (not overlapped) mode.
 
 use super::device::{stb_of, Instrument, Scope, Session, Shared};
+use crate::fd::net;
 use crate::fd::store::Store;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -20,7 +21,6 @@ pub const DEFAULT_CLIENT_MAX: u64 = 272;
 const MAX_PENDING: usize = 16 << 20;
 /// A new connection must identify itself within this long.
 const INIT_WAIT: Duration = Duration::from_secs(10);
-const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const SERVER_VERSION: u32 = 0x0100;
 const VENDOR: u32 = 0x4646;
 const FIRST_MESSAGE_ID: u32 = 0xFFFF_FF00;
@@ -371,10 +371,7 @@ async fn next(rd: &mut Reader, s: &mut TcpStream, wait: Duration) -> Result<Opti
 
 async fn send(s: &mut TcpStream, frames: &[Frame]) -> bool {
     let bytes: Vec<u8> = frames.iter().flat_map(Frame::encode).collect();
-    matches!(
-        tokio::time::timeout(WRITE_TIMEOUT, s.write_all(&bytes)).await,
-        Ok(Ok(()))
-    )
+    net::write(s, &bytes).await
 }
 
 /// What a connection needs: the instrument, its store, the sessions and when to give up on a silent client.
@@ -389,7 +386,7 @@ pub struct Server {
 impl Server {
     /// One connection, whichever channel it turns out to be. The socket closes when this returns.
     pub async fn serve(&self, mut s: TcpStream) {
-        crate::fd::net::keepalive(&s);
+        net::keepalive(&s);
         let mut rd = Reader::default();
         let first = match next(&mut rd, &mut s, INIT_WAIT).await {
             Ok(Some(f)) => f,

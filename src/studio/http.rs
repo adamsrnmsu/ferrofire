@@ -1161,11 +1161,7 @@ struct BundleReq {
 }
 
 fn arch(s: &str) -> Result<Arch, ApiErr> {
-    match s {
-        "x86_64" => Ok(Arch::X86_64),
-        "aarch64" => Ok(Arch::Aarch64),
-        _ => Err(refuse(StatusCode::BAD_REQUEST, "arch is x86_64 or aarch64")),
-    }
+    Arch::parse(s).map_err(|e| refuse(StatusCode::BAD_REQUEST, e))
 }
 
 async fn bundle(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {

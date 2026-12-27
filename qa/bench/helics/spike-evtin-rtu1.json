@@ -1,1 +1,0 @@
-{"name": "rtu1", "coreType": "zmq", "event_triggered": true, "subscriptions": [{"key": "tank/level", "type": "double"}], "endpoints": [{"name": "out", "destinationTarget": "tank/cmd"}], "filters": [{"name": "d1", "operation": "delay", "properties": {"name": "delay", "value": 0.5}, "sourcetargets": ["rtu1/out"]}], "input_delay": 0.1}

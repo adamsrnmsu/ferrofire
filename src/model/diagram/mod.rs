@@ -1119,6 +1119,11 @@ fn find_type(b: &Block) -> Result<&'static BlockType, String> {
     })
 }
 
+/// The registry's `group` of a block type, which names the module that lowers it; empty for an unknown type.
+fn group(ty: &str) -> &'static str {
+    (registry().iter().find(|t| t.name == ty)).map_or("", |t| t.group)
+}
+
 /// The ports a block has: the registry's, with `in1` of a variadic block expanded to `in1..inN` and a vessel's
 /// `open1` to `open1..openN`.
 fn ports_of(d: &Diagram, b: &Block, t: &BlockType) -> Vec<(String, Port)> {
@@ -1375,27 +1380,8 @@ fn empty_doc(d: &Diagram) -> Doc {
         version: 1,
         dt: d.dt,
         substeps: d.substeps.unwrap_or(1),
-        publish_rate: None,
-        publish_full_rate: None,
-        publish_slices: vec![],
         params: Ordered(d.params.clone()),
-        inputs: Ordered::default(),
-        states: Ordered::default(),
-        bodies: Ordered::default(),
-        lines: Ordered::default(),
-        outputs: Ordered::default(),
-        power: None,
-        water: None,
-        publish_order: None,
-        helics: None,
-        hardware: vec![],
-        resets: vec![],
-        seeds: vec![],
-        island_angles: vec![],
-        kinds: vec![],
-        edges: vec![],
-        driven: vec![],
-        feeder_block: None,
+        ..Doc::default()
     }
 }
 
@@ -1428,13 +1414,7 @@ fn check_blocks(d: &Diagram) -> Result<(), String> {
 
 /// Blocks `signal::lower` handles: every one that no other module lowers.
 fn is_signal(ty: &str) -> bool {
-    !(ladder::is_plc(ty)
-        || power::is_power(ty)
-        || freq::is_freq(ty)
-        || ibr::is_ibr(ty)
-        || fluid::is_fluid(ty)
-        || industrial::is_industrial(ty)
-        || hw::is_hw(ty))
+    matches!(group(ty), "signal" | "control") && !ladder::is_plc(ty)
 }
 
 /// `d` as it compiles: without its disabled blocks, the wires that touch them and the `publish` entries that only a

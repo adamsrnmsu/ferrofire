@@ -24,7 +24,7 @@ use server::{Point, Slave, Subtype};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_util::sync::CancellationToken;
 
@@ -33,8 +33,6 @@ const START: &str = "iec60870-5-104 server start";
 const TICK: Duration = Duration::from_millis(100);
 /// STARTDT con: the link took a STARTDT act.
 const START_CON: [u8; 6] = [0x68, 4, 0x0B, 0, 0, 0];
-/// A reply that cannot be written within this long ends the connection (as `<dnp3-server>`).
-const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// lib60870 `CONFIG_CS104_MAX_CLIENT_CONNECTIONS` (`protocol/config/lib60870_config.h:66`): the 6th master is closed at once.
 const MAX_MASTERS: usize = 5;
 /// ASDUs waiting for the k window, per connection; stock's queue is as deep (`CS104_Slave_create(1000, 1000)`, Server.cpp:45).
@@ -160,14 +158,7 @@ impl Module for Server {
                 tokio::spawn(serve(s, session, stop.clone()));
             }
         };
-        let report = |e: &std::io::Error| {
-            ctx.log.log(
-                "error",
-                "iec60870-5-104 accept",
-                format!("accept failed: {e}; retrying"),
-            )
-        };
-        net::accept_loop(&listener, &stop, on_conn, report).await;
+        net::accept_loop(&listener, &stop, on_conn, &ctx.log, "iec60870-5-104").await;
     }
 }
 
@@ -379,15 +370,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 Ok(n) => session.on_bytes(&buf[..n], Instant::now()),
             },
         };
-        if !out.bytes.is_empty()
-            && !matches!(
-                tokio::time::timeout(WRITE_TIMEOUT, s.write_all(&out.bytes)).await,
-                Ok(Ok(()))
-            )
-        {
-            return;
-        }
-        if out.close {
+        if !net::write(&mut s, &out.bytes).await || out.close {
             return;
         }
     }
@@ -449,6 +432,7 @@ mod tests {
     use super::*;
     use crate::fd::config::Config;
     use crate::model::{Kind, Value};
+    use tokio::io::AsyncWriteExt;
 
     fn tags() -> Tags {
         crate::fd::proto::testkit::tags(&[
@@ -661,7 +645,7 @@ mod tests {
         assert_eq!(lines("are waiting"), 2, "full again after a drain");
     }
 
-    /// A master that stopped reading ends its connection after `WRITE_TIMEOUT` (T4-M4). Paused time: no real 10 s.
+    /// A master that stopped reading ends its connection after `net::WRITE_TIMEOUT` (T4-M4). Paused time: no real 10 s.
     #[tokio::test(start_paused = true)]
     async fn a_stalled_write_ends_the_server_connection() {
         let ctx = ctx();
@@ -676,7 +660,7 @@ mod tests {
         serve(ours, session, CancellationToken::new()).await;
         let took = t.elapsed();
         assert!(
-            took >= WRITE_TIMEOUT && took < WRITE_TIMEOUT * 3 / 2,
+            took >= net::WRITE_TIMEOUT && took < net::WRITE_TIMEOUT * 3 / 2,
             "{took:?}"
         );
         talk.abort();

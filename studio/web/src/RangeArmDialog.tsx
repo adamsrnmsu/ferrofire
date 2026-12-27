@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Modal } from "./Modal";
 import { say } from "./store";
 import { rangeApi } from "./rangeApi";
 import type { Armed } from "./rangeStore";
@@ -18,9 +19,8 @@ export async function checkHosts(hosts: string[], push: string[] = []): Promise<
   return warn;
 }
 
-/** Escape cancels, and Tab stays inside the dialog: from the last control it goes to the first, and back. */
-function trap(e: KeyboardEvent<HTMLElement>, cancel: () => void) {
-  if (e.key === "Escape") return cancel();
+/** Tab stays inside the dialog: from the last control it goes to the first, and back. The browser would let it out to its own bar. */
+function trap(e: KeyboardEvent<HTMLElement>) {
   if (e.key !== "Tab") return;
   const all = [...e.currentTarget.querySelectorAll<HTMLElement>("input:not(:disabled), button:not(:disabled)")];
   const [first, last] = [all[0]!, all[all.length - 1]!];
@@ -28,15 +28,6 @@ function trap(e: KeyboardEvent<HTMLElement>, cancel: () => void) {
   if (document.activeElement !== edge) return;
   e.preventDefault();
   (e.shiftKey ? last : first).focus();
-}
-
-/** Make the page behind `el` inert: every sibling of `el` and of each of its parents. Returns the undo. */
-function inertOthers(el: HTMLElement): () => void {
-  const done: Element[] = [];
-  for (let n = el; n.parentElement && n !== document.body; n = n.parentElement)
-    for (const s of n.parentElement.children) if (s !== n && !s.hasAttribute("inert")) done.push(s);
-  done.forEach((s) => s.setAttribute("inert", ""));
-  return () => done.forEach((s) => s.removeAttribute("inert"));
 }
 
 interface Props {
@@ -60,14 +51,8 @@ export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, push = 
   const [warnings, setWarnings] = useState<string[]>([]);
   const [err, setErr] = useState<string>();
   const box = useRef<HTMLDivElement>(null);
-  // the page behind is inert while the dialog is open; this cleanup runs before the focus one, so the opener can take focus
-  useEffect(() => inertOthers(box.current!.parentElement!), []);
-  // focus goes into the dialog, and back to the button that opened it
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    box.current?.querySelector<HTMLElement>("input")?.focus();
-    return () => opener?.focus();
-  }, []);
+  // the browser gives the first focus to the box, which can take it too: move it to the first control
+  useEffect(() => box.current?.querySelector<HTMLElement>("input")?.focus(), []);
   // a focused button that turns disabled drops the focus to the page (or keeps a dead focus): take it back into the dialog
   useEffect(() => {
     const at = document.activeElement as HTMLButtonElement | null;
@@ -85,8 +70,8 @@ export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, push = 
     );
   };
   return (
-    <div className="scrim">
-      <div ref={box} tabIndex={-1} className="dialog" role="dialog" aria-modal="true" aria-label="Arm range writes" onKeyDown={(e) => trap(e, onCancel)}>
+    <Modal label="Arm range writes" onClose={onCancel} outside={false}>
+      <div ref={box} tabIndex={-1} onKeyDown={trap}>
         <h2>Arm range writes</h2>
         <p className="err">
           Armed, Studio can write to the hosts you pick in two ways. It can send the same value that a tag has now back to that tag: the process
@@ -141,7 +126,7 @@ export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, push = 
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 

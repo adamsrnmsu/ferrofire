@@ -25,13 +25,11 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
 /// Master link address the stock outstation answers (opendnp3 `LinkConfig` default for an outstation).
 const MASTER: u16 = 1;
-/// A reply that cannot be written within this long ends the connection.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_millis(100);
 
 pub struct Outstation {
@@ -306,15 +304,7 @@ async fn accept(listener: tokio::net::TcpListener, ctx: Ctx) {
             drop(free);
         });
     };
-    // out of descriptors or memory
-    let report = |e: &std::io::Error| {
-        ctx.log.log(
-            "error",
-            "dnp3 accept",
-            format!("accept failed: {e}; retrying"),
-        );
-    };
-    net::accept_loop(&listener, &ctx.stop, on_conn, report).await;
+    net::accept_loop(&listener, &ctx.stop, on_conn, &ctx.log, "dnp3").await;
 }
 
 /// Serve masters on a UDP socket until `stop`: each datagram is fed as a TCP read is, and the reply goes back to its sender as one
@@ -502,10 +492,7 @@ async fn serve(mut stream: net::Conn, ctx: Ctx) {
             }
             Ok(bytes) if bytes.is_empty() => {}
             Ok(bytes) => {
-                if !matches!(
-                    tokio::time::timeout(WRITE_TIMEOUT, stream.write_all(&bytes)).await,
-                    Ok(Ok(()))
-                ) {
+                if !net::write(&mut stream, &bytes).await {
                     break;
                 }
             }

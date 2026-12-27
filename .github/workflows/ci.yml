@@ -68,8 +68,8 @@ jobs:
       # the dependency build cache can bring an old grammar owned by the runner user (a change under infra/docker/ misses).
       - name: Hand the restored grammar to root
         run: if [ -d target-linux/tree-sitter-grammars ]; then sudo chown -R 0:0 target-linux/tree-sitter-grammars; fi
-      - name: Format, clippy, dryer, cargo-deny
-        run: make TARGET_VOLUME=0 fmt-check lint vendored-test dry deny
+      - name: Format, clippy, dryer, cargo-deny, bench script tests
+        run: make TARGET_VOLUME=0 fmt-check lint vendored-test dry deny bench-test
       # The container wrote the grammar as root; hand it to the runner user so it can be cached. (A hashFiles() test on it in
       # an if: failed the job outright on main, continue-on-error or not.)
       - name: Own the tree-sitter grammar

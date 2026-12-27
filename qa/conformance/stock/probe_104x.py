@@ -1,4 +1,4 @@
-"""IEC 104 master probe for qa/conformance/iec104 (widens data/modules/iec104/spike/probe_ext.py). Prints a transcript that two runs against
+"""IEC 104 master probe for qa/conformance/iec104. Prints a transcript that two runs against
 the same server give byte for byte: `> request`, then `< frame` for each frame the server sent back within the step's window.
 I-frames are `I <ASDU hex>` (N(S)/N(R) masked), S-frames `S`, U-frames in full. CP56Time2a in the server's ASDUs is `__`.
 Periodic frames (COT 1, and M_DP_TB_1 COT 3) are left out of the steps; `periodic:` lines list the distinct ones seen in a window.

@@ -26,21 +26,7 @@ fn cw_default() -> f64 {
 }
 
 pub(super) fn is_fluid(ty: &str) -> bool {
-    matches!(
-        ty,
-        "tank"
-            | "reservoir"
-            | "valve"
-            | "pump"
-            | "spillway_gate"
-            | "weir"
-            | "turbine"
-            | "miter_gate"
-            | "vessel"
-            | "dosing"
-            | "junction"
-            | "pipe"
-    )
+    super::group(ty) == "water"
 }
 
 /// Tanks and reservoirs hold the water and junctions join pipes; every other fluid block is a link between two of them.

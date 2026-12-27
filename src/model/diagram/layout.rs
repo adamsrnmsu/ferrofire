@@ -81,15 +81,7 @@ pub fn size(d: &Diagram, b: &Block) -> [f64; 2] {
 }
 
 /// New positions for the blocks an arrange changes, in block order. Blocks that stay where they are are left out.
-pub fn arrange(d: &Diagram, req: &ArrangeRequest) -> Result<Vec<(String, [f64; 2])>, String> {
-    let to = arrange_at(d, req)?;
-    Ok(to
-        .into_iter()
-        .map(|(i, p)| (d.blocks[i].id.clone(), p))
-        .collect())
-}
-
-/// `arrange` by block index, which stays unambiguous when a hand-edited file repeats a block id.
+/// By block index, which stays unambiguous when a hand-edited file repeats a block id.
 pub fn arrange_at(d: &Diagram, req: &ArrangeRequest) -> Result<Vec<(usize, [f64; 2])>, String> {
     if req.coords.is_some() && req.layout != Layout::Geographic {
         return Err("coords only apply to the geographic layout".into());

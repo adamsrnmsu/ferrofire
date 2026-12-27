@@ -1,1 +1,0 @@
-{"name":"rtu1.out","coreType":"zmq","source_only":true,"endpoints":[{"name":"out","destinationTarget":"tank/cmd"}],"filters":[{"name":"d1","operation":"delay","properties":{"name":"delay","value":0.5},"sourcetargets":["rtu1.out/out"]}]}

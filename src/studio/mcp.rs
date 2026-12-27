@@ -625,11 +625,7 @@ impl StudioMcp {
         description = "Bundle a diagram or run-only model into a standalone executable for x86_64 or aarch64, with the config.xml of each of its devices beside it (bundles/<name>.<device>.xml). Returns the file's path and its download url."
     )]
     async fn bundle(&self, Parameters(a): Parameters<BundleArgs>) -> Out {
-        let arch = match a.arch.as_str() {
-            "x86_64" => Arch::X86_64,
-            "aarch64" => Arch::Aarch64,
-            _ => return Err("arch is x86_64 or aarch64".into()),
-        };
+        let arch = Arch::parse(&a.arch)?;
         let (d, _) = self.state.ws.lock().unwrap().source(&a.name).map_err(ws)?;
         let (dir, bases, name) = (
             self.state.cfg.dir.clone(),

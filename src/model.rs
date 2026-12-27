@@ -355,7 +355,7 @@ pub struct SliceSpec {
     pub tags_from: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Doc {
     version: u32,
@@ -1859,15 +1859,6 @@ impl Model {
             max,
             modes: false,
         })
-    }
-
-    /// Whether the power model accepts `x` for `tag` (a tap outside its regulator's range is refused); Ok for any
-    /// tag that is not a power tag.
-    pub fn check(&self, tag: &str, x: f64) -> Result<(), String> {
-        match self.power.as_ref() {
-            Some(p) => p.pw.tag_index(tag).map_or(Ok(()), |i| p.pw.check(i, x)),
-            None => Ok(()),
-        }
     }
 
     /// The power model's effective case now, for `power::analyze`.

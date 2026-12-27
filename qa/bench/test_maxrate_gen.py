@@ -1,4 +1,4 @@
-"""Tests for qa/bench/maxrate/gen.py (ww-1df.43): python3 -m unittest qa/bench/test_maxrate_gen.py (from the repo root: python3 -m unittest discover -s bench -p 'test_maxrate*.py')."""
+"""Tests for qa/bench/maxrate/gen.py (ww-1df.43): python3 -m unittest qa/bench/test_maxrate_gen.py (from the repo root: python3 -m unittest discover -s qa/bench -p 'test_maxrate*.py')."""
 import os, re, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "maxrate"))

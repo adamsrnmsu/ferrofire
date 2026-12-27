@@ -3,7 +3,9 @@
 Task 0 gate of the external-modules plan. Question: can a Python module on `c104==2.2.1` match what a SCADA master sees from
 stock `bennu-field-device` (spec "Fidelity bar", field-device-spec.md 4.3)? Answer: **no**, on one point that is inside the bar.
 
-Run: `./run.sh stock|c104 single|double` (containers `ff-sdd-t0-*`, removed on exit; `PROBE=<file>` swaps the probe; `KEEP=1`
+The scripts named here are now only in git history: `git show ed30cbbd:data/modules/iec104/spike/<file>`.
+
+The run was `./run.sh stock|c104 single|double` (containers `ff-sdd-t0-*`, removed on exit; `PROBE=<file>` swaps the probe; `KEEP=1`
 keeps the container). `server.py` is the c104 server with the stock sample map (`ep/iec60870-5-104-server.xml`, `<subtype>` added
 as in qa/conformance/stock/iec104-server.xml): binary-output 0,1; analog-output 2,3; binary-input 100,101; analog-input 102,103; CA 1.
 `probe_ext.py` is a wider master probe (acks with N(R), decodes COT; periodic COT 1 frames are summarised). The transcripts

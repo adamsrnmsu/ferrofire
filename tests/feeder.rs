@@ -1769,14 +1769,11 @@ fn feeder_model_loads_runs_and_writes() {
     run(&mut m, 5);
     let back = analog(&m, "bus_634.voltage_mag_p1");
     assert!((back - base).abs() < 1e-3 * base, "{back} against {base}");
-    // a write the feeder refuses is answered with its message
+    // a write outside the range of the regulator is refused
     let tap = "transformer_reg1.tap_setting_wdg2";
     assert!(m.writable(tap));
-    let e = m.check(tap, 9.0).unwrap_err();
-    assert!(e.contains("outside") && e.contains(tap), "{e}");
-    assert_eq!(m.check(tap, 1.0), Ok(()));
-    assert_eq!(m.check("bus_634.voltage_mag_p1", 1.0), Ok(()));
-    assert_eq!(m.check("branch_632633.active", 0.0), Ok(()));
+    assert_eq!(m.apply_writes(&[(tap.into(), Tv::Analog(9.0))]), [tap]);
+    assert!(m.apply_writes(&[(tap.into(), Tv::Analog(1.0))]).is_empty());
     // and a write over the wire is judged by the same range
     let spec = m.write_spec(tap).unwrap();
     assert!(

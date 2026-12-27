@@ -17,13 +17,9 @@ use device::{Close, Conn, Device, Range, Reg, DEFAULT_RANGE};
 use roxmltree::Node;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio_util::sync::CancellationToken;
-
-/// A reply that cannot be written within this long ends the connection.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The ferrofire-only line keys of a `<modbus-server>` or `<modbus-connection>`: `<baud>`, `<parity>`, `<stop-bits>` (a serial
 /// endpoint) and `<framing>`. The default is stock's: 9600 8N1, MBAP.
@@ -185,7 +181,6 @@ impl Module for Server {
             discretes: names(table(node, "discrete-input", Kind::Binary, tags, opts)?),
             holding: table(node, "holding-register", Kind::Analog, tags, opts)?,
             input: table(node, "input-register", Kind::Analog, tags, opts)?,
-            strict: opts.strict,
             // stock ignores `<unit-id>` on a server, so it is read (and checked for being a byte) only under `--strict`; the slave
             // address of RTU is the unit id, always required
             unit: server_unit(node, &endpoint, line, opts.strict)?,
@@ -249,14 +244,7 @@ impl Module for Server {
                 stop.clone(),
             ));
         };
-        let report = |e: &std::io::Error| {
-            log.log(
-                "error",
-                "modbus accept",
-                format!("accept failed: {e}; retrying"),
-            )
-        };
-        net::accept_loop(&listener, &stop, on_conn, report).await;
+        net::accept_loop(&listener, &stop, on_conn, &log, "modbus").await;
     }
 }
 
@@ -299,10 +287,7 @@ async fn serve(
             }
             Ok(bytes) if bytes.is_empty() => {}
             Ok(bytes) => {
-                if !matches!(
-                    tokio::time::timeout(WRITE_TIMEOUT, stream.write_all(&bytes)).await,
-                    Ok(Ok(()))
-                ) {
+                if !net::write(&mut stream, &bytes).await {
                     break;
                 }
             }
@@ -448,13 +433,13 @@ mod tests {
     fn the_flags_reach_the_device_and_unit_id_counts_only_under_strict() {
         let uid = "<unit-id>7</unit-id>";
         let d = parse(uid, &Opts::default()).unwrap().device();
-        assert_eq!((d.strict, d.unit, d.wrap), (false, None, false));
+        assert_eq!((d.unit, d.wrap), (None, false));
         let strict = Opts {
             strict: true,
             ..Opts::default()
         };
         let d = parse(uid, &strict).unwrap().device();
-        assert_eq!((d.strict, d.unit), (true, Some(7)));
+        assert_eq!(d.unit, Some(7));
         assert_eq!(parse("", &strict).unwrap().device().unit, None);
         assert!(err_with("<unit-id>300</unit-id>", &strict).contains("not a valid number"));
         assert!(parse("<unit-id>300</unit-id>", &Opts::default()).is_ok());

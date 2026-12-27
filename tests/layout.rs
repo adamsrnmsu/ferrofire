@@ -1,6 +1,6 @@
 use ferrofire::model::diagram::layout::{
-    arrange, arrange_at, settle, size, ArrangeRequest, Direction, Layout, BAR_H, BLOCK_H, BLOCK_W,
-    COL_GAP, GRID,
+    arrange_at, settle, size, ArrangeRequest, Direction, Layout, BAR_H, BLOCK_H, BLOCK_W, COL_GAP,
+    GRID,
 };
 use ferrofire::model::diagram::{parse, registry, Block, Diagram, Param, Wire};
 use ferrofire::studio::actions::{import, CaseFormat};
@@ -31,6 +31,14 @@ fn diag(blocks: &[(&str, &str)], wires: &[(&str, &str)]) -> Diagram {
         programs: Default::default(),
         devices: vec![],
     }
+}
+
+/// `arrange_at` by block id.
+fn arrange(d: &Diagram, req: &ArrangeRequest) -> Result<Vec<(String, [f64; 2])>, String> {
+    let to = arrange_at(d, req)?;
+    Ok((to.into_iter())
+        .map(|(i, p)| (d.blocks[i].id.clone(), p))
+        .collect())
 }
 
 fn req(layout: Layout) -> ArrangeRequest {

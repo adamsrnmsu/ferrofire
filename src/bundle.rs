@@ -23,6 +23,11 @@ pub enum Arch {
 }
 
 impl Arch {
+    /// The machine named in a request.
+    pub fn parse(s: &str) -> Result<Arch, &'static str> {
+        clap::ValueEnum::from_str(s, false).map_err(|_| "arch is x86_64 or aarch64")
+    }
+
     fn machine(self) -> u16 {
         match self {
             Arch::X86_64 => 0x3E,

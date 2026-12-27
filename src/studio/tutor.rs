@@ -6,7 +6,7 @@
 
 use super::actions::{self, SimRequest};
 use super::http::AppState;
-use super::workspace::Op;
+use super::workspace::{edit_shared, Op};
 use crate::elastic::http::Http;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -365,18 +365,13 @@ fn simulate(c: &Ctx, input: &Value) -> Result<Value, String> {
     }
 }
 
-/// Edits go through `Workspace::edit` with the `base_rev` the model read, so a stale one is refused and the learner's Undo works.
+/// Edits go through `edit_shared` with the `base_rev` the model read, so a stale one is refused and the learner's Undo works.
 fn edit(c: &Ctx, input: &Value) -> Result<Value, String> {
     let ops: Vec<Op> = serde_json::from_value(input["ops"].clone()).map_err(|e| e.to_string())?;
     let rev = input["base_rev"]
         .as_u64()
         .ok_or("edit needs `base_rev` from get_diagram")?;
-    let e =
-        c.st.ws
-            .lock()
-            .unwrap()
-            .edit(c.diagram, Some(rev), &ops)
-            .map_err(|e| e.to_string())?;
+    let e = edit_shared(&c.st.ws, c.diagram, Some(rev), &ops).map_err(|e| e.to_string())?;
     Ok(json!({"rev": e.rev}))
 }
 

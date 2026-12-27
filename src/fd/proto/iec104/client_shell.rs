@@ -9,13 +9,13 @@ use super::super::client::{Mode, Redial, TagPoints};
 use super::apci::{Action, Link, Params, Role};
 use super::asdu;
 use super::client::{route, Master, Poller};
-use super::{Client, QUEUE, TICK, WRITE_TIMEOUT};
+use super::{Client, QUEUE, TICK};
 use crate::hint::lock;
 use crate::model::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -115,15 +115,6 @@ fn take(link: &Shared, acts: Vec<Action>, endpoint: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
-/// Write `out`; `false` when the peer has not taken it within `WRITE_TIMEOUT` or the socket failed.
-async fn write(s: &mut (impl AsyncWrite + Unpin), out: &[u8]) -> bool {
-    out.is_empty()
-        || matches!(
-            tokio::time::timeout(WRITE_TIMEOUT, s.write_all(out)).await,
-            Ok(Ok(()))
-        )
-}
-
 /// One connection: connect once, then `session`. Never again after that, and nothing at all if the first connect fails, as stock
 /// (`MOD/ClientConnection.cpp:44-56`).
 async fn master(
@@ -160,7 +151,7 @@ async fn connected<S: AsyncRead + AsyncWrite + Unpin>(
     let mut apci = Link::new(Params::STANDARD, Role::Client);
     if session(s, &mut apci, link, rx, stop, endpoint).await {
         if let Some(ack) = apci.confirm() {
-            write(s, &ack).await;
+            net::write(s, &ack).await;
         }
     }
 }
@@ -187,7 +178,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
         let Some(out) = take(link, acts, endpoint) else {
             return true;
         };
-        if !write(s, &out).await {
+        if !net::write(s, &out).await {
             return false;
         }
         let now = Instant::now();
@@ -245,7 +236,7 @@ async fn polling(s: &mut net::Conn, p: &mut Poller) -> String {
     let (mut tick, mut buf) = (tokio::time::interval(p.period(TICK)), [0u8; 4096]);
     loop {
         match out {
-            Ok(b) if write(s, &b).await => {}
+            Ok(b) if net::write(s, &b).await => {}
             Ok(_) => return "a write stalled".into(),
             Err(why) => return why,
         }
@@ -265,6 +256,7 @@ mod tests {
     use super::super::server::Point;
     use super::*;
     use crate::model::Kind;
+    use tokio::io::AsyncWriteExt;
 
     fn shared() -> (Shared, mpsc::Receiver<Vec<u8>>) {
         let conn = Conn {
@@ -316,7 +308,7 @@ mod tests {
         assert_eq!(got.len(), OPENING, "STARTDT and the GI only: {got:02x?}");
     }
 
-    /// A write that stalls for `WRITE_TIMEOUT` ends the session without the closing S-frame: the peer that stopped reading
+    /// A write that stalls for `net::WRITE_TIMEOUT` ends the session without the closing S-frame: the peer that stopped reading
     /// would stall that too (T5-M7). The pipe holds exactly the opening, so the TESTFR con stalls; a second wait for the
     /// S-frame would make it 20 virtual seconds.
     #[tokio::test(start_paused = true)]
@@ -335,7 +327,7 @@ mod tests {
         connected(&mut ours, &link, rx, &stop, "x").await;
         let took = t.elapsed();
         assert!(
-            took >= WRITE_TIMEOUT && took < WRITE_TIMEOUT * 3 / 2,
+            took >= net::WRITE_TIMEOUT && took < net::WRITE_TIMEOUT * 3 / 2,
             "{took:?}"
         );
         talk.abort();

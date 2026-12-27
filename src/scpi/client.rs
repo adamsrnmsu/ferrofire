@@ -4,10 +4,9 @@
 //! run. Nothing here is specific to ferrofire's server.
 
 use super::syntax::is_query;
-use super::transport::{connect_to, open, parse_target, Lines, Wire, DEFAULT_PORT};
+use super::transport::{open, parse_target, Lines, Wire, DEFAULT_PORT};
 use crate::probe::json_str;
 use std::io::{BufRead, IsTerminal, Write};
-use std::net::TcpStream;
 use std::time::Duration;
 /// `--check` reads at most this many errors after one command (the queue of a real instrument is 16 to 20 deep).
 const MAX_ERRORS: usize = 32;
@@ -270,11 +269,6 @@ fn show(o: &Outcome, json: bool) -> bool {
     o.errors.is_empty()
 }
 
-pub fn connect(target: &str, wait: Duration) -> Result<TcpStream, String> {
-    let (host, port) = split_target(target)?;
-    connect_to(&host, port, wait)
-}
-
 fn commands(a: &ScpiArgs) -> Result<Vec<String>, String> {
     let mut cmds = a.commands.clone();
     if let Some(f) = &a.file {
@@ -432,20 +426,6 @@ mod tests {
             e,
             "the instrument closed the connection before answering `*IDN?`"
         );
-    }
-
-    #[test]
-    fn a_connection_has_the_timeouts_and_nodelay_set() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let target = listener.local_addr().unwrap().to_string();
-        let wait = Duration::from_millis(1234);
-        let s = connect(&target, wait).unwrap();
-        assert_eq!(s.read_timeout().unwrap(), Some(wait));
-        assert_eq!(s.write_timeout().unwrap(), Some(wait));
-        assert!(s.nodelay().unwrap());
-        assert!(connect("127.0.0.1:1", wait)
-            .unwrap_err()
-            .contains("connect 127.0.0.1:1"));
     }
 
     #[test]

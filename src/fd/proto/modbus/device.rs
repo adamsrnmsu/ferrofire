@@ -67,9 +67,8 @@ pub struct Device {
     pub discretes: BTreeMap<u16, String>,
     pub holding: BTreeMap<u16, Reg>,
     pub input: BTreeMap<u16, Reg>,
-    /// `--strict`: a unit id other than `unit` is not answered (SPEC Q1).
-    pub strict: bool,
-    /// The `<unit-id>` of the server, kept only under `--strict`; `None` serves every unit id, as stock does.
+    /// The `<unit-id>` of the server, kept only under `--strict`: another unit id is not answered (SPEC Q1). `None` serves
+    /// every unit id, as stock does.
     pub unit: Option<u8>,
     /// `--compat-wrap` (SPEC Q4): registers wrap like stock arm64 instead of clamping.
     pub wrap: bool,
@@ -942,18 +941,11 @@ mod tests {
     }
 
     #[test]
-    fn an_unserved_function_is_exception_1_whatever_the_body_strict_or_not() {
-        let mut rig = rig(4);
-        for strict in [false, true] {
-            rig.dev.strict = strict;
-            for fc in [0u8, 7, 8, 23, 43, 255] {
-                assert_eq!(rig.aq(fc, 0, 1), [fc | 0x80, 1], "strict {strict}, FC{fc}");
-                assert_eq!(
-                    rig.ask(&[fc]),
-                    [fc | 0x80, 1],
-                    "strict {strict}, FC{fc}, no body"
-                );
-            }
+    fn an_unserved_function_is_exception_1_whatever_the_body() {
+        let rig = rig(4);
+        for fc in [0u8, 7, 8, 23, 43, 255] {
+            assert_eq!(rig.aq(fc, 0, 1), [fc | 0x80, 1], "FC{fc}");
+            assert_eq!(rig.ask(&[fc]), [fc | 0x80, 1], "FC{fc}, no body");
         }
         assert_eq!(
             rig.aq(3, 0, 1),
