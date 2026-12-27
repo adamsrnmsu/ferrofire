@@ -32,6 +32,10 @@ mod verify_cpf;
 mod verify_dynamics;
 #[path = "../verify_engine.rs"]
 mod verify_engine;
+#[path = "../verify_ieee8500_published.rs"]
+mod verify_ieee8500_published;
+#[path = "../verify_ieee9_rocof.rs"]
+mod verify_ieee9_rocof;
 #[path = "../verify_ieee_pes.rs"]
 mod verify_ieee_pes;
 #[path = "../verify_islands.rs"]
@@ -50,5 +54,7 @@ mod verify_ptdf;
 mod verify_sc;
 #[path = "../verify_tamu.rs"]
 mod verify_tamu;
+#[path = "../verify_tr18.rs"]
+mod verify_tr18;
 #[path = "../verify_water.rs"]
 mod verify_water;

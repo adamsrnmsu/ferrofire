@@ -1321,7 +1321,8 @@ fn event_tags(path: &Path, f: &FeederFile, evs: &[Value]) -> Vec<BTreeMap<String
 }
 
 /// The only per-event tags allowed past `tag_misses`, both on the IEEE 123 and both angles within 0.03 degree (measured
-/// at most 0.023): the 1.8 mA no-load current into line l60, and floating bus 61s's phase 1 with sw6's phase 1 open.
+/// at most 0.023): the 1.8 mA no-load current into line l60 (round-off, both solvers), and floating bus 61s's phase 1 with
+/// sw6's phase 1 open (OpenDSS keeps 1e-12 S on an open conductor). docs/verification.md, Known differences 13.
 fn known_angle_gap(event: &str, tag: &str) -> bool {
     let floating = [
         "bus_61s.voltage_ang_p1",

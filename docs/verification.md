@@ -97,6 +97,7 @@ The pre-existing gates of `tests/power.rs` (VM 1e-6, others 1e-4, PYPOWER at its
 | Kundur two-area system, load flow (Kundur 1994, Example 12.6) | published result | values as tabulated at https://colib.net/testCases/kundur_two_area_system/ (colib.net Tables 9 and 10: a Dynawo run beside Kundur's printed values; the page gives no book table or page numbers, **book table and page unverified**), with a Dynawo run printed beside them | voltages, unit powers and the 400 MW transfer match the book at the printed precision (half a printed unit), except the G2..G4 angles, gated at 0.1 deg (see Known differences 6); the Dynawo run matches to its 3 printed decimals (0.5e-3) | `tests/verify_power.rs::kundur_two_area_load_flow_matches_the_book`, `tests/templates.rs::kundur_two_area_template_matches_the_book` |
 | TAMU ACTIVSg200, manual | independent reference (PowerWorld's stored solve) | MATPOWER 8.1 `data/case_ACTIVSg200.m` (CC BY 4.0, SHA-256 in `qa/bench/tamu/fetch.sh`); origin Birchfield et al., IEEE Trans. Power Syst. 32(4), 2017, doi 10.1109/TPWRS.2016.2616385. The TAMU page sits behind a personal-details form, so `qa/bench/tamu/fetch.sh` takes the file from the MATPOWER release. Never committed | gates (Q limits enforced) VM 1.4e-4, VA 1e-2 deg, PG 0.3, QG 0.07, each 10x to 11x the measured gap (VM 1.4e-5, VA 9.3e-4, PG 2.9e-2, QG 6.2e-3); results in [the dated file](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/bench/results/tamu-activsg200-2026-12-25.md) | `tests/verify_tamu.rs::activsg200_matches_its_stored_powerworld_state` (`#[ignore]`, `make tamu`), `tests/verify_tamu.rs::parse_m_skips_the_fields_activsg_files_carry` |
 | IEEE 13, 34 and 123 node feeders, manual | published result | IEEE PES test feeder documents, power-flow results of 24 June 2004, https://cmte.ieee.org/pes-testfeeders/resources/ (SHA-256 in `tests/golden/gen_ieee_pes.py`). IEEE states no licence for them that we found, so they are never committed. Every printed voltage, branch current and tap, and the input and loss totals | worst voltage gap 2.9e-4, 1.6e-4 and 3.3e-4 pu, gates 3.5e-4, 2e-4 and 4e-4; the 123 is at 6.0e-5 pu, gate 1e-4, with a fitted switch reactance. The networks are OpenDSS's, repaired where they differ from IEEE's run: see Known differences 12. All columns in [the dated file](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/bench/results/ieee-pes-2026-12-24.md) | `tests/verify_ieee_pes.rs::the_feeders_match_the_solutions_ieee_published` (`#[ignore]`, `make ieee-pes`), `tests/verify_ieee_pes.rs::the_load_regions_stand_for_constant_power_current_and_impedance` |
+| IEEE PES TR-18 39- and 68-bus power flow, manual | published result | IEEE PES TR-18 (2015): Hiskens, 39-bus report, 2013; Singh and Pal, 68-bus report v3.3, 2013. No licence stated, never committed (SHA-256 in `tests/golden/gen_tr18.py`). Power flow only, not the dynamics | gates are half the last printed digit (for the 8-digit solution file about 2 to 3 times that). The 68-bus case meets them. The 39-bus case meets them only with the bus 24 reactive load of its solution table, which differs by 0.2 MVAr from its input tables. Results in [the dated file](https://github.com/adamsrnmsu/ferrofire/blob/main/docs/bench/results/tr18-powerflow-2026-12-26.md) | `tests/verify_tr18.rs::tr18_power_flows_match_the_published_solutions` (`#[ignore]`, `make tr18`) |
 | IEEE 34 node feeder at constant power | independent reference | OpenDSS 0.7.0 on `ieee34Mod2.dss` (`make ieee34-fixture`) | 1e-6 pu (measured 3.3e-9) | `tests/verify_ieee_pes.rs::ieee34_matches_opendss` |
 
 The ACTIVSg200 gap is 4 to 5 digits short of the file's print precision (Vm to 1e-7, Va to 1e-6 deg) and is consistent with the two-decimal rounding, not
@@ -136,6 +137,7 @@ fit is not noise.
 | `toward` (rate-limited) states, frozen inside RK stages | convergence order | closed form of a ramped target | fitted order in [0.8, 1.3]: first order, as designed | `tests/verify_dynamics.rs::toward_states_frozen_in_rk_stages_are_first_order` |
 | Power-flow coupling (once per step) | convergence order, regression pin of the error | ieee9 unit-3 trip against its own run at dt 0.003125; errors 3.93e-4, 1.90e-4, 8.85e-5, 3.79e-5 Hz at dt 0.1, 0.05, 0.025, 0.0125 | fitted order in [0.8, 1.3] (measured 1.12); error at dt 0.1 under 4.33e-4 Hz (measured 3.93e-4 Hz, nadir error 3.81e-4 Hz, gate = measured x 1.1) | `tests/verify_dynamics.rs::power_flow_coupling_is_first_order_and_its_dt_0_1_error_is_pinned` |
 | Swing equation: RoCoF at t = 0+ | closed form | dw/dt = -dP / (2 H) | 1e-4 relative (the chosen gate); measured 3.1e-5 is the one-step discretisation | `tests/verify_dynamics.rs::rocof_at_0_plus_is_dp_over_2h` |
+| WSCC 9-bus: RoCoF at t = 0+ after a 10 MW load step | closed form with inertia from a published source | -dP f0 / (2 x 3305 MW.s). Anderson and Fouad, Power System Control and Stability, nine-bus generator data: stored energy at rated speed 2364, 640, 301 MW.s; Example 2.6 takes a 100 MVA system base, so H = 23.64, 6.40, 3.01 s are system-base values (read from an OCR copy) | 1.13e-5 relative (1.5 x the one-step damping error d dt / 4H at dt 1 ms); measured 8.4e-6. H on the machine ratings misses by 56% | `tests/verify_ieee9_rocof.rs::ieee9_rocof_at_0_plus_is_dp_f0_over_twice_the_stored_energy`, `tests/verify_ieee9_rocof.rs::ieee9_rocof_check_rejects_h_on_the_machine_base` |
 | Swing equation, ungoverned, with damping | closed form | first-order response dw = -(dP / D)(1 - exp(-D t / 2H)) | 2e-13 pu over 60 s (measured 9.4e-16) | `tests/verify_dynamics.rs::ungoverned_frequency_follows_the_first_order_closed_form` |
 | Governor droop, first-order lag | closed form | 63.2% of the step at t = Tg | 1e-7 MW (measured 1.0e-8) | `tests/verify_dynamics.rs::governor_lag_reaches_63_percent_at_tg` |
 | Governor limits | closed form | saturates at `p_max`, recovers to the set point | 1e-6 MW | `tests/verify_dynamics.rs::governor_saturates_at_p_max_and_recovers` |
@@ -150,10 +152,6 @@ fit is not noise.
 | Unit trip and restore (inertia drop, return) | closed form, regression pin | H drops from 8 to 3; the ieee9 trip is a regression pin | 1e-9 on H | `tests/diagram.rs::offline_generator_drops_inertia`, `tests/ieee9.rs::ieee9_gen3_trip` |
 | Closed-form per-unit and physical constants | closed form | hz = f0 (1 + dw) | 1e-9 | `tests/diagram.rs::load_step_settles_at_droop` |
 | `Model::step` interleave: power flow, RK4, bounds, resets, angle feed | convergence order (the interleave's one visible effect), invariant | order tests above; no NaN with every generator tripped | see the coupling row | `tests/ieee9.rs::tripping_every_generator_leaves_no_nan`, `tests/ieee9.rs::ieee9_steady_state_matches_case9` |
-
-!!! note "Known limit"
-    The ieee9 RoCoF is not pinned to a number. The H basis (100 MVA system base, `data/models/ieee9.yaml`; H 23.64, 6.40,
-    3.01 s on ratings 247.5, 192, 128 MVA, arXiv 2608.18318 Table I) is inferred, not confirmed from Anderson & Fouad. A confirmed H basis would let the RoCoF be pinned.
 
 ## Water
 
@@ -247,9 +245,7 @@ block. A lock-filling benchmark with full geometry and printed results was not f
 ## IEEE 8500 feeder
 
 The 8500 feeder is in the tree (`data/models/ieee8500.yaml`, `tests/feeder.rs`), but its data cannot be committed, so the OpenDSS
-comparisons below were run by hand on the 8500 branch and are not re-run by `make test`. The 8500 manual target against the
-IEEE published `Solutions.zip` and PNNL-33471 sample points is not done: the data the export fetches holds no published
-solution. The fixture is taken with controls off after control-chosen taps. `make ieee8500-states` sets it beside OpenDSS with
+comparisons below were run by hand on the 8500 branch and are not re-run by `make test`. `make ieee8500-published` (manual) compares ferrofire with the published `Solutions.zip`, an OpenDSS run of 2010, at its regulator taps: node voltages within 1.04e-4 pu (balanced) and 1.32e-4 pu (unbalanced). Today's OpenDSS has the same worst gaps (results: `docs/bench/results/ieee8500-published-2026-12-26.md`). The PNNL-33471 sample points are not compared. The fixture is taken with controls off after control-chosen taps. `make ieee8500-states` sets it beside OpenDSS with
 its stock controls on and ferrofire with controls on (results: `docs/bench/results/ieee8500-states-2026-12-24.md`).
 
 | Calculation | Kind of proof | Evidence on the 8500 branch (inventory) | Status here |
@@ -261,7 +257,7 @@ its stock controls on and ferrofire with controls on (results: `docs/bench/resul
 | Voltage-source Norton, dead sections, topology changes | independent reference | events against OpenDSS (1e-3 pu; island 5.3e-10 pu) | run by hand |
 | Regulator tap restamp | independent reference | every tap step against OpenDSS (worst 2.40e-4 pu) | run by hand |
 | Capacitor and switch restamps | independent reference | every event against OpenDSS (worst 2.35e-4 pu) | run by hand |
-| Published tag derivation | independent reference | base: 367,792 tags against OpenDSS COM calls, 0 off. Per event: every tag on the 13 and 123 (but two named angle gaps on the 123, within 0.03 degree), a fixed sample of 5,000 tags on the 8500, 0 off. A switched-off line or capacitor is held to the export rule for a disabled element (zeros), not to an OpenDSS reading | 13 and 123: `events_match_opendss_13_123` (`tests/feeder.rs`); 8500: run by hand |
+| Published tag derivation | independent reference | base: 367,792 tags against OpenDSS COM calls, 0 off. Per event: every tag on the 13 and 123 (but two angle gaps on the 123, within 0.03 degree: see Known differences 13), a fixed sample of 5,000 tags on the 8500, 0 off. A switched-off line or capacitor is held to the export rule for a disabled element (zeros), not to an OpenDSS reading | 13 and 123: `events_match_opendss_13_123` (`tests/feeder.rs`); 8500: run by hand |
 | Reference solution used as oracle | trusted oracle | OpenDSS 0.7.0 at 1e-8, data pinned at dss-extensions/electricdss-tst 3b20839 | run by hand |
 | Base state with controls on | independent reference (OpenDSS with the case's own static controls, tolerance 1e-4). Not a published IEEE result | `make ieee8500-states` (manual; run on 2026-12-24, not on the 8500 branch): all 12 regulator taps and 10 capacitors equal in stock OpenDSS, the fixture and ferrofire after 600 s with controls on. Worst bus voltage gap: stock against ferrofire 2.53e-4 pu, fixture against ferrofire 5.1e-7 pu (6-decimal print). The stock gap is the tolerance: at 1e-8 with controls on it is 4.0e-13 pu against the fixture. ferrofire starts from the taps OpenDSS chose, so this does not show that it finds them from neutral | run by hand |
 | Regulator and capacitor controls in time mode | independent reference (OpenDSS `controlmode=time`, one solve per step, line-drop compensation set to 0) | every tap and capacitor change on the same step as OpenDSS. `tests/feeder.rs::controls_follow_opendss_time_mode_13_123`: five load-step schedules of 300 s to 1200 s at 0.1 s, 15 to 663 changes. `controls_follow_opendss_time_mode_8500` (`#[ignore]`): two load-step schedules of 600 s and 800 s at 0.05 s (336 and 557 changes), and four schedules of 600 s with load steps every few seconds (1237, 907, 1318 and 584 changes). Source voltage steps were not run | 13 and 123 here; 8500 run by hand |
@@ -320,6 +316,8 @@ Each is a stated difference, not an unexplained mismatch; none is hidden in a to
     (a) 13: OpenDSS puts the distributed load of line 632-671 a third of the way along it (gap 1.3e-3 pu). In the middle, as in
     the 34, the gap is 2.9e-4 pu.
     (b) 123: OpenDSS has line 80-81 at 175 ft and line 89-90 at 250 ft; IEEE's line table has other lengths (gap 1.4e-3 pu).
+    With IEEE's lengths alone the gap is 5.0e-4 pu, all of it from line 80-81. EPRI's OpenDSS and dss-extensions still have
+    175 and 250 ft (read 2026-12-26).
     (c) 123: IEEE's table gives line 86-87 configuration 6, but the voltage drops and phase losses it prints are those of
     configuration 5. The repaired network uses 5. With (b) and (c) the gap is 3.3e-4 pu.
     (d) 123: IEEE prints a small angle step across each closed switch, and OpenDSS's switches have almost no impedance. A
@@ -329,6 +327,14 @@ Each is a stated difference, not an unexplained mismatch; none is hidden in a to
     (f) Node 610 of the 123 is behind a delta-delta transformer, so it is compared line to line.
     The loads have their published kinds (constant power, current, impedance) only in this test, through the regions of load
     model 1. The exporter still writes every load as constant power, so the `ieee13` and `ieee123` templates are not IEEE's case.
+
+13. **IEEE 123, two per-event angles against OpenDSS** (within 0.03 degree).
+    (a) Bus 61s phase 1 with sw6 phase 1 open (0.012 degree): OpenDSS leaves 1e-12 S to ground on each end of an open
+    conductor and ferrofire leaves none. The node is held only by the antifloat shunts of the transformer to node 610, so that
+    is enough to move its angle. An exact solve of each program's matrix gives that program's value.
+    (b) The no-load current into line l60 (1.8 mA, up to 0.023 degree): it follows from a drop of about 60 microvolt on
+    2.4 kV, at the limit of double precision. In the base state each program is up to about 0.01 degree from
+    an exact solve of its own matrix (OpenDSS 0.012, ferrofire 0.010).
 
 ## What is not claimed
 
@@ -340,7 +346,7 @@ Each is a stated difference, not an unexplained mismatch; none is hidden in a to
 - Commercial tools: no PSS/E, PowerWorld, PowerFactory or PSLF licence; ACTIVSg200 uses the PowerWorld solve stored in the
   public file.
 - Items marked unverified above: the Bos (1985) coefficient range, the WSCC 9-bus slide's figures and location, the Kundur
-  book's page numbers, the ieee9 inertia basis, the area-interchange cause of the ACTIVSg200 slack gap.
+  book's page numbers, the area-interchange cause of the ACTIVSg200 slack gap.
 - A reference produced by ferrofire itself is never counted as proof; those rows are labelled regression pin.
 
 ## Inventory coverage
