@@ -245,7 +245,7 @@ block. A lock-filling benchmark with full geometry and printed results was not f
 ## IEEE 8500 feeder
 
 The 8500 feeder is in the tree (`data/models/ieee8500.yaml`, `tests/feeder.rs`), but its data cannot be committed, so the OpenDSS
-comparisons below were run by hand on the 8500 branch and are not re-run by `make test`. `make ieee8500-published` (manual) compares ferrofire with the published `Solutions.zip`, an OpenDSS run of 2010, at its regulator taps: node voltages within 1.04e-4 pu (balanced) and 1.32e-4 pu (unbalanced). Today's OpenDSS has the same worst gaps (results: `docs/bench/results/ieee8500-published-2026-12-26.md`). The PNNL-33471 sample points are not compared. The fixture is taken with controls off after control-chosen taps. `make ieee8500-states` sets it beside OpenDSS with
+comparisons below were run by hand on the 8500 branch and are not re-run by `make test`. `make ieee8500-published` (manual) compares ferrofire with the published `Solutions.zip`, an OpenDSS run of 2010, at its regulator taps: node voltages within 1.04e-4 pu (balanced) and 1.32e-4 pu (unbalanced). Today's OpenDSS has the same worst gaps (results: `docs/bench/results/ieee8500-published-2026-12-26.md`). The PNNL-33471 sample points are for the 9500-node model, so they cannot be compared. The fixture is taken with controls off after control-chosen taps. `make ieee8500-states` sets it beside OpenDSS with
 its stock controls on and ferrofire with controls on (results: `docs/bench/results/ieee8500-states-2026-12-24.md`).
 
 | Calculation | Kind of proof | Evidence on the 8500 branch (inventory) | Status here |

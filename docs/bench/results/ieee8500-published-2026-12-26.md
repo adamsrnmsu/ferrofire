@@ -54,7 +54,14 @@ Values are the worst node voltage difference in pu. At 1e-8 OpenDSS has the same
 
 **Powers and losses.** Powers are printed to 0.1 kW and 0.1 kvar. The losses row is the feeder input less the sum of 1,177 printed load powers, so rounding alone can move it by about 1 kW. That the balanced 1.85 kW comes from rounding is a guess.
 
+## PNNL-33471
+
+The report (A. Anderson and others, "Introducing the 9500 Node Distribution Test System to Support Advanced Power Applications", PNNL-33471, 2022, SHA-256 `fc15a529...`) was read on 2026-12-26. No licence is stated, so its numbers are not copied here.
+
+- **Appendix C is not usable.** Four of its sample points (S1-1, S2-1, S1-2, S3-2) are at places from the 8500 paper, but the values are for the 9500-node model. That model has three substations and about 11 MW of local generation.
+- **Table 11 gives base-case currents of the original 8500** on two lines, three phases each. This was compared by hand with the published unbalanced solution, which ferrofire follows within 0.1 A. Five of the six currents agree within 0.3%.
+- **The sixth does not agree.** For phase C of `line.ln5742828-1` the report is 4.6% higher than the published solution. A typing error in the report is a guess. It is not proven.
+
 ## Not checked
 
 - Regulator and capacitor controls finding the published state from neutral taps.
-- The PNNL-33471 Appendix C sample points (S1-1, S2-1, S1-2, S3-2). The report is a PDF and was not downloaded.
