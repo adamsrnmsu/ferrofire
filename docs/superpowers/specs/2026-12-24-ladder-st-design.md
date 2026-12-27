@@ -28,7 +28,9 @@ device and studio take it. It runs on the SAME solver as rungs: ST lowers throug
   the live view, `<map>` and the web code work unchanged. Without `st`, `vars` and `rungs` stay required, with today's
   errors. Text whose declarations do not parse gives empty `vars`, and `check` reports the error.
 - **Calls inside `IF` and `CASE` were added on 2026-12-27** (`ferrofire-bprr`): outputs hold while skipped and the time of
-  a running timer goes on, as in the matiec source. `FOR` stays refused. The rule as first built:
+  a running timer goes on, as in the matiec source. `FOR` stays refused.
+- **Several calls of one instance were added on 2026-12-27** (`ferrofire-dww0`): the time of each timer goes on once at the
+  start of a scan, and the calls add none. The rule as first built:
 - **Calls of function blocks are top level only** (not in `IF`, `CASE` or `FOR`), and each instance is called at most
   once. A timer that is not called would need its own time rule. Refused with line and column. All inputs are
   required, except `R` of `CTU` and `LD` of `CTD` (the `R` of `SR` is required).
