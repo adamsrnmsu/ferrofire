@@ -382,6 +382,30 @@ async fn rapid_flips_all_go_down_in_order_and_the_tag_keeps_the_last() {
     assert_eq!(sent, flips);
 }
 
+/// A breaker closes and trips before any poll sees it closed, so the tag still says closed: a second close command goes down all
+/// the same, from a protocol server and from the command interface, and each goes down once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_close_command_goes_down_while_the_tag_still_shows_the_first() {
+    let cmdif = free_port();
+    let more = format!("<command-interface>tcp://127.0.0.1:{cmdif}</command-interface>");
+    let r = rig_cycle(&more, 500).await;
+    let f = &r.fep.store;
+    until("up", S(3), || f.get_bool("rtu-up") == Some(true)).await;
+    for sent in 1..=3 {
+        if sent < 3 {
+            modbus(r.serve, &[5, 0, 0, 0xff, 0]).await;
+        } else {
+            command(cmdif, "WRITE=pump:true").await;
+        }
+        until("the close", S(1), || requests(&r.tap, 5).len() == sent).await;
+        // the trip, in the same cycle of the RTU as the close
+        r.rtu.store.write("pump", Binary(false)).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(f.get_bool("pump"), Some(true), "the tag has not seen it");
+    }
+    assert_eq!(requests(&r.tap, 5), vec![vec![5, 0, 0, 0xff, 0]; 3]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn exception_02_on_a_merged_read_splits_that_block_from_the_next_poll_on() {
     // the FEP maps holding 40002, which the RTU lacks: the merged read 40000..40002 is refused with exception 2

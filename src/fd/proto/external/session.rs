@@ -597,7 +597,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
     fn on_write(&mut self, id: u64, tag: &str, v: Value) {
         let done = match self.client {
             true => self.client_write(tag, v),
-            false => self.store.write(tag, v).map_err(refusal),
+            false => self.store.command(tag, v).map_err(refusal),
         };
         let answer = match done {
             Ok(()) => ToModule::Ack(id),

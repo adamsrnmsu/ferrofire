@@ -148,6 +148,11 @@ left out with a WARN (an error under `--strict`). In `fep` mode `<min-value>` eq
   setpoint from logic. A local change wins over a poll that arrives at the same time; the poll result for that
   point is ignored until the write is answered. The value a tag starts with (0 or false) counts as sent, so a FEP does not open by
   zeroing every output.
+  A command always goes down, once, even when the tag already holds that value: a breaker may have tripped since the last poll, and
+  closing it again must reach it. A command is a write from the command interface, the control port or one of the device's servers. A
+  peer that writes the same value over and over is therefore passed on each time, at most once per `<cycle-time>`. Logic that keeps
+  assigning a value still sends it once. A repeated command for a tag that two clients map as an output goes to one of them only.
+  A repeated command that cannot be sent within 10 s, because the device is away, is dropped: it must not close a breaker much later.
 - **A device that is away.** A request has 1000 ms (104: a command's ACT_CON, a GI's ACT_CON; a GI under way gets 1000 ms from each of its frames to the next, so a large
   station may take longer than that in all; one that is late drops the connection). A failed poll leaves the tags at their last values and turns `<status-tag>` false; the next attempts come 1, 2, 4 ... s
   apart (Modbus up to 30 s, DNP3 up to 60 s as in `bennu` mode, 104 up to 60 s). Local changes made meanwhile are not

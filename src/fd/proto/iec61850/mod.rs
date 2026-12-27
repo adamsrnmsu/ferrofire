@@ -320,7 +320,7 @@ fn control_hook(
         }
         let (tag, kind) = controls.get(&ev.object).ok_or(AddCause::NotSupported)?;
         let datum = ctl_datum(*kind, &ev.request.ctl_val).ok_or(AddCause::Unknown)?;
-        store.write(tag, datum).map_err(|_| AddCause::Unknown)?;
+        store.command(tag, datum).map_err(|_| AddCause::Unknown)?;
         log.log(
             "info",
             "iec61850 operate",

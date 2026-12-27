@@ -564,7 +564,7 @@ fn reset(env: &Env) {
         let value = r.default.and_then(|d| r.point.check(Num::Number(d)).ok());
         if let (Some(v), true) = (value, r.write.is_some()) {
             // a tag the store no longer holds has nothing to reset
-            let _ = env.store.write(&r.point.tag, v);
+            let _ = env.store.command(&r.point.tag, v);
         }
     }
 }
@@ -654,7 +654,7 @@ fn num(r: &Route, p: &Param) -> Result<Num, Fault> {
 fn set(env: &Env, r: &Route, p: &Param) -> Result<(), Fault> {
     let value = r.point.check(num(r, p)?).map_err(|e| refusal(r, e))?;
     env.store
-        .write(&r.point.tag, value)
+        .command(&r.point.tag, value)
         .map_err(|e| Fault(-200, format!("{} {e:?}", show(&r.point.tag))))
 }
 

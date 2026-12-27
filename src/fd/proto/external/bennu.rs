@@ -39,7 +39,7 @@ impl Points for StorePoints {
     }
 
     async fn write(&self, tag: &str, v: Value) -> Result<(), String> {
-        self.0.write(tag, v).map_err(|e| match e {
+        self.0.command(tag, v).map_err(|e| match e {
             WriteError::UnknownTag => "no such tag".into(),
             WriteError::WrongKind => {
                 let kind = self.0.kind(tag).map(|k| format!("{k:?}").to_lowercase());

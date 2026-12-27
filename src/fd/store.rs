@@ -20,6 +20,9 @@ use std::time::{Duration, Instant};
 /// when it queues a write and applies it at its next engine tick, so datagrams published in between still carry the old value.
 const ACK_HOLD: Duration = Duration::from_secs(2);
 
+/// A commanded value and when the command came.
+pub type Asked = (Value, Instant);
+
 struct Point {
     value: Value,
     /// Unix seconds of the last provider update; 0 until the first.
@@ -56,6 +59,9 @@ struct Inner {
     /// Point -> index of the `<output>` element that lists it.
     owner: HashMap<String, usize>,
     queue: BTreeMap<String, Value>,
+    /// Tag -> the value somebody last commanded (`command`, `write_via`) and when, until the client that owns the tag takes it
+    /// (`update`).
+    asked: HashMap<String, Asked>,
     dropped: u64,
     ledger: Ledger,
     /// Scan cycles finished, and whether the last one saw every provider answer (or had nothing to send).
@@ -206,10 +212,16 @@ impl Store {
 
     /// Queue a protocol write or logic result. Nothing changes in the store until the ACK / end of cycle.
     pub fn write(&self, tag: &str, v: Value) -> Result<(), WriteError> {
-        self.put(tag, v, None)
+        self.put(tag, v, None, false)
     }
 
-    /// `write` for an operator write: it also gets a ledger entry (who, through which protocol) that follows the write to the provider.
+    /// `write` for a value somebody asks for (an operator, another device), not logic or a poll: a `fep` mode client sends it
+    /// down even when the tag holds it already, because the device may have moved on since.
+    pub fn command(&self, tag: &str, v: Value) -> Result<(), WriteError> {
+        self.put(tag, v, None, true)
+    }
+
+    /// `command` for an operator write: it also gets a ledger entry (who, through which protocol) that follows the write to the provider.
     pub fn write_via(
         &self,
         tag: &str,
@@ -217,7 +229,7 @@ impl Store {
         by: &str,
         via: &'static str,
     ) -> Result<(), WriteError> {
-        self.put(tag, v, Some((by, via)))
+        self.put(tag, v, Some((by, via)), true)
     }
 
     pub fn add_reopen(&self, name: String, reopen: Reopen) {
@@ -241,6 +253,7 @@ impl Store {
         tag: &str,
         v: Value,
         who: Option<(&str, &'static str)>,
+        asked: bool,
     ) -> Result<(), WriteError> {
         let mut s = lock(&self.0);
         let cur = s.get(tag).ok_or(WriteError::UnknownTag)?;
@@ -252,6 +265,9 @@ impl Store {
                 "first write to `{}`: no <output>, <command>, <logic>, <ladder> or client uses it; the write {why}",
                 crate::hint::show(tag)
             );
+        }
+        if asked {
+            s.asked.insert(tag.to_string(), (v, Instant::now()));
         }
         if who.is_some() && s.is_noop(tag, cur, v) {
             return Ok(()); // a device-local tag that already holds `v`: no entry, so a loop of such writes cannot flush the ring
@@ -339,19 +355,24 @@ impl Store {
         lock(&self.0).queue.get(tag).copied()
     }
 
-    /// The value of `tag` and the one queued for it, under one lock: no write lands in between. `None`: no such tag.
-    pub fn value_and_queued(&self, tag: &str) -> Option<(Value, Option<Value>)> {
-        let s = lock(&self.0);
-        Some((s.get(tag)?, s.queue.get(tag).copied()))
-    }
-
-    /// Show `f` the value of `tag` and the one queued for it, and queue what it returns, all under one lock: no other write is
-    /// queued and none lands in between. `f` must not call the store. An unknown tag or a value of the wrong kind queues nothing.
-    pub fn update(&self, tag: &str, f: impl FnOnce(Value, Option<Value>) -> Option<Value>) {
+    /// Show `f` the value of `tag`, the one queued for it and the one last commanded, and queue what it returns, all under one
+    /// lock: no other write is queued and none lands in between. `f` takes the command out once it has dealt with it, and must not
+    /// call the store. An unknown tag or a value of the wrong kind queues nothing.
+    /// ponytail: one command per tag, so of two clients with the same output tag only the first to look sends a repeated one.
+    pub fn update(
+        &self,
+        tag: &str,
+        f: impl FnOnce(Value, Option<Value>, &mut Option<Asked>) -> Option<Value>,
+    ) {
         let mut s = lock(&self.0);
         let Some(now) = s.get(tag) else { return };
         let queued = s.queue.get(tag).copied();
-        if let Some(v) = f(now, queued).filter(|v| kind_of(*v) == kind_of(now)) {
+        let mut asked = s.asked.get(tag).copied();
+        let v = f(now, queued, &mut asked);
+        if asked.is_none() {
+            s.asked.remove(tag);
+        }
+        if let Some(v) = v.filter(|v| kind_of(*v) == kind_of(now)) {
             s.enqueue(tag, v);
         }
     }
@@ -934,20 +955,48 @@ mod tests {
         s.write("n", Value::Analog(5.0)).unwrap();
         let was = s.get("n").unwrap();
         let seen = Some((was, Some(Value::Analog(5.0))));
-        assert_eq!(s.value_and_queued("n"), seen);
         let mut shown = None;
-        s.update("n", |now, queued| {
+        s.update("n", |now, queued, _| {
             shown = Some((now, queued));
             Some(Value::Analog(8.0))
         });
         assert_eq!(shown, seen);
         assert_eq!(s.queued("n"), Some(Value::Analog(8.0)));
-        s.update("n", |_, _| None);
-        s.update("n", |_, _| Some(Value::Binary(true)));
+        s.update("n", |_, _, _| None);
+        s.update("n", |_, _, _| Some(Value::Binary(true)));
         assert_eq!(s.queued("n"), Some(Value::Analog(8.0)));
-        assert_eq!(s.value_and_queued("nope"), None);
-        s.update("nope", |_, _| panic!("no such tag"));
+        s.update("nope", |_, _, _| panic!("no such tag"));
         assert!(!s.is_queued("nope"));
+    }
+
+    #[test]
+    fn a_command_is_shown_until_it_is_taken_and_a_plain_write_is_none() {
+        let s = store();
+        let look = |take: bool| {
+            let mut seen = None;
+            s.update("s", |_, _, asked| {
+                seen = asked.map(|(v, _)| v);
+                if take {
+                    *asked = None;
+                }
+                None
+            });
+            seen
+        };
+        let on = Value::Binary(true);
+        s.write("s", on).unwrap();
+        assert_eq!(look(false), None);
+        assert!(s.command("s", Value::Analog(1.0)).is_err());
+        assert_eq!(look(false), None, "a refused one counts for nothing");
+        s.command("s", on).unwrap();
+        assert_eq!(look(false), Some(on));
+        assert_eq!(look(true), Some(on));
+        assert_eq!(look(false), None);
+        // an operator write that changes nothing gets no ledger entry, and is a command all the same
+        s.apply_internal();
+        s.write_via("s", on, "me", "tui").unwrap();
+        assert!(!s.is_queued("s") && s.log_since(0).is_empty());
+        assert_eq!(look(true), Some(on));
     }
 
     #[test]

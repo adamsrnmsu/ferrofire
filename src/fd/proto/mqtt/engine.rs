@@ -317,7 +317,7 @@ impl Engine {
         let p = &self.points[i];
         let why = |m: &dyn std::fmt::Display| format!("write to `{}` refused: {m}", show(&p.tag));
         let v = p.check(n).map_err(|r| why(&r))?;
-        store.write(&p.tag, v).map_err(|e| why(&format!("{e:?}")))
+        store.command(&p.tag, v).map_err(|e| why(&format!("{e:?}")))
     }
 }
 
