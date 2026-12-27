@@ -4,7 +4,7 @@
 
 use super::super::cmdif::Points;
 use super::super::config::{number, text, ConfigError, Opts, Tags};
-use super::super::store::{same, Store};
+use super::super::store::{same, Asked, Store};
 use crate::hint::show;
 use crate::model::{Kind, Value};
 use roxmltree::Node;
@@ -112,7 +112,13 @@ pub struct Echo {
     pending: bool,
     /// When a write was answered: until a poll shows it, polls may still show the value from before it.
     fresh: Option<Instant>,
+    /// A value somebody commanded, not answered yet: due whatever was sent or polled, until it is `RECENT` old.
+    again: Option<Asked>,
 }
+
+/// How long a command for a value the tag already holds stays worth sending. One given while the device was away must not close
+/// a breaker when it returns hours later.
+pub const RECENT: Duration = Duration::from_secs(10);
 
 /// How long polls that disagree with an answered write are not believed. A device may take the write into its points only at
 /// the end of its own cycle, which is 1 s by default for a field device.
@@ -126,6 +132,7 @@ impl Echo {
             last_polled: None,
             pending: false,
             fresh: None,
+            again: None,
         }
     }
 
@@ -157,7 +164,14 @@ impl Echo {
 
     /// The tag holds `now`: `Some` when that must be sent, which starts a write the caller ends with `sent_ok` or `sent_failed`.
     pub fn due(&mut self, now: Value) -> Option<Value> {
-        if self.pending || Echo::is(&self.last_sent, &now) || Echo::is(&self.last_polled, &now) {
+        self.due_at(now, Instant::now())
+    }
+
+    fn due_at(&mut self, now: Value, at: Instant) -> Option<Value> {
+        let again =
+            (self.again).is_some_and(|(v, t)| same(&v, &now) && at - Instant::from_std(t) < RECENT);
+        let known = Echo::is(&self.last_sent, &now) || Echo::is(&self.last_polled, &now);
+        if self.pending || (known && !again) {
             return None;
         }
         self.pending = true;
@@ -177,6 +191,7 @@ impl Echo {
         // what a poll showed before this write is stale: the tag going back to it must be sent
         self.last_polled = None;
         self.fresh = None;
+        self.again = None;
         self.sent_failed();
     }
 
@@ -203,26 +218,38 @@ impl Out {
 
     /// The local change to send down now, if the tag holds one, as `key` says the wire carries it (a register value, a
     /// float32): the echo rule compares what the device can hold, so a value it cannot hold exactly is sent once, not after
-    /// every poll. A write still queued for the tag has not landed, so the tag is judged once it has. The caller ends the
-    /// write with `echo.sent_ok` (given what `due` returned) or `echo.sent_failed`.
+    /// every poll. A value that was commanded (`Store::command`) is a change even when it was the last one sent or polled. A
+    /// write still queued for the tag has not landed, so the tag is judged once it has. The caller ends the write with
+    /// `echo.sent_ok` (given what `due` returned) or `echo.sent_failed`.
     pub fn due(&mut self, store: &Store, tag: &str, key: impl Fn(Value) -> Value) -> Option<Value> {
-        let (now, queued) = store.value_and_queued(tag)?;
-        self.judge(now, queued, key)
+        let mut local = None;
+        store.update(tag, |now, queued, asked| {
+            local = self.judge(now, queued, asked, key);
+            None
+        });
+        local
     }
 
-    /// `due` for a tag that holds `now` with `queued` waiting. Both must come from one look at the store: a polled value that
-    /// lands between two looks leaves the old value with nothing queued, which reads as a local change.
+    /// `due` for a tag that holds `now` with `queued` waiting, `asked` commanded and not dealt with. All must come from one look
+    /// at the store: a polled value that lands between two looks leaves the old value with nothing queued, which reads as a
+    /// local change.
     fn judge(
         &mut self,
         now: Value,
         queued: Option<Value>,
+        asked: &mut Option<Asked>,
         key: impl Fn(Value) -> Value,
     ) -> Option<Value> {
         if queued.is_some() {
             return None;
         }
         self.wrote = None; // what this session queued has landed: a queued value from now on is somebody else's
-        self.echo.due(key(now))
+        let now = key(now);
+        // a command that comes while a write is under way waits for its end; one that logic overrode is not the tag's value
+        if let Some((v, t)) = asked.take_if(|_| !self.echo.pending) {
+            self.echo.again = Some((key(v), t)).filter(|(v, _)| same(v, &now));
+        }
+        self.echo.due(now)
     }
 
     /// A poll read `v` for this output; `wire` is that value as the wire carried it. A local change wins: one that has
@@ -237,9 +264,11 @@ impl Out {
         key: impl Fn(Value) -> Value,
     ) -> Option<Value> {
         let mut local = None;
-        store.update(tag, |now, queued| {
-            local = self.judge(now, queued, &key);
-            let theirs = queued.is_some_and(|q| !self.wrote.is_some_and(|w| same(&w, &q)));
+        store.update(tag, |now, queued, asked| {
+            local = self.judge(now, queued, asked, &key);
+            let is = |slot: Option<Value>, q: &Value| slot.is_some_and(|s| same(&s, q));
+            let theirs =
+                queued.is_some_and(|q| is(asked.map(|(v, _)| v), &q) || !is(self.wrote, &q));
             if local.is_some() || theirs || !self.echo.polled(wire) {
                 return None;
             }
@@ -337,7 +366,7 @@ impl Points for TagPoints {
             (Some(true), Some(kind)) => {
                 let kind = format!("{kind:?}").to_lowercase();
                 self.store
-                    .write(tag, v)
+                    .command(tag, v)
                     .map_err(|_| format!("the tag is {kind}"))
             }
             (Some(false), _) => Err("the point is an input".into()),
@@ -808,6 +837,105 @@ mod tests {
         );
         assert_eq!(s.queued("in"), None);
         assert!(p.write("nope", Analog(1.0)).await.is_err());
+    }
+
+    /// A store and an `Out` whose tag `t` was commanded on; that went down and was answered.
+    fn closed() -> (Store, Out) {
+        let s = store(&[("t", Binary(false))]);
+        let mut o = Out::new(Binary(false));
+        s.command("t", Binary(true)).unwrap();
+        s.apply_internal();
+        assert_eq!(o.due(&s, "t", same_value), Some(Binary(true)));
+        o.echo.sent_ok(Binary(true));
+        assert_eq!(o.due(&s, "t", same_value), None, "a command goes once");
+        (s, o)
+    }
+
+    #[test]
+    fn a_repeated_command_is_due_whatever_was_sent_or_polled_and_a_repeated_write_is_not() {
+        let (s, mut o) = closed();
+        s.write("t", Binary(true)).unwrap(); // logic
+        s.apply_internal();
+        assert_eq!(o.due(&s, "t", same_value), None);
+        s.command("t", Binary(true)).unwrap();
+        assert_eq!(o.due(&s, "t", same_value), None, "not landed");
+        s.apply_internal();
+        assert_eq!(o.due(&s, "t", same_value), Some(Binary(true)));
+        o.echo.sent_failed();
+        assert_eq!(
+            o.due(&s, "t", same_value),
+            Some(Binary(true)),
+            "no answer: due again"
+        );
+        o.echo.sent_ok(Binary(true));
+        assert_eq!(o.due(&s, "t", same_value), None);
+        // the last poll showed it on: the device may have moved since
+        assert!(o.echo.polled(Binary(true)));
+        s.command("t", Binary(true)).unwrap();
+        s.apply_internal();
+        assert_eq!(o.due(&s, "t", same_value), Some(Binary(true)));
+    }
+
+    #[test]
+    fn a_command_during_a_write_waits_for_its_end() {
+        let (s, mut o) = closed();
+        for _ in 0..2 {
+            s.command("t", Binary(true)).unwrap();
+            s.apply_internal();
+            o.due(&s, "t", same_value);
+        }
+        assert_eq!(o.due(&s, "t", same_value), None, "one is under way");
+        o.echo.sent_ok(Binary(true));
+        assert_eq!(o.due(&s, "t", same_value), Some(Binary(true)));
+    }
+
+    #[test]
+    fn a_repeated_command_nobody_could_send_in_time_is_not_sent_late() {
+        let on = Binary(true);
+        let (s, mut o) = closed();
+        s.command("t", on).unwrap();
+        s.apply_internal();
+        assert_eq!(o.due(&s, "t", same_value), Some(on));
+        o.echo.sent_failed(); // the link is gone
+        let given = Instant::from_std(o.echo.again.unwrap().1);
+        let last = given + RECENT - Duration::from_millis(1);
+        assert_eq!(o.echo.due_at(on, last), Some(on), "tried again");
+        o.echo.sent_failed();
+        assert_eq!(o.echo.due_at(on, given + RECENT), None);
+        // a change is due however late
+        assert_eq!(
+            o.echo.due_at(Binary(false), given + RECENT),
+            Some(Binary(false))
+        );
+    }
+
+    #[test]
+    fn a_command_that_logic_overrode_sends_nothing() {
+        let (s, mut o) = closed();
+        s.command("t", Binary(false)).unwrap();
+        s.write("t", Binary(true)).unwrap(); // an interlock, in the same cycle
+        s.apply_internal();
+        assert_eq!(o.due(&s, "t", same_value), None);
+        // nor later, when the device itself goes to that value
+        let off = Binary(false);
+        o.echo.fresh = None;
+        assert_eq!(o.polled(&s, "t", off, off, same_value), None);
+        s.apply_internal();
+        assert_eq!(s.get("t"), Some(off));
+        assert_eq!(o.due(&s, "t", same_value), None);
+    }
+
+    #[test]
+    fn a_poll_does_not_replace_a_queued_command_equal_to_the_value_polled_before() {
+        let s = store(&[("t", Binary(false))]);
+        let mut o = Out::new(Binary(false));
+        let (on, off) = (Binary(true), Binary(false));
+        assert_eq!(o.polled(&s, "t", on, on, same_value), None);
+        s.command("t", on).unwrap();
+        assert_eq!(o.polled(&s, "t", off, off, same_value), None);
+        assert_eq!(s.queued("t"), Some(on));
+        s.apply_internal();
+        assert_eq!(o.due(&s, "t", same_value), Some(on));
     }
 
     fn same_value(v: Value) -> Value {

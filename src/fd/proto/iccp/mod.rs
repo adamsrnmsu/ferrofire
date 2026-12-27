@@ -602,7 +602,7 @@ impl Device {
         let obj = self.objects.get(o).ok_or(NON_EXISTENT)?;
         let datum = obj.decode(v)?;
         self.store
-            .write(&obj.tag, datum)
+            .command(&obj.tag, datum)
             .map_err(|_| TEMP_UNAVAILABLE)?;
         let who = self.peer_of(id).map_or("?", |p| p.name.as_str());
         self.log.log(

@@ -297,7 +297,7 @@ impl Session {
         let read = |t: &str| self.ctx.store.get(t);
         let r = self.ctx.slave.on_asdu(asdu::decode(asdu), &read);
         for (tag, v) in r.writes {
-            let _ = self.ctx.store.write(&tag, v);
+            let _ = self.ctx.store.command(&tag, v);
         }
         for (level, event, msg) in r.log {
             self.ctx.log.log(level, event, msg);
