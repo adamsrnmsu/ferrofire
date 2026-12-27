@@ -1015,7 +1015,7 @@ impl Session {
                 "modbus-client: tag `{}` is {v:?}, which a register cannot hold: not sent",
                 p.tag
             );
-            self.settle(p, Some(v));
+            self.refused(p, v);
             return true;
         };
         let req = match p.wide {
@@ -1030,7 +1030,7 @@ impl Session {
                     "modbus-client: write of tag `{}` refused with exception {code}",
                     p.tag
                 );
-                self.settle(p, Some(v));
+                self.refused(p, v);
             }
             Err(Fail::Link) => {
                 self.settle(p, None);
@@ -1047,6 +1047,13 @@ impl Session {
                 Some(v) => out.echo.sent_ok(v),
                 None => out.echo.sent_failed(),
             }
+        }
+    }
+
+    /// The device did not take `v` for `p`: it is not sent again, and the next poll counts.
+    fn refused(&mut self, p: &Point, v: Value) {
+        if let Some(out) = self.outs.get_mut(&p.tag) {
+            out.echo.put_ok(v);
         }
     }
 
@@ -1182,7 +1189,7 @@ impl Session {
                     "modbus-client: write of {} points from {start} refused with exception {code}",
                     points.len()
                 );
-                points.iter().for_each(|(p, v)| self.settle(p, Some(*v)));
+                points.iter().for_each(|(p, v)| self.refused(p, *v));
             }
             Err(Fail::Link) => return false,
         }

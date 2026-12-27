@@ -1210,15 +1210,16 @@ impl Session {
             true => Ok(false),
             false => self.command(wire, seq, &c).await,
         };
-        if matches!(sent, Ok(false)) {
-            tracing::warn!(
-                "dnp3-client: {}: tag `{tag}` = {v:?} was not taken by the outstation",
-                self.name
-            );
-        }
         if let Some(out) = self.fep.as_mut().and_then(|f| f.outs.get_mut(tag)) {
             match sent {
-                Ok(_) => out.echo.sent_ok(v),
+                Ok(true) => out.echo.sent_ok(v),
+                Ok(false) => {
+                    tracing::warn!(
+                        "dnp3-client: {}: tag `{tag}` = {v:?} was not taken by the outstation",
+                        self.name
+                    );
+                    out.echo.put_ok(v);
+                }
                 Err(Lost) => out.echo.sent_failed(),
             }
         }
