@@ -427,41 +427,131 @@ impl Clocked {
     }
 }
 
-/// `b` guards the call and `a` is `IN`: on the called scans the timer gives what the clock gives, and between them it holds.
-#[test]
-fn a_skipped_timer_holds_and_the_gap_counts() {
+/// Runs `body`, which calls `f`, on random inputs next to the clocked timer. `calls` gives the `IN` and
+/// the PT in ms of each call one scan makes, in order, from `a`, `b` and `w` (0 to 2).
+fn against_the_clock(body: &str, calls: impl Fn(bool, bool, i32) -> Vec<(bool, i32)>) {
     for kind in ["TON", "TOF", "TP"] {
-        let body = "IF b THEN f(IN := a, PT := T#70ms); END_IF; x := f.Q;";
-        let mut model = load(&st(&format!("  f : {kind};"), body));
+        let mut model = load(&st(&format!("  f : {kind};"), &format!("{body} x := f.Q;")));
         let mut clock = Clocked::default();
-        let (mut seed, mut a, mut b, mut late) = (1u32, false, false, 0);
+        let (mut seed, mut a, mut b, mut w, mut late) = (1u32, false, false, 0, 0);
         for k in 0..5000 {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
             let r = seed >> 16;
             a ^= r % 7 == 0;
             b ^= (r >> 5) % 3 == 0;
+            w = if (r >> 9) % 4 == 0 {
+                (r >> 11) as i32 % 3
+            } else {
+                w
+            };
             set(&mut model, "a", a);
             set(&mut model, "b", b);
+            let bad = model.apply_writes(&[("w".into(), Value::Analog(w.into()))]);
+            assert!(bad.is_empty());
             step(&mut model);
             let before = clock.q;
-            if b {
-                clock.call(kind, a, 70, k * 10);
+            for (input, pt) in calls(a, b, w) {
+                clock.call(kind, input, pt, k * 10);
             }
             late += i32::from(before != clock.q);
             let q = f64::from(u8::from(clock.q));
-            assert_eq!(member(&model, "f.q"), q, "{kind} Q, scan {k}");
-            assert_eq!(var(&model, "x"), q, "{kind} Q read, scan {k}");
+            assert_eq!(member(&model, "f.q"), q, "{kind} Q, scan {k}: {body}");
+            assert_eq!(var(&model, "x"), q, "{kind} Q read, scan {k}: {body}");
             // a pulse that ends with IN off shows PT for that one scan
             if kind != "TP" || clock.state != 0 {
                 let et = member(&model, "f.et");
                 assert!(
                     (et - f64::from(clock.et)).abs() < 1e-6,
-                    "{kind} ET {et}, scan {k}"
+                    "{kind} ET {et}, scan {k}: {body}"
                 );
             }
         }
-        assert!(late > 100, "{kind}: Q changed only {late} times");
+        assert!(late > 100, "{kind}: Q changed only {late} times: {body}");
     }
+}
+
+/// On the called scans the timer gives what the clock gives, and between them it holds.
+#[test]
+fn a_skipped_timer_holds_and_the_gap_counts() {
+    let body = "IF b THEN f(IN := a, PT := T#70ms); END_IF;";
+    against_the_clock(body, |a, b, _| if b { vec![(a, 70)] } else { vec![] });
+}
+
+#[test]
+fn a_timer_called_in_several_places_counts_each_scan_once() {
+    against_the_clock(
+        "IF b THEN f(IN := a, PT := T#70ms); ELSE f(IN := a, PT := T#70ms); END_IF;",
+        |a, _, _| vec![(a, 70)],
+    );
+    against_the_clock(
+        "CASE w OF 1: f(IN := a, PT := T#70ms); 2: f(IN := a OR b, PT := T#70ms); END_CASE;",
+        |a, b, w| [vec![], vec![(a, 70)], vec![(a || b, 70)]][w as usize].clone(),
+    );
+    // both calls may run in one scan, in order
+    against_the_clock(
+        "f(IN := a, PT := T#70ms); IF w = 2 THEN f(IN := a AND b, PT := T#70ms); END_IF;",
+        |a, b, w| {
+            if w == 2 {
+                vec![(a, 70), (a && b, 70)]
+            } else {
+                vec![(a, 70)]
+            }
+        },
+    );
+    against_the_clock(
+        "IF w > 0 THEN f(IN := a, PT := T#70ms); END_IF; IF w < 2 THEN f(IN := a, PT := T#70ms); END_IF;",
+        |a, _, w| if w == 1 { vec![(a, 70), (a, 70)] } else { vec![(a, 70)] },
+    );
+}
+
+#[test]
+fn counters_triggers_and_latches_called_in_several_places_go_on_from_the_last_call() {
+    let body = "IF b THEN
+c1(CU := a, PV := 9); c2(CD := a, PV := 5, LD := FALSE); up(CLK := a); down(CLK := a); s(S1 := a, R := FALSE); z(S := a, R1 := FALSE);
+ELSE
+c1(CU := NOT a, PV := 9); c2(CD := FALSE, PV := 5, LD := a); up(CLK := NOT a); down(CLK := NOT a); s(S1 := FALSE, R := a); z(S := FALSE, R1 := a);
+END_IF;
+IF w = 1 THEN c1(CU := FALSE, PV := 9); c1(CU := TRUE, PV := 9); END_IF;";
+    let more = "  c1 : CTU; c2 : CTD; up : R_TRIG; down : F_TRIG; s : SR; z : RS;";
+    let mut model = load(&st(more, body));
+    let names = ["c1.cv", "c2.cv", "up.q", "down.q", "s.q1", "z.q1"];
+    let expect = [
+        // (a, b, w), then the members after the scan
+        ((true, false, 0), [0, 5, 0, 0, 0, 0]),
+        ((true, true, 0), [1, 4, 1, 0, 1, 1]),
+        // the count input stays on from one branch to the other: no edge
+        ((false, false, 0), [1, 4, 0, 0, 1, 1]),
+        ((false, true, 0), [1, 4, 0, 1, 1, 1]),
+        ((true, true, 0), [2, 3, 1, 0, 1, 1]),
+        ((true, false, 0), [2, 5, 0, 1, 0, 0]),
+        // three calls in one scan, two of them with an edge
+        ((false, false, 1), [4, 5, 1, 0, 0, 0]),
+    ];
+    for (i, ((a, b, w), want)) in expect.into_iter().enumerate() {
+        set(&mut model, "a", a);
+        set(&mut model, "b", b);
+        let bad = model.apply_writes(&[("w".into(), Value::Analog(f64::from(w)))]);
+        assert!(bad.is_empty());
+        step(&mut model);
+        let got: Vec<i32> = names.iter().map(|n| member(&model, n) as i32).collect();
+        assert_eq!(got, want, "scan {i}");
+    }
+}
+
+/// A timer that is done stays done, and keeps its ET, when a later call gives a longer PT.
+#[test]
+fn a_timer_with_another_preset_in_each_branch_goes_as_the_clock() {
+    against_the_clock(
+        "IF b THEN f(IN := a, PT := T#30ms); ELSE f(IN := a, PT := T#80ms); END_IF;",
+        |a, b, _| vec![(a, if b { 30 } else { 80 })],
+    );
+    against_the_clock(
+        "CASE w OF 1: f(IN := a, PT := T#50ms); 2: f(IN := a, PT := T#20ms); f(IN := a, PT := T#90ms); END_CASE;",
+        |a, _, w| [vec![], vec![(a, 50)], vec![(a, 20), (a, 90)]][w as usize].clone(),
+    );
+    against_the_clock("d := T#20ms * (w + 1); f(IN := a, PT := d);", |a, _, w| {
+        vec![(a, 20 * (w + 1))]
+    });
 }
 
 #[test]
@@ -527,6 +617,25 @@ END_IF;";
         let got: Vec<i32> = names.iter().map(|n| member(&model, n) as i32).collect();
         assert_eq!(got, want, "scan {i}");
     }
+}
+
+#[test]
+fn a_counter_above_the_limit_of_another_branch_keeps_its_count() {
+    let body = "IF b THEN c(CU := a, PV := 2); ELSE c(CU := a, PV := 5); END_IF; x := c.Q;";
+    let mut model = load(&st("  c : CTU;", body));
+    let mut count = |b: bool, pulses: usize| {
+        set(&mut model, "b", b);
+        for _ in 0..pulses {
+            for a in [true, false] {
+                set(&mut model, "a", a);
+                step(&mut model);
+            }
+        }
+        (member(&model, "c.cv"), var(&model, "x"))
+    };
+    assert_eq!(count(false, 4), (4.0, 0.0));
+    assert_eq!(count(true, 1), (4.0, 1.0));
+    assert_eq!(count(false, 3), (5.0, 1.0));
 }
 
 #[test]
@@ -614,6 +723,42 @@ fn online_edit_keeps_blocks_and_a_new_trigger_does_not_pulse() {
         1.0,
         "the old trigger pulsed again"
     );
+}
+
+/// A trigger with a call in each branch: `n` counts its pulses.
+#[test]
+fn online_edit_of_a_trigger_called_in_two_branches() {
+    let decls = format!("{A}\n  x : BOOL;\n  t : R_TRIG;");
+    let two =
+        "IF x THEN t(CLK := NOT a); ELSE t(CLK := a); END_IF; IF t.Q THEN n := n + 1; END_IF;";
+    let flipped =
+        "IF NOT x THEN t(CLK := a); ELSE t(CLK := NOT a); END_IF; IF t.Q THEN n := n + 1; END_IF;";
+    // a new trigger starts from the CLK of the branch that runs, first or last
+    for body in [two, flipped] {
+        let mut before = run_of(&text(&format!("{A}\n  x : BOOL;"), "m := 1;"));
+        set(&mut before, "a", true);
+        step(&mut before);
+        let mut after = run_of(&text(&decls, body));
+        after.adopt(&mut before).unwrap();
+        step(&mut after);
+        step(&mut after);
+        assert_eq!(
+            peek(&after, "plc1.v.n"),
+            0.0,
+            "a new trigger pulsed: {body}"
+        );
+    }
+    // one that was there keeps the CLK of its last call
+    for (a, body) in [(true, two), (false, two), (true, flipped), (false, flipped)] {
+        let mut before = run_of(&text(&decls, two));
+        set(&mut before, "a", a);
+        step(&mut before);
+        let mut after = run_of(&text(&decls, body));
+        after.adopt(&mut before).unwrap();
+        set(&mut after, "a", true);
+        step(&mut after);
+        assert_eq!(peek(&after, "plc1.v.n"), 1.0, "a = {a}: {body}");
+    }
 }
 
 #[test]
@@ -736,16 +881,6 @@ fn refusals_of_calls_cases_and_loops() {
         "FOR n := 1 TO 2 DO IF x THEN s(S1 := x, R := x); END_IF; END_FOR;",
         30,
         inside,
-    );
-    at(
-        "IF x THEN s(S1 := x, R := x); ELSE s(S1 := x, R := x); END_IF;",
-        36,
-        "`s` is called twice",
-    );
-    at(
-        "s(S1 := x, R := x); s(S1 := x, R := x);",
-        21,
-        "`s` is called twice",
     );
     at("t1(IN := x);", 1, "`t1` needs `PT`");
     at("s(S1 := x);", 1, "`s` needs `R`");

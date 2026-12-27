@@ -1023,6 +1023,15 @@ impl<'a> Scan<'a> {
         }
     }
 
+    /// The count `acc` of a running timer with this scan in it. In ST `st::tick` has already added the scan.
+    fn counted(&self, kind: TimerKind, acc: &str) -> String {
+        match (self.st, kind) {
+            (false, _) => format!("{acc} + 1"),
+            (true, TimerKind::Tp) => acc.to_string(),
+            (true, _) => format!("max({acc}, 1)"),
+        }
+    }
+
     /// A timer box (IEC 61131-3 timers, 3rd ed. 2013, clause 6.6.3.5: unverified), power in `p`, power out `Q`.
     /// Time counts in whole scans (`acc`), so `PT` rounds up to the next scan. The scan where `IN` changes counts 1
     /// but adds no time for TON and TOF (as OpenPLC does): `ET` is `acc - 1` scans in ms there, `acc` for TP.
@@ -1037,16 +1046,17 @@ impl<'a> Scan<'a> {
             Operand::Num(x) => format!("({x:?})"),
             Operand::Var(n) => format!("({})", self.cur[n]),
         };
+        let up = self.counted(t.timer, &acc);
         let (acc_next, q_next, lag) = match t.timer {
             // TON: counts while the input is true and clears when it drops; Q once the count after the edge scan reaches PT
             TimerKind::Ton => (
-                format!("(({p}) ? {acc} + 1 : 0)"),
+                format!("(({p}) ? {up} : 0)"),
                 format!("(({p}) && ACC > 1 && (ACC - 1) * {ms} >= {pt})"),
                 1,
             ),
             // TOF: Q at once; after the input drops it counts (only while Q) and Q clears when the count after the edge scan reaches PT
             TimerKind::Tof => (
-                format!("(({p}) ? 0 : ({q} != 0 ? {acc} + 1 : {acc}))"),
+                format!("(({p}) ? 0 : ({q} != 0 ? {up} : {acc}))"),
                 format!("(({p}) || ({q} != 0 && (ACC <= 1 || (ACC - 1) * {ms} < {pt})))"),
                 1,
             ),
@@ -1054,7 +1064,7 @@ impl<'a> Scan<'a> {
             TimerKind::Tp => {
                 let rise = format!("(({p}) && {} == 0)", m(self, "in"));
                 (
-                    format!("({q} != 0 ? {acc} + 1 : ({rise} ? 0 : (({p}) ? {acc} : 0)))"),
+                    format!("({q} != 0 ? {up} : ({rise} ? 0 : (({p}) ? {acc} : 0)))"),
                     format!("({q} != 0 ? ACC * {ms} < {pt} : ({rise} && {pt} > 0))"),
                     0,
                 )
@@ -1148,7 +1158,7 @@ impl<'a> Scan<'a> {
         let rise = format!("(({p}) && {prev} == 0)");
         let (cv_next, q_next) = match kind {
             CounterKind::Ctu => (
-                format!("({flag} ? 0 : ({rise} ? min({cv} + 1, {pv}) : {cv}))"),
+                format!("({flag} ? 0 : ({rise} && {cv} < {pv} ? {cv} + 1 : {cv}))"),
                 format!("CV >= {pv}"),
             ),
             CounterKind::Ctd => (

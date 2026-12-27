@@ -541,7 +541,6 @@ struct Parser<'a> {
     vars: Vec<Var>,
     inst: Vec<(String, Fb)>,
     taken: HashSet<String>,
-    called: HashSet<String>,
     /// The control variables of the `FOR` loops around this point.
     loops: Vec<String>,
 }
@@ -574,7 +573,6 @@ impl<'a> Parser<'a> {
             vars: vec![],
             inst: vec![],
             taken: HashSet::new(),
-            called: HashSet::new(),
             loops: vec![],
         };
         p.advance();
@@ -911,9 +909,6 @@ impl<'a> Parser<'a> {
         };
         if !self.loops.is_empty() {
             return self.err_at(at, "call a function block outside FOR");
-        }
-        if !self.called.insert(inst.clone()) {
-            return self.err_at(at, format!("`{inst}` is called twice"));
         }
         let args = self.arguments(fb)?;
         let need = &fb.inputs()[..fb.required()];
@@ -1564,44 +1559,51 @@ fn operand(c: &Call, name: &str) -> Operand {
     }
 }
 
-/// One function block call while the guard `p` is true. On a scan that skips it every member holds, but the time of a
-/// running timer goes on, so the gap counts at the next call. matiec does the same: its timers read a clock.
+/// One function block call while the guard `p` is true; on a scan that skips it every member holds.
 fn guarded(s: &mut Scan, c: &Call, p: &str) {
-    if p == "1" {
-        return call(s, c);
-    }
     let old: Vec<(String, String)> = (c.fb.states().iter())
         .map(|k| format!("{}.{k}", c.inst))
         .map(|key| (key.clone(), s.cur[&key].clone()))
         .collect();
-    let skipped = |i: usize| match (c.fb, i) {
-        // the count of a running timer: `acc`, then `q`, are its first members
-        (Fb::Ton, 0) => format!("{0} + ({0} > 0)", old[0].1),
-        (Fb::Tof, 0) => format!("{0} + ({0} > 0 && {1} != 0)", old[0].1, old[1].1),
-        (Fb::Tp, 0) => format!("{} + ({} != 0)", old[0].1, old[1].1),
-        _ => old[i].1.clone(),
-    };
-    call(s, c);
-    for (i, (key, _)) in old.iter().enumerate() {
-        let e = format!("({p} ? {} : {})", s.cur[key], skipped(i));
-        let sym = s.emit(key, e);
-        s.cur.insert(key.clone(), sym);
+    call(s, c, p);
+    if p == "1" {
+        return;
+    }
+    for (key, held) in old {
+        let e = format!("({p} ? {} : {held})", s.cur[&key]);
+        let sym = s.emit(&key, e);
+        s.cur.insert(key, sym);
     }
 }
 
-/// One function block call, solved on every scan.
-fn call(s: &mut Scan, c: &Call) {
+/// The time of a running timer goes on once per scan, before the statements and however many calls the scan makes, so
+/// the gap between two calls counts. matiec does the same: its timers read a clock.
+fn tick(s: &mut Scan, inst: &str, fb: Fb) {
+    let (acc, q) = (format!("{inst}.acc"), format!("{inst}.q"));
+    let running = match fb {
+        Fb::Ton => format!("{} > 0", s.cur[&acc]),
+        Fb::Tof => format!("{} > 0 && {} != 0", s.cur[&acc], s.cur[&q]),
+        Fb::Tp => format!("{} != 0", s.cur[&q]),
+        _ => return,
+    };
+    let sym = s.emit(&acc, format!("{} + ({running})", s.cur[&acc]));
+    s.cur.insert(acc, sym);
+}
+
+/// One function block call, solved on every scan. `p` is its guard.
+fn call(s: &mut Scan, c: &Call, p: &str) {
     match c.fb {
         Fb::Ton => timer(s, c, TimerKind::Ton),
         Fb::Tof => timer(s, c, TimerKind::Tof),
         Fb::Tp => timer(s, c, TimerKind::Tp),
         Fb::Ctu => counter(s, c, CounterKind::Ctu, ("cu", "r")),
         Fb::Ctd => counter(s, c, CounterKind::Ctd, ("cd", "ld")),
-        Fb::Rtrig | Fb::Ftrig => trigger(s, c),
+        Fb::Rtrig | Fb::Ftrig => trigger(s, c, p),
         Fb::Sr | Fb::Rs => bistable(s, c),
     }
 }
 
+/// A timer that is done stays done and keeps its ET until IN changes, also when this call gives another PT, as in matiec.
 fn timer(s: &mut Scan, c: &Call, kind: TimerKind) {
     let t = Timer {
         timer: kind,
@@ -1609,7 +1611,24 @@ fn timer(s: &mut Scan, c: &Call, kind: TimerKind) {
         preset_ms: operand(c, "pt"),
     };
     let power = input(s, c, "in");
+    let (q, et) = (format!("{}.q", c.inst), format!("{}.et", c.inst));
+    let (was, held) = (s.cur[&q].clone(), s.cur[&et].clone());
+    let done = match kind {
+        TimerKind::Ton => format!("({power} != 0 && {was} != 0)"),
+        TimerKind::Tof => format!("({power} == 0 && {was} == 0)"),
+        TimerKind::Tp => {
+            let last = &s.cur[&format!("{}.in", c.inst)];
+            format!("({power} != 0 && {was} == 0 && {last} != 0)")
+        }
+    };
+    let done = temp(s, done);
     s.timer(&t, &power);
+    if kind == TimerKind::Ton {
+        let on = s.emit(&q, format!("({done} != 0 || {} != 0)", s.cur[&q]));
+        s.cur.insert(q, on);
+    }
+    let kept = s.emit(&et, format!("({done} != 0 ? {held} : {})", s.cur[&et]));
+    s.cur.insert(et, kept);
 }
 
 fn counter(s: &mut Scan, c: &Call, kind: CounterKind, (count, reset): (&str, &str)) {
@@ -1621,16 +1640,24 @@ fn counter(s: &mut Scan, c: &Call, kind: CounterKind, (count, reset): (&str, &st
 }
 
 /// R_TRIG and F_TRIG compare CLK with its value at the previous scan (0 at start), as ladder `P` and `N` contacts do.
-/// The `EdgeMem` lets an online edit start a new instance from CLK, so it does not pulse.
-fn trigger(s: &mut Scan, c: &Call) {
+/// The `EdgeMem`, one per instance, lets an online edit start a new instance from the CLK of its last call, so it does not
+/// pulse.
+fn trigger(s: &mut Scan, c: &Call, p: &str) {
     let i = &c.inst;
     let clk = input(s, c, "clk");
     let held = s.cur[&format!("{i}.clk")].clone();
-    s.doc.edges.push(EdgeMem {
-        held: held.clone(),
-        var: clk.clone(),
-        key: format!("{}.st.{:?}.{i}", s.id, c.fb),
-    });
+    let key = format!("{}.st.{:?}.{i}", s.id, c.fb);
+    match s.doc.edges.iter().position(|e| e.key == key) {
+        Some(at) => {
+            let e = format!("({p} ? {clk} : {})", s.doc.edges[at].var);
+            s.doc.edges[at].var = temp(s, e);
+        }
+        None => s.doc.edges.push(EdgeMem {
+            held: held.clone(),
+            var: clk.clone(),
+            key,
+        }),
+    }
     let fired = match c.fb {
         Fb::Rtrig => format!("({clk} != 0 && {held} == 0)"),
         _ => format!("({clk} == 0 && {held} != 0)"),
@@ -1663,6 +1690,7 @@ pub(super) fn lower(s: &mut Scan, src: &str, at: &str) -> R<()> {
     let unit = parse(src).map_err(|e| format!("{at}: {e}"))?;
     for (i, fb) in &unit.inst {
         s.register(i, fb.states(), &format!("{fb:?}"));
+        tick(s, i, *fb);
     }
     statements(s, &unit.body, "1")
 }
