@@ -460,7 +460,7 @@ test("the OPC UA gateway shows its tags, live values and RTU edge, syncs, and an
   await page.getByRole("button", { name: "Run test" }).click();
   await expect(page.getByLabel("Test summary")).toContainText("2 of 2 checks passed.");
   await page.getByRole("tab", { name: "Node" }).click();
-  // a real OPC UA client write. A write of the value a tag holds gets no ledger entry (Store::put), and earlier tests leave
+  // a real OPC UA client write. A write of the value a tag holds is a repeat and starts no watch (Store::put), and earlier tests leave
   // start true: 0, then 1, so one is real. The motor stops between them (after the 0, which e2e-fd passes on), so the 1
   // starts it
   expect(opcWrite("e2e-fd.start", 0)).toContain("Good");

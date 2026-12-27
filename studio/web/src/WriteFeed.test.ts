@@ -34,6 +34,25 @@ describe("WriteFeed", () => {
     expect(badge(0).textContent).toBe("queued");
     expect(badge(1).textContent).toBe("acked");
   });
+  it("shows a run of repeated commands as one row with its count", async () => {
+    const rep = (seq: number, count: number, n = seq) => ({ ...wr(seq, "acked"), n, first: 2, count });
+    const play = (s: RangeState, ...evs: ReturnType<typeof wr>[]) => evs.reduce((t, ev) => rangeReducer(t, { type: "event", ev }), s);
+    let s = play(rangeInitial, wr(1, "acked"), rep(2, 1), { ...rep(3, 1), host: "rtu-2" }, { ...rep(4, 1), tag: "fan.cmd" }, rep(5, 3));
+    expect(s.writes.map((w) => [w.host, w.tag, w.seq])).toEqual([["rtu-1", "pump.cmd", 5], ["rtu-1", "fan.cmd", 4], ["rtu-2", "pump.cmd", 3], ["rtu-1", "pump.cmd", 1]]);
+    // a replay that is older than the live stream does not bring the old row back
+    s = rangeReducer(s, { type: "replay", replay: { events: [rep(2, 1)], values: {}, last: 2 } });
+    expect(s.writes.map((w) => w.seq)).toEqual([5, 4, 3, 1]);
+    await draw(createElement(WriteFeed, { writes: s.writes, onFocus: () => {} }));
+    const text = [...host.querySelectorAll("li")].map((l) => l.textContent);
+    expect(text[0]).toContain("repeat 3");
+    expect(text[3]).not.toContain("repeat");
+  });
+  it("keeps the real writes when a client repeats many tags in a loop", () => {
+    let s = rangeReducer(rangeInitial, { type: "event", ev: wr(1, "acked") });
+    for (let i = 2; i < 500; i++) s = rangeReducer(s, { type: "event", ev: { ...wr(i, "acked"), tag: `t${i}`, first: i, count: 1 } });
+    expect(s.writes).toHaveLength(51);
+    expect([s.writes[0]!.seq, s.writes[50]!.seq]).toEqual([499, 1]);
+  });
   it("shows host, origin, tag, value and a live region", async () => {
     await draw(createElement(WriteFeed, { writes: [row()], onFocus: () => {} }));
     const t = host.textContent!;

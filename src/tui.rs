@@ -327,7 +327,19 @@ impl App {
                 .ledger
                 .get(&r.seq)
                 .is_none_or(|old| old.state != "acked");
-        if first_ack {
+        let run = r.repeat.map(|(first, _)| first);
+        if run.is_some() {
+            self.ledger
+                .retain(|_, old| old.repeat.map(|(first, _)| first) != run);
+            // a client that repeats many tags in a loop must not grow the map for ever
+            let mut repeats = self.ledger.values().filter(|o| o.repeat.is_some());
+            if let (Some(oldest), true) = (repeats.next().map(|o| o.seq), repeats.count() >= 63) {
+                self.ledger.remove(&oldest);
+            }
+        }
+        // a client that repeats a command in a loop gets one watch at a time
+        let watched = |w: &Watch| w.tag == r.tag && w.until >= self.clock;
+        if first_ack && !(run.is_some() && self.watches.iter().any(watched)) {
             let base = self
                 .table
                 .rows(self.clock)
@@ -484,6 +496,11 @@ impl App {
         false
     }
 
+    /// How many writes the history holds.
+    pub fn writes_kept(&self) -> usize {
+        self.ledger.len()
+    }
+
     /// The ledger marker of each tag: the state of its newest write.
     fn marks(&self) -> BTreeMap<&str, &'static str> {
         let newest = self
@@ -500,7 +517,12 @@ impl App {
                 true => String::new(),
                 false => format!(" ({})", r.reason),
             };
-            format!("#{} {} {}={} {}{why}", r.seq, r.by, r.tag, r.value, r.state)
+            let again = r.repeat.map(|(_, n)| format!(" repeat {n}"));
+            let again = again.unwrap_or_default();
+            format!(
+                "#{} {} {}={} {}{why}{again}",
+                r.seq, r.by, r.tag, r.value, r.state
+            )
         });
         let all: Vec<String> = writes.chain(self.effects.iter().cloned()).collect();
         all[all.len().saturating_sub(usize::from(LOG_ROWS) - 2)..].join("\n")

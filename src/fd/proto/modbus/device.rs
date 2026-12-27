@@ -644,15 +644,17 @@ mod tests {
             .store
             .log_since(0)
             .into_iter()
-            .map(|e| (e.tag, e.via, e.value))
+            .map(|e| (e.tag, e.via, e.value, e.repeat.is_some()))
             .collect();
-        let want = |t: &str, v| (t.to_string(), "modbus", v);
+        let want = |t: &str, v| (t.to_string(), "modbus", v, false);
         assert_eq!(
             got,
             [
                 want("c3", Value::Binary(true)),
                 want("h1", Value::Analog(rig.dev.holding[&1].range.unscale(1000))),
                 want("c0", Value::Binary(true)),
+                // the coil was off already
+                ("c1".to_string(), "modbus", Value::Binary(false), true),
                 want("h0", Value::Analog(rig.dev.holding[&0].range.unscale(0x10))),
             ]
         );

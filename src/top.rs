@@ -427,6 +427,8 @@ pub struct LedgerRow {
     pub state: String,
     pub reason: String,
     pub by: String,
+    /// `(first, count)` of a run of commands for the value the tag already held: the row replaces the one with the same `first`.
+    pub repeat: Option<(u64, u64)>,
 }
 
 /// The ledger entries above `since` (`LOG=<since>`).
@@ -449,6 +451,7 @@ pub fn fd_log(req: &mut dyn Requester, since: u64) -> Result<Vec<LedgerRow>, Str
                 state: text(r, "state"),
                 reason: text(r, "reason"),
                 by: text(r, "by"),
+                repeat: r["first"].as_u64().zip(r["count"].as_u64()),
             })
         })
         .collect())

@@ -130,6 +130,12 @@ pub enum RangeEvent {
         state: String,
         #[serde(skip_serializing_if = "String::is_empty")]
         reason: String,
+        /// Only for a command that repeats the value the tag held: the `seq` of the first one of the run, and how many there
+        /// were. The event replaces the one of the same host, tag and `first`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        first: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        count: Option<u64>,
     },
     /// A tag that moved after the write `write_seq` of `host` (observed change, not proof of cause).
     Moved {
@@ -147,6 +153,34 @@ pub enum RangeEvent {
     },
     /// A client fell behind: it must load the range again.
     Resync,
+}
+
+impl RangeEvent {
+    /// What a repeated command shares with the event it replaces.
+    fn run(&self) -> Option<(&str, &str, u64)> {
+        match self {
+            RangeEvent::Write {
+                host, tag, first, ..
+            } => Some((host, tag, (*first)?)),
+            _ => None,
+        }
+    }
+}
+
+/// Before a repeated command goes into the log: the event it replaces goes, and repeats fill at most a quarter of the log, so
+/// a client that repeats many tags in a loop leaves the other events in it.
+fn make_room(log: &mut VecDeque<Stamped>, run: Option<(&str, &str, u64)>) {
+    if run.is_none() {
+        return;
+    }
+    log.retain(|old| old.ev.run() != run);
+    let repeats = log.iter().filter(|e| e.ev.run().is_some()).count();
+    if repeats >= LOG_CAP / 4 {
+        let oldest = log.iter().position(|e| e.ev.run().is_some());
+        if let Some(i) = oldest {
+            log.remove(i);
+        }
+    }
 }
 
 /// An event with its number. The number grows by one for each event, so `since=<n>` can ask for the rest.
@@ -639,6 +673,7 @@ impl RangeHub {
         l.n += 1;
         let s = Stamped { n: l.n, ev };
         if !matches!(s.ev, RangeEvent::Values { .. }) {
+            make_room(&mut l.log, s.ev.run());
             if l.log.len() == LOG_CAP {
                 l.log.pop_front();
             }
@@ -853,6 +888,8 @@ impl RangeHub {
             value: e["value"].clone(),
             state: state.into(),
             reason: text("reason", 256),
+            first: e["first"].as_u64(),
+            count: e["count"].as_u64(),
         };
         self.emit(l, ev);
         // an acked write with reason `local` took effect on the device only: the provider has nothing to move

@@ -114,10 +114,15 @@ fn entry(e: &Entry) -> Json {
         Value::Binary(b) => json!(b),
         Value::Analog(x) => json!(x), // NaN and infinity become null
     };
-    json!({
+    let mut row = json!({
         "seq": e.seq, "t_ms": e.t_ms, "by": e.by, "via": e.via, "tag": e.tag,
         "value": value, "state": e.state, "reason": e.reason,
-    })
+    });
+    if let Some(r) = e.repeat {
+        row["first"] = json!(r.first);
+        row["count"] = json!(r.count);
+    }
+    row
 }
 
 fn ack(body: Json) -> Vec<u8> {
@@ -353,6 +358,27 @@ mod tests {
             say(&d, "LOG").await,
             "ERR=LOG needs a sequence number, not ''\0"
         );
+    }
+
+    #[tokio::test]
+    async fn a_repeated_write_is_in_the_log_with_its_count() {
+        let d = Device {
+            store: Store::new(Layout {
+                internal: vec![("n".into(), Value::Analog(0.0))],
+                ..Layout::default()
+            }),
+            ..device()
+        };
+        for _ in 0..2 {
+            say(&d, "WRITE=n:0").await;
+        }
+        let log = json_of(&say(&d, "LOG=0").await);
+        assert_eq!(log.as_array().unwrap().len(), 1);
+        assert_eq!((&log[0]["seq"], &log[0]["first"]), (&json!(2), &json!(1)));
+        assert_eq!(log[0]["count"], 2);
+        say(&d, "WRITE=n:1").await;
+        let real = json_of(&say(&d, "LOG=2").await);
+        assert!(real[0].get("count").is_none() && real[0].get("first").is_none());
     }
 
     #[tokio::test]

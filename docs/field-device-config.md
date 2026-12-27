@@ -175,7 +175,10 @@ next scan cycle. Five more verbs exist:
   from a file, as in `ferrofire opc`. The ladder file is not part of it. `provider_ok` is false when the last request to the
   provider got no reply. A device that has nothing to send does not test the provider.
 - `LOG=<seq>` replies `ACK=` and a JSON array of the writes with a number above `seq`. Use `LOG=0` for all of them. The device keeps
-  the last 256 writes and forgets them when it restarts. A write to a device-local tag that already holds the value adds no entry.
+  the last 256 writes and forgets them when it restarts.
+  A write to a device-local tag that already holds the value is a repeat. Repeats of the same tag, value, `by` and `via` in a
+  row share one entry, with the time of the last one. That entry also has `count` (how many) and `first` (the number the
+  first one had). Each repeat gives the entry a new `seq`. Repeats fill at most 64 of the 256 places.
 - `BY=<name>;` in front of any command sets the label of a write. A write with no label has the label `control`. The label is only a
   name. It does not prove who sent the command.
 - `VIA=<client>;` in front of any command sets the `via` of a write. The value `tui` is the only label the port takes. Any other

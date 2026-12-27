@@ -36,6 +36,7 @@ export function WriteFeed({ writes, onFocus, focused }: { writes: WriteRow[]; on
                 {w.tag}
               </button>{" "}
               = <span className="mono">{String(w.value)}</span> <span className={`state pill ${b.ok ? "ok" : ""}`}>{b.text}</span>
+              {w.count !== undefined && <span className="sub"> repeat {w.count}</span>}
               {w.moved.length > 0 && (
                 <div className="moved" title="observed change, not proof of cause">
                   <Card label={label}>
