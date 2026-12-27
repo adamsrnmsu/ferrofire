@@ -231,9 +231,10 @@ def section_f():
         js = load(f"F_inject{inj}_").get(f"F_inject{inj}_n100_p0.1", [])
         if not js:
             continue
-        rj = lambda k: sum(stream(j, "whole")["rejects"][k] for j in js)
+        rj = lambda k: sum(stream(j, "whole")["rejects"].get(k, 0) for j in js)  # "truncated": only in raw files before ww-9o1
+        truncated = rj("truncated") if any("truncated" in stream(j, "whole")["rejects"] for j in js) else "-"
         sent = sum(json.load(open(j["_file"] + ".inject.json"))["sent"] for j in js)
-        rows.append(("injecting 100/s" if inj else "control", len(js), sent, rj("garbage"), rj("wrong_group"), rj("truncated"), rj("stale"),
+        rows.append(("injecting 100/s" if inj else "control", len(js), sent, rj("garbage"), rj("wrong_group"), truncated, rj("stale"),
                      mean_sd((stream(j, "whole")["delivered_per_s"] * 10 for j in js), lambda x: f"{x:.1f}"), stat(js, "whole", "staleness", "p99_us"),
                      worst(js, "whole", "staleness", "max_us"), sum(stream(j, "whole")["datagrams"]["lost"] for j in js)))
     out["inject"] = table(["run", "reps", "bad datagrams sent", "garbage", "wrong group", "truncated", "stale", "complete % (multicast)", "stale p99 ms", "stale max ms (worst rep)", "datagrams lost (seq)"], rows)

@@ -11,6 +11,9 @@ REPS=1 MODELS=S RS=1 DTS=10 DECOUPLED= SECS=5 OUTDIR=target-bench/maxrate/smoke 
 
 Needs `ff-rust:22.04` on the **default** docker daemon; cargo runs with `CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0`; never start it next to another heavy container. Env knobs: top of `run.py`.
 
+`run.py` builds with `--locked`. After a ferrofire release or a dependency change the build stops and says so: run
+`cargo update --workspace` in this folder and commit `Cargo.lock`.
+
 ## Parts
 
 - `gen.py MODEL R DT_MS PUB_MS DIR`: the provider model and R field-device configs of one cell. Models S (15 tags), M (800), L (8 112): every value changes every tick

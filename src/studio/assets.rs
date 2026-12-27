@@ -72,4 +72,12 @@ mod tests {
     fn present_follows_the_embedded_index() {
         assert_eq!(present(), ASSETS.iter().any(|(p, _)| *p == "index.html"));
     }
+
+    /// Cargo reuses the build script output when the crate moves, so it must hold no path of this checkout.
+    #[test]
+    fn embedded_paths_follow_the_crate() {
+        let src = include_str!(concat!(env!("OUT_DIR"), "/assets.rs"));
+        let absolute = format!("include_bytes!(\"{}", env!("CARGO_MANIFEST_DIR"));
+        assert!(!src.contains(&absolute), "{src}");
+    }
 }

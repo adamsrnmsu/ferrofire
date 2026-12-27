@@ -3,9 +3,9 @@ use ferrofire::model::{explain, Model, Value};
 
 const EXP: f64 = 1.852;
 
-/// Hazen-Williams `r`, SI units (the 10.667 is unverified, see docs/studio.md).
+/// Hazen-Williams `r`, SI units (EPANET's 4.727 in SI, see src/model/water.rs).
 fn r(length: f64, d: f64, c: f64) -> f64 {
-    10.667 * length / (c.powf(EXP) * d.powf(4.871))
+    10.666_829_488_930_048 * length / (c.powf(EXP) * d.powf(4.871))
 }
 
 fn yaml(dt: f64, blocks: &[String], wires: &[String]) -> String {

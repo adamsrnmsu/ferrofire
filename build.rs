@@ -31,9 +31,10 @@ fn main() {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
+        // Relative to the crate, not absolute: cargo reuses this output when the crate moves (mutator's worker dirs).
         src.push_str(&format!(
-            "    ({rel:?}, include_bytes!({:?})),\n",
-            p.to_string_lossy()
+            "    ({rel:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), {:?}))),\n",
+            format!("/studio/web/dist/{rel}")
         ));
     }
     src.push_str("];\n");

@@ -12,6 +12,9 @@ make charts                                         # docs/bench/field-device.md
 Needs the images `ff-rust:22.04` and a stock image (`ffc-stock:22.04`, `qa/bench/Dockerfile.stock`, or `ffc-stock-2026.11.03:22.04`, `qa/bench/stock_image.sh`; `STOCK_IMAGE` / `STOCK_VERSION` pick it, files of a non-6.0.0 stock are named `stock-v<version>_...`) on the **default** docker daemon. `run.py` builds ferrofire (in the build volume, `tools/target-volume.sh`) and the harness itself unless `NOBUILD=1`.
 cargo runs with `CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0`; never start it next to another heavy container. Env knobs are listed at the top of `run.py`.
 
+`run.py` builds with `--locked`. After a ferrofire release or a dependency change the build stops and says so: run
+`cargo update --workspace` in this folder and commit `Cargo.lock`.
+
 ## Parts
 
 - `gen.py`: the configs. Per profile (S 15 tags, M 800, L 8112) one `<P>-mb.xml` (modbus-server) and one `<P>-dnp3.xml` (dnp3-server), **the same file for both devices**, plus `<P>.json` (the tag layout the harness reads).

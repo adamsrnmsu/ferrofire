@@ -2209,6 +2209,27 @@ fn a_preset_changed_mid_run_applies_to_the_running_timer() {
     }
 }
 
+/// A timer that is done stays done and keeps its ET when the preset grows; the next change of IN clears it.
+#[test]
+fn a_finished_timer_stays_done_when_its_preset_changes() {
+    for (kind, x_then, done, x_next, next) in [
+        ("TON", 1.0, 1.0, 0.0, (0.0, 0.0)),
+        ("TOF", 0.0, 0.0, 1.0, (1.0, 0.0)),
+        ("TP", 1.0, 0.0, 0.0, (0.0, 0.0)),
+    ] {
+        let mut m = timed(kind, "d");
+        scans(&mut m, &[("x", 1.0), ("d", 1000.0)]);
+        set(&mut m, "x", x_then);
+        (0..5).for_each(|_| step(&mut m));
+        for d in [1000.0, 5000.0, 500.0] {
+            scans(&mut m, &[("d", d)]);
+            assert_eq!((val(&m, "q"), val(&m, "e")), (done, 1000.0), "{kind} {d}");
+        }
+        scans(&mut m, &[("x", x_next)]);
+        assert_eq!((val(&m, "q"), val(&m, "e")), next, "{kind}");
+    }
+}
+
 #[test]
 fn real_and_time_init_show_before_the_first_write() {
     let mut m = solo(

@@ -10,6 +10,7 @@ pub mod fds;
 pub mod modbus;
 pub mod opcua;
 pub mod ports;
+pub mod pty;
 pub mod scpi;
 
 use ferrofire::fd::config::{Opts, Tags};

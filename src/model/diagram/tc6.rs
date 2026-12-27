@@ -70,6 +70,15 @@ const BLOCKS: [Spec; 16] = [
     ("DIV", "EN", &["IN1", "IN2"], "ENO"),
     ("MOVE", "EN", &["IN"], "ENO"),
 ];
+/// The two inputs of a bistable block and the coil each one drives, in the order they are written, so the last one wins:
+/// `RS` is reset dominant, `SR` set dominant.
+type Bistable = [(&'static str, CoilMode); 2];
+const BISTABLES: [(&str, Bistable); 2] = [
+    ("RS", [("S", CoilMode::Set), ("R1", CoilMode::Reset)]),
+    ("SR", [("R", CoilMode::Reset), ("S1", CoilMode::Set)]),
+];
+/// The `localId` part of an element's key: a bistable's two coils use keys above it.
+const ID: i64 = u32::MAX as i64;
 /// Interface groups that hold program variables.
 const GROUPS: [&str; 3] = ["localVars", "inputVars", "outputVars"];
 /// LD body elements the importer knows (`comment` is skipped).
@@ -88,7 +97,10 @@ fn spec(ty: &str) -> Option<&'static Spec> {
 }
 
 fn out_param(ty: &str) -> &'static str {
-    spec(ty).map_or("", |b| b.3)
+    match pick(&BISTABLES, ty) {
+        Some(_) => "Q1",
+        None => spec(ty).map_or("", |b| b.3),
+    }
 }
 
 fn pick<T: Copy>(table: &[(&str, T)], ty: &str) -> Option<T> {
@@ -322,12 +334,11 @@ fn read_var(v: N) -> R<Option<Var>> {
     }))
 }
 
-/// The variable's description (each text run trimmed, runs joined by a space): `<documentation><xhtml>text</xhtml></documentation>` or `<documentation>text</documentation>`.
-/// OpenPLC Editor writes `<documentation><p xmlns=XHTML>` with CDATA, which this reads. Whether it reads our `<xhtml>` form is
-/// unverified.
+/// The variable's description (each text run trimmed, runs joined by a space): `<documentation><p>text</p></documentation>` or `<documentation>text</documentation>`.
+/// OpenPLC Editor writes `<documentation><p xmlns=XHTML>` with CDATA, the element export writes too.
 fn read_desc(v: N) -> Option<String> {
     let d = child(v, "documentation")?;
-    // all descendant text, so `<xhtml><p>a</p><p>b</p></xhtml>` reads "a b"; descriptions are trimmed
+    // all descendant text, so `<p>a</p><p>b</p>` reads "a b"; descriptions are trimmed
     let t = d
         .descendants()
         .filter(|n| n.is_text())
@@ -342,6 +353,8 @@ fn read_desc(v: N) -> Option<String> {
 fn var_type(ty: &str) -> R<VarType> {
     match ty {
         "BOOL" => Ok(VarType::Bool),
+        // a bistable instance is the BOOL its two coils write
+        t if pick(&BISTABLES, t).is_some() => Ok(VarType::Bool),
         "INT" => Ok(VarType::Int),
         "REAL" => Ok(VarType::Real),
         "TIME" => Ok(VarType::Time),
@@ -440,23 +453,86 @@ fn expression<'a>(e: &El<'a>) -> R<&'a str> {
     text_of(e.x, "expression").ok_or_else(|| e.err(format!("{} has no expression", e.tag())))
 }
 
-/// Block id to the variable its `OUT` is written to (the `outVariable` fed by it).
-fn destinations(els: &Els) -> R<BTreeMap<i64, String>> {
-    let mut dest = BTreeMap::new();
+/// What the `outVariable`s of a body stand for.
+#[derive(Default)]
+struct Outs {
+    /// Block id to the variable its `OUT` is written to.
+    dest: BTreeMap<i64, String>,
+    /// The `outVariable`s fed by power: each is a coil.
+    coils: BTreeSet<i64>,
+    /// The `outVariable`s fed by a timer's `ET` or a counter's `CV`: (instance, the move that copies it).
+    copies: Vec<(String, Node)>,
+}
+
+fn outputs(els: &Els) -> R<Outs> {
+    let mut outs = Outs::default();
     for e in els.values().filter(|e| e.tag() == "outVariable") {
         let from = refs(child(e.x, "connectionPointIn"), e.id)?;
-        let blocks = |r: &Ref| els.get(&r.0).filter(|b| b.tag() == "block");
-        if from.is_empty() || !from.iter().all(|r| blocks(r).is_some()) {
-            return Err(e.err("outVariable must be fed by a block"));
-        }
-        let name = destination(e, &from)?;
-        for b in from.iter().filter_map(blocks) {
-            if dest.insert(b.id, name.clone()).is_some() {
-                return Err(b.err(format!("block {} has two outVariables", b.ty())));
-            }
+        if !from.is_empty() && from.iter().all(|r| is_power(els, r)) {
+            outs.coils.insert(e.id);
+        } else if let Some(copy) = member_copy(e, els, &from)? {
+            outs.copies.push(copy);
+        } else {
+            add_dest(e, els, &from, &mut outs.dest)?;
         }
     }
-    Ok(dest)
+    Ok(outs)
+}
+
+/// Whether the link `r` carries power. A math or move block's unnamed output is its `OUT`, the value.
+fn is_power(els: &Els, r: &Ref) -> bool {
+    let Some(src) = els.get(&r.0) else {
+        return false;
+    };
+    let valued = pick(&MATH, src.ty()).is_some() || src.ty() == "MOVE";
+    match (src.tag(), r.1.as_deref()) {
+        ("block", None) => !valued,
+        ("block", Some(f)) => f == out_param(src.ty()),
+        (tag, _) => matches!(tag, "contact" | "coil"),
+    }
+}
+
+/// An `outVariable` fed by `ET` of a timer or `CV` of a counter, as the move that copies it.
+fn member_copy(e: &El, els: &Els, from: &[Ref]) -> R<Option<(String, Node)>> {
+    let [(id, Some(member))] = from else {
+        return Ok(None);
+    };
+    let blocks = els.get(id).filter(|b| b.tag() == "block");
+    let has = |b: &&El| match member.as_str() {
+        "ET" => pick(&TIMERS, b.ty()).is_some(),
+        "CV" => pick(&COUNTERS, b.ty()).is_some(),
+        _ => false,
+    };
+    let Some(b) = blocks.filter(has) else {
+        return Ok(None);
+    };
+    let inst = instance(b)?;
+    let node = Node::Move(Move {
+        from: Operand::Var(format!("{inst}.{member}")),
+        to: target(e)?,
+    });
+    Ok(Some((inst, node)))
+}
+
+fn add_dest(e: &El, els: &Els, from: &[Ref], dest: &mut BTreeMap<i64, String>) -> R<()> {
+    let blocks = |r: &Ref| els.get(&r.0).filter(|b| b.tag() == "block");
+    if from.is_empty() || !from.iter().all(|r| blocks(r).is_some()) {
+        return Err(e.err("outVariable must be fed by a block"));
+    }
+    let name = destination(e, from)?;
+    for b in from.iter().filter_map(blocks) {
+        if dest.insert(b.id, name.clone()).is_some() {
+            return Err(b.err(format!("block {} has two outVariables", b.ty())));
+        }
+    }
+    Ok(())
+}
+
+/// The variable an `outVariable` names.
+fn target(e: &El) -> R<String> {
+    unmodified(e, e.x, false)?;
+    let name = expression(e)?;
+    check_name(name).map_err(|m| e.err(m))
 }
 
 /// The variable an `outVariable` writes; it must take its block's `OUT`, whatever else the block has.
@@ -468,9 +544,7 @@ fn destination(e: &El, from: &[Ref]) -> R<String> {
             )));
         }
     }
-    unmodified(e, e.x, false)?;
-    let name = expression(e)?;
-    check_name(name).map_err(|m| e.err(m))
+    target(e)
 }
 
 /// A power element: what it is in the rung model and where it takes power from.
@@ -480,28 +554,134 @@ struct Pw {
     ord: usize,
 }
 
-fn power_els(els: &Els, dest: &BTreeMap<i64, String>) -> R<BTreeMap<i64, Pw>> {
-    let mut pw = BTreeMap::new();
+/// The power elements by key, and the bistables as (variable, pins).
+type Powered = (BTreeMap<i64, Pw>, Vec<(String, Bistable)>);
+
+fn power_els(els: &Els, outs: &Outs) -> R<Powered> {
+    let (mut pw, mut bistables) = (BTreeMap::new(), vec![]);
     for e in els.values() {
-        let built = match e.tag() {
-            "contact" => contact(e),
-            "coil" => coil(e),
-            "block" => block(e, els, dest),
-            _ => continue,
-        }?;
-        for r in &built.1 {
-            check_src(e, r, els)?;
+        if let Some(pins) = pick(&BISTABLES, e.ty()) {
+            bistables.push((bistable(e, els, pins, &mut pw)?, pins));
+            continue;
         }
-        pw.insert(
-            e.id,
-            Pw {
-                node: built.0,
-                srcs: built.1,
-                ord: e.ord,
-            },
-        );
+        if let Some(p) = power_el(e, els, outs)? {
+            pw.insert(e.id, p);
+        }
     }
-    Ok(pw)
+    Ok((pw, bistables))
+}
+
+/// The element `e` as a power element, `None` when it is not one.
+fn power_el(e: &El, els: &Els, outs: &Outs) -> R<Option<Pw>> {
+    let (node, srcs) = match e.tag() {
+        "contact" => contact(e),
+        "coil" => coil(e),
+        "block" => block(e, els, &outs.dest),
+        "outVariable" if outs.coils.contains(&e.id) => out_coil(e),
+        _ => return Ok(None),
+    }?;
+    srcs.iter().try_for_each(|r| check_src(e, r, els))?;
+    let ord = e.ord;
+    Ok(Some(Pw { node, srcs, ord }))
+}
+
+fn out_coil(e: &El) -> R<(Node, Vec<Ref>)> {
+    let node = Node::Coil(Coil {
+        coil: target(e)?,
+        mode: None,
+    });
+    Ok((node, refs(child(e.x, "connectionPointIn"), e.id)?))
+}
+
+/// An `RS` or `SR` block: a coil per wired input, and at the block itself the contact that its `Q1` feeds from the rail.
+/// Gives the variable, named as the instance.
+fn bistable(e: &El, els: &Els, pins: Bistable, pw: &mut BTreeMap<i64, Pw>) -> R<String> {
+    let var = pins_unmodified(e).and_then(|()| instance(e))?;
+    let rail = rail_above(e, els)?;
+    let ord = e.ord;
+    let node = contact_on(var.clone());
+    let srcs = vec![(rail, None)];
+    pw.insert(e.id, Pw { node, srcs, ord });
+    let list = child(e.x, "inputVariables")
+        .into_iter()
+        .flat_map(|i| i.children());
+    for v in list.filter(|v| v.has_tag_name("variable")) {
+        let p = v.attribute("formalParameter").unwrap_or("");
+        let srcs = refs(child(v, "connectionPointIn"), e.id)?;
+        if p == "EN" {
+            check_en(e, els, &srcs)?;
+            continue;
+        }
+        let (n, mode) = bistable_pin(e, p, pins)?;
+        srcs.iter().try_for_each(|r| feed(e, r, els, rail, pw))?;
+        pw.extend(bistable_coil(e, &var, (n, mode), srcs));
+    }
+    Ok(var)
+}
+
+/// The place of the input `p` in write order, and the coil it drives.
+fn bistable_pin(e: &El, p: &str, pins: Bistable) -> R<(usize, CoilMode)> {
+    let n = pins.iter().position(|x| x.0 == p);
+    let n = n.ok_or_else(|| e.err(format!("block {} has no input `{p}`", e.ty())))?;
+    Ok((n, pins[n].1))
+}
+
+/// The coil of input `n` of a bistable, with its key; none when the input is not wired.
+fn bistable_coil(
+    e: &El,
+    var: &str,
+    (n, mode): (usize, CoilMode),
+    srcs: Vec<Ref>,
+) -> Option<(i64, Pw)> {
+    let node = Node::Coil(Coil {
+        coil: var.into(),
+        mode: Some(mode),
+    });
+    // keys in write order, so two legs of one parallel keep the dominance
+    let key = ((n as i64 + 1) << 32) + e.id;
+    let ord = e.ord;
+    (!srcs.is_empty()).then_some((key, Pw { node, srcs, ord }))
+}
+
+/// The left rail the block's inputs hang from, or the body's only one: what its `Q1` contact takes power from.
+fn rail_above(e: &El, els: &Els) -> R<i64> {
+    let (mut todo, mut seen) = (vec![e.id], BTreeSet::new());
+    while let Some(el) = todo.pop().and_then(|id| els.get(&id)) {
+        if el.tag() == "leftPowerRail" {
+            return Ok(el.id);
+        }
+        let links = el.x.descendants().filter(|c| c.has_tag_name("connection"));
+        let ids = links.filter_map(|c| c.attribute("refLocalId")?.parse::<i64>().ok());
+        todo.extend(ids.filter(|&i| seen.insert(i)));
+    }
+    match left_rails(els)?[..] {
+        [rail] => Ok(rail),
+        _ => Err(e.err(format!(
+            "block {} has no input wired from a left power rail",
+            e.ty()
+        ))),
+    }
+}
+
+fn contact_on(contact: String) -> Node {
+    Node::Contact(Contact {
+        contact,
+        nc: None,
+        edge: None,
+    })
+}
+
+/// A source of a bistable input: a power element, or an `inVariable`, which reads as a contact on the rail.
+fn feed(e: &El, r: &Ref, els: &Els, rail: i64, pw: &mut BTreeMap<i64, Pw>) -> R<()> {
+    let Some(v) = els.get(&r.0).filter(|v| v.tag() == "inVariable") else {
+        return check_src(e, r, els);
+    };
+    unmodified(v, v.x, false)?;
+    let node = contact_on(check_name(expression(v)?).map_err(|m| v.err(m))?);
+    let srcs = vec![(rail, None)];
+    let ord = v.ord;
+    pw.insert(v.id, Pw { node, srcs, ord });
+    Ok(())
 }
 
 /// What a right rail takes power from must be a power element, though the rail itself adds nothing to a rung.
@@ -628,17 +808,13 @@ impl Blk<'_> {
                 .err(format!("block {} has no outVariable on `OUT`", self.e.ty()))
         })
     }
-    fn instance(&self) -> R<String> {
-        let name = self.e.x.attribute("instanceName");
-        let name = name.ok_or_else(|| {
-            self.e
-                .err(format!("block {} has no instanceName", self.e.ty()))
-        })?;
-        fold(name).ok_or_else(|| {
-            self.e
-                .err(format!("`{name}` is not a valid variable name{RULE}"))
-        })
-    }
+}
+
+/// The folded `instanceName` of a block.
+fn instance(e: &El) -> R<String> {
+    let name = e.x.attribute("instanceName");
+    let name = name.ok_or_else(|| e.err(format!("block {} has no instanceName", e.ty())))?;
+    fold(name).ok_or_else(|| e.err(format!("`{name}` is not a valid variable name{RULE}")))
 }
 
 fn block(e: &El, els: &Els, dest: &BTreeMap<i64, String>) -> R<(Node, Vec<Ref>)> {
@@ -662,19 +838,36 @@ fn block_node(b: &Blk, dest: &BTreeMap<i64, String>) -> R<Node> {
 }
 
 /// OpenPLC wires every block's `EN` from the left rail or the previous block's `ENO`: always-on power, no logic, so it
-/// is dropped. Anything else on `EN` (a contact) would gate the block and is refused rather than lost.
+/// is dropped. Anything else on `EN` (a contact, also one in front of the block that gives the `ENO`) would gate the
+/// block and is refused rather than lost.
 fn check_en(e: &El, els: &Els, links: &[Ref]) -> R<()> {
-    let on = |(id, fp): &Ref| match els.get(id).map(|s| s.tag()) {
-        Some("leftPowerRail") => true,
-        Some("block") => fp.as_deref() == Some("ENO"),
-        _ => false,
-    };
-    links.iter().all(on).then_some(()).ok_or_else(|| {
-        e.err(format!(
-            "block {} input `EN` must come from the left power rail or an ENO output",
-            e.ty()
-        ))
-    })
+    let (mut todo, mut seen) = (links.to_vec(), BTreeSet::new());
+    while let Some((id, fp)) = todo.pop() {
+        match els.get(&id) {
+            Some(s) if s.tag() == "leftPowerRail" => {}
+            Some(s) if s.tag() == "block" && fp.as_deref() == Some("ENO") => {
+                if seen.insert(id) {
+                    todo.extend(en_links(s)?);
+                }
+            }
+            _ => {
+                return Err(e.err(format!(
+                    "block {} input `EN` must come from the left power rail or an ENO output that is always on",
+                    e.ty()
+                )))
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What the `EN` input of the block `e` is wired from.
+fn en_links(e: &El) -> R<Vec<Ref>> {
+    let pins = child(e.x, "inputVariables").into_iter();
+    let en = pins
+        .flat_map(|i| i.children())
+        .find(|v| v.attribute("formalParameter") == Some("EN"));
+    refs(en.and_then(|v| child(v, "connectionPointIn")), e.id)
 }
 
 /// A `negated`, `edge` or `storage` modifier on a block pin, `inVariable` or `outVariable` changes the logic, so it is refused and
@@ -762,20 +955,24 @@ fn timer(b: &Blk, kind: TimerKind) -> R<Node> {
     };
     Ok(Node::Timer(Timer {
         timer: kind,
-        instance: b.instance()?,
+        instance: instance(b.e)?,
         preset_ms,
     }))
 }
 
 fn counter(b: &Blk, kind: CounterKind) -> R<Node> {
     let pv = b.need("PV")?;
-    let preset = number(pv).ok_or_else(|| b.e.err(format!("`{pv}` is not a number")))?;
+    let preset = number(pv).ok_or_else(|| {
+        b.e.err(format!(
+            "`{pv}` is not a number (a counter preset from a variable is not supported)"
+        ))
+    })?;
     let reset = b.ops.get("R").or_else(|| b.ops.get("LD"));
     let reset = reset.map(|r| check_name(r).map_err(|m| b.e.err(m)));
     let reset = reset.transpose()?;
     Ok(Node::Counter(Counter {
         counter: kind,
-        instance: b.instance()?,
+        instance: instance(b.e)?,
         preset,
         reset,
     }))
@@ -819,15 +1016,92 @@ fn left_rails(els: &Els) -> R<Vec<i64>> {
 
 fn read_rungs(ld: N) -> R<Vec<Rung>> {
     let els = elements(ld)?;
-    let pw = power_els(&els, &destinations(&els)?)?;
+    let outs = outputs(&els)?;
+    let (pw, bistables) = power_els(&els, &outs)?;
     check_right_rails(&els)?;
     let (rungs, seen) = rungs_of(&left_rails(&els)?, &els, &pw)?;
+    all_reached(&pw, &seen)?;
+    with_copies(ordered(rungs, &bistables)?, outs.copies)
+}
+
+fn all_reached(pw: &BTreeMap<i64, Pw>, seen: &BTreeSet<i64>) -> R<()> {
     match pw.keys().find(|k| !seen.contains(k)) {
         Some(id) => Err(format!(
             "localId {id} is not connected to a left power rail"
         )),
-        None => Ok(rungs),
+        None => Ok(()),
     }
+}
+
+/// Where `var`'s two coils (0 and 1, in write order) and its contacts (2) come in `rung`.
+fn ranks(rung: &[Node], var: &str, pins: Bistable, out: &mut Vec<usize>) {
+    for n in rung {
+        match n {
+            Node::Coil(c) if c.coil == var => {
+                out.extend(pins.iter().position(|p| Some(p.1) == c.mode))
+            }
+            Node::Contact(c) if c.contact == var => out.push(2),
+            Node::Parallel(p) => (p.parallel.iter()).for_each(|b| ranks(b, var, pins, out)),
+            _ => {}
+        }
+    }
+}
+
+/// Whether `a` must run before `b`: it writes a bistable that `b` then writes or reads.
+fn before(a: &Rung, b: &Rung, bistables: &[(String, Bistable)]) -> bool {
+    bistables.iter().any(|(var, pins)| {
+        let of = |r: &Rung| {
+            let mut out = vec![];
+            ranks(r, var, *pins, &mut out);
+            out
+        };
+        let (a, b) = (of(a), of(b));
+        a.iter().min() < b.iter().max() && !a.is_empty()
+    })
+}
+
+/// The rungs in diagram order, except that each bistable's coils come in write order and before its contact.
+fn ordered(mut rest: Vec<Rung>, bistables: &[(String, Bistable)]) -> R<Vec<Rung>> {
+    let mut out: Vec<Rung> = vec![];
+    while !rest.is_empty() {
+        let free = |r: &Rung| !rest.iter().any(|s| s != r && before(s, r, bistables));
+        let next = rest.iter().position(free).unwrap_or_default();
+        out.push(rest.remove(next));
+    }
+    for (var, pins) in bistables {
+        let mut all = vec![];
+        out.iter().for_each(|r| ranks(r, var, *pins, &mut all));
+        if !all.is_sorted() {
+            return Err(format!(
+                "block `{var}`: its inputs cannot be written before its output is read in rung order"
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// Each `ET` or `CV` copy as a rung of its own, so it runs with or without power, right after its block's rung.
+fn with_copies(mut rungs: Vec<Rung>, copies: Vec<(String, Node)>) -> R<Vec<Rung>> {
+    for (inst, node) in copies.into_iter().rev() {
+        let holds = |r: &Rung| {
+            let mut found = vec![];
+            instances(r, &mut found);
+            found.iter().any(|f| f.0 == inst)
+        };
+        let i = rungs.iter().position(holds);
+        let i = i.ok_or_else(|| format!("no rung holds the block of `{inst}`"))?;
+        if let Node::Move(m) = &node {
+            // any use of the target in that rung would see the value of the scan before
+            if format!("{:?}", rungs.get(i)).contains(&format!("\"{}\"", m.to)) {
+                return Err(format!(
+                    "`{}` takes a value of `{inst}` and is used in the rung of `{inst}`: not supported",
+                    m.to
+                ));
+            }
+        }
+        rungs.insert(i + 1, vec![node]);
+    }
+    Ok(rungs)
 }
 
 /// The ids wired into each pin (`connectionPointIn`) of the right rails.
@@ -906,7 +1180,7 @@ fn rail_rungs(
     let mut out = vec![];
     for mut members in nets.clone() {
         members.sort_unstable();
-        let top = (members.iter().filter_map(|m| pos_y(&els[m]))).min_by(f64::total_cmp);
+        let top = (members.iter().filter_map(|m| pos_y(&els[&(m & ID)]))).min_by(f64::total_cmp);
         let key = if several {
             (top.unwrap_or(ry), rail.ord, members[0])
         } else {
@@ -995,7 +1269,8 @@ fn reduce(l: i64, members: &[i64], pw: &BTreeMap<i64, Pw>, rails: &[i64]) -> R<R
     match g.values_mut().find(|v| !v.ids.is_empty()) {
         Some(v) if ids.len() == v.ids.len() && whole(v) => Ok(std::mem::take(&mut v.rung)),
         _ => {
-            let list: Vec<String> = ids.iter().map(i64::to_string).collect();
+            let real: BTreeSet<i64> = ids.iter().map(|i| i & ID).collect();
+            let list: Vec<String> = real.iter().map(i64::to_string).collect();
             Err(format!(
                 "rung at leftPowerRail localId {l} is not series/parallel reducible (localIds {})",
                 list.join(", ")
@@ -1029,14 +1304,9 @@ fn graph(members: &[i64], pw: &BTreeMap<i64, Pw>, rails: &[i64]) -> R<G> {
         }
     }
     for &m in members {
-        let v = &g[&m];
-        match (&v.rung[0], v.succs.is_empty()) {
-            (_, true) => {
-                g.entry(END).or_default().preds.insert(m);
-                g.entry(m).or_default().succs.insert(END);
-            }
-            (Node::Coil(_), false) => return Err(at(m, "a coil cannot feed another element")),
-            _ => {}
+        if g[&m].succs.is_empty() {
+            g.entry(END).or_default().preds.insert(m);
+            g.entry(m).or_default().succs.insert(END);
         }
     }
     Ok(g)
@@ -1407,7 +1677,7 @@ fn var_xml(v: &Var) -> String {
     });
     let doc = (v.desc.as_ref().filter(|d| !d.trim().is_empty())).map_or(String::new(), |d| {
         format!(
-            "<documentation><xhtml xmlns=\"http://www.w3.org/1999/xhtml\">{}</xhtml></documentation>",
+            "<documentation><p xmlns=\"http://www.w3.org/1999/xhtml\">{}</p></documentation>",
             esc(d)
         )
     });

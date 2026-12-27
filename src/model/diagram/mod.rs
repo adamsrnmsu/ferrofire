@@ -694,6 +694,7 @@ static REGISTRY: [BlockType; 58] = [
             opt_num("fw_k"),
             opt_num("uf_db_hz"),
             opt_num("uf_k"),
+            opt_num("olrt"),
             spec("mode", false, ParamKind::Text),
             opt_const("h_v"),
             opt_const("droop"),

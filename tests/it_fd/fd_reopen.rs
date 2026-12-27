@@ -12,11 +12,8 @@ const CLIENT: &str = include_str!("../../qa/conformance/stock/client-modbus.xml"
 
 /// Two pty slaves with their master sides joined: what one end writes the other reads.
 fn wire() -> (String, String) {
-    let pair = || tokio_serial::SerialStream::pair().expect("pty pair");
-    let ((mut a, sa), (mut b, sb)) = (pair(), pair());
-    let name =
-        |s: &tokio_serial::SerialStream| tokio_serial::SerialPort::name(s).expect("pty name");
-    let paths = (name(&sa), name(&sb));
+    let ((mut a, sa, pa), (mut b, sb, pb)) = (common::pty::serial(), common::pty::serial());
+    let paths = (pa, pb);
     tokio::spawn(async move {
         let _keep = (sa, sb);
         let _ = tokio::io::copy_bidirectional(&mut a, &mut b).await;

@@ -96,6 +96,8 @@ tokio-modbus = { version = "0.17", default-features = false, features = ["tcp"] 
 iec61850-rs = { version = "=0.4.0", default-features = false, features = ["client", "server", "goose"] }
 # oneshot() for the studio HTTP tests
 tower = { version = "0.5", features = ["util"] }
+# a pty master opened by tests/common/pty.rs, as the port tokio-serial wraps
+serialport = { version = "4", default-features = false }
 # rmcp's client talks to the studio MCP server in tests/studio_mcp.rs
 rmcp = { version = "3.12.0", default-features = false, features = ["client", "server", "macros"] }
 

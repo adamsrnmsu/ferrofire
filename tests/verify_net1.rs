@@ -83,8 +83,7 @@ impl Worst {
 
 /// Gates, from what differs by construction, not from the measured gap:
 /// - EPANET prints 4-byte floats: 6e-5 ft at 1000 ft of head, 1e-4 gpm at 1900 gpm.
-/// - The Hazen-Williams constant is 10.667 here, EPANET's 4.727 converts to 10.66683: 1.6e-5 of each head loss
-///   (3e-4 ft on 20 ft) and of each flow (0.03 gpm on 1900 gpm).
+/// - The Hazen-Williams constant is EPANET's 4.727 in SI units, so it adds no gap.
 /// - EPANET fits the one-point pump curve with an exponent of 1.99998; the pump block has 2: 6e-4 ft.
 /// - A control time is a whole second: half a second of tank flow is 0.001 ft.
 const HEAD_GATE: f64 = 0.002;

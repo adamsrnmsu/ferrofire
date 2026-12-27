@@ -36,7 +36,7 @@ def out(*a):
 def build():
     """cargo on the default daemon, sized for the 7.7 GB VM: 2 jobs, no incremental."""
     sh("docker", "run", "--rm", "--platform", PLAT, *MNT, "-w", "/src", "-e", "CARGO_BUILD_JOBS=2", "-e", "CARGO_INCREMENTAL=0", IMG, "bash", "-c",
-       "CARGO_TARGET_DIR=/src/target-linux cargo build --release && cd qa/bench/maxrate && CARGO_TARGET_DIR=/src/target-linux/maxrate-build cargo build --release")
+       "CARGO_TARGET_DIR=/src/target-linux cargo build --release && cd qa/bench/maxrate && CARGO_TARGET_DIR=/src/target-linux/maxrate-build cargo build --release --locked")
 
 
 def cleanup():

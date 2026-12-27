@@ -43,6 +43,9 @@ uv run --with matplotlib python qa/bench/report.py                              
 
 Source: `qa/bench/client/` is a standalone cargo package (not part of ferrofire's build, tests or `make check`); `qa/bench/` touches nothing in `src/`.
 
+`run.py` and `run_control.py` build with `--locked`. After a ferrofire release or a dependency change the build stops and says so: run
+`cargo update --workspace` in `qa/bench/client` or `qa/bench/control` and commit `Cargo.lock`.
+
 ## Timeline of one run (about 65 s)
 
 1. 3 s warm-up (connect, subscribe, QUERY to check the tag count).

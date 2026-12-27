@@ -3,6 +3,7 @@
 
 use crate::common::group;
 use crate::common::ports;
+use crate::common::pty;
 use ports::free_port;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -198,28 +199,15 @@ fn bad_option_combinations_are_refused() {
 #[test]
 fn the_screen_draws_on_a_terminal_and_q_quits() {
     use std::io::{Read, Write};
-    use std::os::fd::{FromRawFd, OwnedFd};
-    let (mut master, slave) = unsafe {
-        let (mut m, mut s) = (0, 0);
-        // raw `*mut`: macOS declares openpty's termios and winsize as *mut, Linux as *const (a *mut coerces to both).
-        let mut size = libc::winsize {
-            ws_row: 24,
-            ws_col: 80,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        assert_eq!(
-            libc::openpty(
-                &mut m,
-                &mut s,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &raw mut size
-            ),
-            0
-        );
-        (std::fs::File::from_raw_fd(m), OwnedFd::from_raw_fd(s))
+    let (mut master, slave, _) = pty::open();
+    let size = libc::winsize {
+        ws_row: 24,
+        ws_col: 80,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
     };
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&slave);
+    assert_eq!(unsafe { libc::ioctl(fd, libc::TIOCSWINSZ, &size) }, 0);
     // The screen sends only the cells that change. When "finished]" replaces the file name in the header, a letter that
     // both have in the same column is not sent, so this short relative name must share none (macOS: "/var/folders/...").
     // The row at 0.5 s makes the header change after the first draw, every time.
@@ -232,7 +220,7 @@ fn the_screen_draws_on_a_terminal_and_q_quits() {
         "cycle,t,pty.tag,pty.tag_stale\n1,0.500,42,0\n",
     )
     .unwrap();
-    let io = |fd: &OwnedFd| Stdio::from(fd.try_clone().unwrap());
+    let io = |fd: &std::fs::File| Stdio::from(fd.try_clone().unwrap());
     let mut child = Command::new(BIN)
         .current_dir(dir)
         .args(["top", "--replay", &f])

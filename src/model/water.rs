@@ -7,6 +7,10 @@ use std::collections::{BTreeMap, HashMap};
 
 /// Exponent of the flow in the Hazen-Williams head loss.
 const EXP: f64 = 1.852;
+/// The Hazen-Williams constant in SI units, from EPANET 2.2 (src/hydcoeffs.c): `h = 4.727 L q^1.852 / (c^1.852
+/// d^4.871)` in ft and cfs. With `h`, `L`, `d` in m and `q` in m3/s (1 ft = 0.3048 m) the constant is
+/// `4.727 * 0.3048^(4.871 - 3 * 1.852) = 4.727 * 0.3048^-0.685`.
+const HW: f64 = 10.666_829_488_930_048;
 /// The least `dh/dq` (s/m2) of a link: below it the loss is a straight line from zero.
 const MIN_GRAD: f64 = 1e-2;
 /// Newton iterations in one pass.
@@ -19,9 +23,9 @@ const BACK: f64 = 1e-6;
 const SHUT: f64 = 1e-6;
 const NO_SOLUTION: &str = "water network: no solution after 100 iterations";
 
-/// Hazen-Williams `r` in `h = r q |q|^0.852`, SI units. 10.667 is the US 4.727 (ft, cfs) converted; unverified.
+/// Hazen-Williams `r` in `h = r q |q|^0.852`, SI units.
 pub(super) fn resistance(length: f64, diameter: f64, c: f64) -> f64 {
-    10.667 * length / (c.powf(EXP) * diameter.powf(4.871))
+    HW * length / (c.powf(EXP) * diameter.powf(4.871))
 }
 
 /// A link from node `a` to node `b` (indices into the node list) as one solve sees it:
@@ -468,7 +472,9 @@ mod tests {
     #[test]
     fn resistance_is_hazen_williams() {
         let r = resistance(100.0, 0.3, 120.0);
-        let want = 10.667 * 100.0 / (120f64.powf(1.852) * 0.3f64.powf(4.871));
+        let epanet = 4.727 * 0.3048f64.powf(4.871 - 3.0 * 1.852);
+        assert!((HW - epanet).abs() < 1e-14, "{epanet}");
+        let want = HW * 100.0 / (120f64.powf(1.852) * 0.3f64.powf(4.871));
         assert_eq!(r, want);
     }
 
