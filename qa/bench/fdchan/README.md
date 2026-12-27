@@ -11,6 +11,9 @@ NOBUILD=1 REPS=1 TAGS=100 STACKS=stock-1p python3 qa/bench/fdchan/run.py        
 CHART_SVG=docs/img/charts/13-fd-channels.svg uv run --with matplotlib python qa/bench/fdchan/report.py    # summary.md/.csv/.png and the docs chart
 ```
 
+The harness builds with `--locked`. After a ferrofire release or a dependency change the build stops and says so: run
+`cargo update --workspace` in this folder and commit `Cargo.lock`.
+
 Needs `ff-rust:22.04` (`make image`) and `ffc-stock-2026.11.03:22.04` (`sh qa/bench/stock_image.sh`) on the default docker daemon.
 
 ## Parts
