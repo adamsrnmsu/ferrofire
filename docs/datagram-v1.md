@@ -104,10 +104,11 @@ not refreshed and the entries age out).
 ## Failure behaviour
 
 Sender (provider):
-- The send socket is non-blocking. A full send buffer (EAGAIN) does not cost a datagram: the sender raises `SO_SNDBUF` to what one whole cycle
-  needs (payload plus about 768 bytes of kernel overhead per datagram, requested size capped at 4 MiB, and an unprivileged process is held
-  to `net.core.wmem_max` anyway), and when the buffer is still full it waits for writability (`poll`) for at most 10 ms per publish cycle in
-  total, so the engine tick is never blocked unboundedly. A 8112-tag cycle (about 160 datagrams) goes out with the default buffers.
+- The send socket is non-blocking. The sender raises its send buffer to what one whole cycle needs (payload plus about 768 bytes of
+  kernel overhead per datagram, requested size capped at 4 MiB). With `CAP_NET_ADMIN` (root in a VM; a container needs `--cap-add NET_ADMIN`) it uses `SO_SNDBUFFORCE`. Without it,
+  `net.core.wmem_max` is the limit, and a common value (212992) holds about 180 full datagrams: for a larger cycle, set
+  `sysctl -w net.core.wmem_max=4194304` on the provider host. When the buffer is still full, the sender waits for writability (`poll`)
+  for at most 10 ms per publish cycle in total, so the engine tick is never blocked unboundedly. A 8112-tag cycle (about 160 datagrams) goes out with the default buffers.
 - What cannot be sent in that budget, or is refused outright (ENOBUFS, network unreachable, interface down, ...), costs that datagram: it is
   counted (`Publisher::dropped`), logged at most once per 10 s, and the engine tick goes on. `seq` still advances, so receivers see the gap.
 - Interface `*` (`udp://*;239.0.0.1:40000`) sets `IP_MULTICAST_IF` to the first non-loopback IPv4 address that is up, as libzmq's udp_engine

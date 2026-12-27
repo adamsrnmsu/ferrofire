@@ -489,7 +489,7 @@ pub fn udp_sender(iface: Option<&str>, dest: SocketAddr) -> Result<UdpSocket, St
     Ok(s)
 }
 
-/// Largest SO_SNDBUF we ask for (the kernel doubles it, and an unprivileged process is held to net.core.wmem_max anyway).
+/// Largest SO_SNDBUF we ask for (the kernel doubles it; without CAP_NET_ADMIN net.core.wmem_max is the limit).
 pub const SNDBUF_CAP: usize = 4 << 20;
 /// Kernel cost of one queued datagram beyond its payload (sk_buff, headers), generous; the kernel's doubling covers the rest.
 const SKB_OVERHEAD: usize = 768;
@@ -502,8 +502,11 @@ pub fn grow_sndbuf(s: &UdpSocket, need: usize) -> usize {
     if have >= need {
         return have;
     }
+    let ask = need.min(SNDBUF_CAP);
     // best effort: a refused setsockopt leaves the old size and `send_all` handles the rest
-    let _ = r.set_send_buffer_size(need.min(SNDBUF_CAP));
+    if crate::sys::force_send_buffer(s, ask).is_err() {
+        let _ = r.set_send_buffer_size(ask);
+    }
     r.send_buffer_size().unwrap_or(have)
 }
 
