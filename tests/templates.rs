@@ -197,6 +197,33 @@ fn pump_station_loads_and_runs_5_seconds() {
 }
 
 #[test]
+fn net1_loads_and_runs_5_seconds() {
+    let (mut m, _) = load("net1");
+    run(&mut m, 5.0);
+    assert!(analog(&m, "pump.flow") > 0.0);
+    assert!(analog(&m, "tank.level") > 36.576);
+}
+
+#[test]
+fn net1_blocks_do_not_overlap_on_the_canvas() {
+    let t = find("net1").unwrap();
+    let dir = scratch("net1-at");
+    write_to(&t, "net1", &dir).unwrap();
+    let d = diagram::parse(&std::fs::read_to_string(dir.join("net1.yaml")).unwrap()).unwrap();
+    let boxes: Vec<_> = d
+        .blocks
+        .iter()
+        .map(|b| (&b.id, b.at.unwrap(), diagram::layout::size(&d, b)))
+        .collect();
+    for (i, (a, p, s)) in boxes.iter().enumerate() {
+        for (b, q, r) in &boxes[i + 1..] {
+            let hit = (0..2).all(|k| p[k] < q[k] + r[k] && q[k] < p[k] + s[k]);
+            assert!(!hit, "{a} overlaps {b}");
+        }
+    }
+}
+
+#[test]
 fn ieee9_flows_match_pypower() {
     let golden = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/golden/case9.json"),
@@ -1209,10 +1236,10 @@ fn banshee_microgrid_rtu_and_test_script_fit_the_model() {
 }
 
 #[test]
-fn fourteen_templates_ship() {
+fn fifteen_templates_ship() {
     let mut names: Vec<String> = all().into_iter().map(|t| t.manifest.name).collect();
     names.sort();
-    let mut want = "ieee9 ieee14 ieee13 ieee123 ieee8500 waterway lock-and-dam pump-station quadruple-tank banshee-feeder1 banshee-microgrid kundur-two-area wind-collector water-network"
+    let mut want = "ieee9 ieee14 ieee13 ieee123 ieee8500 waterway lock-and-dam pump-station quadruple-tank banshee-feeder1 banshee-microgrid kundur-two-area wind-collector water-network net1"
         .split(' ')
         .map(String::from)
         .collect::<Vec<_>>();

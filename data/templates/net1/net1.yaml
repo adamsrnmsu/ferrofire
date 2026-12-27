@@ -1,0 +1,126 @@
+# EPANET Example Network 1 (Net1), hydraulics only. The chlorine model of Net1 is left out.
+# Data from Net1.inp of OpenWaterAnalytics/EPANET (MIT, see NOTICE). Converted to SI: 1 ft = 0.3048 m,
+# 1 in = 0.0254 m, 1 gpm = 6.30901964e-5 m3/s. Roughness 100 (Hazen-Williams) in every pipe.
+# Block ids carry the EPANET ids: j10..j32, p10..p122, `pump` (link 9), `source` (reservoir 9), `tank` (tank 2).
+# Time: a clock runs one EPANET day in 4 minutes (1 h per 10 s). Demands and pipe flows are the real ones.
+# The tank area is the real area divided by 360, so the level moves 360 times faster and follows the same curve
+# against the clock. Outputs: demand.hour, demand.factor, pump.on, pump.flow (m3/s), tank.level (m),
+# j32.pressure (m of water).
+version: 2
+dt: 0.1
+blocks:
+  # ---- pump controls: open below 110 ft of tank level, closed above 140 ft ----
+  - {id: on_level, type: constant, params: {value: 33.528}, at: [0, -440]}
+  - {id: off_level, type: constant, params: {value: 42.672}, at: [0, -280]}
+  - {id: low, type: compare, params: {op: "<"}, at: [220, -440]}
+  - {id: below_off, type: compare, params: {op: "<"}, at: [220, -280]}
+  - {id: was_on, type: unit_delay, params: {init: 1}, at: [220, -160]}
+  - {id: hold, type: and, params: {n: 2}, at: [440, -280]}
+  - {id: run, type: or, params: {n: 2}, at: [660, -440]}
+  - {id: o_on, type: output, params: {tag: pump.on, kind: binary}, at: [880, -440]}
+  # ---- network: EPANET ids, junction 10 is j10, pipe 10 is p10 ----
+  - {id: source, type: reservoir, params: {head: 243.84}, at: [-200, 600]}
+  - {id: pump, type: pump, params: {shutoff_head: 101.600508, rated_head: 76.2, rated_flow: 0.0946352946}, at: [0, 600]}
+  - {id: j10, type: junction, params: {elev: 216.408, demand: 0}, at: [200, 600]}
+  - {id: j11, type: junction, params: {elev: 216.408, demand: 0.00946352946}, at: [600, 600]}
+  - {id: j12, type: junction, params: {elev: 213.36, demand: 0.00946352946}, at: [1000, 600]}
+  - {id: j13, type: junction, params: {elev: 211.836, demand: 0.00630901964}, at: [1400, 600]}
+  - {id: j21, type: junction, params: {elev: 213.36, demand: 0.00946352946}, at: [600, 1200]}
+  - {id: j22, type: junction, params: {elev: 211.836, demand: 0.01261803928}, at: [1000, 1200]}
+  - {id: j23, type: junction, params: {elev: 210.312, demand: 0.00946352946}, at: [1400, 1200]}
+  - {id: j31, type: junction, params: {elev: 213.36, demand: 0.00630901964}, at: [600, 1800]}
+  - {id: j32, type: junction, params: {elev: 216.408, demand: 0.00630901964}, at: [1000, 1800]}
+  - {id: tank, type: tank, params: {area: 0.5168922994, depth: 45.72, init: 36.576, elev: 259.08}, at: [1000, 200]}
+  - {id: p10, type: pipe, params: {length: 3209.544, diameter: 0.4572, c: 100}, at: [400, 600]}
+  - {id: p11, type: pipe, params: {length: 1609.344, diameter: 0.3556, c: 100}, at: [800, 600]}
+  - {id: p12, type: pipe, params: {length: 1609.344, diameter: 0.254, c: 100}, at: [1200, 600]}
+  - {id: p21, type: pipe, params: {length: 1609.344, diameter: 0.254, c: 100}, at: [800, 1200]}
+  - {id: p22, type: pipe, params: {length: 1609.344, diameter: 0.3048, c: 100}, at: [1200, 1200]}
+  - {id: p31, type: pipe, params: {length: 1609.344, diameter: 0.1524, c: 100}, at: [800, 1800]}
+  - {id: p110, type: pipe, params: {length: 60.96, diameter: 0.4572, c: 100}, at: [1000, 400]}
+  - {id: p111, type: pipe, params: {length: 1609.344, diameter: 0.254, c: 100}, at: [600, 900]}
+  - {id: p112, type: pipe, params: {length: 1609.344, diameter: 0.3048, c: 100}, at: [1000, 900]}
+  - {id: p113, type: pipe, params: {length: 1609.344, diameter: 0.2032, c: 100}, at: [1400, 900]}
+  - {id: p121, type: pipe, params: {length: 1609.344, diameter: 0.2032, c: 100}, at: [600, 1500]}
+  - {id: p122, type: pipe, params: {length: 1609.344, diameter: 0.1524, c: 100}, at: [1000, 1500]}
+  - {id: o_level, type: output, params: {tag: tank.level}, at: [1220, 200]}
+  - {id: o_flow, type: output, params: {tag: pump.flow}, at: [0, 800]}
+  - {id: o_p32, type: output, params: {tag: j32.pressure}, at: [1220, 1800]}
+  # ---- demand pattern: one multiplier per 2 h, repeating each day ----
+  - {id: one, type: constant, params: {value: 1}, at: [0, 2000]}
+  - {id: clock, type: integrator, params: {k: 0.1, init: 0}, at: [220, 2000]}
+  - {id: step, type: expression, params: {expr: "floor((in1 + 1e-6) / 2) % 12", n: 1}, at: [440, 2000]}
+  - {id: pattern, type: lookup1d, params: {x: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], y: [1.0, 1.2, 1.4, 1.6, 1.4, 1.2, 1.0, 0.8, 0.6, 0.4, 0.6, 0.8]}, at: [660, 2000]}
+  - {id: o_hour, type: output, params: {tag: demand.hour}, at: [220, 2120]}
+  - {id: o_factor, type: output, params: {tag: demand.factor}, at: [880, 2000]}
+  # ---- demands: base demand (m3/s) times the pattern ----
+  - {id: d11, type: gain, params: {gain: 0.00946352946}, at: [880, 2160]}
+  - {id: d12, type: gain, params: {gain: 0.00946352946}, at: [1100, 2160]}
+  - {id: d13, type: gain, params: {gain: 0.00630901964}, at: [1320, 2160]}
+  - {id: d21, type: gain, params: {gain: 0.00946352946}, at: [1540, 2160]}
+  - {id: d22, type: gain, params: {gain: 0.01261803928}, at: [1760, 2160]}
+  - {id: d23, type: gain, params: {gain: 0.00946352946}, at: [1980, 2160]}
+  - {id: d31, type: gain, params: {gain: 0.00630901964}, at: [2200, 2160]}
+  - {id: d32, type: gain, params: {gain: 0.00630901964}, at: [2420, 2160]}
+wires:
+  - {from: tank.level, to: low.in1}
+  - {from: on_level.out, to: low.in2}
+  - {from: tank.level, to: below_off.in1}
+  - {from: off_level.out, to: below_off.in2}
+  - {from: was_on.out, to: hold.in1}
+  - {from: below_off.out, to: hold.in2}
+  - {from: low.out, to: run.in1}
+  - {from: hold.out, to: run.in2}
+  - {from: run.out, to: was_on.in}
+  - {from: run.out, to: pump.speed}
+  - {from: run.out, to: o_on.in}
+  - {from: source.w, to: pump.a}
+  - {from: pump.b, to: j10.w}
+  - {from: p10.a, to: j10.w}
+  - {from: p10.b, to: j11.w}
+  - {from: p11.a, to: j11.w}
+  - {from: p11.b, to: j12.w}
+  - {from: p12.a, to: j12.w}
+  - {from: p12.b, to: j13.w}
+  - {from: p21.a, to: j21.w}
+  - {from: p21.b, to: j22.w}
+  - {from: p22.a, to: j22.w}
+  - {from: p22.b, to: j23.w}
+  - {from: p31.a, to: j31.w}
+  - {from: p31.b, to: j32.w}
+  - {from: p110.a, to: tank.w}
+  - {from: p110.b, to: j12.w}
+  - {from: p111.a, to: j11.w}
+  - {from: p111.b, to: j21.w}
+  - {from: p112.a, to: j12.w}
+  - {from: p112.b, to: j22.w}
+  - {from: p113.a, to: j13.w}
+  - {from: p113.b, to: j23.w}
+  - {from: p121.a, to: j21.w}
+  - {from: p121.b, to: j31.w}
+  - {from: p122.a, to: j22.w}
+  - {from: p122.b, to: j32.w}
+  - {from: tank.level, to: o_level.in}
+  - {from: pump.flow, to: o_flow.in}
+  - {from: j32.pressure, to: o_p32.in}
+  - {from: one.out, to: clock.in}
+  - {from: clock.out, to: step.in1}
+  - {from: step.out, to: pattern.in}
+  - {from: clock.out, to: o_hour.in}
+  - {from: pattern.out, to: o_factor.in}
+  - {from: pattern.out, to: d11.in}
+  - {from: d11.out, to: j11.demand}
+  - {from: pattern.out, to: d12.in}
+  - {from: d12.out, to: j12.demand}
+  - {from: pattern.out, to: d13.in}
+  - {from: d13.out, to: j13.demand}
+  - {from: pattern.out, to: d21.in}
+  - {from: d21.out, to: j21.demand}
+  - {from: pattern.out, to: d22.in}
+  - {from: d22.out, to: j22.demand}
+  - {from: pattern.out, to: d23.in}
+  - {from: d23.out, to: j23.demand}
+  - {from: pattern.out, to: d31.in}
+  - {from: d31.out, to: j31.demand}
+  - {from: pattern.out, to: d32.in}
+  - {from: d32.out, to: j32.demand}

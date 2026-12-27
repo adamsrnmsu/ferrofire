@@ -38,6 +38,8 @@ mod verify_ieee_pes;
 mod verify_islands;
 #[path = "../verify_mips.rs"]
 mod verify_mips;
+#[path = "../verify_net1.rs"]
+mod verify_net1;
 #[path = "../verify_opf.rs"]
 mod verify_opf;
 #[path = "../verify_power.rs"]
