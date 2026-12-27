@@ -1514,14 +1514,14 @@ rungs:
 ",
     );
     let xml = export("p", &p);
-    let lits: Vec<_> = xml
+    let pins: Vec<_> = xml
         .split("<expression>")
         .skip(1)
         .filter_map(|s| s.split('<').next())
         .filter(|s| s.starts_with(|c: char| c.is_ascii_digit()) || s.starts_with("T#"))
         .collect();
     assert_eq!(
-        lits,
+        pins,
         ["2.0", "T#10ms", "5", "T#7ms", "8.0", "9", "T#11ms", "12.0", "2", "4.0", "3"],
         "{xml}"
     );
@@ -1540,4 +1540,121 @@ fn a_time_literal_init_is_read_for_time_only() {
             "pou \"p\": variable `v`: initial value `T#2s` is not a number"
         );
     }
+}
+
+// ---------------------------------------------------------------- real OpenPLC Editor files (ferrofire-a5q)
+
+/// A `GT` with no `EN` pin, then a coil `x` on its `OUT`, in a body with `rails` left rails.
+fn bare_compare(rails: u32) -> String {
+    let second = if rails == 2 {
+        left(7, 100)
+    } else {
+        String::new()
+    };
+    pou(
+        BITS,
+        &format!(
+            "{}{second}<inVariable localId=\"2\"><expression>1</expression></inVariable>\
+             <inVariable localId=\"3\"><expression>2</expression></inVariable>\
+             <block localId=\"4\" typeName=\"GT\"><inputVariables>\
+             <variable formalParameter=\"IN1\">{}</variable><variable formalParameter=\"IN2\">{}</variable>\
+             </inputVariables></block>{}",
+            left(1, 0),
+            conns("2"),
+            conns("3"),
+            coil(5, "x", "4")
+        ),
+    )
+}
+
+#[test]
+fn a_compare_without_en_is_on_the_one_left_rail() {
+    let p = one(&bare_compare(1));
+    let want: Program = prog("vars: []\nrungs:\n  - [{compare: '>', a: 1, b: 2}, {coil: x}]");
+    assert_eq!(p.rungs, want.rungs);
+    // two rails: there is no telling which one
+    assert!(err(&bare_compare(2)).contains("is not connected to a left power rail"));
+}
+
+#[test]
+fn modifiers_on_block_pins_and_operands_are_refused() {
+    let tmr = |pin: &str, var: &str| {
+        pou(
+            BITS,
+            &format!(
+                "{}<inVariable localId=\"2\"{var}><expression>T#1s</expression></inVariable>\
+                 <block localId=\"3\" typeName=\"TON\" instanceName=\"t\"><inputVariables>\
+                 <variable formalParameter=\"IN\"{pin}>{}</variable><variable formalParameter=\"PT\">{}</variable>\
+                 </inputVariables></block>{}",
+                left(1, 0),
+                conns("1"),
+                conns("2"),
+                coil(4, "x", "3")
+            ),
+        )
+    };
+    one(&tmr(" negated=\"false\" edge=\"none\"", ""));
+    for (pin, var) in [
+        (" negated=\"true\"", ""),
+        (" edge=\"rising\"", ""),
+        (" storage=\"set\"", ""),
+        ("", " negated=\"true\""),
+        ("", " storage=\"reset\""),
+        ("", " edge=\"rising\""),
+    ] {
+        let e = err(&tmr(pin, var));
+        assert!(e.contains("is not supported"), "{pin}{var}: {e}");
+    }
+    // a rising edge is no better on an output pin or on the variable a block writes
+    let out_pin = tmr("", "").replace(
+        "</inputVariables></block>",
+        "</inputVariables><outputVariables><variable formalParameter=\"Q\" edge=\"rising\"/></outputVariables></block>",
+    );
+    let dest = move_xml(&out_var(6, "y", 3, "OUT")).replace(
+        "<outVariable localId=\"6\"",
+        "<outVariable localId=\"6\" edge=\"rising\"",
+    );
+    for xml in [out_pin, dest] {
+        assert!(
+            err(&xml).contains("block pin or variable is not supported"),
+            "{xml}"
+        );
+    }
+    // OpenPLC writes a rising edge on a counter's count input, which counts rising edges anyway
+    let ctu = |edge: &str| {
+        pou(
+            BITS,
+            &format!(
+                "{}<inVariable localId=\"2\"><expression>3</expression></inVariable>\
+                 <block localId=\"3\" typeName=\"CTU\" instanceName=\"n\"><inputVariables>\
+                 <variable formalParameter=\"CU\" edge=\"{edge}\">{}</variable><variable formalParameter=\"PV\">{}</variable>\
+                 </inputVariables></block>{}",
+                left(1, 0),
+                conns("1"),
+                conns("2"),
+                coil(4, "x", "3")
+            ),
+        )
+    };
+    one(&ctu("rising"));
+    assert!(err(&ctu("falling")).contains("is not supported"));
+}
+
+/// `openplc_blanchette_mit.xml` was saved by OpenPLC Editor (Dan Blanchette, 2023, MIT, see NOTICE).
+#[test]
+fn a_real_openplc_file_with_rs_blocks_is_refused_by_name() {
+    let xml = std::fs::read_to_string("tests/fixtures/tc6/openplc_blanchette_mit.xml").unwrap();
+    assert_eq!(
+        err(&xml),
+        "pou \"BigProjV1\": variable `RS0`: type RS is not supported (BOOL, INT, REAL and TIME only)"
+    );
+}
+
+/// Manual: a file with no stated licence, so it is never in the tree (see bead ferrofire-a5q). It is refused because it
+/// copies a counter's `CV` to a variable.
+#[test]
+#[ignore]
+fn a_real_openplc_file_without_a_licence_is_refused() {
+    let xml = std::fs::read_to_string("target/refdata/a5q-nolicence/plc.xml").unwrap();
+    assert!(err(&xml).contains("is not the destination output"));
 }

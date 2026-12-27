@@ -386,8 +386,10 @@ an `ENO`) and a right rail's `ENO` link are read and dropped; an `EN` wired from
 would lose the gate. One left rail with many pins serves a whole diagram, split into rungs as described below. Only `program` pous are imported: `function`
 and `functionBlock` pous are skipped, and a file with no program pou with an LD body is refused saying so.
 
+Two more saved files were tried (one MIT, `tests/fixtures/tc6/openplc_blanchette_mit.xml`; one with no stated licence, not in the tree). Neither imports: the first uses `RS` blocks, the second copies a counter's `CV` to a variable. Saved files also use a coil feeding a coil, contacts wired into an `outVariable`, `ET` to an `outVariable` and a variable `PV`; all are refused. A comparison drawn without `EN` is read as fed by the left rail when the body has exactly one. A `negated`, `edge` or `storage` mark on a block pin, `inVariable` or `outVariable` is refused, except a rising edge on a counter's `CU` or `CD`. A saved file writes a variable's description as `<documentation><p xmlns="http://www.w3.org/1999/xhtml">` with CDATA, which import reads. The description of a timer or counter instance is dropped.
+
 **Names.** IEC 61131-3 identifiers ignore case ("Case shall not be significant in identifiers"; 6.1.2 in the third
-edition, 2.1.2 in the second; unverified, the standard is not in the tree), so the importer folds every pou, variable,
+edition, 2.1.2 in the second; the clause numbers are those of the published contents pages, the wording is unverified), so the importer folds every pou, variable,
 instance and reference name to lowercase: OpenPLC's `Start_PB`, `Motor` and `TON0` load as `start_pb`, `motor` and
 `ton0`, and `TON0.Q` reads `ton0.Q`. Two spellings of one name in a pou (`Motor` and `MOTOR`), or two pous that differ
 only in case, are refused with both spellings in the message. Export writes ferrofire's (lowercase) names, so an export
