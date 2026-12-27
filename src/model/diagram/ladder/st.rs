@@ -64,6 +64,10 @@ const LEVELS: [&[&str]; 7] = [
 
 type R<T> = Result<T, String>;
 
+fn by_name<T: Copy>(all: &[(&str, T)], name: &str) -> Option<T> {
+    all.iter().find(|(n, _)| *n == name).map(|x| x.1)
+}
+
 /// The standard function blocks. The `Debug` name is the kind `Model::adopt` knows a member by.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Fb {
@@ -81,18 +85,20 @@ enum Fb {
 impl Fb {
     fn of(name: &str) -> Option<Fb> {
         use Fb::*;
-        let all = [
-            ("ton", Ton),
-            ("tof", Tof),
-            ("tp", Tp),
-            ("ctu", Ctu),
-            ("ctd", Ctd),
-            ("r_trig", Rtrig),
-            ("f_trig", Ftrig),
-            ("sr", Sr),
-            ("rs", Rs),
-        ];
-        all.iter().find(|(n, _)| *n == name).map(|x| x.1)
+        by_name(
+            &[
+                ("ton", Ton),
+                ("tof", Tof),
+                ("tp", Tp),
+                ("ctu", Ctu),
+                ("ctd", Ctd),
+                ("r_trig", Rtrig),
+                ("f_trig", Ftrig),
+                ("sr", Sr),
+                ("rs", Rs),
+            ],
+            name,
+        )
     }
 
     /// The input names; all are required but `r` of CTU and `ld` of CTD.
@@ -133,6 +139,75 @@ impl Fb {
             Fb::Sr | Fb::Rs => &["q1"],
         }
     }
+}
+
+/// The IEC 61131-3 standard functions taken in expressions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Func {
+    Abs,
+    Limit,
+    Sel,
+    Min,
+    Max,
+}
+
+const FUNCTIONS: &str = "ABS, LIMIT, SEL, MIN, MAX";
+
+impl Func {
+    fn of(name: &str) -> Option<Func> {
+        use Func::*;
+        let all = [
+            ("abs", Abs),
+            ("limit", Limit),
+            ("sel", Sel),
+            ("min", Min),
+            ("max", Max),
+        ];
+        by_name(&all, name)
+    }
+
+    /// The input names in order; `MIN` and `MAX` take `IN1`, `IN2` and more.
+    fn names(self, n: usize) -> Vec<String> {
+        let fixed: &[&str] = match self {
+            Func::Abs => &["in"],
+            Func::Limit => &["mn", "in", "mx"],
+            Func::Sel => &["g", "in0", "in1"],
+            Func::Min | Func::Max => return (1..=n).map(|k| format!("in{k}")).collect(),
+        };
+        fixed.iter().map(|x| x.to_string()).collect()
+    }
+
+    fn takes(self, n: usize) -> Result<(), &'static str> {
+        let (ok, want) = match self {
+            Func::Abs => (n == 1, "1 input"),
+            Func::Limit | Func::Sel => (n == 3, "3 inputs"),
+            Func::Min | Func::Max => (n >= 2, "2 or more inputs"),
+        };
+        ok.then_some(()).ok_or(want)
+    }
+
+    /// The result type once an input of type `b` joins inputs of type `a` (`b` itself for the first).
+    fn join(self, a: VarType, b: VarType) -> Option<VarType> {
+        let fits = match self {
+            Func::Abs => numeric(b),
+            Func::Sel => true,
+            _ => b != VarType::Bool,
+        };
+        let joined = match () {
+            _ if a == b => Some(a),
+            _ if numeric(a) && numeric(b) => Some(VarType::Real),
+            _ => None,
+        };
+        joined.filter(|_| fits)
+    }
+}
+
+/// One argument of a function call: its name when the call gives it, its code, and where it starts.
+struct Arg {
+    name: Option<String>,
+    code: Vec<Ins>,
+    ty: VarType,
+    at: usize,
 }
 
 // ---- lexer --------------------------------------------------------------------------------------------------------
@@ -294,6 +369,8 @@ enum Ins {
     /// `/`; the flag truncates (both operands `INT`).
     Div(bool),
     Mod,
+    /// A standard function of that many values, in its input order.
+    Call(Func, usize),
 }
 
 #[derive(Debug)]
@@ -438,6 +515,16 @@ fn preset_time(e: &Expr) -> bool {
 fn preset_count(e: &Expr) -> bool {
     let whole = matches!(single(e), Some(Ins::Lit(x)) if (0.0..=32767.0).contains(x));
     e.ty == VarType::Int && whole
+}
+
+/// Where the first argument that does not name a new one of `names` starts.
+fn misnamed(args: &[Arg], names: &[String]) -> Option<usize> {
+    let mut seen = HashSet::new();
+    let odd = args.iter().find(|a| {
+        let known = a.name.as_ref().filter(|n| names.contains(n));
+        !known.is_some_and(|n| seen.insert(n))
+    });
+    odd.map(|a| a.at)
 }
 
 // ---- parser -------------------------------------------------------------------------------------------------------
@@ -819,7 +906,8 @@ impl<'a> Parser<'a> {
 
     fn call(&mut self, inst: String, at: usize) -> R<Call> {
         let Some(fb) = self.instance(&inst) else {
-            return self.err_at(at, format!("`{inst}`: functions are not supported"));
+            let m = "is not a function block instance; a function goes inside an expression";
+            return self.err_at(at, format!("`{inst}` {m} ({FUNCTIONS})"));
         };
         if self.depth > 0 {
             return self.err_at(at, "call a function block outside IF, CASE and FOR");
@@ -1037,6 +1125,13 @@ impl<'a> Parser<'a> {
         Ok(Expr { code, ty })
     }
 
+    /// Counts one operator or function call of the expression.
+    fn operator(&mut self) -> R<()> {
+        self.operators += 1;
+        let what = "an expression is over";
+        self.at_most(self.operators, MAX_TERMS, what, "operators")
+    }
+
     fn binary(&mut self, code: &mut Vec<Ins>, level: usize) -> R<VarType> {
         let Some(ops) = LEVELS.get(level) else {
             return self.unary(code);
@@ -1044,13 +1139,7 @@ impl<'a> Parser<'a> {
         let mut a = self.binary(code, level + 1)?;
         while let Some(&op) = ops.iter().find(|o| self.is(o)) {
             let at = self.at;
-            self.operators += 1;
-            self.at_most(
-                self.operators,
-                MAX_TERMS,
-                "an expression is over",
-                "operators",
-            )?;
+            self.operator()?;
             self.advance();
             let b = self.binary(code, level + 1)?;
             let Some((ins, ty)) = typed(op, a, b) else {
@@ -1069,13 +1158,7 @@ impl<'a> Parser<'a> {
             return self.primary(code);
         }
         let at = self.at;
-        self.operators += 1;
-        self.at_most(
-            self.operators,
-            MAX_TERMS,
-            "an expression is over",
-            "operators",
-        )?;
+        self.operator()?;
         self.enter()?;
         self.advance();
         let t = self.unary(code)?;
@@ -1105,6 +1188,9 @@ impl<'a> Parser<'a> {
         if self.is("(") {
             return self.group(code);
         }
+        if matches!(self.tok, Tok::Name(_)) && self.followed_by("(") {
+            return self.function(code);
+        }
         self.operands += 1;
         if self.operands > MAX_TERMS {
             return self.err(format!("an expression is over {MAX_TERMS} operands"));
@@ -1120,13 +1206,118 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Whether the text after the current token starts with `s`.
+    fn followed_by(&self, s: &str) -> bool {
+        skip(self.src, self.end).is_ok_and(|i| self.src[i..].starts_with(s))
+    }
+
+    /// `F(a, b)`. A variable may share the name of a function: only the `(` makes a call.
+    fn function(&mut self, code: &mut Vec<Ins>) -> R<VarType> {
+        let at = self.at;
+        let name = self.name()?;
+        let Some(f) = Func::of(&name) else {
+            let m = self.no_function(&name);
+            return self.err_at(at, format!("`{name}`: {m}"));
+        };
+        let name = name.to_uppercase();
+        self.operator()?;
+        self.enter()?;
+        self.advance();
+        let args = self.values()?;
+        self.depth -= 1;
+        self.expect(")")?;
+        if let Err(want) = f.takes(args.len()) {
+            return self.err_at(at, format!("`{name}` takes {want}"));
+        }
+        let args = self.ordered(f, &name, args)?;
+        let ty = self.result(f, &name, &args)?;
+        let n = args.len();
+        code.extend(args.into_iter().flat_map(|a| a.code));
+        code.push(Ins::Call(f, n));
+        Ok(ty)
+    }
+
+    /// Why `name(` in an expression is not a call.
+    fn no_function(&self, name: &str) -> String {
+        let Some(fb) = self.instance(name) else {
+            return format!("this function is not supported ({FUNCTIONS})");
+        };
+        let out = fb.outputs()[0].0;
+        format!("a function block call is a statement; read `{name}.{out}`")
+    }
+
+    /// The arguments up to the `)`.
+    fn values(&mut self) -> R<Vec<Arg>> {
+        let mut args = vec![];
+        while !self.is(")") {
+            args.push(self.value()?);
+            if !self.eat(",") {
+                break;
+            }
+        }
+        Ok(args)
+    }
+
+    /// `x` or `NAME := x`.
+    fn value(&mut self) -> R<Arg> {
+        let at = self.at;
+        let name = match &self.tok {
+            Tok::Name(n) if self.followed_by(":=") => Some(n.clone()),
+            _ => None,
+        };
+        if name.is_some() {
+            self.advance();
+            self.advance();
+        }
+        let mut code = vec![];
+        let ty = self.binary(&mut code, 0)?;
+        Ok(Arg { name, code, ty, at })
+    }
+
+    /// The arguments in input order: all by position, or all named, each once.
+    fn ordered(&self, f: Func, name: &str, mut args: Vec<Arg>) -> R<Vec<Arg>> {
+        if args.iter().all(|a| a.name.is_none()) {
+            return Ok(args);
+        }
+        let names = f.names(args.len());
+        for (i, want) in names.iter().enumerate() {
+            let is = |a: &Arg| a.name.as_deref() == Some(want);
+            let Some(k) = args[i..].iter().position(is) else {
+                let m = "takes its inputs by position or all named";
+                let list = names.join(", ").to_uppercase();
+                let at = misnamed(&args, &names).unwrap_or(self.at);
+                return self.err_at(at, format!("`{name}` {m}: {list}"));
+            };
+            args.swap(i, i + k);
+        }
+        Ok(args)
+    }
+
+    /// The type of `f` over `args`.
+    fn result(&self, f: Func, name: &str, args: &[Arg]) -> R<VarType> {
+        let skip = usize::from(f == Func::Sel);
+        if let Some(g) = args[..skip].iter().find(|a| a.ty != VarType::Bool) {
+            return self.err_at(g.at, format!("`{name}` takes BOOL as G"));
+        }
+        let mut ty = args[skip].ty;
+        for (i, a) in args.iter().enumerate().skip(skip) {
+            let Some(joined) = f.join(ty, a.ty) else {
+                let after = match i > skip {
+                    true => format!(" after {}", name_of(ty)),
+                    false => String::new(),
+                };
+                let got = name_of(a.ty);
+                return self.err_at(a.at, format!("`{name}` cannot take {got}{after}"));
+            };
+            ty = joined;
+        }
+        Ok(ty)
+    }
+
     /// A variable or `instance.member`.
     fn read(&mut self, code: &mut Vec<Ins>) -> R<VarType> {
         let at = self.at;
         let mut name = self.name()?;
-        if self.is("(") {
-            return self.err_at(at, format!("`{name}`: functions are not supported"));
-        }
         let ty = match (self.instance(&name), self.var(&name)) {
             (Some(fb), _) => {
                 self.expect(".")?;
@@ -1213,6 +1404,10 @@ fn value(s: &mut Scan, e: &Expr, zero: &mut Vec<String>) -> String {
         let v = match ins {
             Ins::Lit(x) => format!("({x:?})"),
             Ins::Read(n) => s.cur[n].clone(),
+            Ins::Call(f, n) => {
+                let args = stack.split_off(stack.len() - n);
+                apply(s, *f, args)
+            }
             Ins::Not | Ins::Neg => {
                 let a = stack.pop().unwrap_or_default();
                 match ins {
@@ -1231,6 +1426,34 @@ fn value(s: &mut Scan, e: &Expr, zero: &mut Vec<String>) -> String {
     stack.pop().unwrap_or_default()
 }
 
+/// `a` if it beats `b` under `op` (`<` or `>`), else `b`; NaN when either is NaN, so the assignment holds (`f64::min`
+/// would drop it). Both get symbols, so no operand text is copied.
+fn pick(s: &mut Scan, op: &str, a: String, b: String) -> String {
+    let (a, b) = (temp(s, a), temp(s, b));
+    format!("({a} {op} {b} ? {a} : ({b} {op}= {a} ? {b} : {a} + {b}))")
+}
+
+/// The expression text of the function `f` over `args`.
+fn apply(s: &mut Scan, f: Func, args: Vec<String>) -> String {
+    let mut args = args.into_iter();
+    let mut next = || args.next().unwrap_or_default();
+    match f {
+        Func::Abs => format!("abs({})", next()),
+        Func::Sel => {
+            let (g, in0, in1) = (next(), next(), next());
+            format!("({g} != 0 ? {in1} : {in0})")
+        }
+        Func::Limit => {
+            // MIN(MAX(IN, MN), MX), so MX wins when MN is above it
+            let (mn, x, mx) = (next(), next(), next());
+            let low = pick(s, ">", x, mn);
+            pick(s, "<", low, mx)
+        }
+        Func::Min => args.reduce(|a, b| pick(s, "<", a, b)).unwrap_or_default(),
+        Func::Max => args.reduce(|a, b| pick(s, ">", a, b)).unwrap_or_default(),
+    }
+}
+
 fn binary(s: &mut Scan, ins: &Ins, (a, b): (String, String), zero: &mut Vec<String>) -> String {
     match ins {
         Ins::Div(int) => {
@@ -1243,7 +1466,9 @@ fn binary(s: &mut Scan, ins: &Ins, (a, b): (String, String), zero: &mut Vec<Stri
         }
         Ins::Mod => divide(s, a, "%", b).0,
         Ins::Bin(op) => format!("({a} {op} {b})"),
-        Ins::Lit(_) | Ins::Read(_) | Ins::Not | Ins::Neg => unreachable!("binary: {ins:?}"),
+        Ins::Lit(_) | Ins::Read(_) | Ins::Not | Ins::Neg | Ins::Call(..) => {
+            unreachable!("binary: {ins:?}")
+        }
     }
 }
 
@@ -1445,5 +1670,28 @@ mod tests {
         // twice the operators is at most a bit over twice the text (symbol numbers get longer)
         assert!(chain(128) > 64 * 40 && chain(128) < 3 * chain(64));
         assert!(nested(32) < 3 * nested(16));
+    }
+
+    #[test]
+    fn nested_functions_copy_no_argument() {
+        for f in [
+            "MAX(@, n)",
+            "MIN(n, @)",
+            "LIMIT(@, @, n)",
+            "ABS(@)",
+            "SEL(TRUE, n, @)",
+        ] {
+            // `@` is the call one level down, filled in once per level
+            let inner = f.matches('@').count();
+            let nested = |deep: usize| {
+                let e = (0..deep).fold("n".to_string(), |e, _| {
+                    f.replacen('@', &e, 1).replace('@', "n")
+                });
+                lowered(&e)
+            };
+            assert!(inner > 0 && nested(32) < 3 * nested(16), "{f}");
+        }
+        let chain = |n: usize| lowered(&format!("MAX(n{})", ", n".repeat(n)));
+        assert!(chain(200) < 3 * chain(100));
     }
 }
