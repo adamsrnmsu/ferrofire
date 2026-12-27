@@ -83,6 +83,9 @@ struct Tcp {
 impl Tcp {
     fn open(at: SocketAddr) -> Result<Tcp, String> {
         let s = std::net::TcpStream::connect_timeout(&at, WAIT).map_err(io)?;
+        super::range_live::close_with_reset(&s);
+        // a reset drops what is not sent yet: do not let the last S-frame wait
+        s.set_nodelay(true).map_err(io)?;
         s.set_read_timeout(Some(WAIT)).map_err(io)?;
         s.set_write_timeout(Some(WAIT)).map_err(io)?;
         Ok(Tcp {

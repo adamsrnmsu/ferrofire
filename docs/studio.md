@@ -1281,9 +1281,11 @@ enough. Studio itself runs no minimega command.
 - minimega creates a namespace when a command first names it. A mistyped `--namespace` leaves an empty namespace, and
   every tunnel fails. Remove it with `mm clear namespace NAME`.
 - BACnet is UDP, so it gets no tunnel.
-- With minimega 3.4.0 a connection through a tunnel stays open in the guest after Studio closes it, also after the tunnel
-  is closed. A DNP3 field device serves one master, so one `Test` in Studio can hold that place until the field device
-  restarts. Do not test a DNP3 device through a tunnel while its real master has to reach it.
+- With minimega 3.4.0 a connection through a tunnel stays open in the guest after its client closes it normally, also after
+  the tunnel is closed. A DNP3 field device serves one master, so such a connection holds that place until the field device
+  restarts. The connect check and the protocol polls of `Test` in Studio close with a TCP reset, and minimega passes that on. Another client can still hold the
+  place. So can Studio when a port forward is between it and minimega, because the forward turns the reset into a normal close.
+  Lima's port forward on a Mac does this. Then do not test a DNP3 device while its real master has to reach it.
 - `Test` always finds a tunneled port reachable, because minimega accepts the connection first. The later steps of the
   test show whether the device answers. The control port needs a field device that runs with `--control`.
 - `range check --server` does not use the `reach` map. Give it the tunnel address, for example `tcp://192.0.2.10:42000`.
