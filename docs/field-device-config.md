@@ -194,7 +194,7 @@ next scan cycle. Seven more verbs exist:
 - `ferrofire top --write` and the field device must be the same version. An older device does not know `VIA=` and `BY=`, and it answers `Unknown command type` to the write.
 
 Each entry of the log has `seq`, `t_ms` (Unix time in milliseconds), `by`, `via`, `tag`, `value`, `state` and `reason`. The `via`
-is `tui` or `control` for the control port, `modbus` or `dnp3` for a write from a control system. The `state` is one of these:
+is `tui` or `control` for the control port, `modbus`, `dnp3` or `opcua` for a write from a control system. The `state` is one of these:
 
 | State | Meaning |
 |---|---|
@@ -311,6 +311,8 @@ ferrofire watch --firmware /home/sceptre/ferrofire.firmware --file /home/sceptre
 - `--battery` is the time in seconds that the device runs on after the condition fails. The default is 0.
 - `--listen` is the endpoint of the provider's datagrams. Use the same text as the `<input>` of the config. The default is
   `udp://*;239.0.0.1:40000`.
+
+The watcher runs a private copy of the firmware. `--run-dir` names the folder for that copy. The default is `/run/ferrofire`.
 
 Without `--power` the watcher works as before. With it, the log of the watcher tells what happened:
 

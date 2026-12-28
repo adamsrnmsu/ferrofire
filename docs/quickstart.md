@@ -20,8 +20,8 @@ cd ferrofire-*-aarch64-macos
 ```
 
 ```text
-ferrofire-2026.12.1-aarch64-macos.tar.gz: OK
-ferrofire 2026.12.1
+ferrofire-2026.12.22-aarch64-macos.tar.gz: OK
+ferrofire 2026.12.22
 ```
 
 The archive unpacks into a folder named after the release and platform, and the `ferrofire` binary is inside it. Stay in that folder

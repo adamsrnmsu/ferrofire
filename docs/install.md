@@ -10,7 +10,7 @@ has five archives and a checksum file:
 - `ferrofire-<version>-aarch64-macos.tar.gz`, a native build for Apple Silicon
 - `SHA256SUMS`
 
-`<version>` is the release without its leading `v`: release `v2026.12.1` has `ferrofire-2026.12.1-...`. Each archive unpacks into a
+`<version>` is the release without its leading `v`: release `v2026.12.22` has `ferrofire-2026.12.22-...`. Each archive unpacks into a
 folder of the same name holding `ferrofire`, `README.md`, `LICENSE` and `NOTICE`.
 
 ## Which archive
@@ -43,7 +43,7 @@ gh release download --repo adamsrnmsu/ferrofire --pattern '*x86_64-linux-musl.ta
 Or with `curl`, naming the version:
 
 ```sh
-VERSION=2026.12.1
+VERSION=2026.12.22
 curl -LO https://github.com/adamsrnmsu/ferrofire/releases/download/v$VERSION/ferrofire-$VERSION-x86_64-linux-musl.tar.gz
 curl -LO https://github.com/adamsrnmsu/ferrofire/releases/download/v$VERSION/SHA256SUMS
 ```

@@ -35,6 +35,7 @@ ferrofire studio --dir models/ --mcp-stdio  # MCP on stdin/stdout, no HTTP liste
 | `--base-x86-64 PATH`, `--base-aarch64 PATH` | the ferrofire executable to bundle into for that architecture; the running executable fills its own slot. Bundling needs a Linux (ELF) base: on macOS the running executable is Mach-O, so pass `--base-aarch64` and `--base-x86-64` with the binaries from a Linux [release archive](install.md) |
 | `--range DIR` | load a SCEPTRE range (see [Range](#range)). Studio refuses to start if the directory has no hosts |
 | `--range-connect` | connect the range at start, as the Connect button does. It needs `--range`. See [Range](#range) |
+| `--range-allow-loopback` | let a range from `POST /api/range` name loopback addresses (`127.0.0.0/8`, `::1`). It is off by default, so that a POST cannot make Studio connect to its own host |
 | `--mcp-stdio` | serve MCP on stdin/stdout instead of HTTP. There is no listener, so `--listen` is not checked and `--token` is refused |
 
 !!! warning "Anyone who reaches the studio can edit models and start runs"
@@ -994,6 +995,22 @@ freezes the gates and valves. Inputs: `river.inflow`, `fill_valve.cmd`, `empty_v
 `lower_gate.cmd`, `spillway.cmd`, `turbine.gate`, `vessel.go`, `br23.closed`. `make lock-and-dam-bench` runs one hour of
 it in a release build and checks the p99 step time stays under 1 ms (a manual gate, not part of `make check`).
 
+## Signal and control blocks
+
+These blocks shape a signal or control a process. Each has the input `in` and the output `out`, unless the table says
+otherwise. All parameters are required unless marked optional. `GET /api/blocks` lists every block type.
+
+| Block | Group | Params | What it does |
+|---|---|---|---|
+| `saturation` | `signal` | `min`, `max` | Clamps its input between a minimum and a maximum |
+| `rate_limiter` | `signal` | `rise`, `fall` | Limits how fast its output rises and falls, in units per second |
+| `switch` | `signal` | none | Passes `in1` when `cond` is true, otherwise `in2` |
+| `unit_delay` | `signal` | `init` (optional, 0) | Delays its input by one step |
+| `lag` | `control` | `k`, `t` | A first-order lag with the gain `k` and the time constant `t` in seconds |
+| `lead_lag` | `control` | `t1`, `t2` | A lead-lag filter: `t1` is the lead time constant and `t2` the lag time constant |
+| `pid` | `control` | `kp`, `ki`, `kd`, `tf`, `min`, `max` | A PID controller. `in` is the error. `tf` filters the derivative, and `min` and `max` limit the output. The integral stops while the output is at a limit and the error pushes it further |
+| `agc` | `frequency` | `ki` (optional, 0.1), `bias_mw_per_hz`, `limit_mw` | Automatic generation control. It integrates the frequency deviation `df_hz` into the correction `z` in MW, within plus or minus `limit_mw` |
+
 ## Industrial blocks
 
 The `industrial` palette group is the field-device layer between a controller and the process. Its blocks lower onto
@@ -1349,7 +1366,7 @@ enough. Studio itself runs no minimega command.
   It writes nothing.
 - The Arm tab arms the same-value test (below) and the config push (see "Push a config"), and shows the audit lines.
 - The write feed lists each write that a field device received, newest first, with the person (`BY=`), the way it came in
-  (`tui`, `modbus`, `dnp3`), the tag, the value and the state. A column says where the write came from (see "Where a
+  (`tui`, `control`, `modbus`, `dnp3`, `opcua`), the tag, the value and the state. A column says where the write came from (see "Where a
   write came from"). It also lists the tags that moved after the write.
   `repeat 3` marks a command that came three times for a value the tag already held. Such a run is one row, with the time of the last one.
 - The impact plot shows the last 120 s of the written tag and the 3 tags that moved most, with a dashed marker at each
@@ -1488,7 +1505,13 @@ seconds before. The move still shows, and `dt_ms` is 10 seconds. A clock that is
 
 A write from the HMI is in two ledgers. The OPC UA gateway takes it first and sends it on to the RTU, and then the RTU
 has it too. A write that somebody sends straight to the RTU is in the ledger of the RTU only. Studio compares both
-ledgers for each RTU point, and the feed shows the result:
+ledgers for each RTU point, and the feed shows the result.
+
+Studio reads a ledger through the control port, so start each RTU with `ferrofire field-device --control` and the gateway
+with `ferrofire opc --control`. Without a value, `--control` listens on `tcp://127.0.0.1:1340`. If Studio runs on another
+host, give the management address, for example `--control tcp://10.1.0.11:1340`. The port has no password. An RTU
+without a control port has no rows in the feed. If the gateway has no control port, the source of its writes stays unknown.
+
 
 | Feed | `source` | Meaning |
 |---|---|---|
@@ -1528,6 +1551,8 @@ The source stays unknown in these cases:
 
 Know these limits:
 
+- The feed was tried on the local waterway demo, not on a phēnix range. The start scripts of the waterway range do not set
+  `--control` yet.
 - "From the HMI" means that the write came through the gateway. Any OPC UA client can send one. The gateway row names it.
 - "No source" means that the gateway did not send the write. Another SCADA master that writes to the RTU by itself also gets this label.
 - A direct write of the value that the HMI writes at the same moment cannot be told from it. One of the two rows is red, but it can be the wrong one.

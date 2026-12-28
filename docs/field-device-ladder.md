@@ -27,8 +27,9 @@ accepted. A comment `(*` there that is not closed is an ST error too. Its names 
 one. A file the importer or `ladder::check` refuses fails the load with their message and the file name; an unknown or
 ambiguous `<program>` lists the available names.
 
-`tests/fixtures/tc6/start_stop_ton.xml` (used by the tests) is hand-written from memory of the PLCopen schema, not a
-file OpenPLC Editor saved; treat it as unverified until bead `ferrofire-d5o` replaces it.
+`tests/fixtures/tc6/start_stop_ton.xml`, which the field device tests deploy, is hand-written from memory of the PLCopen
+schema. OpenPLC Editor did not save it. The importer is also tested on a file that OpenPLC Editor saved,
+`tests/fixtures/tc6/openplc_blanchette_mit.xml` (`tests/tc6.rs`). No test deploys that file on a field device.
 
 ## Mapping variables to tags
 
@@ -132,5 +133,6 @@ watcher starts it again, and all state is lost.
 
 ## Not supported
 
-Structured Text bodies in TC6 files, IL, FBD and SFC bodies, function and function-block pous, online edit or forcing from the device, and more
-than one program per device.
+Structured Text bodies in TC6 files, IL, FBD and SFC bodies, function and function-block pous, and more
+than one program per device. No protocol or port of the device can edit the program or force a variable. To change a program
+that runs, replace its file, as described above.

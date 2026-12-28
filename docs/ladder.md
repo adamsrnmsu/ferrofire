@@ -462,7 +462,8 @@ of an import is not byte-identical to the OpenPLC file; names do not round-trip 
 
 **Provenance.** The namespace (`http://www.plcopen.org/xml/tc6_0201`) and the element and attribute names below follow
 the published PLCopen TC6 schema. The test fixture `tests/fixtures/tc6/start_stop_ton.xml` is labelled
-"hand-written from schema, not saved by OpenPLC Editor"; a real saved file would replace it. Behaviour
+"hand-written from schema, not saved by OpenPLC Editor". `openplc_blanchette_mit.xml` in the same folder is a file that
+OpenPLC Editor saved, and `tests/tc6.rs` imports it. Behaviour
 comes from PLCopen and IEC 61131-3, with no OpenPLC code copied.
 
 **Building an export in OpenPLC Editor.** Export places every element, every pin (`relPosition`) and every wire

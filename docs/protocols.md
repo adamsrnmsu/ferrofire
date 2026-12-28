@@ -23,7 +23,8 @@ What each protocol does not do, in one place. The page in the last column has th
 | Protocol | Limits | Detail |
 |---|---|---|
 | Modbus/TCP server | Function codes 1, 2, 3, 4, 5, 6, 15 and 16 only. A read fails as a whole if any address in it is unmapped. A request for 0 or more than 125 registers is refused. One server per config. | [Field device: config.xml](field-device-config.md) |
-| DNP3 | `udp://` links exist only in ferrofire, so there is no stock device to compare them with. The Modbus client in `bennu` mode (as stock) polls nothing; `fep` mode polls every `<scan-rate>`. | [Clients and gateways](field-device-clients.md) |
+| Modbus client | In `bennu` mode it polls nothing, as stock. In `fep` mode it polls every `<scan-rate>`. | [Clients and gateways](field-device-clients.md) |
+| DNP3 | `udp://` links exist only in ferrofire, so there is no stock device to compare them with. | [Clients and gateways](field-device-clients.md) |
 | IEC 60870-5-104 | TCP only. At most 5 masters. Select-before-operate is not built: `sbo-enabled` true is refused at load. The common address is not checked. | [Clients and gateways](field-device-clients.md) |
 | IEC 61850 | The MMS server rests on one young library. GOOSE needs `CAP_NET_RAW` and a layer 2 interface. | [IEC 61850](field-device-iec61850.md#goose-cap_net_raw-and-layer-2) |
 | ICCP / TASE.2 | 16 associations at most. A report larger than the partner's negotiated PDU is not sent (members are capped at 256, about 12 KB). Object layouts are not checked against the standard. | [ICCP: limits](field-device-iccp.md#limits-and-failure-behaviour) |
