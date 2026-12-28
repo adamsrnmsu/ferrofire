@@ -6,7 +6,7 @@ use super::store::{same, Store};
 use crate::hint::show;
 use crate::model::diagram::ladder::{ext_ports, is_st, solo_model, Program, VarType};
 use crate::model::diagram::{tc6, Dir, Port};
-use crate::model::{Kind, Model, Value};
+use crate::model::{Checkpoint, Kind, Model, Value};
 use serde::de::IgnoredAny;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -160,6 +160,16 @@ impl Ladder {
         new.first = self.first;
         *self = new;
         Ok(())
+    }
+
+    /// Variables, timers and counters, and whether a first scan is still to come.
+    pub fn checkpoint(&self) -> (Checkpoint, bool) {
+        (self.model.checkpoint(), self.first)
+    }
+
+    pub fn restore(&mut self, (c, first): &(Checkpoint, bool)) {
+        self.model.restore(c);
+        self.first = *first;
     }
 
     /// One scan: copy each mapped tag into its `%I` variable, step the model once, queue every `%Q` value that differs from what

@@ -2,7 +2,7 @@
 
 use crate::common::ports;
 use ferrofire::bennu::{frame, group_for, handle, Meta, Shared};
-use ferrofire::datagram::{Receiver, Reject};
+use ferrofire::datagram::{Quality, Receiver, Reject};
 use ferrofire::model::Model;
 use ferrofire::transport::{self, Publisher};
 use ports::free_port;
@@ -309,6 +309,58 @@ fn the_largest_sequence_number_is_a_number_like_any_other() {
     assert_eq!(r.gaps(), u64::MAX);
 }
 
+/// Anybody on the network can send one datagram with the largest numbers in its trailer.
+#[test]
+fn one_forged_datagram_does_not_shut_out_the_provider_for_good() {
+    let g = group_for("udp://239.0.0.1:40000");
+    let from = |n: u64| {
+        let mut r = Receiver::new(&g, ["a"]);
+        r.accept(&chunk(&g, n, n, "a:1,")).unwrap();
+        r
+    };
+    let max = u64::MAX;
+    let mut r = from(300);
+    let forged = dgram(&g, &format!("a:9,_ff.seq:{max},_ff.cyc:{max},_ff.t:{max},"));
+    r.accept(&forged).unwrap();
+    // one late datagram that comes again and again says nothing
+    for _ in 0..50 {
+        assert_eq!(r.accept(&chunk(&g, 299, 299, "a:1,")), Err(Reject::Stale));
+    }
+    // 20 in a row that each follow the last one are the provider
+    let took = |r: &mut Receiver, n: u64| r.accept(&chunk(&g, n, n, "a:2,")).is_ok();
+    let first = (301..400).find(|&n| took(&mut r, n));
+    assert_eq!(first, Some(319), "299 was the first of them");
+    assert!((320..700).all(|n| took(&mut r, n)));
+    assert_eq!(r.quality("a"), Some((Quality::Good, 0)));
+
+    // a datagram that is not late starts the count again
+    let mut r = from(1_000);
+    for n in 0..60 {
+        assert!(!took(&mut r, n), "{n}");
+        if n % 15 == 0 {
+            assert!(took(&mut r, 1_001 + n));
+        }
+    }
+
+    // 256 behind is too far, so 744 is the 20th
+    let mut r = from(1_000);
+    assert_eq!((725..=744).find(|&n| took(&mut r, n)), Some(744));
+
+    // only the cycle is forged: the next datagram counts
+    let mut r = from(1);
+    let forged = dgram(&g, &format!("a:9,_ff.seq:2,_ff.cyc:{max},_ff.t:1002,"));
+    r.accept(&forged).unwrap();
+    assert!(took(&mut r, 3));
+    assert_eq!(r.quality("a"), Some((Quality::Good, 0)));
+    // 255 cycles behind is late, 256 is not from this run
+    for (cyc, ok) in [(745, false), (744, true), (0, true)] {
+        let mut r = from(1_000);
+        let d = dgram(&g, &format!("a:3,_ff.seq:1001,_ff.cyc:{cyc},_ff.t:2001,"));
+        assert_eq!(r.accept(&d).is_ok(), ok, "{cyc}");
+        assert_eq!(r.quality("a"), Some((Quality::Good, 0)), "{cyc}");
+    }
+}
+
 /// ww-y87: a datagram captured from pybennu (bennu v2026.11.03 `Publisher`, endpoint udp://127.0.0.1:40000): RADIO frame, whole
 /// points, a trailing comma and NO NUL. A ferrofire field device must run behind the stock provider, so it is accepted.
 #[test]
@@ -398,6 +450,10 @@ fn a_restarted_provider_is_still_detected_after_reordering() {
         names(r.accept(&dgram(&g, "a:8,_ff.seq:7,_ff.cyc:1,_ff.t:5001,"))),
         ["a"]
     );
+    // the counter of the new run can be where the old one was
+    let again = dgram(&g, "a:7,_ff.seq:7,_ff.cyc:0,_ff.t:9000,");
+    assert_eq!(names(r.accept(&again)), ["a"]);
+    assert_eq!(r.quality("a"), Some((Quality::Good, 0)));
 }
 
 #[test]
@@ -555,7 +611,6 @@ fn the_pull_bridge_names_a_misspelt_tag_with_a_suggestion() {
 
 #[test]
 fn a_tag_goes_stale_after_missed_periods_and_recovers() {
-    use ferrofire::datagram::Quality;
     let g = group_for("udp://239.0.0.1:40000");
     let mut r = Receiver::new(&g, ["a", "b"]);
     assert_eq!(r.quality("a"), None);

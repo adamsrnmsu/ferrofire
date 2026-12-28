@@ -37,6 +37,14 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Put the plant of a running provider (`run --rewind`) and its field devices back a number of seconds
+    Rewind(ferrofire::rewind::Cli),
+    /// Stop the plant of a running provider where a condition is true, or now, and show it next to its RTUs and gateway
+    Break(ferrofire::breakpoint::BreakCli),
+    /// Run a plant that `break` stopped for N model steps
+    Step(ferrofire::breakpoint::StepCli),
+    /// Let a plant that `break` stopped run on
+    Continue(ferrofire::breakpoint::Provider),
     /// Query, read, write and watch tags on a running provider (bennu-probe equivalent)
     Probe(ferrofire::probe::ProbeCli),
     /// Talk SCPI to an instrument (the field device's <scpi-server> or a real one): send commands, read responses, check the error queue
@@ -48,6 +56,13 @@ enum Cmd {
     /// pybennu groundtruth_monitor drop-in: provider datagrams -> Elasticsearch/OpenSearch bennu-YYYY.MM.DD
     #[cfg(feature = "elastic")]
     Groundtruth(ferrofire::groundtruth::Cli),
+    /// Say which write did it: replay a recorded run offline with each write left out in turn
+    Blame(ferrofire::blame::Cli),
+    /// Say how many seconds are left to act after an event: for a person at the HMI, an OPC script and the logic of an RTU
+    Margin(ferrofire::margin::Cli),
+    /// Look for one write to an RTU that breaks a safety rule: the model and the logic of the RTUs run offline, with each write at each scan
+    #[cfg(feature = "studio")]
+    Prove(ferrofire::prove::Cli),
     /// Describe a tag from the model file: kind, expression, inputs, units, limits
     Explain {
         /// Model file
@@ -162,13 +177,29 @@ fn offline(cmd: Cmd) -> Option<Cmd> {
     None
 }
 
-/// The subcommands that look at a running range.
+/// The subcommands that look at a running range, or at a recorded or planned one.
 fn inspect(cmd: Cmd) -> Option<Cmd> {
     match cmd {
         Cmd::Probe(a) => ferrofire::probe::main(a),
         Cmd::Scpi(a) => ferrofire::scpi::client::main(a),
         Cmd::Doctor(a) => ferrofire::doctor::main(a),
         Cmd::Top(a) => ferrofire::top::main(a),
+        Cmd::Blame(a) => ferrofire::blame::main(a),
+        Cmd::Margin(a) => ferrofire::margin::main(a),
+        #[cfg(feature = "studio")]
+        Cmd::Prove(a) => ferrofire::prove::main(a),
+        other => return Some(other),
+    }
+    None
+}
+
+/// The subcommands that stop a running plant, let it go and put it back.
+fn debug(cmd: Cmd) -> Option<Cmd> {
+    match cmd {
+        Cmd::Break(a) => ferrofire::breakpoint::break_main(a),
+        Cmd::Step(a) => ferrofire::breakpoint::step_main(a),
+        Cmd::Continue(a) => ferrofire::breakpoint::continue_main(a),
+        Cmd::Rewind(a) => ferrofire::rewind::main(a),
         other => return Some(other),
     }
     None
@@ -191,7 +222,8 @@ fn device(cmd: Cmd) -> Option<Cmd> {
 }
 
 fn dispatch(cmd: Cmd) {
-    let Some(cmd) = offline(cmd).and_then(inspect).and_then(device) else {
+    let cmd = offline(cmd).and_then(inspect).and_then(debug);
+    let Some(cmd) = cmd.and_then(device) else {
         return;
     };
     match cmd {
@@ -230,7 +262,6 @@ fn completions(shell: clap_complete::Shell) {
     print!("{}", tag_hook(shell));
 }
 
-type Write = (f64, String, f64);
 /// A `--write` as typed: the value is a number, `true`/`false`, or (once the model is loaded) a mode name.
 type RawWrite = (f64, String, String);
 
@@ -322,19 +353,6 @@ fn fail(msg: impl std::fmt::Display) -> ! {
     std::process::exit(1)
 }
 
-/// Apply (and drop) the writes due at or before the model's current time.
-fn apply_due(m: &mut Model, writes: &mut Vec<Write>) {
-    let due: Vec<_> = writes
-        .iter()
-        .filter(|(t, ..)| *t <= m.time + 1e-9)
-        .map(|(_, tag, v)| (tag.clone(), Value::Analog(*v)))
-        .collect();
-    writes.retain(|(t, ..)| *t > m.time + 1e-9);
-    for tag in m.apply_writes(&due) {
-        eprintln!("write to unknown/readonly tag {tag} ignored");
-    }
-}
-
 /// `check --dt`, then the model's warnings and, for a feeder, the predicted worst tick (on stderr).
 fn set_dt_and_predict(m: &mut Model, dt: Option<f64>, yaml: &str, path: &str) {
     if let Some(dt) = dt {
@@ -365,20 +383,19 @@ fn check(
     let mut m = Model::load_in(&yaml, std::path::Path::new(&path).parent())
         .unwrap_or_else(|e| fail(ferrofire::templates::load_error(e, &yaml, &path)));
     set_dt_and_predict(&mut m, dt, &yaml, &path);
-    let mut writes: Vec<Write> = writes
+    let writes: Vec<_> = writes
         .into_iter()
         .map(|(t, tag, v)| {
             write_number(&m, &tag, &v)
-                .map(|x| (t, tag, x))
+                .map(|x| (t, tag, Value::Analog(x)))
                 .unwrap_or_else(|e| {
                     eprintln!("{e}\nFor more information, try '--help'.");
                     std::process::exit(2)
                 })
         })
         .collect();
-    for _ in 0..steps {
-        apply_due(&mut m, &mut writes);
-        m.step(m.dt);
+    for tag in ferrofire::blame::replay(&mut m, &writes, steps, |_, _| true) {
+        eprintln!("write to unknown/readonly tag {tag} ignored");
     }
     println!("t={:.3}", m.time);
     for (tag, v) in m.snapshot() {

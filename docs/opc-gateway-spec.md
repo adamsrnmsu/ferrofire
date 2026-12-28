@@ -183,7 +183,7 @@ Decision (section 13, decision 2):
 - The server offers one endpoint: security None, anonymous. This is parity with Python.
 - The `security` key accepts only `["None"]`. Any other value is a start-up error.
 - The server makes no certificate and no private key, and has no `pki_dir` or `trust_client_certs` key.
-- Measured in task 4: the crate always creates a PKI directory, also with None only. The module sets it to `$TMPDIR/ferrofire-opcua-pki` (`/tmp/ferrofire-opcua-pki`), so that the crate does not write `./pki` in the working directory. The directory holds no key. The crate logs its missing certificate as errors on each connection, so the log turns off the targets `opcua_crypto` and `opcua_core::comms::secure_channel`.
+- Measured in task 4: the crate always creates a PKI directory, also with None only. The module sets it to `$TMPDIR/ferrofire-opcua-pki` (`/tmp/ferrofire-opcua-pki`), so that the crate does not write `./pki` in the working directory. The directory holds no key. The crate logs its missing certificate as errors on each connection, so the log turns off the targets `opcua_crypto`, `opcua_core::comms::secure_channel` and `opcua_client`.
 - A range that needs a secured endpoint must reverse decision 2 first.
 
 ## 9. Crate choice

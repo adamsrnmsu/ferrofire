@@ -29,7 +29,7 @@ fn framing_and_chunking() {
         vec!["aaaa,bbbb,", "cccc,"]
     );
     assert_eq!(
-        chunks_nul("a:1,b:2,", 7, 3, 99),
+        chunks_nul("a:1,b:2,", 7, 3, 99, None),
         vec![b"a:1,b:2,_ff.seq:7,_ff.cyc:3,_ff.t:99,\0".to_vec()]
     );
     assert_eq!(chunk_message("longlonglong,", 4), vec!["longlonglong,"]); // over-long single part alone
@@ -400,6 +400,23 @@ fn publish_happens_once_per_tick_and_every_nth_tick() {
     }
     assert_eq!(log.lock().unwrap().len(), 2); // ticks 0 and 3
     assert!((m.time - 12.0 * m.dt).abs() < 1e-9); // every call also stepped the engine
+}
+
+/// The n-th publish carries the n-th part, whatever the ticks between two publishes are.
+#[test]
+fn a_spread_target_gets_each_part_in_turn_when_only_some_ticks_publish() {
+    let mut m = Model::load(ferrofire::WATERWAY_YAML).unwrap();
+    let (sh, log) = (Mutex::new(Shared::default()), Arc::new(Mutex::new(vec![])));
+    let t = [Target::all_spread(Box::new(Sink(log.clone())), 2)];
+    for k in 0..8 {
+        tick_and_publish(&mut m, &sh, &t, &mut vec![], k, 2);
+    }
+    let first: Vec<_> = (log.lock().unwrap().iter().map(|m| sent_names(m)[0].clone())).collect();
+    assert_eq!(first.len(), 4);
+    assert!(
+        first[0] != first[1] && first[0] == first[2] && first[1] == first[3],
+        "{first:?}"
+    );
 }
 
 #[test]
@@ -820,6 +837,45 @@ fn the_spec_test_vector_matches_the_code() {
         r.accept(&d[0]).unwrap(),
         vec![("lock.height".to_string(), 5.0)]
     );
+    assert_eq!(r.plant(), None);
+
+    // the same points one cycle later, from a provider that can go back in time
+    let d = datagrams_at(
+        &g,
+        "sim.t:0.1,lock.height:5,lowervalve.open:0,",
+        (8, 4, 1234567990),
+        Some((12.5, 1)),
+    );
+    let hex: String = d[0].iter().map(|b| format!("{b:02x}")).collect();
+    assert!(doc.contains(&hex), "docs/datagram-v1.md lacks {hex}");
+    assert_eq!(r.accept(&d[0]).unwrap().len(), 1);
+    assert_eq!(r.plant(), Some((12.5, 1)));
+    let d = datagrams_msg(&g, "lock.height:6,", 9, 5, 1234568090);
+    r.accept(&d[0]).unwrap();
+    assert_eq!(r.plant(), None, "of the last datagram only");
+    for (trailer, want) in [
+        ("_ff.pt:2.000,", Some((2.0, 0))),
+        ("_ff.pt:2.000,_ff.back:x,", Some((2.0, 0))),
+        ("_ff.back:3,", None),
+    ] {
+        r.accept(&frame(&g, format!("lock.height:6,{trailer}\0").as_bytes()))
+            .unwrap();
+        assert_eq!(r.plant(), want, "{trailer}");
+    }
+}
+
+/// The plant time takes its own room, so a chunk that is as full as can be still fits.
+#[test]
+fn a_datagram_with_a_plant_time_is_not_longer_than_one_without() {
+    let msg = "ab:1,".repeat(2000);
+    for plant in [None, Some((0.0, 0)), Some((1e9, u64::MAX))] {
+        let all = chunks_nul(&msg, u64::MAX - 9, u64::MAX, u64::MAX, plant);
+        let longest = all.iter().map(Vec::len).max().unwrap();
+        assert!(
+            (CHUNK - 16..=CHUNK).contains(&longest),
+            "{plant:?}: {longest}"
+        );
+    }
 }
 
 #[test]

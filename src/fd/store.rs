@@ -3,9 +3,13 @@
 //! never holds a number and vice versa. A write only queues; the value lands in the store when the provider ACKs
 //! (external) or at the end of the scan cycle (internal), exactly as the stock device does (SPEC 3.2).
 
+mod rewind;
+pub use rewind::Memory;
+
 use super::ledger::{Entry, Ledger, State, LOCAL};
 use crate::hint::lock;
 use crate::model::{Kind, Value};
+use crate::rewind::PlantTime;
 use foldhash::fast::RandomState;
 use std::collections::{BTreeMap, HashMap as StdMap};
 use std::future::Future;
@@ -77,6 +81,8 @@ struct Inner {
     unread: HashMap<String, &'static str>,
     /// `(connection name, how to reopen it)`, from the client modules.
     reopen: Vec<(String, Reopen)>,
+    /// What a device that may go back in plant time remembers (`allow_rewind`).
+    past: Option<rewind::Past>,
 }
 
 const REPLACED: &str = "replaced by a newer write";
@@ -389,9 +395,18 @@ impl Store {
     }
 
     /// `publish` for every `(point, value)` of one datagram: one lock and one clock read for all of them,
-    /// so every tag of the datagram gets the same timestamp and hold time.
-    pub fn publish_all<'a>(&self, pts: impl IntoIterator<Item = (&'a str, f64)>, now: u64) {
+    /// so every tag of the datagram gets the same timestamp and hold time. `plant` is the plant time it carries: a device that
+    /// went back takes nothing from the plant of before.
+    pub fn publish_all<'a>(
+        &self,
+        pts: impl IntoIterator<Item = (&'a str, f64)>,
+        now: u64,
+        plant: Option<PlantTime>,
+    ) {
         let (mut s, at) = (lock(&self.0), Instant::now());
+        if s.past.as_mut().is_some_and(|p| !p.hears(plant)) {
+            return;
+        }
         for (point, x) in pts {
             put(&mut s, point, x, now, at);
         }
@@ -434,6 +449,15 @@ impl Store {
         s.order
             .iter()
             .filter_map(|t| Some((t.clone(), s.get(t)?)))
+            .collect()
+    }
+
+    /// `(tag, point name)` of every tag that stands for a point of the provider.
+    pub fn points(&self) -> Vec<(String, String)> {
+        let s = lock(&self.0);
+        s.alias
+            .iter()
+            .map(|(t, p)| (t.clone(), p.clone()))
             .collect()
     }
 

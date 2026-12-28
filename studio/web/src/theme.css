@@ -388,8 +388,12 @@ aside.insp section h3 { text-transform: uppercase; }
 .wfeed li { padding: 3px 0; font-size: 12px; }
 .wfeed li.picked { background: var(--node); }
 .wfeed .tag { padding: 0 6px; }
-.wfeed .state { background: var(--node); color: var(--ink); }
+.wfeed .state, .wfeed .src { background: var(--node); color: var(--ink); }
 .wfeed .state.ok { background: #064e3b; color: #6ee7b7; }
+/* one width, so the sources of all rows make a column */
+.wfeed .src { display: inline-block; box-sizing: border-box; width: 146px; text-align: center; }
+.wfeed .src.no_source { background: #7f1d1d; color: #fecaca; }
+.wfeed .src.changed { background: #7c2d12; color: #fed7aa; }
 .wfeed .moved { margin-left: 12px; }
 .wfeed .moved .card { margin: 4px 0; }
 .impact { padding: 4px 12px; }

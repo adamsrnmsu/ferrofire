@@ -15,6 +15,9 @@ const docker = (...a: string[]) => execFileSync("docker", ["exec", "ff-e2e", ...
 const ask = (line: string) => docker("perl", "/src/studio/web/e2e/fd-ask.pl", "127.0.0.3:1340", line).trim();
 /** `ferrofire opc write` in the container: the OPC UA client of the gateway. It prints the status code. */
 const opcWrite = (tag: string, v: number) => docker("/src/target-linux/release/ferrofire", "opc", "write", "--url", "opc.tcp://127.0.0.5:4840", tag, String(v));
+/** Write coil 0 of e2e-fd (`var_start`) straight over Modbus (FC5), past the gateway. Prints the reply, an echo, as hex. */
+const coilWrite = (on: boolean) =>
+  docker("perl", "-MIO::Socket::INET", "-e", `$s = IO::Socket::INET->new("127.0.0.3:5020") or die; syswrite $s, pack("H*", "00010000000601050000${on ? "FF00" : "0000"}"); sysread $s, $r, 99; print unpack("H*", $r)`);
 const node = (page: Page, host: string) => page.locator(`.react-flow__node[data-id="${host}"]`);
 
 test.afterEach(async ({ request }) => {
@@ -450,6 +453,7 @@ test("the OPC UA gateway shows its tags, live values and RTU edge, syncs, and an
   for (const t of ["e2e-fd.motor", "e2e-fd.level", "e2e-fd.start", "e2e-fd/status"]) await expect(points).toContainText(t);
   await expect(panel.getByRole("table", { name: "Endpoints" })).toContainText("tcp://127.0.0.5:4840");
   await page.getByRole("button", { name: "Connect" }).click();
+  const connected = Date.now();
   await expect(gw).toContainText("ok");
   // the values come from the gateway control port (READ), keyed by host, not from the provider
   const value = (t: string) => points.getByRole("row").filter({ hasText: t }).first().getByRole("cell").nth(2);
@@ -482,4 +486,14 @@ test("the OPC UA gateway shows its tags, live values and RTU edge, syncs, and an
   await expect(fdRow.first()).toContainText("applied", { timeout: 20_000 });
   await expect(fdRow.first()).toContainText("motor");
   await expect(value("e2e-fd.motor")).toHaveText("1", { timeout: 20_000 });
+  // both ledgers have that write. The next one goes past the gateway: only the RTU has it. Studio cannot tell the source of a
+  // direct write from the first 3 s after Connect, and it stays unknown (docs/studio.md "Where a write came from")
+  await expect(gwRow.first()).toContainText("from the HMI");
+  await expect(fdRow.first()).toContainText("from the HMI");
+  await page.waitForTimeout(Math.max(0, connected + 5_000 - Date.now()));
+  expect(coilWrite(false)).toBe("000100000006010500000000");
+  const direct = rows.filter({ hasText: "var_start" }).filter({ hasText: "modbus" }).first();
+  await expect(direct).toContainText("false", { timeout: 20_000 });
+  await expect(direct).toContainText("no source", { timeout: 20_000 });
+  await expect(fdRow.filter({ hasText: "= true" }).first()).toContainText("from the HMI");
 });

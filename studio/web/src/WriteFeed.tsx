@@ -1,4 +1,5 @@
 import { Card, TagRows, type Row } from "./rangeCards";
+import type { Source } from "./rangeApi";
 import type { Moved, WriteRow } from "./rangeStore";
 
 export const num = (v: number) => String(+v.toFixed(4));
@@ -12,6 +13,15 @@ export function badge(w: WriteRow): { text: string; ok: boolean } {
   return { text: w.state, ok: false };
 }
 
+/** The words of each source, and what they mean. */
+const SOURCE: Record<Source, [string, string]> = {
+  hmi: ["from the HMI", "The gateway has the matching OPC UA write."],
+  control: ["control port", "Written on a control port, not through SCADA."],
+  unknown: ["source unknown", "Studio cannot say, or not yet: it needs the ledger of the gateway that writes this point."],
+  changed: ["changed on the way", "The gateway wrote this point at this place in the order, with another value."],
+  no_source: ["no source", "The gateway has no such write: it came from somewhere else."],
+};
+
 /** One row for each tag: the first value before to the last value after, and the delay of the last move. */
 export function movedRows(m: Moved[]): Row[] {
   const by = new Map<string, Moved[]>();
@@ -20,18 +30,24 @@ export function movedRows(m: Moved[]): Row[] {
 }
 
 /** Every write seen on the field devices, newest first. A click on a tag focuses it. */
-export function WriteFeed({ writes, onFocus, focused }: { writes: WriteRow[]; onFocus(w: WriteRow): void; focused?: WriteRow }) {
+export function WriteFeed({ writes, missed = {}, onFocus, focused }: { writes: WriteRow[]; missed?: Record<string, number>; onFocus(w: WriteRow): void; focused?: WriteRow }) {
   return (
     <section className="wfeed" aria-label="Write feed">
       <h2>Writes</h2>
       {writes.length === 0 && <p className="sub">No writes seen yet.</p>}
+      {Object.entries(missed).map(([host, n]) => (
+        <p className="warn" role="status" key={host}>
+          {host}: {n} writes came too fast for Studio and are not in this list.
+        </p>
+      ))}
       <ul aria-live="polite" aria-relevant="additions">
         {writes.map((w) => {
           const b = badge(w);
           const label = w.moved.some((m) => m.by_time) ? "Moved after the write (by time only)" : "Moved after the write";
           return (
             <li key={`${w.host}/${w.seq}`} className={focused && focused.host === w.host && focused.seq === w.seq ? "picked" : ""}>
-              <span className="mono">{time(w.t_ms)}</span> <b>{w.host}</b> <span className="rolepill">{w.via}</span>{" "}
+              <span className="mono">{time(w.t_ms)}</span>{" "}
+              <span className={`src pill ${w.source}`} title={SOURCE[w.source][1]}>{SOURCE[w.source][0]}</span> <b>{w.host}</b> <span className="rolepill">{w.via}</span>{" "}
               <button className="tag btn" onClick={() => onFocus(w)}>
                 {w.tag}
               </button>{" "}

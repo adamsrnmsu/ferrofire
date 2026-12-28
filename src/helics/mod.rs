@@ -280,7 +280,10 @@ pub fn run_engine(
             crate::bennu::engine(model, sh, targets, every);
             Ok(())
         }
-        Ok(Some(plan)) => engine(model, sh, targets, every, &plan),
+        Ok(Some(plan)) => {
+            crate::rewind::no_desk("the plant is a HELICS federate: the whole federation would stop with it, and its time cannot go back");
+            engine(model, sh, targets, every, &plan)
+        }
         Err(e) => Err(e),
     };
     if ran.is_err() {

@@ -8,10 +8,11 @@ use std::collections::VecDeque;
 /// The reason of a write that took effect here and never went to the provider.
 pub const LOCAL: &str = "local";
 
-const RING: usize = 256;
+/// The most entries the ledger holds.
+pub const RING: usize = 256;
 /// The most entries of the ring that repeats may fill, so a client that writes the same values in a loop leaves the real
 /// writes in it.
-const REPEATS: usize = RING / 4;
+pub const REPEATS: usize = RING / 4;
 
 /// Serializes as `queued`, `acked`, `rejected`, `no_reply`: the words `LOG=` and the UI use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]

@@ -20,9 +20,11 @@ mod deps;
 pub mod diagram;
 mod explain;
 mod line;
+mod rewind;
 mod water;
 pub use deps::Deps;
 pub use explain::explain;
+pub use rewind::{Checkpoint, Ring, BACK};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Value {
@@ -542,11 +544,13 @@ pub struct Model {
     edges: Vec<EdgeMem>,
     /// What the publish side last sent for each published tag. The model never reads it.
     pub held: Held,
+    /// A checkpoint per plant second, once `keep_past` asked for them.
+    past: Option<Ring<Checkpoint>>,
 }
 
 /// What publishers send in place of an analog that is not finite: the tag's last finite value, 0 before one. One entry
 /// per published tag, in `snapshot` order: (last finite value, not finite now).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Held(Vec<(f64, bool)>);
 
 impl Held {
@@ -1591,6 +1595,7 @@ impl Model {
             power_written: false,
             driven,
             held: Held::default(),
+            past: None,
             hardware: decl.hw,
             kinds: doc.kinds.iter().cloned().collect(),
             edges: doc.edges.clone(),
@@ -1680,6 +1685,11 @@ impl Model {
         self.hardware.iter().map(|h| h.spec.clone()).collect()
     }
 
+    /// Whether hardware devices are open (`enable_hardware`).
+    pub fn drives_hardware(&self) -> bool {
+        self.hardware.iter().any(|h| h.dev.is_some())
+    }
+
     /// How many hardware devices the model declares.
     pub fn hardware_count(&self) -> usize {
         self.hardware.len()
@@ -1725,7 +1735,7 @@ impl Model {
             self.v[h.ok] = bit(r.ok);
             self.v[h.age] = r.age_ms;
         }
-        if self.hardware.iter().any(|h| h.dev.is_some()) {
+        if self.drives_hardware() {
             self.eval();
         }
     }
@@ -1976,6 +1986,16 @@ impl Model {
         self.names.get(name).map(|&s| self.v[s])
     }
 
+    /// A condition over the same names, in the expression language of the model file.
+    pub fn condition(&self, text: &str) -> Result<Node, String> {
+        compile(text, &self.names).map_err(|e| format!("`{text}` {e}"))
+    }
+
+    /// Whether `condition` is true of the values as they are.
+    pub fn holds(&self, condition: &Node) -> bool {
+        condition.eval(&self.v) != 0.0
+    }
+
     /// `v`, a value of `tag`, as the publish side sends it: not finite becomes what `held` last saw.
     pub fn held_value(&self, tag: &str, v: Value) -> Value {
         match v {
@@ -2045,6 +2065,7 @@ impl Model {
     /// One step of `dt`. The expression outputs are current on entry (every public method that moves a value ends
     /// with an `eval`), so the step only evaluates again where something moved.
     pub fn step(&mut self, dt: f64) {
+        self.keep_moment();
         self.hardware_in();
         if let Some(p) = self.power.as_mut() {
             p.dirty |= p.pw.advance(dt);

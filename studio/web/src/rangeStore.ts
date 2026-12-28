@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { errText } from "./api";
 import { pushTrace, type Trace } from "./plotTrace";
-import { rangeApi, type Health, type Range, type Replay, type Stamped, type SyncReport } from "./rangeApi";
+import { rangeApi, type Health, type Range, type Replay, type Source, type Stamped, type SyncReport } from "./rangeApi";
 
 export type { Health, Range, RangeEvent, REdge, RNode, Stamped } from "./rangeApi";
 
@@ -20,6 +20,7 @@ export interface WriteRow {
   tag: string;
   value: unknown;
   state: string;
+  source: Source;
   reason?: string;
   /** a repeated command: the row takes the place of the one with the same host, tag and `first` */
   first?: number;
@@ -39,6 +40,8 @@ export interface RangeState {
   trace: Trace;
   /** newest first, 200 at most */
   writes: WriteRow[];
+  /** by host: how many writes left its ledger before Studio read them */
+  missed: Record<string, number>;
   /** the number of the last event seen */
   last: number;
   /** the stream dropped: health and values may be old until it reopens */
@@ -53,7 +56,7 @@ export type RangeAction =
   | { type: "connected"; on: boolean }
   | { type: "failed"; error: string };
 
-export const rangeInitial: RangeState = { range: undefined, connected: false, health: {}, detail: {}, values: {}, trace: {}, writes: [], last: 0, stale: false };
+export const rangeInitial: RangeState = { range: undefined, connected: false, health: {}, detail: {}, values: {}, trace: {}, writes: [], missed: {}, last: 0, stale: false };
 const KEEP = 200;
 
 /** Repeats keep a quarter of the rows at most, so a client that repeats many tags in a loop leaves the real writes. */
@@ -98,6 +101,8 @@ export function rangeReducer(s: RangeState, a: RangeAction): RangeState {
           return { ...t, health: { ...t.health, [e.host]: e.state }, detail: { ...t.detail, [e.host]: e.detail } };
         case "values":
           return { ...t, values: { ...t.values, ...e.values }, trace: pushTrace(t.trace, e.values, Date.now()) };
+        case "missed":
+          return { ...t, missed: { ...t.missed, [e.host]: (t.missed[e.host] ?? 0) + e.count } };
         case "write": {
           const { kind: _k, ...w } = e;
           const run = (x: WriteRow) => e.first !== undefined && x.first === e.first && x.host === e.host && x.tag === e.tag && x.seq !== e.seq;

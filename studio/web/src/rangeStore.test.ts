@@ -5,7 +5,7 @@ import { rangeInitial, rangeReducer, type RangeState } from "./rangeStore";
 const range = { name: "r", nodes: [{ host: "a" }, { host: "b" }], edges: [], issues: [], reach: { control: {}, reach: {} }, health: { a: "ok", b: "unreachable" }, connected: false } as unknown as Range;
 const ev = (e: RangeEvent, n = 1) => ({ type: "event" as const, ev: { ...e, n } });
 const loaded: RangeState = rangeReducer(rangeInitial, { type: "loaded", range });
-const write = (o: Partial<Extract<RangeEvent, { kind: "write" }>> = {}): RangeEvent => ({ kind: "write", seq: 1, t_ms: 100, host: "a", by: "ann", via: "tui", tag: "p.v", value: 5, state: "queued", ...o });
+const write = (o: Partial<Extract<RangeEvent, { kind: "write" }>> = {}): RangeEvent => ({ kind: "write", seq: 1, t_ms: 100, host: "a", by: "ann", via: "tui", tag: "p.v", value: 5, state: "queued", source: "control", ...o });
 
 describe("rangeReducer", () => {
   it("loaded sets the range and its health", () => {

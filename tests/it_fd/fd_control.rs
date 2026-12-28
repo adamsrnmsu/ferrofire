@@ -153,6 +153,8 @@ async fn control_write_reaches_provider() {
         (Some("d"), Some(2), Some(true))
     );
     assert!(s["cycle"].as_u64().unwrap() > 0);
+    let points = ask(&mut req, "POINTS").await;
+    assert_eq!(points, r#"ACK={"co":"p.co","sp":"p.sp"}"#);
     stop_all(st, threads);
 }
 

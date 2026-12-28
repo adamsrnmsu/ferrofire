@@ -588,7 +588,7 @@ impl StudioMcp {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "The logged events of the range after number since: {events, values, last}. Each event has a number n and a kind: status (the state of a host changed, with detail), write (a write in the ledger of a field device; it comes again with the same seq when its state changes) or moved (a provider tag that changed after the write write_seq; observed, not proof of cause). values holds the last value of each tag. For the next call pass last as since. Studio keeps the last 500 events, and records them only while it is connected and a Studio page listens: without both, nothing new appears. Read-only; it opens no socket. An error means no range was loaded (start studio with --range <dir>)."
+        description = "The logged events of the range after number since: {events, values, last}. Each event has a number n and a kind: status (the state of a host changed, with detail), write (a write in the ledger of a field device; it comes again with the same seq when its state or its source changes, so read the last one) or moved (a provider tag that changed after the write write_seq; observed, not proof of cause). The source of a write is hmi (the OPC UA gateway has the matching write), control (a control port, not SCADA), changed (the gateway wrote that point at that place in the order with another value), no_source (the gateway has no such write) or unknown (Studio cannot say, or not yet: it needs about 3 seconds and the ledger of the gateway). values holds the last value of each tag. For the next call pass last as since. Studio keeps the last 500 events, and records them only while it is connected and a Studio page listens: without both, nothing new appears. Read-only; it opens no socket. An error means no range was loaded (start studio with --range <dir>)."
     )]
     async fn range_events(&self, Parameters(a): Parameters<super::range_http::Since>) -> Out {
         self.state.range.get().ok_or(NO_RANGE)?;
@@ -600,11 +600,11 @@ impl StudioMcp {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Sync check of the range: the ingest issues and the drift items found from the field device configs alone (a config that does not point at the provider the range names). Read-only; it opens no socket."
+        description = "Sync check of the range: the ingest issues and the drift items found from the files alone: a config that does not point at the provider the range names, and a value that a Modbus register cannot carry (yes_no_value, outside_register, gateway_scale). Read-only; it opens no socket."
     )]
     async fn range_sync(&self) -> Out {
         let r = self.state.range.get().ok_or(NO_RANGE)?;
-        text(json!(super::range_http::report(&r, None)))
+        text(json!(super::range_http::report(&r, None, false)))
     }
 
     #[tool(

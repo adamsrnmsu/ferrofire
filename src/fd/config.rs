@@ -240,6 +240,63 @@ pub fn ladder_file(xml: &str) -> Option<String> {
     text(child(fd, "ladder")?, "file")
 }
 
+/// What the config.xml of a device says of the provider's tags.
+pub struct Aliases {
+    pub name: String,
+    /// Tag of the device -> provider tag.
+    pub points: HashMap<String, String>,
+    /// The provider tags of its `<output>` sections: what it can write.
+    pub outputs: Vec<String>,
+    /// It has a `<logic>` line or a `<ladder>`.
+    pub logic: bool,
+    /// The endpoints of its `<input>` sections: where it hears the provider.
+    pub inputs: Vec<String>,
+    /// The elements of its `<comms>`, such as `dnp3-server`.
+    pub comms: Vec<String>,
+    /// The scan period.
+    pub cycle_ms: u64,
+    /// Of the text, as `Config::file_sha256`.
+    pub sha256: String,
+}
+
+/// Read [`Aliases`] with no protocol module and no ladder program loaded, so it works on a host that has only this file.
+pub fn aliases(xml: &str) -> Result<Aliases, ConfigError> {
+    let text_sha = crate::watch::hex(xml.as_bytes());
+    let xml = normalise(xml);
+    let doc = parse_xml(&xml)?;
+    let fd = device_of(doc.root_element())?;
+    let inputs = sections(fd, "input")?;
+    let (mut layout, ids) = point_layout(&inputs, &sections(fd, "output")?, None);
+    let (mut tags, opts) = (Tags::default(), Opts::default());
+    add_tags(fd, &ids, &mut tags, &mut layout, &opts)?;
+    let logic = has_logic(fd, &tags, &opts)?;
+    let owned = layout.points.into_iter().filter(|p| p.2.is_some());
+    let comms = child(fd, "comms").into_iter().flat_map(|c| c.children());
+    Ok(Aliases {
+        name: require(fd, "name")?,
+        points: layout.external.into_iter().collect(),
+        outputs: owned.map(|p| p.0).collect(),
+        logic,
+        inputs: inputs.into_iter().map(|i| i.0).collect(),
+        comms: (comms.filter(Node::is_element))
+            .map(|n| n.tag_name().name().to_string())
+            .collect(),
+        cycle_ms: cycle_time(fd)?,
+        sha256: text_sha,
+    })
+}
+
+/// Whether the device has a `<logic>` line or a `<ladder>`.
+fn has_logic(fd: Node, tags: &Tags, opts: &Opts) -> Result<bool, ConfigError> {
+    let logic = Logic::parse(&text(fd, "logic").unwrap_or_default(), &tags.kinds, opts)?;
+    Ok(!logic.targets().is_empty() || child(fd, "ladder").is_some())
+}
+
+fn parse_xml(xml: &str) -> Result<roxmltree::Document<'_>, ConfigError> {
+    roxmltree::Document::parse(xml)
+        .map_err(|e| ConfigError(format!("config is not valid XML: {e}")))
+}
+
 pub struct Config {
     pub name: String,
     pub cycle_ms: u64,
@@ -432,16 +489,24 @@ fn load_ladder(
     Ok((spec, ladder))
 }
 
-/// The `reopen` attribute of `<control>`: off unless the config says `true`.
-fn reopen_allowed(fd: Node) -> Result<bool, ConfigError> {
-    match child(fd, "control").and_then(|c| c.attribute("reopen")) {
+/// An attribute of `<control>` that allows a verb: off unless the config says `true`.
+fn allowed(fd: Node, verb: &str) -> Result<bool, ConfigError> {
+    match child(fd, "control").and_then(|c| c.attribute(verb)) {
         None | Some("false") => Ok(false),
         Some("true") => Ok(true),
         Some(v) => Err(ConfigError(format!(
-            "<control reopen> `{}` is not true or false",
+            "<control {verb}> `{}` is not true or false",
             show(v)
         ))),
     }
+}
+
+/// Apply what `<control>` allows: the store remembers for `REWIND=`; the answer is for `REOPEN=`.
+fn verbs(fd: Node, store: &Store) -> Result<bool, ConfigError> {
+    if allowed(fd, "rewind")? {
+        store.allow_rewind();
+    }
+    allowed(fd, "reopen")
 }
 
 /// `<cycle-time>` in ms: 1000 when absent or 0.
@@ -508,8 +573,7 @@ impl Config {
         base: Option<&Path>,
     ) -> Result<Config, ConfigError> {
         let xml = normalise(xml);
-        let doc = roxmltree::Document::parse(&xml)
-            .map_err(|e| ConfigError(format!("config is not valid XML: {e}")))?;
+        let doc = parse_xml(&xml)?;
         Config::from_device(
             device_of(doc.root_element())?,
             xml_dir,
@@ -539,6 +603,7 @@ impl Config {
         let unread = unread_tags(fd, &layout, uses, &tags.fed, !outputs.is_empty());
         let store = Store::new(layout);
         store.watch_unread(unread);
+        let reopen = verbs(fd, &store)?;
         Ok(Config {
             name: require(fd, "name")?,
             cycle_ms,
@@ -560,7 +625,7 @@ impl Config {
             modules,
             helics,
             control: None,
-            reopen: reopen_allowed(fd)?,
+            reopen,
             file_sha256: None,
         })
     }
@@ -831,6 +896,21 @@ mod tests {
             .contains("<cycle-time> `fast` is not a valid number"));
         let c = parse("<field-device><name>root</name></field-device>").unwrap();
         assert_eq!(c.name, "root");
+    }
+
+    #[test]
+    fn rewind_is_off_unless_the_control_element_says_true() {
+        let on = |body: &str| parse(&device(body)).map(|c| c.store.rewind_span().is_some());
+        for off in [
+            "",
+            "<control/>",
+            "<control reopen=\"true\" rewind=\"false\"/>",
+        ] {
+            assert!(!on(off).unwrap(), "{off}");
+        }
+        assert!(on("<control rewind=\"true\"/>").unwrap());
+        assert!(err(on("<control rewind=\"1\"/>"))
+            .contains("<control rewind> `1` is not true or false"));
     }
 
     #[test]

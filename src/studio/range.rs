@@ -8,7 +8,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::range_points::{self, Point};
-use super::range_poll::{self, Server};
+use super::range_poll::{self, Addr, Server};
+use super::range_values::{self, Shown};
+use crate::model::Kind;
+use crate::opc::config::{Access, PointType, Protocol, Rtu};
+use crate::opc::translate::write_tag;
 
 /// Largest file `load` reads, and largest config text a route takes.
 pub const MAX_FILE: u64 = 2 * 1024 * 1024;
@@ -83,9 +87,12 @@ pub struct NodeConfig {
     pub output_endpoint: Option<String>,
     /// `(element, endpoint)` of each `<comms>` child
     pub comms: Vec<(String, String)>,
-    /// The point maps of its protocol servers, for the poll.
+    /// The point maps of its protocol servers, for the poll and the value rules.
     #[serde(skip)]
     pub servers: Vec<Server>,
+    /// Tag of the device -> tag of the provider.
+    #[serde(skip)]
+    pub names: std::collections::HashMap<String, String>,
     /// It has `<logic>` or a `<ladder>` program: it can write provider tags that no operator wrote.
     #[serde(skip)]
     pub control_logic: bool,
@@ -113,6 +120,31 @@ pub struct REdge {
     pub kind: &'static str,
 }
 
+/// One write point of a gateway, and the tag of the RTU that its writes end up in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Route {
+    pub gateway: String,
+    /// The gateway tag that a client write goes to.
+    pub tag: String,
+    pub rtu: String,
+    /// How the write reaches the RTU, as its ledger says it: `modbus` or `dnp3`.
+    pub via: &'static str,
+    pub point: String,
+    /// `None` for a point that is no register.
+    pub scale: Option<Scales>,
+}
+
+/// An RTU of a gateway file, and the host that it is.
+#[derive(Debug, Clone)]
+pub struct Polled {
+    pub gateway: String,
+    pub rtu: Rtu,
+    pub host: String,
+}
+
+/// `(min, max)` of a register in the gateway file and in the RTU config.
+pub type Scales = [(f64, f64); 2];
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Range {
     pub name: String,
@@ -120,6 +152,15 @@ pub struct Range {
     pub edges: Vec<REdge>,
     pub issues: Vec<Issue>,
     pub reach: Reach,
+    /// What the gateways of the range can write, for the source of a write.
+    #[serde(skip)]
+    pub routes: Vec<Route>,
+    /// The RTUs that the gateways of the range poll.
+    #[serde(skip)]
+    pub polled: Vec<Polled>,
+    /// What a run of the provider model showed, or why it did not load; `None` when the range has no model file.
+    #[serde(skip)]
+    pub shown: Option<Result<Shown, String>>,
     /// What depends on what in the model of the provider, when the range directory has it.
     #[serde(skip)]
     pub deps: Option<std::sync::Arc<crate::model::Deps>>,
@@ -308,6 +349,7 @@ fn parse_config(path: &str, xml: &str) -> Result<NodeConfig, String> {
         control_logic: text(child(fd, "logic")).is_some_and(|l| !l.is_empty())
             || child(fd, "ladder").is_some(),
         servers,
+        names: (crate::fd::config::aliases(xml)).map_or_else(|_| Default::default(), |a| a.points),
         path: path.into(),
         sha256: crate::watch::hex(xml.as_bytes()),
         tags,
@@ -324,8 +366,8 @@ struct Ctx {
     issues: Vec<Issue>,
     /// `Some(allow_loopback)` for a range that came from a POST: its addresses are screened by class. None for files on disk.
     screen: Option<bool>,
-    /// `(gateway, RTU host)` of each RTU a gateway file names: they become edges once every node is known.
-    rtus: Vec<(String, String)>,
+    /// `(gateway, RTU)` of each RTU a gateway file names: they become edges and routes once every node is known.
+    rtus: Vec<(String, Rtu)>,
 }
 
 impl Ctx {
@@ -427,7 +469,8 @@ fn load_with(
     let by_host: BTreeMap<&str, &RNode> = nodes.iter().map(|n| (n.host.as_str(), n)).collect();
     let derived = derive(&nodes, &by_host, &hosts, &tp);
     let mut edges = build_edges(&hosts, &by_host, &mut cx);
-    edges.extend(gateway_edges(&nodes, &mut cx));
+    let (links, routes, polled) = gateway_links(&nodes, &mut cx);
+    edges.extend(links);
     for (n, (rep, publish)) in nodes.iter_mut().zip(derived) {
         n.endpoints.rep = n.endpoints.rep.take().or(rep);
         n.endpoints.publish = publish;
@@ -438,6 +481,9 @@ fn load_with(
         edges,
         issues: cx.issues,
         reach: reach.clone(),
+        routes,
+        polled,
+        shown: None,
         deps: None,
         dir: None,
         push: BTreeMap::new(),
@@ -654,28 +700,104 @@ fn build_edges(hosts: &Hosts, by_host: &BTreeMap<&str, &RNode>, cx: &mut Ctx) ->
     edges
 }
 
-/// A `connected` edge from a gateway to the host of each RTU its file names. The RTU `host` is an interface address or a host
-/// name; one that matches no node is a warning.
-fn gateway_edges(nodes: &[RNode], cx: &mut Ctx) -> Vec<REdge> {
-    let mut edges = vec![];
+/// A `connected` edge from a gateway to the host of each RTU its file names, and the routes of its writes. The RTU `host` is an
+/// interface address or a host name; one that matches no node is a warning.
+fn gateway_links(nodes: &[RNode], cx: &mut Ctx) -> (Vec<REdge>, Vec<Route>, Vec<Polled>) {
+    let (mut edges, mut routes, mut polled) = (vec![], vec![], vec![]);
     for (gw, rtu) in std::mem::take(&mut cx.rtus) {
         // `Config::parse` refuses an empty host, so an interface with a refused (cleared) address never matches
+        let at = &rtu.host;
         let to =
-            (nodes.iter()).find(|n| n.host == rtu || n.ifaces.iter().any(|i| i.address == rtu));
+            (nodes.iter()).find(|n| n.host == *at || n.ifaces.iter().any(|i| i.address == *at));
         match to {
-            Some(n) => edges.push(REdge {
-                from: gw,
-                to: n.host.clone(),
-                kind: "connected",
-            }),
+            Some(n) => {
+                routes.extend(routes_of(&gw, &rtu, n));
+                edges.push(REdge {
+                    from: gw.clone(),
+                    to: n.host.clone(),
+                    kind: "connected",
+                });
+                polled.push(Polled {
+                    gateway: gw,
+                    rtu,
+                    host: n.host.clone(),
+                });
+            }
             None => cx.add(
                 "warn",
                 Some(&gw),
-                format!("opc_gateway.json: rtu host `{rtu}` is not in the topology"),
+                format!("opc_gateway.json: rtu host `{at}` is not in the topology"),
             ),
         }
     }
-    edges
+    (edges, routes, polled)
+}
+
+/// Whether `rtu` of a gateway file is served by `s`, by the protocol, the port and the link address.
+pub(crate) fn serves(s: &Server, rtu: &Rtu) -> bool {
+    let protocol = match rtu.protocol {
+        Protocol::Modbus => s.element == range_poll::MODBUS,
+        Protocol::Dnp3 => s.element == "dnp3-server" && s.link == rtu.outstation,
+    };
+    protocol && s.port == Some(rtu.port)
+}
+
+/// The point that a gateway file names, as a `config.xml` has it.
+pub(crate) fn addr_of(a: Access) -> Addr {
+    use PointType::*;
+    match a.kind {
+        DiscreteInput => (Kind::Binary, false, a.address),
+        Coil => (Kind::Binary, true, a.address),
+        InputRegister | AnalogInput => (Kind::Analog, false, a.address),
+        HoldingRegister | AnalogOutput => (Kind::Analog, true, a.address),
+    }
+}
+
+/// The name of a protocol in the ledger of an RTU.
+fn via(p: Protocol) -> &'static str {
+    if p == Protocol::Dnp3 {
+        "dnp3"
+    } else {
+        "modbus"
+    }
+}
+
+/// The writes of `gateway` to `rtu` that a server of `n` takes, by its `config.xml`.
+fn routes_of(gateway: &str, rtu: &Rtu, n: &RNode) -> Vec<Route> {
+    let mut routes = vec![];
+    for s in (n.config.iter().flat_map(|c| &c.servers)).filter(|s| serves(s, rtu)) {
+        for (tag, w) in (rtu.points.iter()).filter_map(|p| write_tag(p).zip(p.write)) {
+            routes.extend(lands(s, rtu, w).map(|(point, scale)| Route {
+                gateway: gateway.into(),
+                tag,
+                rtu: n.host.clone(),
+                via: via(rtu.protocol),
+                point,
+                scale,
+            }));
+        }
+    }
+    routes
+}
+
+/// The tag of server `s` that a write to `w` ends up in, and `Route::scale`. A register with no usable range has no value to
+/// compare, so it gives no route.
+fn lands(s: &Server, rtu: &Rtu, w: Access) -> Option<(String, Option<Scales>)> {
+    let at = addr_of(w);
+    let (_, tag) = s.points.iter().find(|(a, _)| *a == at)?;
+    let scale = match w.kind {
+        PointType::HoldingRegister => Some([rtu.scale, *s.ranges.get(&at)?]),
+        _ => None,
+    };
+    Some((tag.clone(), scale))
+}
+
+impl Range {
+    /// The protocols that the gateways speak with `host`. Empty when no gateway file names it.
+    pub(super) fn spoken(&self, host: &str) -> Vec<&'static str> {
+        let to = self.polled.iter().filter(|p| p.host == host);
+        to.map(|p| via(p.rtu.protocol)).collect()
+    }
 }
 
 fn mgmt_ip<'a>(tp: &'a Doc, host: &str) -> Option<&'a str> {
@@ -809,9 +931,9 @@ fn gateway(
         e.protocols
             .push(("opcua".into(), format!("tcp://{}:{}", i.address, cfg.port)));
     }
-    cx.rtus
-        .extend(cfg.rtus.iter().map(|r| (host.to_string(), r.host.clone())));
     let tags = crate::opc::translate::gateway_tags(&cfg);
+    cx.rtus
+        .extend(cfg.rtus.into_iter().map(|r| (host.to_string(), r)));
     Some(NodeConfig {
         servers: vec![],
         path: format!("{host}/opc_gateway.json"),
@@ -856,7 +978,7 @@ pub fn load(dir: &Path) -> Range {
             c.path = p.clone();
         }
     }
-    provider_model(dir, &sc.1, &mut r);
+    provider_model(dir, &sc.1, &configs, &mut r);
     r.dir = Some(dir.to_path_buf());
     r.push = push_paths(dir, &mut r);
     r
@@ -897,10 +1019,10 @@ fn push_paths(dir: &Path, r: &mut Range) -> BTreeMap<String, PathBuf> {
     out
 }
 
-/// The model the scenario gives the provider (`model:`, a phenix path), read by its file name from `<dir>/injects`. A
-/// POSTed range reads none: a model can name files of the Studio host.
-fn provider_model(dir: &Path, sc: &Doc, r: &mut Range) {
-    let Some((host, _)) = super::range_live::provider_of(r) else {
+/// The model the scenario gives the provider (`model:`, a phenix path), read by its file name from `<dir>/injects`: what
+/// depends on what in it, and what a run of it shows. A POSTed range reads none: a model can name files of the Studio host.
+fn provider_model(dir: &Path, sc: &Doc, configs: &BTreeMap<String, String>, r: &mut Range) {
+    let Some(host) = super::range_live::provider_of(r).map(|p| p.0.to_string()) else {
         return;
     };
     let mut hosts = sc.spec.apps.iter().flat_map(|a| &a.hosts);
@@ -910,34 +1032,31 @@ fn provider_model(dir: &Path, sc: &Doc, r: &mut Range) {
     let Some(name) = src.and_then(|s| Path::new(s).file_name()) else {
         return;
     };
-    // device logic writes tags back to the provider, past anything the model can show
-    if let Some(device) = logic_device(sc, r) {
-        r.issues.push(Issue {
-            severity: "info",
-            host: Some(device),
-            msg: "control logic; the moved tags are listed by time only".into(),
-        });
-        return;
-    }
     let injects = dir.join("injects");
     let model = read_small(&injects.join(name))
         .and_then(|y| crate::model::Model::load_in(&y, Some(&injects)));
-    match model {
-        Ok(m) => r.deps = Some(std::sync::Arc::new(m.deps())),
-        Err(e) => r.issues.push(Issue {
+    let mut by_time = |host: String, why: String| {
+        r.issues.push(Issue {
             severity: "info",
-            host: Some(host.to_string()),
-            msg: format!("model: {e}; the moved tags are listed by time only"),
-        }),
+            host: Some(host),
+            msg: format!("{why}; the moved tags are listed by time only"),
+        })
+    };
+    // device logic writes tags back to the provider, past anything the model can show
+    match (logic_device(sc, &r.nodes), &model) {
+        (Some(device), _) => by_time(device, "control logic".into()),
+        (None, Ok(m)) => r.deps = Some(std::sync::Arc::new(m.deps())),
+        (None, Err(e)) => by_time(host.clone(), format!("model: {e}")),
     }
+    r.shown = Some(model.map(|m| range_values::run(&host, m, &r.nodes, configs)));
 }
 
 /// A host with control logic: `logic` in the scenario (the SCEPTRE app puts it in the config), or in its config.
-fn logic_device(sc: &Doc, r: &Range) -> Option<String> {
+fn logic_device(sc: &Doc, nodes: &[RNode]) -> Option<String> {
     let mut hosts = sc.spec.apps.iter().flat_map(|a| &a.hosts);
     let of_scenario = hosts.find(|h| h.metadata.contains_key("logic"));
     let of_config = || {
-        let mut nodes = r.nodes.iter();
+        let mut nodes = nodes.iter();
         nodes.find(|n| n.config.as_ref().is_some_and(|c| c.control_logic))
     };
     of_scenario
@@ -1064,7 +1183,7 @@ pub struct Item {
     pub actual: String,
 }
 
-fn item(
+pub(super) fn item(
     kind: &'static str,
     severity: &'static str,
     host: &str,

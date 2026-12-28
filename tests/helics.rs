@@ -8,6 +8,7 @@ use ferrofire::helics::ffi::{Fed, Lib};
 use ferrofire::helics::{run_engine, Cli, Federate};
 use ferrofire::model::{Kind, Model, Value};
 use std::io::Read;
+use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
@@ -269,6 +270,32 @@ fn sigterm_ends_a_run_still_waiting_for_its_peers() {
         );
     }
     assert!(ff.wait().unwrap().success(), "{}", output(&mut ff));
+}
+
+/// Needs no libhelics: the refusal stands before the library is opened.
+#[test]
+fn a_federate_refuses_break_and_rewind_with_the_reason() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut model = Model::load(&MODEL.replace("PORT", "1")).unwrap();
+    let cli = Cli {
+        lib: Some("/no/such/libhelics.so".into()),
+        ..Cli::default()
+    };
+    let sh = std::sync::Mutex::new(Shared::default());
+    run_engine(&cli, None, &mut model, &sh, &[], 1).unwrap_err();
+    type Talk = fn(&UnixStream, &str);
+    let asked: [(Talk, &str); 2] = [
+        (ferrofire::breakpoint::talk, "\"Status\"\n"),
+        (ferrofire::rewind::talk, "1\n"),
+    ];
+    for (talk, ask) in asked {
+        let (client, engine) = UnixStream::pair().unwrap();
+        talk(&engine, ask);
+        drop(engine);
+        let said = std::io::read_to_string(client).unwrap();
+        let why = "error: the plant is a HELICS federate: ";
+        assert!(said.starts_with(why), "{said}");
+    }
 }
 
 #[test]

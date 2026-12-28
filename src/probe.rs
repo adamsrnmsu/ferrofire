@@ -557,23 +557,34 @@ fn watch(endpoint: &str, mut w: Watcher, json: bool) -> Result<(), String> {
     })
 }
 
+/// The last pair of columns of a recording, `_ff.start,_ff.start_stale`: the unix time of `t` = 0 in seconds, the same in each
+/// row. It has the form of a tag, so what reads a recording needs no change.
+pub(crate) const START: &str = "_ff.start";
+
 fn record(endpoint: &str, mut r: Recorder, out: &str, duration: Option<f64>) -> Result<(), String> {
     let mut f = std::fs::File::create(out).map_err(|e| format!("{out}: {e}"))?;
-    let (mut start, mut err) = (None, None);
-    writeln!(f, "{}", r.header()).map_err(|e| e.to_string())?;
+    let (mut start, mut unix, mut err) = (None, 0.0, None);
+    writeln!(f, "{},{START},{START}_stale", r.header()).map_err(|e| e.to_string())?;
     follow(endpoint, duration, |d| {
-        let t = start
-            .get_or_insert_with(Instant::now)
-            .elapsed()
-            .as_secs_f64();
-        if let Some(Err(e)) = r.feed(d, t).map(|row| writeln!(f, "{row}")) {
+        let t = start.get_or_insert_with(|| {
+            unix = unix_of(d);
+            Instant::now()
+        });
+        let t = t.elapsed().as_secs_f64();
+        if let Some(Err(e)) = r.feed(d, t).map(|row| writeln!(f, "{row},{unix:.3},0")) {
             err.get_or_insert(e.to_string());
         }
     })?;
     if let Some(row) = r.finish() {
-        writeln!(f, "{row}").map_err(|e| e.to_string())?;
+        writeln!(f, "{row},{unix:.3},0").map_err(|e| e.to_string())?;
     }
     err.map_or(Ok(()), Err)
+}
+
+/// When a datagram was sent, in unix seconds by the clock of the provider; by the clock of this host when it does not say.
+fn unix_of(d: &[u8]) -> f64 {
+    let sent = crate::doctor::sent_ns(d).map(|ns| ns as f64 / 1e9);
+    sent.unwrap_or_else(|| crate::clock::now().as_secs_f64())
 }
 
 pub(crate) fn ask(req: &mut dyn Requester, r: &[u8]) -> Result<Vec<u8>, String> {
@@ -806,9 +817,9 @@ fn number(s: &str) -> Option<f64> {
 }
 
 /// `tag >= 3`: a tag, a comparison and a number (or `true`/`false`).
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Cond {
-    tag: String,
+    pub(crate) tag: String,
     op: &'static str,
     rhs: f64,
 }

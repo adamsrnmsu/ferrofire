@@ -1,5 +1,5 @@
 -- Wireshark dissector for ferrofire datagram v1 (docs/datagram-v1.md): libzmq RADIO framing
---   [u8 group_len][group][body]   body = "tag:value,tag:value,...,_ff.seq:N,_ff.cyc:N,_ff.t:NS," + NUL
+--   [u8 group_len][group][body]   body = "tag:value,tag:value,...,_ff.seq:N,_ff.cyc:N,_ff.t:NS,[_ff.pt:S,_ff.back:N,]" + NUL
 -- Install: copy to ~/.local/lib/wireshark/plugins/ (or run: tshark -X lua_script:ferrofire_datagram.lua ...).
 -- It claims UDP port 40000; for another port use Analyze > Decode As > ferrofire.
 local p = Proto("ferrofire", "ferrofire datagram v1")
@@ -15,6 +15,8 @@ local f = {
   seq       = ProtoField.uint64("ferrofire.seq", "_ff.seq (datagram counter)"),
   cyc       = ProtoField.uint64("ferrofire.cyc", "_ff.cyc (publish cycle)"),
   t         = ProtoField.string("ferrofire.t", "_ff.t (send time, unix ns)"), -- ns since 1970 exceeds 2^53: keep the digits
+  pt        = ProtoField.double("ferrofire.pt", "_ff.pt (plant time, s)"), -- only from `run --rewind`
+  back      = ProtoField.uint64("ferrofire.back", "_ff.back (times the plant went back)"), -- only from `run --rewind`
   nul       = ProtoField.bool("ferrofire.nul", "NUL terminated"),
 }
 for _, v in pairs(f) do p.fields[#p.fields + 1] = v end
@@ -23,7 +25,7 @@ local expert = ProtoExpert.new("ferrofire.malformed", "Malformed ferrofire datag
                                expert.group.MALFORMED, expert.severity.WARN)
 p.experts = { expert }
 
-local pseudo = { ["_ff.seq"] = f.seq, ["_ff.cyc"] = f.cyc, ["_ff.t"] = f.t }
+local pseudo = { ["_ff.seq"] = f.seq, ["_ff.cyc"] = f.cyc, ["_ff.t"] = f.t, ["_ff.pt"] = f.pt, ["_ff.back"] = f.back }
 
 function p.dissector(buf, pinfo, tree)
   local n = buf:len()
@@ -58,6 +60,8 @@ function p.dissector(buf, pinfo, tree)
       local num = tonumber(val)
       if name == "_ff.t" then
         t:add(f.t, rng, val)
+      elseif num and name == "_ff.pt" then
+        t:add(f.pt, rng, num)
       elseif num then
         t:add(pseudo[name], rng, UInt64.new(num % 4294967296, num // 4294967296))
       end

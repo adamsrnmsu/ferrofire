@@ -13,8 +13,10 @@ pub mod range_live;
 pub mod range_points;
 pub mod range_poll;
 pub mod range_push;
+pub mod range_source;
 pub mod range_test;
 mod range_tunnel;
+pub mod range_values;
 pub mod run;
 pub mod suggest;
 #[cfg(feature = "elastic")]
@@ -75,7 +77,7 @@ pub enum StudioCmd {
 
 #[derive(Subcommand, Debug, Clone)]
 pub enum RangeCmd {
-    /// Print the range issues and the sync drift; exit 1 when one is an error
+    /// Print the range issues, the sync drift and the values that a register cannot carry; exit 1 when one is an error
     Check {
         /// The range directory
         #[arg(long)]
@@ -83,6 +85,9 @@ pub enum RangeCmd {
         /// Also compare the field device tags with the provider at this REP endpoint
         #[arg(long)]
         server: Option<String>,
+        /// Also print the warnings of the value rules: a step that is coarse for the value, a zero that does not read back as zero
+        #[arg(long)]
+        warnings: bool,
     },
     /// Open `mm cc tunnel` to every TCP endpoint of the range and write the `reach` map of `<dir>/range.yaml`
     Tunnel {
@@ -181,10 +186,15 @@ pub fn state(args: &StudioArgs) -> Result<AppState, String> {
 
 pub fn run(args: StudioArgs) -> Result<(), String> {
     if let Some(StudioCmd::Range {
-        cmd: RangeCmd::Check { dir, server },
+        cmd: RangeCmd::Check {
+            dir,
+            server,
+            warnings,
+        },
     }) = &args.sub
     {
-        let bad = range_http::check_dir(dir, server.as_deref(), &mut std::io::stdout())?;
+        let out = &mut std::io::stdout();
+        let bad = range_http::check_dir(dir, server.as_deref(), *warnings, out)?;
         return if bad {
             Err("the range has errors".into())
         } else {

@@ -684,11 +684,25 @@ fn record_to_csv_stops_after_duration() {
     assert!(rows.len() >= 2, "{text}");
     let cols = text.lines().next().unwrap().split(',').count();
     assert!(rows.iter().all(|r| r.split(',').count() == cols), "{text}");
+    // every row ends with the unix time of t = 0
+    assert!(
+        text.lines()
+            .next()
+            .unwrap()
+            .ends_with(",_ff.start,_ff.start_stale"),
+        "{text}"
+    );
+    let start = |r: &str| r.split(',').nth(cols - 2).unwrap().parse::<f64>().unwrap();
+    let ago = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs_f64() - start(rows[0]);
+    assert!(
+        (1.0..30.0).contains(&ago) && rows.iter().all(|r| start(r) == start(rows[0])),
+        "{ago}: {text}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// docs/tools.md "Probe" (record): a changed value becomes `--write tag=value@t` for `ferrofire check`.
-const REPLAY: &str = r#"awk -F, 'NR==1{for(i=3;i<=NF;i++)h[i]=$i;next}{for(i=3;i<=NF;i++)if(h[i]!~/_stale$/&&$i!=""&&$i!=p[i]){print "--write";print h[i]"="$i"@"$2;p[i]=$i}}'"#;
+const REPLAY: &str = r#"awk -F, 'NR==1{for(i=3;i<=NF;i++)h[i]=$i;next}{for(i=3;i<=NF;i++)if(h[i]!~/_stale$|^_ff/&&$i!=""&&$i!=p[i]){print "--write";print h[i]"="$i"@"$2;p[i]=$i}}'"#;
 
 #[test]
 fn recorded_csv_replays_into_check() {
@@ -697,7 +711,8 @@ fn recorded_csv_replays_into_check() {
     let csv = dir.join("run.csv");
     std::fs::write(
         &csv,
-        "cycle,t,lowervalve.open,lowervalve.open_stale\n1,0.000,0,0\n2,1.000,1,0\n3,2.000,1,0\n",
+        "cycle,t,lowervalve.open,lowervalve.open_stale,_ff.start,_ff.start_stale\n1,0.000,0,0,1800000000.000,0\n\
+         2,1.000,1,0,1800000000.000,0\n3,2.000,1,0,1800000000.000,0\n",
     )
     .unwrap();
     let o = Command::new("sh")

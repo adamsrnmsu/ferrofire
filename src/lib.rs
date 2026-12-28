@@ -5,6 +5,8 @@
 
 pub mod bench;
 pub mod bennu;
+pub mod blame;
+pub mod breakpoint;
 pub mod bundle;
 pub mod clock;
 pub mod datagram;
@@ -24,13 +26,17 @@ pub mod hw;
 #[cfg(feature = "studio")]
 pub mod lessons;
 pub mod log;
+pub mod margin;
 pub mod model;
 #[cfg(feature = "proto-opcua")]
 pub mod opc;
 pub mod power;
 pub mod probe;
+#[cfg(feature = "studio")]
+pub mod prove;
 pub mod pull;
 pub mod pypower;
+pub mod rewind;
 pub mod scpi;
 pub mod simulink;
 #[cfg(feature = "studio")]

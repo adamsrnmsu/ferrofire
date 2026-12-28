@@ -13,6 +13,7 @@ pub mod logic;
 #[cfg(any(feature = "proto-iec61850", feature = "proto-iccp"))]
 pub mod mms;
 pub mod net;
+pub mod offline;
 pub mod proto;
 pub mod scan;
 pub mod store;
@@ -51,7 +52,7 @@ pub struct Cli {
     /// Where installed external modules live (default $FERROFIRE_MODULES, else /opt/ferrofire/modules)
     #[arg(long)]
     modules_dir: Option<std::path::PathBuf>,
-    /// Serve the control port (STATUS, LOG, REOPEN and BY= beside the stock command interface verbs) at this endpoint; bare: tcp://127.0.0.1:1340. It has no
+    /// Serve the control port (STATUS, LOG, REOPEN, REWIND and BY= beside the stock command interface verbs) at this endpoint; bare: tcp://127.0.0.1:1340. It has no
     /// authentication: bind a non-loopback address on a private network only
     #[arg(long, num_args = 0..=1, default_missing_value = control::DEFAULT)]
     control: Option<String>,

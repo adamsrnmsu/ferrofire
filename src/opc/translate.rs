@@ -7,7 +7,7 @@ use crate::gt::escape;
 use std::fmt::Write;
 
 /// The FD cycle: a write waits for the end of it, then goes down on the next (spec section 6).
-const CYCLE_MS: u32 = 100;
+pub const CYCLE_MS: u32 = 100;
 
 /// The tags of one node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,7 +58,8 @@ fn split_tag(node: &str) -> String {
     format!("{node}/write")
 }
 
-fn write_tag(p: &Point) -> Option<String> {
+/// The tag that a client write of the node of `p` goes to.
+pub fn write_tag(p: &Point) -> Option<String> {
     p.write.map(|_| {
         if shared(p) {
             p.node.clone()

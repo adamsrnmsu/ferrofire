@@ -1263,11 +1263,34 @@ nothing and records no events. `range_test` works there.
 Check a range without a browser:
 
 ```sh
-ferrofire studio range check --dir tests/fixtures/range/soap [--server tcp://172.16.1.2:5555]
+ferrofire studio range check --dir tests/fixtures/range/soap [--server tcp://172.16.1.2:5555] [--warnings]
 ```
 
-It prints the issues and the drift. It exits 1 when one item is an error. With `--server` it also asks the provider for its
-tags. This is the only part of the command that opens a socket.
+It prints the issues, the drift and the values that a Modbus register cannot carry. It exits 1 when one item is an error. With
+`--server` it also asks the provider for its tags. This is the only part of the command that opens a socket.
+
+A Modbus register has 65536 counts over its range (`min-value` to `max-value`). The check finds the values that get lost there.
+Each line names the host, the tag, the register and the file:
+
+| Line | What is wrong |
+| --- | --- |
+| `yes_no_value` | A yes/no input of the model takes only exactly 0 or 1, and the register has no count for one of them. Over 0 to 1000, count 65 is 0.991836 and count 66 is 1.007095. The provider refuses both, and the master sees no error. |
+| `outside_register` | The model reaches a value outside the range. A direction of -1 reads as 0 over 0 to 1000. |
+| `gateway_scale` | The `scale` in `opc_gateway.json` is not the range in `config.xml`. |
+| `zero_value` | 0 reads back as another value. Over -600 to 1800 it reads as -0.027466. Only with `--warnings`. |
+| `coarse_step` | The value has fewer than 100 steps between its lowest and its highest value in the model. Only with `--warnings`. |
+
+The first two are errors when a gateway of the range uses the register, or when no other point of the device can carry the
+value. If a point can, the line names it. If no gateway uses the register, the line is a warning, and only `--warnings` shows it.
+The Sync tab shows the errors too.
+
+The check needs the provider model for all lines but `gateway_scale` and `zero_value`. It reads the file that `model:` in the
+scenario names, from `<dir>/injects`. It runs the model for 600 seconds of model time with the `<logic>` of the field devices,
+and it works on that for 5 seconds at most. Nobody writes in that run, so a value that comes only after a write of an operator
+is not found. A ladder program is not in the run. The check says so when it leaves something out.
+
+phenix writes the `config.xml` files when it starts the experiment, so a topology directory often has none. The check then
+names each Modbus host that it could not look at. To check it, copy its file to `<dir>/<host>/config.xml`.
 
 ### Tunnels on a phenix range
 
@@ -1326,7 +1349,8 @@ enough. Studio itself runs no minimega command.
   It writes nothing.
 - The Arm tab arms the same-value test (below) and the config push (see "Push a config"), and shows the audit lines.
 - The write feed lists each write that a field device received, newest first, with the person (`BY=`), the way it came in
-  (`tui`, `modbus`, `dnp3`), the tag, the value and the state. It also lists the tags that moved after the write.
+  (`tui`, `modbus`, `dnp3`), the tag, the value and the state. A column says where the write came from (see "Where a
+  write came from"). It also lists the tags that moved after the write.
   `repeat 3` marks a command that came three times for a value the tag already held. Such a run is one row, with the time of the last one.
 - The impact plot shows the last 120 s of the written tag and the 3 tags that moved most, with a dashed marker at each
   write of those tags. A switch in the plot picks the source. "Since page open" draws the changes the page has seen and
@@ -1460,6 +1484,57 @@ different clocks. Studio holds the write time inside the last 10 seconds before 
 runs ahead gives a write time after the ack that Studio saw. Studio does not trust it and compares with the values from 10
 seconds before. The move still shows, and `dt_ms` is 10 seconds. A clock that is behind also makes `dt_ms` too large, at most 10 seconds.
 
+### Where a write came from
+
+A write from the HMI is in two ledgers. The OPC UA gateway takes it first and sends it on to the RTU, and then the RTU
+has it too. A write that somebody sends straight to the RTU is in the ledger of the RTU only. Studio compares both
+ledgers for each RTU point, and the feed shows the result:
+
+| Feed | `source` | Meaning |
+|---|---|---|
+| from the HMI | `hmi` | The gateway has the matching OPC UA write. |
+| no source (red) | `no_source` | Studio has the ledger of the gateway, and there is no such write in it. |
+| changed on the way (orange) | `changed` | The gateway wrote this point at this place in the order, but the RTU got another value. |
+| control port | `control` | The write came in on the control port of the RTU or of the gateway, for example from `ferrofire top`. It did not come through SCADA. |
+| source unknown | `unknown` | Studio cannot say, or it cannot say yet. |
+
+Studio knows which gateway node writes which RTU tag from `opc_gateway.json` and the `config.xml` of the RTU. It compares
+the values as they are on the wire: a Modbus register has 16 bits, and a DNP3 value is a 32-bit float. It matches by
+value and by order. It does not use the times in the ledgers, because the clocks of the hosts can differ by some seconds.
+
+Studio polls each host on its own, so the row of the gateway can come after the row of the RTU. A new row with no match
+says "source unknown" for about 3 seconds. Then it turns red, or it changes to "from the HMI". A red or orange row stays.
+
+A write by a protocol that no gateway speaks with that RTU turns red at once. For example, the gateway of the waterway demo speaks
+DNP3 with the RTUs, so it did not send a Modbus write. The same goes for an OPC UA write straight to an RTU that has its own
+OPC UA server.
+
+A write of the HMI can wait in the gateway while the RTU is off or the link to it is down. It still says "from the HMI" when the
+RTU takes it later.
+
+The source stays unknown in these cases:
+
+- The write was in the ledger when Studio connected, or it came less than about 3 seconds after that.
+- The gateway does not answer. The source can still come when the gateway answers again.
+- The gateway or the RTU started again, or so many writes came to the gateway between two polls that some left its ledger (it holds 256).
+- So many writes came to the RTU between two polls that some left its ledger, and the gateway has a write of this value. A lost row can
+  be the one from the HMI. A value that the gateway never wrote still turns red. The feed says how many writes were lost.
+- More than 256 writes to one point came before their source was known. The newest 256 get their source.
+- The row stands for a run of repeats, and Studio cannot say it for one of them. A row shows the worst of its writes.
+- The gateway has a write of this value, but the RTU may have had it before. That is so for a write from before Studio connected,
+  from just before the RTU or the gateway started again, or one that another row says was "changed on the way". The gateway can also
+  still have to send it, so the row is not called "no source".
+- No gateway file names the RTU, or the gateway speaks the protocol of the write but its file does not map the point for writing.
+
+Know these limits:
+
+- "From the HMI" means that the write came through the gateway. Any OPC UA client can send one. The gateway row names it.
+- "No source" means that the gateway did not send the write. Another SCADA master that writes to the RTU by itself also gets this label.
+- A direct write of the value that the HMI writes at the same moment cannot be told from it. One of the two rows is red, but it can be the wrong one.
+  The same goes for a value that waits in the gateway, and for the time in which Studio could not read the gateway.
+- The logic of an RTU writes no ledger row, so it is not in the feed.
+- The control port has no password and the name in `BY=` is not checked. So "control port" tells the way in, not who it was.
+
 ### Safety rules
 
 1. Studio opens no socket before you press Connect (or start with `--range-connect`). It polls only while a browser page listens to `/api/events`. A test that you or an agent asks for also opens sockets.
@@ -1504,8 +1579,10 @@ All routes use the same guard as the other routes (token, Origin check, JSON con
 | `GET /api/range/events?since=N` | the logged events after `N`, the last values and the last event number. Use it after a page reload |
 | `GET /api/range/audit` | the audit lines |
 
-The `range` event of `GET /api/events` has a running number `n`. Its `type` is `status`, `values`, `write` or `moved`. Studio
-logs the `status`, `write` and `moved` events (the last 500). A `status` event comes when the state of a host changes, or when its detail goes to or from `ok`. A new error text alone (`timed out` after `No route to host`) sends nothing. So the reason on screen is the first error text, and it can be out of date until the host answers `ok` again. It does not log `values`, because they come four times a second.
+The `range` event of `GET /api/events` has a running number `n`. Its `kind` is `status`, `values`, `write`, `moved` or `missed`. A `missed` event
+has the `count` of writes that left the ledger of `host` before Studio read them. A
+`write` event has a `source` (see "Where a write came from"). It comes again with the same `seq` when its state or its source changes. Studio
+logs the `status`, `write`, `moved` and `missed` events (the last 500). A `status` event comes when the state of a host changes, or when its detail goes to or from `ok`. A new error text alone (`timed out` after `No route to host`) sends nothing. So the reason on screen is the first error text, and it can be out of date until the host answers `ok` again. It does not log `values`, because they come four times a second.
 
 MCP has four range tools, `range_get`, `range_events`, `range_sync` and `range_test`. All read only.
 `range_events {since?}` returns the same answer as `GET /api/range/events`. For the next call, pass `last` as `since`.

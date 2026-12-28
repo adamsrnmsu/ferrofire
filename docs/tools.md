@@ -7,10 +7,15 @@ The command-line tools for operating a running range, and for checking a model b
 | [`doctor`](#doctor) | Checks a range's plumbing and prints a fix per problem |
 | [`top`](#top) | A live table of tags with value, age and staleness |
 | [`probe`](#probe) | Query, read, write, watch, record and replay tags on a provider |
+| [`blame`](#blame) | Says which write did it: replays a recorded run offline with each write left out in turn |
+| [`margin`](#margin) | Says how many seconds are left to act after an event, for a person, an OPC script and an RTU |
+| [`prove`](#prove) | Looks offline for one write to an RTU that breaks a safety rule, and prints that write |
+| [`rewind`](#rewind) | Puts a running plant and its RTUs back up to 10 minutes |
+| [`break`, `step`, `continue`](#break-step-and-continue) | Stops a running plant where a condition is true, and runs it step by step |
 | [`log`](#log) | Changes logging on a running process |
 | [`check`, `bench`, `explain`](#check-bench-and-explain-knowing-ahead-of-time) | Run, time and describe a model offline |
 | `scpi` | Sends SCPI commands to an instrument (the field device's `<scpi-server>` or a real one); see [SCPI](field-device-scpi.md) |
-| `watch` | Supervises a pushable firmware executable as the field device and restarts it when the firmware or config changes |
+| `watch` | Supervises a pushable firmware executable as the field device and restarts it when the firmware or config changes. With `--power` it also stops the device when its bus is dead; see [A device that loses power](field-device-config.md#a-device-that-loses-power) |
 | `lesson` | Checks the guided lessons; see [Studio](studio.md#lessons) |
 | `import-case` | Prints a MATPOWER or PYPOWER case (`.py` or `.m`) as a block diagram of power blocks |
 | `bundle` | Packs a model into a copy of the executable: one file that is a provider |
@@ -140,11 +145,12 @@ fails (an `ERR=` from the provider, a `wait_for` that times out) stops the run; 
 
 `record` listens like `watch` and writes a CSV with one row per publish cycle: `cycle,t,<tag>,<tag>_stale,..` (`t` is seconds since the
 first datagram, `_stale` is 1 once a tag missed `--stale-after` cycles, cells are empty until a tag has a value). It stops after `--duration`
-seconds or on SIGINT/SIGTERM, and a rejected datagram adds nothing. To replay a recording into an offline model, turn each change of a
+seconds or on SIGINT/SIGTERM, and a rejected datagram adds nothing. The last two columns, `_ff.start,_ff.start_stale`, are not a tag:
+`_ff.start` is the unix time of `t` = 0 in seconds, by the clock of the provider, the same in each row. To replay a recording into an offline model, turn each change of a
 value into a `check --write tag=value@t`:
 
 ```
-awk -F, 'NR==1{for(i=3;i<=NF;i++)h[i]=$i;next}{for(i=3;i<=NF;i++)if(h[i]!~/_stale$/&&$i!=""&&$i!=p[i]){print "--write";print h[i]"="$i"@"$2;p[i]=$i}}' run.csv |
+awk -F, 'NR==1{for(i=3;i<=NF;i++)h[i]=$i;next}{for(i=3;i<=NF;i++)if(h[i]!~/_stale$|^_ff/&&$i!=""&&$i!=p[i]){print "--write";print h[i]"="$i"@"$2;p[i]=$i}}' run.csv |
   xargs ferrofire check models/waterway.yaml --steps 400
 ```
 
@@ -190,6 +196,342 @@ it times one refactor, one solver iteration, one derive and one publish tick (th
 derive + publish`: a typical busy tick, not an upper bound (it leaves out a dead-section search, restamps and the second
 solve of a step where a control acts, and it always counts 30 iterations, where the 8500 needs at most 15), so it can sit below the
 measured worst; `ferrofire bench` measures that.
+
+## Blame
+
+`ferrofire blame` says what each write of a recorded run did to the plant. It needs the model file, a log of the writes and a
+`probe record` CSV of the same run:
+
+```
+ferrofire probe record --out run.csv --duration 600                  # during the run
+ferrofire blame collect --fd tcp://10.1.0.11:1340 --map rtu-1.xml --trace run.csv > writes.jsonl
+ferrofire blame --model model.yaml --log writes.jsonl --trace run.csv --metric 'max(tank.level)'
+```
+
+```
+max(tank.level) = 5.7778 with all 3 writes. The replay matches the recording (worst: 0.00% of the range of a tag).
+         t    without it    its effect  write
+     0.000        2.7778       +3.0000  valve.open=0 (eve)
+     3.000        5.7778       +0.0000  level.sp=9 (eve)
+   300.000        9.5778       -3.8000  pump.run=false (eve)
+```
+
+The first write closed the valve and cost 3 m of level. The second one did nothing. The third one stopped the pump and saved 3.8 m.
+
+It works in two steps:
+
+1. It runs the model offline from its start with all the writes and compares each tag with the recording. If a tag is off by more
+   than `--tolerance` (default 0.01, 1% of the range of the tag), it blames nothing, names the worst mismatch and exits with
+   status 1. A value may be up to 2 s early or late, because a device sends a write at the end of its scan cycle.
+2. It runs the model once more for each write, with that write left out, and prints the metric of that run and the change.
+
+`--metric` is `max(tag)`, `min(tag)` or `last(tag)`, over the time of the recording. `--json` prints one JSON object.
+
+The log has one JSON object on each line: `{"t": 300.0, "tag": "pump.run", "value": false, "by": "eve", "via": "modbus"}`. `t` is in
+seconds since the recording began, and is below 0 for a write from before it. `tag` is the tag of the provider. `by` and `via` are optional.
+
+What a result does not say:
+
+- One write is left out at a time. Two writes that do harm only together, or that repeat each other, can each look harmless.
+- The replay is checked only against what the recording shows. A model value that never mattered in the recording is not checked. For
+  example, if the valve was closed the whole time, a wrong valve coefficient does not show.
+- The recording and the replay must be of one run of the provider, from the start of the model. A provider that restarted is refused.
+  A recording that spans a [`rewind`](#rewind) does not match the replay, so it is refused too.
+- An RTU with `<logic>` or a `<ladder>` program writes in answer to the plant, so without one write it would have sent others. blame
+  does not replay that logic. Give the config.xml of each RTU with `--fd-config`, and one with logic is refused.
+
+`blame collect` makes the log from the write logs of the field devices (`LOG=` on the
+[control port](field-device-config.md#the-control-port)). It never asks the provider. `--fd` and `--map` can be given many times.
+`--map` is the config.xml of a device: it turns the names of the device into tags of the provider, and it is matched to the device by
+its `<name>`. One with logic is refused here too. The log goes to stdout, and what it found goes to stderr:
+
+- The clock offset of each device. It comes from the writes that show in the recording as a change of their tag to their value. If
+  none shows, the offset is taken as 0. A recording from an older ferrofire has no start time, and then at least one write must show.
+- A warning when the device lost writes (it keeps the last 256), when it started after the recording began, or when the `--map` file is not the one it loaded.
+- The writes left out: refused, not answered, kept inside the device, made after the recording, or made before the provider of the
+  recording started. A write of the last kind went to an earlier provider, for example in the drill before this one, and a device
+  does not send it again. The recording shows when its provider started. A device keeps a write while no provider answers. So if the
+  recording opens with the value of the last write from before it, that write stays in the log.
+
+It cannot know of a write that another client sent to the provider directly. `blame` refuses the log when such a write mattered.
+
+## Margin
+
+`ferrofire margin` says how long there is to act after an event, before anything runs. You give it the model file, the event, the
+limit that must hold and the action that must save it. With the config files of the range it also says who can act in time: a person
+at the HMI, a script on the OPC UA server, or the logic of an RTU.
+
+```
+ferrofire margin model.yaml --event drain.open=0 --limit 'tank.level < 9.5' --action pump.run=false \
+  --rtu rtu-1.xml --opc opc_gateway.json --hmi-poll 1
+```
+
+```
+drain.open=0: `tank.level < 9.5` breaks 672 s after it.
+pump.run=false keeps it up to 621.9 s after the event. Done at 622 s, the limit breaks at 718.9 s.
+
+left = last moment - worst delay of the layer
+HMI person: 621.9 - 3.7 = 618.2 s left to notice, decide and act
+    3.7 = publish 0.1 + HMI poll 1 + gateway poll 1 + gateway scans 0.5 + RTU command 1 + model step 0.1
+OPC script: 621.9 - 2.7 = 619.2 s to spare: in time
+    2.7 = publish 0.1 + gateway poll 1 + gateway scans 0.5 + RTU command 1 + model step 0.1
+RTU logic: 621.9 - 1.2 = 620.7 s to spare: in time
+    1.2 = publish 0.1 + RTU scan 1 + model step 0.1
+```
+
+The level needs 672 s to 9.5 m. The pump runs down for 100 s after it is stopped, so the last moment to stop it is 50 s earlier.
+
+A number below 0 is shown as `too late`. For a person, a number above 0 is not yet a yes: you judge if it is enough time to notice
+and decide. The limit comes from you too. ferrofire has none of its own.
+
+| Option | What it is |
+|---|---|
+| `--event TAG=VALUE[@T]` | The write that starts it, at model time T in seconds (default 0) |
+| `--limit 'EXPRESSION'` | What must stay true, in the [language of the model file](model-format.md) |
+| `--action TAG=VALUE` | The write that must save the limit |
+| `--rtu CONFIG.XML` | The config of an RTU, repeatable. Only the ones that can write the action tag count, and the slowest of them is taken |
+| `--opc OPC_GATEWAY.JSON` | The config of the [OPC UA gateway](opc-gateway.md). Without it the HMI is taken to poll the RTU itself |
+| `--hmi-poll S` | Seconds between two polls of the HMI |
+| `--horizon S` | How far to look, default 3600 s (see below) |
+| `--json` | Print one JSON object |
+
+A layer that needs an option you did not give is `not judged`, and the line names the option. The event and the action are writes that
+the provider would take.
+
+How the last moment is found:
+
+1. The model runs offline with the event only. The first model step on which the limit is false is the break. If there is none within
+   `--horizon` after the event, the limit holds and nobody has to act.
+2. The model runs again with the action at 21 moments, evenly spread from the event to the break. The action helps when the limit
+   holds for `--horizon` more seconds after the break, so an action that only wins time does not count.
+3. The gap before the first failure is halved until it is one model step. So the result comes from two runs: one with the action at
+   the last moment, and one a step later. If the action fails even at the moment of the event, it does not help.
+
+If the action helps again after the first failure, the output says that success is not monotonic in time. The last moment is then the one
+before the first failure. A run of failures that lies between two of the 21 moments is not seen.
+
+How the delay of a layer is added up. Each part is the worst case: the change comes just after that part looked.
+
+| Part | Seconds | Person | OPC script | RTU logic |
+|---|---|---|---|---|
+| publish | `publish_rate` of the model, else 0.1. With `publish_full_rate` it is that period, because the all-tags endpoint sends each tag only once in it. An RTU whose `<input>` endpoints are all in `publish_slices` still hears each publish | yes | yes | yes |
+| DNP3 refresh | 1 when the gateway polls an RTU over DNP3, or when there is no gateway and the RTU has a `<dnp3-server>`: the outstation takes over new values once a second | yes | yes | |
+| gateway poll | `poll_interval` of the gateway file, for DNP3 rounded up to a whole second | yes | yes | |
+| HMI poll | `--hmi-poll` | yes | | |
+| gateway scans | 0.5: three scans of 0.1 s for a value on its way up, two for a write on its way down | yes | yes | |
+| RTU scan, RTU command | `<cycle-time>` of the RTU: the next scan sends a write to the output, also when `<logic>` sets the same output. A command to an RTU with a `<ladder>` counts twice. The program overwrites a write to an output that it sets, so the command goes to a tag that it reads: one scan takes it in and the next one acts on it | yes | yes | once |
+| model step | `dt` of the model | yes | yes | yes |
+
+What a result does not say:
+
+- The runs have the event and the action only. The logic of the RTUs is not in them. In the range, logic can act by itself, and it
+  can overwrite what a person writes. A command to a tag that `<logic>` reads, in place of the output itself, takes one scan more.
+- Time on the network, lost datagrams and a host that is down are not counted. Nor is the polling of the script itself.
+- `RTU logic` is about time only. It does not look at whether the RTU has logic for this.
+- `run --rate`, `run --full-rate`, `run --publish-tags` and `check --dt` change the times. margin takes the ones in the model file.
+- An HMI that reads the RTU over IEC 61850 sees a value up to 0.25 s later. That is not counted.
+
+## Prove
+
+`ferrofire prove` looks for one write to an RTU that breaks a safety rule, before anybody makes that write. You give it the model
+file, the config of each RTU and what must never be true. It runs the model, the logic and the ladder programs of the RTUs in one
+process, with no sockets and no waiting, and tries each writable point at each scan.
+
+```
+ferrofire prove --model waterway.yaml --fd rtu-1.xml --fd rtu-2.xml \
+  --never 'lowergate.open && uppergate.open' --for 60 --opc opc_gateway.json --export break.sh
+```
+
+```
+`lowergate.open && uppergate.open` becomes true with one write:
+  rtu-2 dnp3-server analog-output 3 (uppergate.open) = 1 at 0 s
+  true from 0.05 s on, for 1 s
+  ferrofire opc write -u opc.tcp://GATEWAY:4840 'rtu-2.uppergate.open' 1
+
+All the writes that do it:
+  rtu-2 dnp3-server analog-output 3 (uppergate.open) = 1
+    sent at 0 to 20 s (21 of 60 moments), true for 1 s
+  rtu-1 dnp3-server analog-output 3 (lowergate.open) = 1
+    sent at 41 to 52 s (12 of 60 moments), true for 1 s
+
+Searched: 961 runs of 60 s. One without a write, then each of these writes at 0 to 59 s, every 1 s:
+  rtu-1 dnp3-server analog-output 3 (lowergate.open): 0, 1
+  ...
+  rtu-2 modbus-server holding-register 40000 (uppergate.open): 0, 1 sent as 1.007095 (the provider refuses it)
+```
+
+The logic of rtu-2 shuts the gate again, but only on its next scan, so both gates are open for one scan. A check of the lower gate in
+that logic does not help, because the logic still acts a scan too late. A check in the plant itself does: the model opens a gate only
+while the other one is shut. With that, the answer is `none found`, followed by the same list of what was searched.
+
+| Option | What it is |
+|---|---|
+| `--model MODEL.YAML` | The model file of the provider |
+| `--fd CONFIG.XML` | The config of an RTU, repeatable |
+| `--never 'EXPRESSION'` | What must never be true, in the [language of the model file](model-format.md). It uses the names of the inputs and states |
+| `--for S` | Seconds of plant time in each run, from the start of the plant |
+| `--every S` | Seconds between two moments at which a write is tried. The default is the shortest scan cycle of the RTUs |
+| `--opc OPC_GATEWAY.JSON` | The config of the [OPC UA gateway](opc-gateway.md). It adds the `ferrofire opc write` line of a write that the gateway can send |
+| `--export FILE.SH` | Write the first finding as a bash script that sends it to the RTU over Modbus/TCP or DNP3 |
+| `--json` | Print one JSON object |
+
+How the search goes:
+
+1. The first run has no write. If the rule breaks in it, prove says so and stops.
+2. Then each writable point gets one write in each run: 0 and 1 for a yes/no, else the `min` and `max` of the model, else the ends of
+   the Modbus register. A point with none of these is listed under `Not searched`. So is a protocol that prove cannot read the points of.
+3. A Modbus register has 65536 steps, so prove sends the nearest one that the provider accepts, and shows the value that is left.
+4. A write waits in the RTU for the next scan, so moments closer than one scan find nothing new. A search of more than 20000 runs is
+   refused. A search that takes long says on stderr how far it is.
+
+The order of a run is the order of a running range: the provider takes the writes and publishes, the RTUs scan, and what they send
+waits for the next step of the provider. The provider publishes as the model file says. With `publish_full_rate` the all-tags endpoint
+sends each tag only once in that period, so an RTU there can hear a change that much later. An RTU whose `<input>` endpoint is in
+`publish_slices` hears the tags of its slice on each publish, and no others.
+
+Use the script on a test range only: `bash break.sh [HOST:PORT] [SECONDS TO WAIT FIRST]`. It needs only bash. A DNP3 RTU serves one
+master at a time, so when the gateway is on it, use the `ferrofire opc write` line. The RTU asks for no
+password.
+
+What a result does not say:
+
+- `none found` is about the writes in the list, at those moments, in that time. It is not a proof for all time. Two writes together
+  are not tried, nor are values between the two ends.
+- Only writes through an RTU are tried. The port of the provider and the [control port](field-device-config.md#the-control-port) have
+  no password, and whoever reaches them can write past the RTU.
+- All RTUs scan at the same moment in the run. In a range they do not, so a time can be off by one scan. Time on the network and lost
+  datagrams are not in it.
+- `run --rate`, `run --full-rate` and `run --publish-tags` change what the RTUs hear and when. prove takes the model file.
+- An RTU that is a client of another device, or that is in a HELICS federation, is refused: what it would hear is not in the run.
+
+## Rewind
+
+`ferrofire rewind` puts a running plant back a number of seconds, together with the RTUs that work with it. The range then runs on
+from there, so a drill can be tried again from the same moment. Start the provider with `--rewind`, and run the command on the
+host of the provider:
+
+```
+ferrofire run model.yaml --rewind
+ferrofire rewind 60 --fd tcp://10.1.0.11:1340 --fd tcp://10.1.0.12:1340
+```
+
+```
+plant: held at 184.350 s
+tcp://10.1.0.11:1340: back at 124.300 s
+tcp://10.1.0.12:1340: back at 124.950 s
+plant: back at 124.000 s, 0 waiting writes dropped
+```
+
+Each `--fd` is the [control port](field-device-config.md#the-control-port) of a field device whose config has
+`<control rewind="true"/>`; see [Go back in plant time](field-device-config.md#go-back-in-plant-time). **Name every RTU that writes to
+the plant.** An RTU that is left out remembers what it did after that moment, and sends its newer commands to the plant again.
+Without `--fd`, only the plant goes back.
+
+With `--rewind` the provider keeps one checkpoint per plant second for the last 10 minutes, and prints the most memory they can
+take when it starts (0.3 MB for the waterway model). It also sends the plant time in each datagram and how many times it
+went back, as `_ff.pt` and `_ff.back` ([datagram v1](datagram-v1.md#sequence-trailer)). Without the flag it does neither.
+
+What happens, in this order:
+
+1. Each device says how far it can go back. If one cannot go far enough, or does not answer, nothing changes and the command exits with status 1.
+2. The provider stops the plant. It sends the last values again and again, so no receiver marks them stale.
+3. Each device goes back to the same moment, and waits.
+4. The provider goes back, drops the writes that wait in its queue, and runs on. Each device runs on when it hears that the plant went back.
+5. The command waits until each device heard that. If one does not hear it in 30 s, the command prints an error with its name and exits with status 1.
+
+- The plant lands on the last checkpoint that is at least SECONDS old, so it can go back up to 1 s more than asked. SECONDS is 1 to 600.
+- A device knows only the plant times that it heard. If the provider publishes less than once per second, make SECONDS at least the
+  publish period (`--rate`). With less, step 1 can refuse the rewind.
+- Values, integrators, timers and noise are exactly as they were. The same writes at the same plant times give the same run again.
+- Each line shows the plant time that host landed on. A device lands on its first scan from that moment on, so its time is up to one
+  publish period and one scan cycle later. What it remembers is from before that scan.
+- A device that fails after step 1 is an error with its name. The plant and the other devices go back all the same.
+- If the command is stopped in the middle, the plant runs on from where it was. A device that went back already waits for 60 s, logs
+  an error and runs on.
+- The counters `_ff.seq` and `_ff.cyc` go on rising, and the [health tags](model-format.md#health-tags) do not jump.
+
+What does not go back:
+
+- A model with a power section, a water network, transport lines, hardware or HELICS. `run --rewind` refuses it at the start and names the reason.
+- The clocks of the hosts, the logs, and the write log of a device.
+- What a protocol server or client remembers, such as DNP3 events that wait for the master, and external modules.
+- Any host that is not a field device, such as an HMI or a historian. It sees the values change to the earlier ones.
+
+The provider side works through the private control socket of [`ferrofire log`](#log). It is on the host of the provider only, never on
+the network. `--pid` and `--name` pick a provider as they do for `log`; the default name is `run`.
+
+## Break, step and continue
+
+`ferrofire break` stops a running plant where a condition is true, and shows the plant next to its RTUs and gateway at that moment.
+It needs no flag on `ferrofire run`. Run it on the host of the provider:
+
+```
+ferrofire break 'lock.height > 8.3 && uppervalve.open == 1' --fd tcp://10.1.0.11:1340 --opc opc.tcp://10.1.0.20:4840
+ferrofire break --status
+ferrofire step 20
+ferrofire continue
+```
+
+| Command | What it does |
+|---|---|
+| `break 'EXPRESSION'` | Stops the plant after the first step that makes the expression true. The command returns at once and does not wait for the stop |
+| `break --now` | Stops the plant now |
+| `break --status` | Says whether the plant runs, is stopped or steps. For a stopped plant it also shows the writes that wait and the table |
+| `break --clear` | Forgets the condition and the `--fd` and `--opc` hosts. A stopped plant stays stopped |
+| `step N` | Runs exactly N model steps at the normal speed, then stops again and shows the table |
+| `continue` | Lets the plant run on |
+
+The expression has the [language of the model file](model-format.md), over any name in the model.
+
+`break --status` after a stop (some rows left out):
+
+```
+stopped at 8.750 s: lock.height > 8.3 && uppervalve.open == 1
+stops when: lock.height > 8.3 && uppervalve.open == 1 (true now, so it must be false once first)
+writes that wait for the next step: uppervalve.open=false
+tcp://10.1.0.11:1340: rtu-1: the provider answers, 0 writes queued
+  write 1: var_O0=true by control over control: acked
+opc.tcp://10.1.0.20:4840: opc
+TAG                      MODEL     rtu-1  opc
+lock.height              8.3       8.275  8.225
+uppervalve.open          1         true   -
+upperwater.height        15        -      -
+```
+
+- The time is the model time. The `MODEL` column has the values after the last step. Numbers are rounded to six digits.
+- `--fd` is the [control port](field-device-config.md#the-control-port) of a field device, and `--opc` is an OPC UA server. Both can
+  be given more than once. The provider reads them itself, once at each stop, and keeps what it read. So the provider's host must
+  reach them. For an RTU you also see whether it can reach the provider, and its last five writes.
+- A layer is always a little behind the plant, by up to one publish period and one scan cycle, and it is read a moment after the
+  stop. That is the difference between the columns above.
+- A row is a tag of the plant. An RTU tag stands in the row of the provider tag that its config maps it to. An OPC UA node stands
+  in the row of the tag that its name ends with: `rtu-1.lock.height` is `lock.height`. Any other name has a row of its own.
+- A new `break` with `--fd` or `--opc` replaces the hosts. Without them, the ones from before stay.
+
+While the plant is stopped:
+
+- The provider sends the same values every publish period, so no receiver marks them stale. It answers `QUERY` and `READ` as always.
+- A write gets its `ACK` as always, and waits. The next step applies all waiting writes at once, as a normal tick does. Only the
+  last write of each tag is kept, because a field device sends a command again every few seconds until it sees the value change.
+- RTUs, control logic and HMIs run on. Their timers do not stop.
+- [`rewind`](#rewind) works. The plant goes back, runs one step and is stopped there.
+
+What to expect of the condition:
+
+- It is checked after each step. If it is true already when you set it, the plant stops at once.
+- After `continue`, it must be false once before it can stop the plant again.
+- It does not end a `step` early. `break --now` does.
+- There is one condition. A new one replaces it.
+
+After `continue` the plant runs at one second per second again. It does not catch up the time it was stopped, and the
+[health tags](model-format.md#health-tags) do not jump.
+
+A plant with hardware or in a HELICS federation refuses all of this and names the reason: the devices and the other federates would
+not stop with it. `run --no-hardware` works.
+
+The commands use the private control socket of [`ferrofire log`](#log), which is on the host of the provider only. The control port of
+a field device has no password, so keep it on a private network. `--pid` and `--name` pick a provider as they do for `log`; the default
+name is `run`.
 
 ## Log
 

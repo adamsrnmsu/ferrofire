@@ -1,7 +1,7 @@
 use crate::common::ports;
 use ferrofire::pull::tags_from_file;
 use ferrofire::studio::range::{
-    diff, health, load, load_posted, load_text, Health, Query, RNode, Range, Reach, Tag,
+    diff, health, load, load_posted, load_text, Health, Query, RNode, Range, Reach, Route, Tag,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -763,6 +763,97 @@ fn bad_gateway_files_are_issues_and_rtus_match_by_address_or_host_name() {
         host_issues(&r, "opc"),
         ["warn: opc_gateway.json: rtu host `10.9.9.9` is not in the topology"]
     );
+}
+
+/// The routes of the e2e range with these gateway RTUs, and these comms in the config of its RTU.
+fn routes(rtus: &str, comms: &str) -> Vec<Route> {
+    let xml = e2e("injects/override/e2e-fd_config.xml");
+    let (head, rest) = xml.split_once("<comms>").unwrap();
+    let tail = rest.split_once("</comms>").unwrap().1;
+    let c = BTreeMap::from([
+        ("opc".to_string(), format!(r#"{{"rtus":[{rtus}]}}"#)),
+        (
+            "e2e-fd".to_string(),
+            format!("{head}<comms>{comms}</comms>{tail}"),
+        ),
+    ]);
+    let (sc, tp) = (e2e("scenario.yaml"), e2e("topology.yaml"));
+    let r = load_posted(&sc, &tp, &c, &Reach::default(), true);
+    assert!(!r.has_error(&[]), "{:?}", r.issues);
+    r.routes
+}
+
+#[test]
+fn a_route_joins_a_write_of_the_gateway_to_the_tag_of_the_rtu() {
+    let route = |tag: &str, via, point: &str, scale| Route {
+        gateway: "opc".into(),
+        tag: tag.into(),
+        rtu: "e2e-fd".into(),
+        via,
+        point: point.into(),
+        scale,
+    };
+    // the files of the fixture: a coil that is read and written; the points that are only read have none
+    let coil = route("e2e-fd.start", "modbus", "var_start", None);
+    assert_eq!(load(Path::new(E2E)).routes, [coil]);
+
+    // registers: the scale of the gateway beside the range of the RTU, which has a default
+    let reg = |a: u16, tag: &str, limits: &str| {
+        format!(
+            "<holding-register><address>{a}</address>{limits}<tag>{tag}</tag></holding-register>"
+        )
+    };
+    let server = |port: u16| {
+        let regs = [
+            reg(1, "a", "<min-value>-5</min-value><max-value>5</max-value>"),
+            reg(2, "b", "<max-value>5</max-value>"),
+            reg(
+                3,
+                "flat",
+                "<min-value>5</min-value><max-value>5</max-value>",
+            ),
+            reg(4, "not-written", ""),
+        ];
+        let at = format!("<endpoint>tcp://127.0.0.3:{port}</endpoint>");
+        format!("<modbus-server>{at}{}</modbus-server>", regs.concat())
+    };
+    let w = |node: &str, a: u16| {
+        format!(
+            r#"{{"node":"{node}","read":{{"type":"input-register","address":9}},"write":{{"type":"holding-register","address":{a}}}}}"#
+        )
+    };
+    // the host by its name, and by its address
+    for host in ["e2e-fd", "127.0.0.3"] {
+        let points = [w("n1", 1), w("n2", 2), w("n3", 3), w("n5", 5)].join(",");
+        let rtu = format!(
+            r#"{{"name":"r","host":"{host}","port":5020,"scale":[0,10],"points":[{points}]}}"#
+        );
+        // a second server on another port is another device to the gateway
+        let two = server(5020) + &server(5021);
+        let want = [
+            ("n1/write", "a", [(0.0, 10.0), (-5.0, 5.0)]),
+            ("n2/write", "b", [(0.0, 10.0), (-1000.0, 2000.0)]),
+        ];
+        assert_eq!(
+            routes(&rtu, &two),
+            want.map(|(t, p, s)| route(t, "modbus", p, Some(s))),
+            "a register with no width has no values, and n5 is not in the RTU"
+        );
+    }
+
+    // DNP3: the outstation address picks the server, and an analog input at the address is another point
+    let rtu = r#"{"name":"r","host":"e2e-fd","protocol":"dnp3","port":20000,"outstation":10,"points":[
+        {"node":"n","read":{"type":"analog-input","address":3},"write":{"type":"analog-output","address":3}}]}"#;
+    let outstation = |link: u16, tag: &str| {
+        format!(
+            "<dnp3-server><endpoint>tcp://127.0.0.3:20000</endpoint><address>{link}</address>\
+             <analog-input><address>3</address><tag>in</tag></analog-input>\
+             <binary-output><address>3</address><tag>bit</tag></binary-output>\
+             <analog-output><address>3</address><tag>{tag}</tag></analog-output></dnp3-server>"
+        )
+    };
+    let comms = outstation(10, "out") + &outstation(11, "other");
+    assert_eq!(routes(rtu, &comms), [route("n/write", "dnp3", "out", None)]);
 }
 
 // ---- routes, the check command -----------------------------------------------------------------------------------

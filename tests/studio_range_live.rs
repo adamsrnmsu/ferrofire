@@ -5,6 +5,7 @@ use ferrofire::studio::range::{Endpoints, Health, RNode, Range};
 use ferrofire::studio::range_live::{
     frame, read_values, Connector, RangeEvent, RangeHub, Stamped, ValuesOut, LOG_CAP, TIMEOUT_MS,
 };
+use ferrofire::studio::range_source::Source;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, Mutex};
@@ -1167,6 +1168,8 @@ fn world(tags: &[&str]) -> World {
 
 impl World {
     fn tick(&mut self, t: u64) -> Vec<RangeEvent> {
+        // the device runs on between two polls
+        *self.uptime.lock().unwrap() += t.saturating_sub(self.at);
         self.at = t;
         self.h.tick(&self.r, t);
         let mut v = vec![];
@@ -1279,6 +1282,7 @@ fn write_event_for_each_ledger_entry_once() {
         reason,
         first: None,
         count: None,
+        source: Source::Control,
     } = writes(&ev)[0].clone()
     else {
         panic!()
@@ -1811,11 +1815,12 @@ fn write_event_json_shape() {
             reason: String::new(),
             first: None,
             count: None,
+            source: Source::NoSource,
         },
     };
     assert_eq!(
         serde_json::to_value(&e).unwrap(),
-        json!({"n":7,"kind":"write","seq":3,"t_ms":9,"host":"a","by":"ryan","via":"tui","tag":"x","value":true,"state":"acked"})
+        json!({"n":7,"kind":"write","seq":3,"t_ms":9,"host":"a","by":"ryan","via":"tui","tag":"x","value":true,"state":"acked","source":"no_source"})
     );
     let m = Stamped {
         n: 8,

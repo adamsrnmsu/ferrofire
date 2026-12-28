@@ -72,6 +72,21 @@ export const HELP: Record<string, Help> = {
     means: "The range files give no address that Studio can use for this host.",
     check: "Check the topology and the scenario for this host, and the control entry in range.yaml.",
   },
+  yes_no_value: {
+    title: "A register cannot give a yes/no input 0 and 1",
+    means: "The provider takes only exactly 0 or 1 for this input. The scale of the Modbus register has no count for one of them, so the provider refuses the write. The master sees no error.",
+    check: "Write through the point that the text names, or give the register the range 0 to 1 in the config.xml and in the gateway file.",
+  },
+  outside_register: {
+    title: "A value does not fit in the register",
+    means: "The provider model reaches a value that is outside the range of the Modbus register. A master reads the end of the range instead.",
+    check: "Make the range of the register wider in the config.xml and in the gateway file, or read the point that the text names.",
+  },
+  gateway_scale: {
+    title: "The gateway and the device use another scale",
+    means: "The gateway file and the config.xml give different ranges for one register, so every value that goes through it is wrong.",
+    check: "Give both files the same minimum and maximum.",
+  },
 };
 
 export const helpFor = (kind: string): Help => HELP[kind] ?? { title: kind, means: "Studio has no description of this problem.", check: "Read the item text." };

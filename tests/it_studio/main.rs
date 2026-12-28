@@ -39,6 +39,10 @@ mod studio_range_live;
 mod studio_range_poll;
 #[path = "../studio_range_safety.rs"]
 mod studio_range_safety;
+#[path = "../studio_range_source.rs"]
+mod studio_range_source;
+#[path = "../studio_range_values.rs"]
+mod studio_range_values;
 #[path = "../studio_tutor.rs"]
 mod studio_tutor;
 #[path = "../tc6.rs"]

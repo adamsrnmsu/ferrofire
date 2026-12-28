@@ -383,7 +383,7 @@ export function App() {
           </div>
           {rangeMode && range.range && (
             <>
-              <WriteFeed writes={range.writes} focused={focusedWrite} onFocus={(w) => (setFocusedWrite(w), setRangeHost(w.host))} />
+              <WriteFeed writes={range.writes} missed={range.missed} focused={focusedWrite} onFocus={(w) => (setFocusedWrite(w), setRangeHost(w.host))} />
               <ImpactPlot writes={range.writes} trace={range.trace} row={focusedWrite && range.writes.find((w) => w.host === focusedWrite.host && w.seq === focusedWrite.seq)} />
             </>
           )}

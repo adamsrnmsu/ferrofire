@@ -1,4 +1,4 @@
-"""Write a one-packet pcap (Ethernet/IPv4/UDP) holding the datagram v1 test vector of docs/datagram-v1.md."""
+"""Write a pcap (Ethernet/IPv4/UDP) holding the two datagram v1 test vectors of docs/datagram-v1.md."""
 import struct
 import sys
 
@@ -25,17 +25,23 @@ def group_for(endpoint: str) -> str:
 
 ENDPOINT = "udp://239.0.0.1:40000"
 group = group_for(ENDPOINT)
-body = b"sim.t:0.1,lock.height:5,lowervalve.open:0,_ff.seq:7,_ff.cyc:3,_ff.t:1234567890,\0"
-datagram = bytes([len(group)]) + group.encode() + body
+points = b"sim.t:0.1,lock.height:5,lowervalve.open:0,"
+trailers = [b"_ff.seq:7,_ff.cyc:3,_ff.t:1234567890,\0", b"_ff.seq:8,_ff.cyc:4,_ff.t:1234567990,_ff.pt:12.500,_ff.back:1,\0"]
 
-if __name__ == "__main__":
+
+def packet(trailer: bytes) -> bytes:
+    datagram = bytes([len(group)]) + group.encode() + points + trailer
     udp = struct.pack(">HHHH", 50000, 40000, 8 + len(datagram), 0) + datagram
     ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), 1, 0, 1, 17, 0, bytes([10, 0, 0, 2]), bytes([239, 0, 0, 1]))
     s = sum(struct.unpack(">10H", ip))
     s = (s & 0xFFFF) + (s >> 16)
     ip = ip[:10] + struct.pack(">H", ~((s & 0xFFFF) + (s >> 16)) & 0xFFFF) + ip[12:]
     eth = bytes.fromhex("01005e000001") + bytes.fromhex("020000000002") + b"\x08\x00"
-    pkt = eth + ip + udp
+    return eth + ip + udp
+
+
+if __name__ == "__main__":
     with open(sys.argv[1], "wb") as f:
         f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
-        f.write(struct.pack("<IIII", 0, 0, len(pkt), len(pkt)) + pkt)
+        for pkt in map(packet, trailers):
+            f.write(struct.pack("<IIII", 0, 0, len(pkt), len(pkt)) + pkt)
