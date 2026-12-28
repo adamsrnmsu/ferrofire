@@ -21,6 +21,10 @@ The command-line tools for operating a running range, and for checking a model b
 | `bundle` | Packs a model into a copy of the executable: one file that is a provider |
 | `completions` | Prints a shell completion script (`bash`, `elvish`, `fish`, `powershell` or `zsh`) |
 
+These commands were not tried on a phēnix range yet: `blame`, `margin`, `prove`, `rewind`, `break` and `watch --power`. `blame`, `margin`
+and `watch --power` were tried on small test plants, and the others on the local waterway demo. `rewind --fd`, `break --fd` and `blame collect`
+need the control port of each RTU (`ferrofire field-device --control`). The start scripts of the waterway range do not set it yet.
+
 The commands that start something (`run`, `field-device`, `studio`, `pull-bridge`, `pypower`, `simulink`, `groundtruth`, `template`) are described in [Frontends](frontends.md), [Studio](studio.md), [Pull-bridge](pull-bridge.md), [Templates](templates.md) and [Field devices](protocols.md).
 
 ![ferrofire top on the waterway range: live tag values, age, quality and trend, with a log pane](img/top.png)
@@ -125,7 +129,7 @@ provider=.. delta=..` (or `--json`), and an RTU that cannot be read prints `erro
 runs N comparisons `--every` seconds apart (default 1; `0` runs until SIGINT/SIGTERM, the blue-team monitor). It exits 1 if anything was
 printed. The map is written by hand; maps in a SCEPTRE `config.xml` or `reg_addrs` are not read.
 
-The map is not the same as the points that Studio shows. The [Range view](studio.md#range) reads the points from the `config.xml` of each field device. It does not derive them from `infrastructures.yaml` or from the register counter (a follow-up, bead ferrofire-4g10).
+The map is not the same as the points that Studio shows. The [Range view](studio.md#range) derives the points of an `fd-server` host from the scenario, also before a `config.xml` exists. Its Sync tab does not use those points: it compares the `config.xml` of each field device with the provider.
 
 `play` runs a script of timed writes (exercise injects): a YAML list of steps, each `at` seconds after the start (default 0, never
 earlier than the step before) with a `write: tag=val[,tag=val]` (globs as in `write`) and an optional `wait_for: "tag >= 3"` (`>= <= == != > <`,

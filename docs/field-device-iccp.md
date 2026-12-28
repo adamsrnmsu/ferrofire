@@ -101,7 +101,7 @@ set's order, with the report members filled in: the layout of both real captures
 set that lists none gets the plain `listOfVariable` =
 `Transfer_Set_Name` (VMD scope, the `{scope, domain, name}` structure), `Transfer_Set_Time_Stamp` (integer unix seconds),
 `DSConditions_Detected` (bit string 5), then each reported member by its domain-scoped name. The names are plain MMS text, so
-Wireshark shows them (see "Why no Lua dissector"). The item order is recall.
+Wireshark shows them (see "Reading it in Wireshark and Zeek"). The item order is recall.
 
 | Covered | Not covered (refused with object-value-invalid where a client could ask) |
 |---|---|
@@ -132,12 +132,14 @@ a malformed TPKT, COTP, session, presentation, ACSE or MMS PDU closes that assoc
 failure is logged and survived. Each write, each data set and each transfer-set change is a line in the event log. A report larger
 than the partner's negotiated PDU is silently not sent (members are capped at 256, about 12 KB).
 
-## Why no Lua dissector
+## Reading it in Wireshark and Zeek
 
-Plain MMS in tshark already prints every ICCP name (`Transfer_Set_Time_Stamp`, `DSConditions_Detected`, `EMS1`/`LOAD_MW`,
+Two parsers add ICCP names on top of MMS: `tools/wireshark/iccp.lua` and the Zeek package `tools/zeek/iccp`. See
+[ICCP parsers](iccp-parsers.md). Their reading of the TASE.2 layouts is not checked against the standard.
+
+You can also work without them. Plain MMS in tshark already prints every ICCP name (`Transfer_Set_Time_Stamp`, `DSConditions_Detected`, `EMS1`/`LOAD_MW`,
 `DSTrans_1`) and the structure shapes, so an analyst can follow a conversation without help; only floats show as raw hex
-(`floating-point: 0800000000`) and the flag octets as bit strings. A dissector would also encode our own recall of the layouts as if it
-were authoritative, which is the wrong thing to ship while they are unverified. Revisit once a real peer capture confirms the layouts.
+(`floating-point: 0800000000`) and the flag octets as bit strings.
 The acceptance harness asserts on the plain MMS fields (`mms.vmd_specific`, `mms.domainId`, `mms.itemId`).
 
 ## Using it from an EMS / SCADA VM on the range
@@ -163,4 +165,4 @@ The acceptance harness asserts on the plain MMS fields (`mms.vmd_specific`, `mms
 `make conformance PROTO=iccp` runs `mms_utility` (domains, identity, directory, three reads) and the thin client (browse, read,
 write, data set, transfer set, three reports) against `qa/conformance/iccp/server.xml`, then asserts: tshark 0 malformed, 0 expert
 warnings, Initiate/GetNameList/Read/Write/DefineNamedVariableList/InformationReport present, ICCP names in the MMS fields, what both
-peers printed. The thin client is copied into the peers container (`PEER_BIN` in `proto.env`). No Zeek parser exists for MMS.
+peers printed. The thin client is copied into the peers container (`PEER_BIN` in `proto.env`). The run also builds the [Zeek package for ICCP](iccp-parsers.md) and reads the capture with it (`qa/conformance/iccp/zeek.sh`).

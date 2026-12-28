@@ -1,6 +1,6 @@
 # Verification report
 
-This page lists what each part of ferrofire is checked against. `make test` runs every check on it except those marked manual. The 71 calculations in six areas each have a row in a table below; how the rest of the test suite is organised is in [Testing](testing.md).
+This page lists what each part of ferrofire is checked against. `make test` runs every check on it except those marked manual. The 71 calculations of the inventory, in six areas, and three that came later each have a row in a table below; how the rest of the test suite is organised is in [Testing](testing.md).
 
 ## In short
 
@@ -351,8 +351,9 @@ Each is a stated difference, not an unexplained mismatch; none is hidden in a to
 
 ## Inventory coverage
 
-Each of the 71 calculations, by name, and the report area that covers it (the area tables above
-hold the rows, tests and tolerances). `tests/it_studio/verification_doc.rs` fails if a calculation name is missing here.
+Each of the 71 calculations of the inventory, by name, and the report area that covers it (the area tables above
+hold the rows, tests and tolerances). `tests/it_studio/verification_doc.rs` fails if one of these names is missing here.
+Three rows came after the inventory: the DC sensitivity factors, the transport lines and the industrial blocks.
 
 | Inventory calculation | Report area |
 |---|---|

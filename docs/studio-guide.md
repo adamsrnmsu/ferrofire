@@ -126,7 +126,7 @@ belt carries items one at a time, and an item can leave up to one step late. `ex
 The Range view shows a SCEPTRE range and checks it. Try it with the Docker demo, which needs no real range:
 
 ```sh
-make build
+make web dut
 docker compose -f infra/deploy/range-demo/docker-compose.yml up -d
 ```
 

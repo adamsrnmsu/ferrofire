@@ -26,7 +26,7 @@ the command, so the target must match it. To bundle for the other architecture, 
 of the target architecture, for example the one inside a [release archive](install.md#which-archive):
 
 ```sh
-ferrofire bundle models/waterway.yaml --target x86_64 --base ferrofire-2026.12.1-x86_64-linux-musl/ferrofire -o provider
+ferrofire bundle models/waterway.yaml --target x86_64 --base ferrofire-2026.12.22-x86_64-linux-musl/ferrofire -o provider
 ```
 
 Asked for the wrong architecture without `--base`, it says so and writes nothing:

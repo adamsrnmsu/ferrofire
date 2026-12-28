@@ -257,8 +257,8 @@ the reconnect pause (doubling while refused, 1 s again after a connection) (`src
 the raw socket and VXI-11 (explicit commands; VXI-11 as `TCPIP::127.0.0.1::INSTR` with `<portmapper>` naming the instrument's
 unprivileged portmapper) and HiSLIP (default commands), `<logic>` on the controller driving the instrument's tags from a value read
 there, and an instrument restarted under a running controller that gets every set again. `make conformance PROTO=scpi-client` runs
-a controller against an instrument we did not write, scpi-parser's raw-socket example (docs/testing.md); the controller's HiSLIP and
-VXI-11 have only been tried against a ferrofire instrument.
+a controller against an instrument we did not write, scpi-parser's raw-socket and VXI-11 examples (docs/testing.md). The controller's
+HiSLIP was only tried against a ferrofire instrument.
 
 ## `ferrofire scpi`
 

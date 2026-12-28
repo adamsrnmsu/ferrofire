@@ -11,6 +11,15 @@ One engine, several ways to start it. Pick the one that matches what the range a
 | Ground truth monitor | `ferrofire groundtruth -c config.ini start` | the provider's UDP datagrams in, Elasticsearch/OpenSearch `bennu-YYYY.MM.DD` out | `pybennu-groundtruth-monitor` |
 | Bundled provider | `ferrofire bundle model.yaml --target aarch64 -o provider`, then `./provider` | one executable with the model appended (checksummed); runs as `ferrofire run`, any subcommand still works | a provider install plus its model files |
 
+`ferrofire pypower` takes these flags. `ferrofire groundtruth` takes the first three, see [Ground truth in Elasticsearch](ground-truth-elastic.md).
+
+| Flag | Meaning |
+|---|---|
+| `-c`, `--config-file` | The INI file. The default is `/etc/sceptre/config.ini`, and `/etc/sceptre/<env>.ini` for `groundtruth` |
+| `-e`, `--env` | The environment name. The default is `pybennu`, and `bennu` for `groundtruth` |
+| `-d`, `--daemonize` | Run in the background |
+| `-v`, `--debug` | Debug logging |
+
 The block-diagram editor is a separate frontend, documented in [Studio](studio.md).
 
 ## Requests and updates
@@ -18,6 +27,8 @@ The block-diagram editor is a separate frontend, documented in [Studio](studio.m
 **Requests** (`QUERY=`, `READ=tag`, `WRITE=tag:value`, answered `ACK=...` or `ERR=...`) are ZeroMQ REQ/REP. ferrofire uses the pure-Rust `zeromq` crate, which is wire-compatible with stock libzmq clients and servers. The interop tests run a libzmq peer; the binary has no libzmq in it. A `READ` may name several tags: see the [pull-bridge](pull-bridge.md).
 
 **Updates** (`tag:value,...`) are UDP datagrams in libzmq's RADIO framing. A cycle is split into whole-point datagrams of at most 1400 bytes, each ending in `_ff.seq`, `_ff.cyc` and `_ff.t` pseudo-tags (and `_ff.pt` and `_ff.back` with `run --rewind`). The wire is specified in [datagram v1](datagram-v1.md) (byte layout, group hash, chunking, loss model, failure behaviour). There is a Wireshark dissector in [`tools/wireshark/`](https://github.com/adamsrnmsu/ferrofire/tree/main/tools/wireshark). Stock bennu DISH subscribers and `bennu-probe` read it unchanged, so nothing depends on libzmq's DRAFT RADIO/DISH API.
+
+To measure latency, start the provider with `ferrofire run --stamp-writes`. It prints one `Applied:` line for each accepted write: when the write was applied, and when the step that solved it finished (Unix time in nanoseconds).
 
 Defaults: `tcp://0.0.0.0:5555` for requests and `udp://*;239.0.0.1:40000` for updates. The [ports table](quickstart.md#default-ports-and-addresses) lists them all. Where multicast is not available, use the [pull-bridge](pull-bridge.md).
 

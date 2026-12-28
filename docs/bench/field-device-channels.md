@@ -215,7 +215,7 @@ causes.
 - Idle and stream CPU rose by up to 0.7 percentage points (see CPU). It is below stock in every stream cell, but two 2-channel idle cells
   are one tick above stock.
 - The 1p p99 at 10 tags x 2 channels meets the criterion by 1.6 %, which is inside the noise of the stock arm. A repeat run could flip it.
-- Mutation testing was not run: the mutator crashes in the build image (bead ferrofire-evn0).
+- Mutation testing was not run for this change, because the mutator crashed in the build image at that time. That crash is fixed.
 
 Stock N-process no longer has the best 4-client throughput or p99 in any cell.
 
