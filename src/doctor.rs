@@ -139,7 +139,7 @@ impl Heard {
 }
 
 /// The `_ff.t` (unix ns) a datagram carries, if any.
-fn sent_ns(d: &[u8]) -> Option<i64> {
+pub(crate) fn sent_ns(d: &[u8]) -> Option<i64> {
     let text = String::from_utf8_lossy(d);
     text.split("_ff.t:").nth(1)?.split(',').next()?.parse().ok()
 }

@@ -31,7 +31,7 @@ provider and field-device layers of a SCEPTRE range, in Rust, with models in pla
 - **Field devices and protocols**: Modbus, DNP3, IEC 61850, IEC 104, ICCP, MQTT/Sparkplug B, SCPI, BACnet and an OPC UA gateway ([docs](docs/opc-gateway.md)). See [protocols](docs/protocols.md).
 - **HELICS**: join a HELICS federation as a provider or a field device ([docs](docs/helics.md)).
 - **Hardware in the loop**: exchange values with real Modbus devices ([docs](docs/hil.md)).
-- **Tools**: `probe`, `top`, `doctor`, `check`, `bench`, `log`, `explain`, and a ground-truth page ([docs](docs/tools.md)).
+- **Tools**: `probe`, `top`, `doctor`, `check`, `bench`, `blame`, `margin`, `prove`, `rewind`, `break`, `log`, `explain`, and a ground-truth page ([docs](docs/tools.md)).
 - **Verification**: every claim is tested; see the [verification report](docs/verification.md) and [results at a glance](docs/results.md).
 
 | | |

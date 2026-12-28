@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ImpactPlot } from "./ImpactPlot";
 import { loadSource, pushTrace, saveSource, topMoved, traceTags } from "./plotTrace";
-import { rangeApi } from "./rangeApi";
+import { rangeApi, type Source } from "./rangeApi";
 import { HostNode } from "./HostNode";
 import { rangeInitial, rangeReducer, useWriting, type RangeState, type WriteRow } from "./rangeStore";
 import { WriteFeed, movedRows } from "./WriteFeed";
@@ -11,8 +11,8 @@ import { WriteFeed, movedRows } from "./WriteFeed";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock("@xyflow/react", () => ({ Handle: () => null, Position: { Left: "left", Right: "right" } }));
 
-const row = (o: Partial<WriteRow> = {}): WriteRow => ({ host: "rtu-1", seq: 1, t_ms: 1_800_000_000_000, by: "ryan", via: "tui", tag: "pump.cmd", value: 1, state: "queued", moved: [], n: 1, ...o });
-const wr = (seq: number, state = "queued") => ({ kind: "write" as const, n: seq, seq, t_ms: 1_800_000_000_000 + seq, host: "rtu-1", by: "ryan", via: "tui", tag: "pump.cmd", value: 1, state });
+const row = (o: Partial<WriteRow> = {}): WriteRow => ({ host: "rtu-1", seq: 1, t_ms: 1_800_000_000_000, by: "ryan", via: "tui", tag: "pump.cmd", value: 1, state: "queued", source: "control", moved: [], n: 1, ...o });
+const wr = (seq: number, state = "queued") => ({ kind: "write" as const, n: seq, seq, t_ms: 1_800_000_000_000 + seq, host: "rtu-1", by: "ryan", via: "tui", tag: "pump.cmd", value: 1, state, source: "unknown" as Source });
 
 let host: HTMLElement;
 let root: ReturnType<typeof createRoot>;
@@ -60,6 +60,27 @@ describe("WriteFeed", () => {
     await draw(createElement(WriteFeed, { writes: [row({ host: "opc", via: "opcua" })], onFocus: () => {} }));
     expect(host.querySelector(".rolepill")!.textContent).toBe("opcua");
     expect(host.querySelector("[aria-live=polite]")).not.toBeNull();
+  });
+  it("says in words where each write came from, and only no source is red", async () => {
+    const all: [Source, string][] = [["hmi", "from the HMI"], ["control", "control port"], ["unknown", "source unknown"], ["changed", "changed on the way"], ["no_source", "no source"]];
+    await draw(createElement(WriteFeed, { writes: all.map(([source], i) => row({ seq: 9 - i, source })), onFocus: () => {} }));
+    const src = [...host.querySelectorAll(".src")];
+    expect(src.map((e) => e.textContent)).toEqual(all.map(([, words]) => words));
+    expect(src.map((e) => e.classList.contains("no_source"))).toEqual([false, false, false, false, true]);
+  });
+  it("updates the source of a row when the server learns more, and keeps its moved tags", async () => {
+    const moved = { kind: "moved" as const, n: 2, write_seq: 1, host: "rtu-1", tag: "q", before: 1, after: 2, dt_ms: 900, rel: 0.5 };
+    let s = rangeInitial;
+    for (const ev of [wr(1, "acked"), moved, { ...wr(1, "acked"), n: 3, source: "no_source" as Source }]) s = rangeReducer(s, { type: "event", ev });
+    await draw(createElement(WriteFeed, { writes: s.writes, onFocus: () => {} }));
+    expect([...host.querySelectorAll(".src")].map((e) => e.textContent)).toEqual(["no source"]);
+    expect(badge().textContent).toContain("applied");
+  });
+  it("says how many writes of a host Studio never saw", async () => {
+    let s = rangeInitial;
+    for (const [n, count] of [[1, 40], [2, 7], [2, 7]] as const) s = rangeReducer(s, { type: "event", ev: { kind: "missed", n, host: "rtu-1", count } });
+    await draw(createElement(WriteFeed, { writes: s.writes, missed: s.missed, onFocus: () => {} }));
+    expect(host.querySelector(".warn")!.textContent).toBe("rtu-1: 47 writes came too fast for Studio and are not in this list.");
   });
   it("shows a badge for each state, and the reason of a rejection", async () => {
     await draw(createElement(WriteFeed, { writes: [row({ seq: 4, state: "no_reply" }), row({ seq: 3, state: "rejected", reason: "read only" }), row({ seq: 2, state: "acked" }), row({ seq: 1 })], onFocus: () => {} }));

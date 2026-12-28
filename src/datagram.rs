@@ -3,11 +3,16 @@
 //! network can do makes it panic; a datagram it cannot use is a `Reject`, never a crash.
 
 use crate::bennu::unframe;
+use crate::rewind::PlantTime;
 use foldhash::fast::RandomState;
 use std::collections::{HashMap, VecDeque};
 
 /// How many recent `_ff.seq` values are remembered for duplicate detection; a seq this far behind the newest is dropped unseen.
 const WINDOW: u64 = 256;
+
+/// So many datagrams in a row that are too far behind, each newer than the last one, are the provider: what is remembered is wrong
+/// (one forged datagram can do that).
+const LATE: u64 = 20;
 
 /// Why a datagram was ignored.
 #[derive(Debug, PartialEq, Eq)]
@@ -37,6 +42,8 @@ pub struct Receiver {
     newest: Option<(u64, u64)>,
     /// The last `WINDOW` seqs accepted: a repeat of one is a duplicate.
     seen: VecDeque<u64>,
+    /// How many datagrams came in a row, each with a higher `_ff.seq` than the one before, and the `_ff.seq` of the last one.
+    rising: (u64, u64),
     /// Newest `_ff.cyc` applied per tag number: an older cycle's value never overwrites it.
     cyc: Vec<Option<u64>>,
     /// Newest `_ff.cyc` seen in any datagram: a tag's age is how far it is behind this.
@@ -44,6 +51,8 @@ pub struct Receiver {
     stale_after: u64,
     /// Datagrams skipped between consecutive `_ff.seq` values (a late arrival of one takes it back).
     gaps: u64,
+    /// `_ff.pt` and `_ff.back` of the last datagram.
+    plant: Option<PlantTime>,
 }
 
 impl Receiver {
@@ -63,15 +72,22 @@ impl Receiver {
             names,
             newest: None,
             seen: VecDeque::new(),
+            rising: Default::default(),
             head: 0,
             stale_after: 3,
             gaps: 0,
+            plant: None,
         }
     }
 
     /// Datagrams missing from the `_ff.seq` run so far.
     pub fn gaps(&self) -> u64 {
         self.gaps
+    }
+
+    /// The plant time that the last datagram carried (a provider that runs with `--rewind`).
+    pub fn plant(&self) -> Option<PlantTime> {
+        self.plant
     }
 
     /// The newest `_ff.cyc` seen in any datagram (0 before one with a trailer).
@@ -99,7 +115,8 @@ impl Receiver {
     /// The `(tag, value)` pairs this datagram contributes: only subscribed tags, `true`/`false` as 1/0, bad pairs skipped.
     /// Chunks of one cycle may arrive in any order. A datagram is stale when its `_ff.seq` was already seen (or is `WINDOW` behind
     /// the newest); a tag whose value is from an older `_ff.cyc` than the one applied is dropped. A lower seq with a newer `_ff.t`
-    /// is a restarted provider: everything remembered is forgotten. Datagrams without the trailer (a stock provider) are never stale.
+    /// is a restarted provider: everything remembered is forgotten. So it is after `LATE` datagrams in a row that are too far behind.
+    /// Datagrams without the trailer (a stock provider) are never stale.
     pub fn accept(&mut self, d: &[u8]) -> Result<Vec<(String, f64)>, Reject> {
         let pts = self.accept_ids(d)?;
         Ok(pts
@@ -125,13 +142,16 @@ impl Receiver {
 
     /// The trailer (`_ff.seq`, `_ff.cyc`, `_ff.t`) and the subscribed `(tag, value)` pairs of a body.
     #[allow(clippy::type_complexity)]
-    fn points(&self, body: &str) -> (Option<u64>, Option<u64>, u64, Vec<(usize, f64)>) {
+    fn points(&mut self, body: &str) -> (Option<u64>, Option<u64>, u64, Vec<(usize, f64)>) {
         let (mut seq, mut cyc, mut t, mut out) = (None, None, 0, vec![]);
+        let (mut plant, mut back) = (None, 0);
         for (name, val) in body.split(',').filter_map(|p| p.split_once(':')) {
             match name {
                 "_ff.seq" => seq = val.parse().ok(),
                 "_ff.cyc" => cyc = val.parse().ok(),
                 "_ff.t" => t = val.parse().unwrap_or(0),
+                "_ff.pt" => plant = value(val),
+                "_ff.back" => back = val.parse().unwrap_or(0),
                 _ => {
                     if let Some(&id) = self.known.get(name) {
                         out.extend(value(val).map(|v| (id, v)))
@@ -139,6 +159,7 @@ impl Receiver {
                 }
             }
         }
+        self.plant = plant.map(|t| (t, back));
         (seq, cyc, t, out)
     }
 
@@ -149,6 +170,11 @@ impl Receiver {
         mut out: Vec<(usize, f64)>,
     ) -> Result<Vec<(usize, f64)>, Reject> {
         let Some(cyc) = cyc else { return Ok(out) };
+        // the seq is current, so this is no late datagram: the newest cycle is wrong
+        if self.head.saturating_sub(cyc) >= WINDOW {
+            self.cyc.fill(None);
+            self.head = 0;
+        }
         self.head = self.head.max(cyc);
         let before = out.len();
         out.retain(|&(id, _)| self.cyc[id].is_none_or(|c| cyc >= c));
@@ -174,15 +200,24 @@ impl Receiver {
         std::str::from_utf8(body).map_err(|_| Reject::Garbage)
     }
 
+    /// This datagram is from another run of the provider than what is remembered: its clock moved on and its counter did not, or
+    /// `LATE` of them in a row are too far behind.
+    fn other_run(&mut self, seq: u64, t: u64) -> bool {
+        // a datagram that is not behind has a higher seq than all that are, so one between them starts the count again
+        let (n, last) = self.rising;
+        self.rising = (if seq > last { n + 1 } else { 1 }, seq);
+        let (s, lt) = self.newest.unwrap_or((seq, t));
+        let behind = s.saturating_sub(seq) >= WINDOW;
+        (behind && self.rising.0 >= LATE) || (seq <= s && t > lt)
+    }
+
     /// Has this seq been seen (or is it too far behind)? If not, remember it.
     fn duplicate(&mut self, seq: u64, t: u64) -> bool {
-        if let Some((s, lt)) = self.newest {
-            if seq <= s && t > lt {
-                self.seen.clear();
-                self.cyc.fill(None);
-                self.head = 0;
-                self.newest = None;
-            }
+        if self.other_run(seq, t) {
+            self.seen.clear();
+            self.cyc.fill(None);
+            self.head = 0;
+            self.newest = None;
         }
         let (s, lt) = self.newest.unwrap_or((seq, t));
         if s.saturating_sub(seq) >= WINDOW || self.seen.contains(&seq) {

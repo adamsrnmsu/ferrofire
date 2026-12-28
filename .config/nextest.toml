@@ -42,3 +42,10 @@ fail-fast = false
 [[profile.ci-macos.overrides]]
 filter = 'binary(studio_run) | binary(studio_hw) | test(/^hw::device::/)'
 threads-required = "num-test-threads"
+
+# These compare a live range of several processes with the offline replay, to a few ticks of 50 to 100 ms. The shared runner wakes a
+# process up to 100 ms late, so they run alone and get two more tries. A pass still needs the full limits; nextest prints FLAKY.
+[[profile.ci-macos.overrides]]
+filter = 'test(/^prove::.*live/) | test(/^blame::the_writes_of_a_real_run/)'
+threads-required = "num-test-threads"
+retries = 2

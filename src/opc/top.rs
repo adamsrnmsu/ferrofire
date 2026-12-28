@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
 /// The row name of a node: the string id for a gateway node (`ns=2;s=level` is `level`), else the node id.
-fn name(id: &NodeId) -> String {
+pub(crate) fn name(id: &NodeId) -> String {
     let s = id.to_string();
     s.strip_prefix("ns=2;s=").unwrap_or(&s).to_string()
 }

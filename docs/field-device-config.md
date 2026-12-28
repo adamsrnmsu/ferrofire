@@ -145,6 +145,8 @@ stop at 8 m. Put it after `</tags>`:
 <logic>fill = height &lt; 8</logic>
 ```
 
+An expression has at most 64 levels of brackets and signs, and at most 4096 names, numbers and signs.
+
 Write `&lt;` for `<` inside XML. With this in place and the provider running, `uppervalve.open` went to 1 at the first scan, and the
 lock level rose until it passed 8 m, when the device wrote 0:
 
@@ -167,10 +169,10 @@ The port speaks the same request and reply format as the `<command-interface>` o
 `WRITE=`, with or without a comma after the value. `ferrofire probe write` works against this port with one `tag=value`.
 A second tag in the same `WRITE=` is not written. Send one `probe write` for each tag.
 It lists every tag of the device. A `WRITE=` goes into the write queue like a write from Modbus. It reaches the provider in the
-next scan cycle. Five more verbs exist:
+next scan cycle. Seven more verbs exist:
 
 - `STATUS` replies `ACK=` and a JSON object: `name`, `cycle` (scan cycles done), `provider_ok`, `queued` (writes that wait for the
-  provider), `tags`, `uptime_ms` and `config_sha256`. `config_sha256` is the SHA-256 (64 hex digits) of the bytes of the config
+  provider), `tags`, `uptime_ms`, `rewind` and `config_sha256`. `config_sha256` is the SHA-256 (64 hex digits) of the bytes of the config
   file that the device read at start. A later edit of the file does not change it. It is `null` for a config that did not come
   from a file, as in `ferrofire opc`. The ladder file is not part of it. `provider_ok` is false when the last request to the
   provider got no reply. A device that has nothing to send does not test the provider.
@@ -186,6 +188,9 @@ next scan cycle. Five more verbs exist:
   authentication, so `via` is advisory: any peer can send `VIA=tui`.
 - `REOPEN=<name>;<key>=<value>;...` moves a Modbus client connection to new settings. See
   [Reopen a connection](#reopen-a-connection).
+- `POINTS` replies `ACK=` and a JSON object with the provider tag behind each tag of the device: `{"var_O0": "uppervalve.open"}`. A tag
+  that no `<input>` or `<output>` maps is not in it. [`ferrofire break`](tools.md#break-step-and-continue) uses it.
+- `REWIND=<plant time>` puts the device back to an earlier moment. See [Go back in plant time](#go-back-in-plant-time).
 - `ferrofire top --write` and the field device must be the same version. An older device does not know `VIA=` and `BY=`, and it answers `Unknown command type` to the write.
 
 Each entry of the log has `seq`, `t_ms` (Unix time in milliseconds), `by`, `via`, `tag`, `value`, `state` and `reason`. The `via`
@@ -251,6 +256,35 @@ The device logs one warning line for each `REOPEN=`, refused ones too, with the 
 refused and not logged. The new settings last
 until the device stops. The config file does not change. Server endpoints and DNP3 and IEC 104 clients cannot be reopened.
 
+### Go back in plant time
+
+[`ferrofire rewind`](tools.md#rewind) puts a plant back a number of seconds. A device that works with that plant must go back too, or it
+sends its newer commands again. The verb for that is `REWIND=<plant time in seconds>`. It is off unless the config turns it on:
+
+```xml
+<field-device>
+  <control rewind="true"/>
+```
+
+**The control port has no password.** With this setting, anyone who can reach the port can put the device back, and the device then
+does not scan until the plant goes back too, or for 60 s. Bind the port to a private network.
+
+- The provider must run with `--rewind`, and its stream must be an `<input>` of the device. The device reads the plant time from the
+  datagrams. It works with one such provider, and not over HELICS or behind a [pull-bridge](pull-bridge.md).
+- At its first scan in each plant second the device keeps what it knows, for the last 10 minutes: the value of each tag, the ACKed
+  values that the stream did not show yet, the `delay:` timers of `<logic>`, and the variables, timers and counters of `<ladder>`.
+  That takes about 16 bytes for each tag and 8 for each ladder value, 610 times: about 1 MB for 100 tags.
+- `REWIND=` puts all of that back and drops the writes in the queue. In `LOG=` they end as `rejected`, `dropped by a rewind`.
+- Until the plant is back too, the device does not scan and takes no values from the stream. The plant says so with its next publish.
+- A command that was on its way to the plant at that moment can be missing there. The device sends it again within about 2 s, when it sees that
+  the plant does not have it.
+- A ladder program that is reloaded, or a provider that restarts, empties the memory. So does a plant that goes back without the device.
+
+The reply is `ACK=<plant time>`, the time of the scan it landed on, or `ERR=<reason>` when nothing changed. `STATUS` shows the times it can go to
+as `"rewind": {"from": 12.0, "to": 611.4, "waits": false}`, or `null` when the setting is off. `waits` is `true` while the
+device is back and the plant is not. The device logs one warning line for each `REWIND=`, refused ones too, with the label of
+`BY=`.
+
 ## On a real range
 
 The example uses unicast addresses on `127.0.0.1` so that it runs anywhere. A range uses the provider's defaults instead:
@@ -261,6 +295,52 @@ The example uses unicast addresses on `127.0.0.1` so that it runs anywhere. A ra
 
 Other protocols are other children of `<comms>`: see [Protocols](protocols.md) for each one's elements. A device can serve more than
 one protocol at once, but only one server of each kind.
+
+## A device that loses power
+
+`ferrofire watch` runs the device and can also stop it when the simulated grid no longer feeds it. In this example, `rtu-2` of a
+pump station is fed from bus 3 and has a battery for 60 seconds:
+
+```sh
+ferrofire watch --firmware /home/sceptre/ferrofire.firmware --file /home/sceptre/config.xml \
+  --power 'bus-3.voltage >= 0.9' --battery 60 --listen 'udp://*;239.0.0.1:40000'
+```
+
+- `--power` is a tag of the provider, a comparison (`>=`, `<=`, `==`, `!=`, `>` or `<`) and a number, `true` or
+  `false`. The device has power while it is true. Quote it, because the shell uses `>` and `<`.
+- `--battery` is the time in seconds that the device runs on after the condition fails. The default is 0.
+- `--listen` is the endpoint of the provider's datagrams. Use the same text as the `<input>` of the config. The default is
+  `udp://*;239.0.0.1:40000`.
+
+Without `--power` the watcher works as before. With it, the log of the watcher tells what happened:
+
+```text
+watch: power lost (bus-3.voltage=0.31): on battery 60 s
+watch: stopped: no power
+watch: power back: starting
+```
+
+When power is back, the device starts cold: timers, counters, internal tags and the write ledger are empty. A dip that is
+shorter than the battery stops nothing, and the log says `watch: power back before the battery was empty`. A firmware or config
+that changes while the device has no power is used at the next start. It does not start the device.
+
+The watcher needs word from the provider to change the power state:
+
+- Before the first value of the tag, the device has power.
+- When no datagram comes for 5 seconds, the state stays as it is, and the log has one warning. A device that runs is not
+  stopped, also when it is on battery. A device that is stopped stays stopped. When the datagrams come back and the condition
+  still fails, the time of the silence counts for the battery.
+- The same warning comes when the provider does not send the tag. Look for a typing error in the name.
+
+Limits of this first version:
+
+- The battery is full again as soon as power is back. There is no charge time.
+- The device gets a normal stop, with up to 5 seconds to end. Its clients see closed connections. The host itself stays up and
+  still answers a ping.
+- The watcher looks at the power state once in each `--poll-ms` (500 by default).
+- A unicast port has one listener, so the watcher and the device cannot share it. Use a multicast group, as on a range, or
+  publish the tag to a second port for the watcher with `ferrofire run --publish-tags`.
+- The datagrams have no password. Anyone who can send to the group can stop the device.
 
 ## A write that nothing uses
 

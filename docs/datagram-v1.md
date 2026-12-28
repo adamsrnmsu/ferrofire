@@ -53,10 +53,16 @@ Test vector (checked by `tests/bennu.rs` and by `tools/wireshark/test.sh`, which
 
 Hex: `0f35343338363937323630353934326273696d2e743a302e312c6c6f636b2e6865696768743a352c6c6f77657276616c76652e6f70656e3a302c5f66662e7365713a372c5f66662e6379633a332c5f66662e743a313233343536373839302c00`
 
+The same points one cycle later, from a provider that runs with `--rewind` and went back once, at plant time 12.5 s:
+`..._ff.seq:8,_ff.cyc:4,_ff.t:1234567990,_ff.pt:12.500,_ff.back:1,` + `00`
+
+Hex: `0f35343338363937323630353934326273696d2e743a302e312c6c6f636b2e6865696768743a352c6c6f77657276616c76652e6f70656e3a302c5f66662e7365713a382c5f66662e6379633a342c5f66662e743a313233343536373939302c5f66662e70743a31322e3530302c5f66662e6261636b3a312c00`
+
 ## Chunking
 
 One publish cycle is the whole tag list in model order, split into datagrams of whole points (a point is never cut). The tag part of a
-chunk is at most `1400 - 96` bytes; the 96 reserved bytes hold the trailer, whose worst case (three 20 digit values) is 85. The first
+chunk is at most `1400 - 96` bytes; the 96 reserved bytes hold the trailer, whose worst case (three 20 digit values) is 85. When the
+trailer also has `_ff.pt` and `_ff.back`, the tag part is shorter by the length of their text. The first
 datagram of a cycle starts with `sim.t:` (the model clock), which the benchmark client uses to find cycle boundaries.
 
 ## Sequence trailer
@@ -69,6 +75,13 @@ bennu's `InputModule` ignores names it did not subscribe to):
 | `_ff.seq` | count of datagrams this endpoint has sent since the process started; +1 per datagram, across cycles |
 | `_ff.cyc` | publish cycle number of this endpoint; equal in every datagram of one cycle, +1 per cycle |
 | `_ff.t` | send time, unix ns |
+| `_ff.pt` | plant time (the model clock) of the values, in seconds with three decimals. Only a provider that runs with `--rewind` sends it, as a fourth pseudo-tag after `_ff.t` |
+| `_ff.back` | how many times this provider has gone back since it started. It always follows `_ff.pt` |
+
+`_ff.pt` can go back: [`ferrofire rewind`](tools.md#rewind) puts the plant at an earlier time. If the plant publishes less than once
+per second, the first `_ff.pt` after that can be the same as before, or later. A higher `_ff.back` is the sure sign. `_ff.seq`,
+`_ff.cyc` and `_ff.t` go on rising then, so no receiver drops a datagram. While the plant is held for a rewind, or stopped by
+[`ferrofire break`](tools.md#break-step-and-continue), the provider sends the same values again with the same `_ff.pt` and `_ff.back`.
 
 Counters are per endpoint (per group), so each per-RTU stream has its own `seq`. A gap in `seq` is exactly the number of lost datagrams.
 
@@ -129,6 +142,8 @@ Receiver (`ferrofire::datagram::Receiver`; the rules for the bench client and th
 | `_ff.seq` already seen (the last 256 are remembered) or 256 or more behind the newest | duplicate, dropped. A lower seq that is new is a chunk that overtook its neighbour: accepted |
 | tag value from an older `_ff.cyc` than the newest applied for that tag | that value is dropped (all of them: the datagram is stale); newer or equal cycles apply, so values are per tag, newest cycle wins |
 | `_ff.seq` not above the newest seen but `_ff.t` newer | the provider restarted (counter back at 0): everything remembered is forgotten, the datagram accepted |
+| 20 datagrams in a row that are 256 or more behind the newest `_ff.seq`, each with a higher `_ff.seq` than the one before | they are the provider, and what is remembered is wrong (one forged datagram can do that): everything remembered is forgotten, the 20th is accepted |
+| `_ff.seq` is current, but `_ff.cyc` is 256 or more behind the newest cycle | the newest cycle was wrong: all cycles are forgotten, the datagram accepted |
 | no `_ff.*` tags (stock provider) | nothing to order by, accepted |
 
 The receiver keeps its last values, so after any of these it simply shows the previous state until the next good cycle.
@@ -152,6 +167,6 @@ loop wakes at least every 100 ms, and the shared state's locks ignore poisoning,
 
 ## Tooling
 
-- `tools/wireshark/ferrofire_datagram.lua`: Wireshark dissector (group, every point, `_ff.seq/cyc/t`, truncation warnings). It claims
-  UDP port 40000; use Decode As for another port. `tools/wireshark/test.sh` checks it with tshark against the test vector above.
+- `tools/wireshark/ferrofire_datagram.lua`: Wireshark dissector (group, every point, `_ff.seq/cyc/t/pt/back`, truncation warnings). It claims
+  UDP port 40000; use Decode As for another port. `tools/wireshark/test.sh` checks it with tshark against the test vectors above.
 - `ferrofire::datagram::Receiver`: reference receiver implementing the table above.

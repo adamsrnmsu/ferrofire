@@ -4,6 +4,7 @@
 //! timeout and blocks no other host.
 
 use super::range::{health, Health, RNode, Range};
+use super::range_source::{Read, Recent, Source, Sources};
 use crate::probe::rows_of;
 use crate::pull::{read_chunk, requests, update_msg};
 use crate::transport::Requester;
@@ -154,7 +155,7 @@ pub enum RangeEvent {
     },
     /// Only the tags that changed.
     Values { values: BTreeMap<String, f64> },
-    /// A write in the ledger of a field device. It comes again, with the same `seq`, when its state changes.
+    /// A write in the ledger of a field device. It comes again, with the same `seq`, when its state or its source changes.
     Write {
         seq: u64,
         t_ms: u64,
@@ -172,6 +173,8 @@ pub enum RangeEvent {
         first: Option<u64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         count: Option<u64>,
+        /// Where the write came from. The event comes again when Studio learns more.
+        source: Source,
     },
     /// A tag that moved after the write `write_seq` of `host` (observed change, not proof of cause).
     Moved {
@@ -187,6 +190,8 @@ pub enum RangeEvent {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         by_time: bool,
     },
+    /// So many writes came to `host` between two polls that `count` of them left its ledger unread.
+    Missed { host: String, count: u64 },
     /// A client fell behind: it must load the range again.
     Resync,
 }
@@ -405,8 +410,12 @@ struct HostLog {
     /// `queued` and `no_reply` entries: their state can still change.
     open: BTreeMap<u64, String>,
     uptime_ms: u64,
+    /// When the last reply was read.
+    read_ms: u64,
     /// The first reply of the device was read: the entries in it are history and start no watch.
     seeded: bool,
+    /// The last event of each of the newest rows, by its `seq` or that of the first one of a run: a source can come later.
+    shown: Recent<RangeEvent>,
 }
 
 impl Live {
@@ -459,6 +468,12 @@ impl Live {
 }
 
 impl HostLog {
+    /// The device started again since the last read. A lower uptime shows it, and so does one that is shorter than the time
+    /// since that read: Studio does not poll while no page is open.
+    fn restarted(&self, uptime_ms: u64, now_ms: u64) -> bool {
+        uptime_ms < self.uptime_ms || self.read_ms + uptime_ms < now_ms
+    }
+
     /// The `LOG=` argument: below the oldest entry that is not final yet, else the newest seq seen.
     fn since(&self) -> u64 {
         self.open.keys().next().map_or(self.last, |s| s - 1)
@@ -468,6 +483,7 @@ impl HostLog {
 #[derive(Default)]
 struct Live {
     logs: BTreeMap<String, HostLog>,
+    sources: Sources,
     stats: BTreeMap<String, Stat>,
     watches: Vec<Watch>,
     n: u64,
@@ -599,6 +615,7 @@ impl RangeHub {
         // a device may have restarted while Studio was away: read its ledger again, as history
         let mut l = self.st.lock().unwrap();
         l.logs.clear();
+        l.sources = Sources::default();
         // the page of the new session has not seen the state of the last one
         l.shown.clear();
         // the plot of the new session has none of the values of the last one
@@ -892,18 +909,19 @@ impl RangeHub {
     }
 
     /// `LOG=` of one device: a `write` event for each new entry, and again when an entry changes state. An entry that
-    /// ends `acked` starts a watch of the provider values. A device that restarted (lower uptime) starts its log again.
+    /// ends `acked` starts a watch of the provider values. A device that restarted starts its log again.
     fn poll_log(&self, r: &Range, n: &RNode, ep: &str, uptime: Option<u64>, now_ms: u64) {
         let mut l = self.st.lock().unwrap();
         let log = l.logs.entry(n.host.clone()).or_default();
         if let Some(up) = uptime {
-            if up < log.uptime_ms {
+            if log.restarted(up, now_ms) {
                 *log = HostLog::default();
             }
             log.uptime_ms = up;
         }
         let since = log.since();
         drop(l);
+        let from = self.stamp(now_ms);
         // a device without the LOG verb answers an error: it has no ledger to show
         let Ok(text) = ask(self.polled(r, ep), &format!("LOG={since}")) else {
             return;
@@ -912,10 +930,41 @@ impl RangeHub {
             return;
         };
         let mut l = self.st.lock().unwrap();
-        let history =
-            !std::mem::replace(&mut l.logs.entry(n.host.clone()).or_default().seeded, true);
+        let log = l.logs.entry(n.host.clone()).or_default();
+        log.read_ms = self.stamp(now_ms);
+        let read = Read {
+            host: &n.host,
+            rows: &entries,
+            from,
+            to: log.read_ms,
+            first: !std::mem::replace(&mut log.seeded, true),
+            spoken: r.spoken(&n.host),
+            gateway: n.role == "opc-gateway",
+        };
+        let told = l.sources.read(&r.routes, &read);
+        if told.missed > 0 {
+            let (host, count) = (n.host.clone(), told.missed);
+            self.emit(&mut l, RangeEvent::Missed { host, count });
+        }
         for e in &entries {
-            self.entry_seen(&mut l, r, &n.host, e, now_ms, history);
+            self.entry_seen(&mut l, r, &n.host, e, now_ms, read.first);
+        }
+        for (host, id) in told.rows {
+            self.source_seen(&mut l, &host, id);
+        }
+    }
+
+    /// Send the last event of a row again when its source is not what the event says.
+    fn source_seen(&self, l: &mut Live, host: &str, id: u64) {
+        let now = l.sources.of(host, id);
+        let Some(ev) = l.logs.get_mut(host).and_then(|g| g.shown.get_mut(id)) else {
+            return;
+        };
+        if let RangeEvent::Write { source, .. } = ev {
+            if std::mem::replace(source, now) != now {
+                let ev = ev.clone();
+                self.emit(l, ev);
+            }
         }
     }
 
@@ -952,6 +1001,8 @@ impl RangeHub {
                 .collect::<String>()
         };
         l.saw_write(text("tag", 128), now_ms, history);
+        let first = e["first"].as_u64();
+        let id = first.unwrap_or(seq);
         let ev = RangeEvent::Write {
             seq,
             t_ms: e["t_ms"].as_u64().unwrap_or_default(),
@@ -962,9 +1013,12 @@ impl RangeHub {
             value: e["value"].clone(),
             state: state.into(),
             reason: text("reason", 256),
-            first: e["first"].as_u64(),
+            first,
             count: e["count"].as_u64(),
+            source: l.sources.of(host, id),
         };
+        let log = l.logs.entry(host.into()).or_default();
+        log.shown.put(id, ev.clone());
         self.emit(l, ev);
         // an acked write with reason `local` took effect on the device only: the provider has nothing to move
         if state == "acked" && !(history && fresh) && text("reason", 256) != "local" {

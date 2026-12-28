@@ -42,7 +42,7 @@ serves the values to field devices, and ships the editor, tools and field device
 
 - **[Tools](tools.md)** and **[frontends](frontends.md)**
 
-    `probe`, `top`, `doctor`, `check`, `bench`, `log`, and the ways to start the engine.
+    `probe`, `top`, `doctor`, `check`, `bench`, `blame`, `margin`, `prove`, `rewind`, `break`, `log`, and the ways to start the engine.
 
 - **[Architecture](architecture.md)**
 

@@ -77,11 +77,15 @@ export interface TestStep {
   detail: string;
 }
 export interface TestResult { host: string; ok: boolean; steps: TestStep[] }
+/** Where a write in the ledger of a device came from. */
+export type Source = "hmi" | "control" | "unknown" | "changed" | "no_source";
 /** An event of the `range` SSE stream. `n` numbers the logged ones (0 for a resync after a lag). */
 export type RangeEvent =
   | { kind: "status"; host: string; state: Health; detail: string }
+  /** `count` writes left the ledger of `host` before Studio read them */
+  | { kind: "missed"; host: string; count: number }
   | { kind: "values"; values: Record<string, number> }
-  | { kind: "write"; seq: number; t_ms: number; host: string; by: string; via: string; tag: string; value: unknown; state: string; reason?: string; /** a command that repeats the value the tag held: the `seq` of the first one of the run, and how many */ first?: number; count?: number }
+  | { kind: "write"; seq: number; t_ms: number; host: string; by: string; via: string; tag: string; value: unknown; state: string; source: Source; reason?: string; /** a command that repeats the value the tag held: the `seq` of the first one of the run, and how many */ first?: number; count?: number }
   | { kind: "moved"; write_seq: number; host: string; tag: string; before: number; after: number; dt_ms: number; rel: number; by_time?: boolean }
   | { kind: "resync" }
   /** not from the server: the browser lost the stream, and the view is stale until the next resync */

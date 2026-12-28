@@ -8,6 +8,7 @@ use super::range_arm::{round_trip, same, ArmGate, Claim, Outcome};
 use super::range_live::{provider_of, RangeHub, IN_FLIGHT};
 use super::range_push::{self, Target, Undos};
 use super::range_test::{ladder, Poll};
+use super::range_values;
 use axum::body::Bytes;
 use axum::extract::{Path as UrlPath, Query as Params, State};
 use axum::http::StatusCode;
@@ -123,28 +124,31 @@ pub fn view(r: &Range, hub: &RangeHub) -> Value {
     v
 }
 
-/// What `studio range check`, the `range_sync` MCP tool and the sync route say: the issues of the ingest and the
-/// drift items. Without a provider query only the endpoint drift is known.
+/// What `studio range check`, the `range_sync` MCP tool and the sync route say: the issues of the ingest, the drift items
+/// and what the value rules find. Without a provider query only the endpoint drift is known.
 #[derive(Serialize)]
-pub struct Report<'a> {
-    pub issues: &'a [Issue],
+pub struct Report {
+    pub issues: Vec<Issue>,
     pub items: Vec<Item>,
     pub error: bool,
 }
 
-pub fn report<'a>(r: &'a Range, provider: Option<&Query>) -> Report<'a> {
-    let items = match provider {
+/// `warnings`: with the warnings of the value rules.
+pub fn report(r: &Range, provider: Option<&Query>, warnings: bool) -> Report {
+    let mut items = match provider {
         Some(q) => r.sync(q),
         None => r.endpoint_diff(),
     };
+    let values = range_values::values(r).into_iter();
+    items.extend(values.filter(|i| warnings || i.severity == "error"));
     Report {
         error: r.has_error(&items),
-        issues: &r.issues,
+        issues: [&r.issues[..], &range_values::notes(r)].concat(),
         items,
     }
 }
 
-impl Report<'_> {
+impl Report {
     /// One line per issue and per item, errors first.
     pub fn lines(&self) -> Vec<String> {
         let mut out: Vec<String> = self
@@ -189,11 +193,12 @@ pub fn provider_query(server: &str, timeout_ms: i32) -> Result<Query, String> {
 pub fn check_dir(
     dir: &Path,
     server: Option<&str>,
+    warnings: bool,
     out: &mut dyn std::io::Write,
 ) -> Result<bool, String> {
     let r = range::load(dir);
     let q = server.map(|s| provider_query(s, 2000)).transpose()?;
-    let rep = report(&r, q.as_ref());
+    let rep = report(&r, q.as_ref(), warnings);
     for l in rep.lines() {
         writeln!(out, "{l}").map_err(|e| e.to_string())?;
     }
@@ -411,7 +416,7 @@ async fn sync(State(st): State<AppState>) -> Res {
         Some(Ok(q)) => (Some(q), None),
         Some(Err(e)) => (None, Some(e)),
     };
-    let rep = report(&r, q.as_ref());
+    let rep = report(&r, q.as_ref(), false);
     let mut groups = json!({ "error": [], "warn": [], "info": [] });
     for i in &rep.items {
         groups[i.severity].as_array_mut().unwrap().push(json!(i));

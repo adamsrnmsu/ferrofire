@@ -1,4 +1,6 @@
 //! `ferrofire watch`: fake firmware shell scripts, observed through a marker file and the watcher's stderr.
+use crate::common::group;
+use crate::common::ports::free_port;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -118,6 +120,10 @@ fn spawn(tag: &str, fw: Option<(&[u8], u32)>) -> W {
 }
 
 fn spawn_with(tag: &str, fw: Option<(&[u8], u32)>, poll_ms: &str) -> W {
+    spawn_args(tag, fw, &["--poll-ms", poll_ms])
+}
+
+fn spawn_args(tag: &str, fw: Option<(&[u8], u32)>, args: &[&str]) -> W {
     let dir = std::env::temp_dir().join(format!("ff-watch-{}-{tag}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -126,7 +132,9 @@ fn spawn_with(tag: &str, fw: Option<(&[u8], u32)>, poll_ms: &str) -> W {
     }
     fs::copy(RTU, dir.join("cfg.xml")).unwrap();
     let child = Command::new(BIN)
-        .args(["watch", "--poll-ms", poll_ms, "--firmware"])
+        .arg("watch")
+        .args(args)
+        .arg("--firmware")
         .arg(dir.join("fw"))
         .arg("--file")
         .arg(dir.join("cfg.xml"))
@@ -336,4 +344,199 @@ fn crash_stops_firmware_grandchildren() {
     let g = gpid(&w);
     w.wait("exited", 3, |w| w.err().contains("watch: exited"));
     w.wait("grandchild gone", 2, |_| gone(g));
+}
+
+/// `ferrofire run` as the feeder: it publishes `bus-3.voltage` (1 at the start) every 50 ms, and `set` moves it.
+struct Feeder {
+    child: Child,
+    server: String,
+    listen: String,
+}
+
+impl Feeder {
+    fn start(tag: &str) -> Feeder {
+        let yaml =
+            std::env::temp_dir().join(format!("ff-feeder-{}-{tag}.yaml", std::process::id()));
+        fs::write(
+            &yaml,
+            "version: 1\ndt: 0.05\ninputs:\n  bus-3.voltage: {type: analog, default: 1}\n\
+             outputs:\n  bus-3.voltage: {type: analog}\n",
+        )
+        .unwrap();
+        let server = format!("tcp://127.0.0.1:{}", free_port());
+        let listen = format!("udp://{}:{}", group("239.0.0.9"), free_port());
+        let child = Command::new(BIN)
+            .arg("run")
+            .arg(yaml)
+            .args(["--server", &server, "--publish", &listen])
+            .args(["--rate", "0.05"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let f = Feeder {
+            child,
+            server,
+            listen,
+        };
+        f.set("1");
+        f
+    }
+
+    fn set(&self, v: &str) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !probe(&self.server, &format!("bus-3.voltage={v}")) {
+            assert!(Instant::now() < end, "the provider takes no write");
+        }
+    }
+
+    /// A watcher that this feeder supplies.
+    fn watch(&self, tag: &str, fw: &str, battery: &str) -> W {
+        let power = ["--power", "bus-3.voltage >= 0.9", "--listen", &self.listen];
+        let mut args = vec!["--poll-ms", "50", "--battery", battery];
+        args.extend(power);
+        spawn_args(tag, Some((fw.as_bytes(), 0o755)), &args)
+    }
+}
+
+impl Drop for Feeder {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn probe(server: &str, point: &str) -> bool {
+    Command::new(BIN)
+        .args(["probe", "--server", server, "write", point, "--confirm"])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+#[test]
+fn a_dip_shorter_than_the_battery_stops_nothing() {
+    let f = Feeder::start("dip");
+    let w = f.watch("dip", &v(1), "4");
+    let pid = w.pid();
+    // two dips of 2.5 s: together longer than the battery, which is full again after the first
+    for n in 1..=2 {
+        f.set("0.3");
+        w.wait("on battery", 5, |w| {
+            w.err()
+                .matches("watch: power lost (bus-3.voltage=0.3): on battery 4 s")
+                .count()
+                == n
+        });
+        std::thread::sleep(Duration::from_millis(2500));
+        f.set("0.95");
+        w.wait("back", 5, |w| {
+            w.err().matches("watch: power back before").count() == n
+        });
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(alive(pid), "{}", w.err());
+    assert_eq!(w.marker().lines().count(), 1, "{}", w.err());
+    assert!(!w.err().contains("no power"), "{}", w.err());
+}
+
+#[test]
+fn a_long_outage_stops_the_device_and_a_changed_config_does_not_start_it() {
+    let f = Feeder::start("out");
+    let w = f.watch("out", &v(1), "2");
+    let pid = w.pid();
+    f.set("0.3");
+    w.wait("on battery", 5, |w| w.err().contains("on battery 2 s"));
+    let t = Instant::now();
+    w.wait("stopped", 3, |w| {
+        w.err().contains("watch: stopped: no power")
+    });
+    let took = t.elapsed().as_secs_f64();
+    assert!((1.8..3.0).contains(&took), "stopped after {took} s");
+    assert!(gone(pid));
+
+    fs::write(
+        w.path("cfg.xml"),
+        fs::read_to_string(RTU).unwrap() + "<!-- changed -->",
+    )
+    .unwrap();
+    w.wait("change seen", 3, |w| {
+        w.err().contains("watch: no power: the start waits for it")
+    });
+    std::thread::sleep(Duration::from_secs(2)); // longer than the first back-off
+    assert_eq!(w.marker().lines().count(), 1, "{}", w.err());
+
+    f.set("1");
+    w.wait("second start", 5, |w| w.marker().lines().count() == 2);
+    w.wait("logged", 5, |w| {
+        w.err().contains("watch: power back: starting")
+            && w.err().matches("watch: started pid=").count() == 2
+    });
+}
+
+#[test]
+fn a_silent_stream_stops_nothing() {
+    let mut f = Feeder::start("mute");
+    let w = f.watch("mute", &v(1), "8");
+    let pid = w.pid();
+    f.set("0.3");
+    w.wait("on battery", 5, |w| w.err().contains("on battery 8 s"));
+    f.child.kill().unwrap();
+    f.child.wait().unwrap();
+    std::thread::sleep(Duration::from_secs(10));
+    assert!(alive(pid), "{}", w.err());
+    let warned = w.err().matches("watch: no value of bus-3.voltage").count();
+    assert_eq!(warned, 1, "{}", w.err());
+}
+
+#[test]
+fn a_device_that_lost_power_starts_with_an_empty_ledger() {
+    let f = Feeder::start("cold");
+    let ctl = format!("tcp://127.0.0.1:{}", free_port());
+    // its own config, with no server on a fixed port; a small script, because the watcher hashes the firmware at every poll
+    let cfg = std::env::temp_dir().join(format!("ff-cold-{}.xml", std::process::id()));
+    fs::write(
+        &cfg,
+        "<SCEPTRE><field-device><name>d</name><cycle-time>20</cycle-time><tags><internal-tag>\
+         <name>sp</name><value>0</value></internal-tag></tags></field-device></SCEPTRE>",
+    )
+    .unwrap();
+    let fw = script(&format!(
+        "exec {BIN} field-device --file {} --control {ctl}\n",
+        cfg.display()
+    ));
+    let w = f.watch("cold", &fw, "0");
+    let ledger = || {
+        let mut req = ferrofire::transport::requester(&ctl, 1000).unwrap();
+        let reply = req.call(b"LOG=0").unwrap_or_default();
+        String::from_utf8_lossy(&reply).replace('\0', "")
+    };
+    w.wait("write taken", 20, |_| probe(&ctl, "sp=1"));
+    assert!(ledger().contains("\"tag\":\"sp\""), "{}", ledger());
+    f.set("0");
+    w.wait("stopped", 7, |w| {
+        w.err().contains("watch: stopped: no power")
+    });
+    assert_eq!(ledger(), "", "a dead device answers nothing");
+    f.set("1");
+    w.wait("a new device", 20, |_| ledger() == "ACK=[]");
+}
+
+#[test]
+fn power_flags_are_checked_at_the_start() {
+    let refused = |args: &[&str], why: &str| {
+        let o = Command::new(BIN)
+            .args(["watch", "--firmware", "fw", "--file", "cfg"])
+            .args(args)
+            .output()
+            .unwrap();
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.code() == Some(2) && e.contains(why), "{e}");
+    };
+    refused(&["--power", "bus-3.voltage"], "expected `tag >= value`");
+    refused(&["--battery", "5"], "--power");
+    let on = ["--power", "a > 1"];
+    refused(&[on[0], on[1], "--battery=-1"], "--battery");
+    refused(&[on[0], on[1], "--listen", "tcp://h:1"], "must be udp://");
 }

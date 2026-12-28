@@ -68,7 +68,8 @@ fn interface(iface: Option<String>) -> std::io::Result<Ipv4Addr> {
 /// Publish what one datagram carries; a datagram the receiver rejects changes nothing.
 pub fn apply(rx: &mut Receiver, store: &Store, datagram: &[u8], now: u64) {
     if let Ok(pts) = rx.accept_ids(datagram) {
-        store.publish_all(pts.into_iter().map(|(i, x)| (rx.name(i), x)), now);
+        let pts = pts.into_iter().map(|(i, x)| (rx.name(i), x));
+        store.publish_all(pts, now, rx.plant());
     }
 }
 
@@ -171,7 +172,7 @@ mod tests {
         assert_eq!((s.timestamp("ta"), s.timestamp("tb")), (Some(41), Some(41)));
         assert_eq!((rx.name(0), rx.name(1)), ("a", "b"));
         assert_eq!(s.dropped(), 1); // b:5 is not a bool
-        s.publish_all([("a", 3.0), ("zz", 1.0)], 42);
+        s.publish_all([("a", 3.0), ("zz", 1.0)], 42, None);
         assert_eq!(
             (s.get_f64("ta"), s.timestamp("ta"), s.dropped()),
             (Some(3.0), Some(42), 2)

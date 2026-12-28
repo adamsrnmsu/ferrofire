@@ -5,6 +5,7 @@
 use crate::hint::{did_you_mean, lock, show, RateLimit};
 use crate::model::SliceSpec;
 use crate::model::{Model, Value, WriteSpec};
+use crate::rewind::{PlantTime, Turn};
 use crate::transport::{self, Publisher};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -158,14 +159,24 @@ pub fn trailer(seq: u64, cyc: u64, t_ns: u64) -> String {
     format!("_ff.seq:{seq},_ff.cyc:{cyc},_ff.t:{t_ns},")
 }
 
-/// The wire chunks of a `tag:value,...` message: whole points, then the trailer, then a NUL. Datagram `i` of the
-/// cycle carries `seq0 + i`. The tag part is cut `TRAILER_MAX` short of `CHUNK`, so no chunk exceeds `CHUNK`.
-pub fn chunks_nul(msg: &str, seq0: u64, cyc: u64, t_ns: u64) -> Vec<Vec<u8>> {
-    chunk_message(msg, CHUNK - TRAILER_MAX)
+/// The wire chunks of a `tag:value,...` message: whole points, then the trailer (and `_ff.pt` and `_ff.back`, when there is a
+/// plant time), then a NUL. Datagram `i` of the cycle carries `seq0 + i`. The tag part is cut short of `CHUNK` by what the
+/// trailer can take, so no chunk exceeds `CHUNK`.
+pub fn chunks_nul(
+    msg: &str,
+    seq0: u64,
+    cyc: u64,
+    t_ns: u64,
+    plant: Option<PlantTime>,
+) -> Vec<Vec<u8>> {
+    let plant = plant.map_or(String::new(), |(t, back)| {
+        format!("_ff.pt:{t:.3},_ff.back:{back},")
+    });
+    chunk_message(msg, CHUNK - TRAILER_MAX - plant.len())
         .into_iter()
         .zip(seq0..)
         .map(|(c, seq)| {
-            let mut b = (c + &trailer(seq, cyc, t_ns)).into_bytes();
+            let mut b = (c + &trailer(seq, cyc, t_ns) + &plant).into_bytes();
             b.push(0);
             b
         })
@@ -174,7 +185,17 @@ pub fn chunks_nul(msg: &str, seq0: u64, cyc: u64, t_ns: u64) -> Vec<Vec<u8>> {
 
 /// Framed datagrams for one publish cycle of an already-built message.
 pub fn datagrams_msg(group: &str, msg: &str, seq0: u64, cyc: u64, t_ns: u64) -> Vec<Vec<u8>> {
-    chunks_nul(msg, seq0, cyc, t_ns)
+    datagrams_at(group, msg, (seq0, cyc, t_ns), None)
+}
+
+/// `datagrams_msg` for the trailer values `(seq0, cyc, t_ns)` and the plant time.
+pub fn datagrams_at(
+    group: &str,
+    msg: &str,
+    (seq0, cyc, t_ns): (u64, u64, u64),
+    plant: Option<PlantTime>,
+) -> Vec<Vec<u8>> {
+    chunks_nul(msg, seq0, cyc, t_ns, plant)
         .into_iter()
         .map(|b| frame(group, &b))
         .collect()
@@ -545,7 +566,7 @@ pub fn send_all(
     (dropped, last)
 }
 
-const USAGE: &str = "ferrofire run [model.yaml | --model model.yaml] [--server tcp://0.0.0.0:5555] [--publish 'udp://*;239.0.0.1:40000'] [--publish-tags 'ENDPOINT=a,b,c' | 'ENDPOINT=@config.xml']... [--rate 0.1] [--full-rate 2] [--gt-addr HOST:PORT [--gt-stale-after 2]] [--stamp-writes] [--no-hardware]";
+const USAGE: &str = "ferrofire run [model.yaml | --model model.yaml] [--server tcp://0.0.0.0:5555] [--publish 'udp://*;239.0.0.1:40000'] [--publish-tags 'ENDPOINT=a,b,c' | 'ENDPOINT=@config.xml']... [--rate 0.1] [--full-rate 2] [--gt-addr HOST:PORT [--gt-stale-after 2]] [--stamp-writes] [--no-hardware] [--rewind]";
 
 pub fn main(args: RunArgs) {
     exit_on_err("run", USAGE, run(args));
@@ -604,6 +625,9 @@ pub struct RunArgs {
     /// Leave out the `ferrofire.*` provider health tags (overruns, lag, worst tick, converged); the tag set is then the model's alone
     #[arg(long)]
     pub no_health_tags: bool,
+    /// Keep a checkpoint per plant second for the last 10 minutes, for `ferrofire rewind`, and send the plant time in every datagram. Plain models only: no power, water network, transport lines, hardware or HELICS
+    #[arg(long)]
+    pub rewind: bool,
     #[command(flatten)]
     pub helics: crate::helics::Cli,
 }
@@ -636,6 +660,12 @@ pub fn resolve_slice(spec: &SliceSpec, base: Option<&std::path::Path>) -> Result
         endpoint: spec.endpoint.clone(),
         tags,
     })
+}
+
+/// The slice of the model file that goes to `endpoint`; `None`: a subscriber there hears the all-tags endpoint.
+pub fn slice_at<'a>(model: &'a Model, endpoint: &str) -> Option<&'a SliceSpec> {
+    let group = group_for(endpoint);
+    (model.publish_slices.iter()).find(|s| group_for(&s.endpoint) == group)
 }
 
 /// `ENDPOINT=a,b,c` or `ENDPOINT=@config.xml`.
@@ -750,6 +780,12 @@ impl Target {
     }
 }
 
+/// The points of a snapshot of `len` that publish `j` sends when the whole set goes out in `n` publishes.
+pub fn chunk(len: usize, n: u64, j: u64) -> std::ops::Range<usize> {
+    let (c, n) = ((j % n) as usize, n as usize);
+    c * len / n..(c + 1) * len / n
+}
+
 /// The indices of `Target::points`; only a snapshot of another length than a slice was built for needs the box.
 enum Points<'a> {
     Range(std::ops::Range<usize>),
@@ -784,11 +820,7 @@ impl Target {
     /// length than the slice was built for is filtered by name instead of by position.
     fn points<'a>(&'a self, snap: &'a [(String, Value)], j: u64) -> Points<'a> {
         match &self.part {
-            None => {
-                let (len, n) = (snap.len(), self.spread as usize);
-                let c = (j % self.spread) as usize;
-                Points::Range(c * len / n..(c + 1) * len / n)
-            }
+            None => Points::Range(chunk(snap.len(), self.spread, j)),
             Some(p) if p.len == snap.len() => Points::At(p.at.iter().copied()),
             Some(p) => Points::ByName(Box::new(
                 (0..snap.len()).filter(|&i| p.tags.contains(&snap[i].0)),
@@ -972,6 +1004,18 @@ pub fn first_shared(model: &mut Model) -> Mutex<Shared> {
     sh
 }
 
+fn health_now() -> Option<[(&'static str, Value); 4]> {
+    HEALTH_ON
+        .load(Ordering::Relaxed)
+        .then(|| lock(&HEALTH).values())
+}
+
+/// Fill the REP copy with the model as it stands after its last step, which no tick has stored yet: a plant that
+/// `ferrofire break` stopped is read and published like this.
+pub(crate) fn show_stopped(model: &mut Model, sh: &Mutex<Shared>) {
+    store_snapshot(model, sh, None, false, health_now());
+}
+
 /// One engine tick: apply queued writes, store the snapshot for the REP side, then advance the model.
 /// With `out`, the snapshot taken before the step is also copied into it (reusing its Strings).
 /// `same_names`: both stored copies were filled from this model on an earlier tick, so their names and lengths are
@@ -988,10 +1032,7 @@ fn engine_tick(
     for tag in &rejected {
         println!("Warn: write to {tag} rejected");
     }
-    let health = HEALTH_ON
-        .load(Ordering::Relaxed)
-        .then(|| lock(&HEALTH).values());
-    store_snapshot(model, sh, out, same_names, health);
+    store_snapshot(model, sh, out, same_names, health_now());
     model.step(model.dt);
     if STAMP.load(Ordering::Relaxed) {
         for l in stamp_lines(
@@ -1015,26 +1056,38 @@ pub fn tick_and_publish(
     k: u64,
     every: u64,
 ) {
-    #[cfg(feature = "elastic")]
     let t = model.time;
     let publishing = k.is_multiple_of(every);
     // `snap` is only ever filled from the model, so once it holds a snapshot the names of both copies were checked
     let same_names = !snap.is_empty();
     engine_tick(model, sh, publishing.then_some(&mut *snap), same_names);
     if publishing {
-        #[cfg(feature = "elastic")]
-        crate::elastic::provider::set_sim_time(t);
-        thread_local!(static SENT: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) });
-        SENT.with_borrow_mut(|sent| {
-            publish_all(targets, snap, k / every, sent);
-            let now = Instant::now();
-            if crate::top::take_fill() {
-                crate::top::publish(snap.iter(), now); // a viewer just came: give it every tag, not only this tick's chunk
-            } else {
-                crate::top::publish(sent.iter().map(|&i| &snap[i]), now);
-            }
-        });
+        set_time(model, t);
+        send(targets, snap, k, every);
     }
+}
+
+/// The model time of the snapshot that is published next, for the publishers that send it too.
+fn set_time(model: &Model, t: f64) {
+    #[cfg(feature = "elastic")]
+    crate::elastic::provider::set_sim_time(t);
+    if model.keeps_past() {
+        crate::rewind::set_plant_time(t);
+    }
+}
+
+/// The publish of tick `k`: `snap` to every target and to the viewers (`top`, the ground-truth page).
+fn send(targets: &[Target], snap: &[(String, Value)], k: u64, every: u64) {
+    thread_local!(static SENT: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) });
+    SENT.with_borrow_mut(|sent| {
+        publish_all(targets, snap, k / every, sent);
+        let now = Instant::now();
+        if crate::top::take_fill() {
+            crate::top::publish(snap.iter(), now); // a viewer just came: give it every tag, not only this tick's chunk
+        } else {
+            crate::top::publish(sent.iter().map(|&i| &snap[i]), now);
+        }
+    });
 }
 
 /// Record one finished tick in the health tags (and log an overrun line), `lag` being how far behind its due time it ended.
@@ -1046,14 +1099,36 @@ pub fn record_health(model: &Model, started: Instant, lag: Duration) {
     }
 }
 
-/// Engine: tick in real time (one model step per `dt` of wall clock) until `STOP`.
+/// Engine: tick in real time (one model step per `dt` of wall clock) until `STOP`. While `ferrofire rewind` or `ferrofire break`
+/// holds the plant the ticks go on and publish the same snapshot again, so the counters rise, the lag stays what it was, no
+/// receiver sees silence and nothing is left to catch up with afterwards.
 pub fn engine(model: &mut Model, sh: &Mutex<Shared>, targets: &[Target], every: u64) {
-    let t0 = Instant::now();
+    let mut t0 = Instant::now();
     let mut k = 0u64;
     let mut snap = vec![];
+    let mut desk = crate::rewind::desk();
     while !STOP.load(Ordering::SeqCst) {
         let started = Instant::now();
-        tick_and_publish(model, sh, targets, &mut snap, k, every);
+        let turn = desk.turn(model, sh);
+        if let Turn::Back = turn {
+            // the tick that had this plant time, so the same ticks publish again; it is due when this one was, so a lag stays
+            let n = (model.time / model.dt).round() as u64;
+            t0 += Duration::from_secs_f64((k - n) as f64 * model.dt);
+            k = n;
+        }
+        match turn {
+            Turn::Held | Turn::Stopped if !k.is_multiple_of(every) => {}
+            Turn::Held => send(targets, &snap, k, every),
+            Turn::Stopped => {
+                snap.clone_from(&lock(sh).snap);
+                set_time(model, model.time);
+                send(targets, &snap, k, every);
+            }
+            Turn::Run | Turn::Back => {
+                tick_and_publish(model, sh, targets, &mut snap, k, every);
+                desk.ran(model, sh);
+            }
+        }
         k += 1;
         let due = t0 + Duration::from_secs_f64(k as f64 * model.dt);
         let now = Instant::now();
@@ -1131,7 +1206,15 @@ fn health_meta(meta: Meta, on: bool) -> Result<Meta, String> {
 
 /// The model, its publish period and its REP tag list, as `run` was asked for them.
 fn load_run(a: &RunArgs) -> Result<(Model, f64, Meta), String> {
-    let model = load_model(a.path())?;
+    let mut model = load_model(a.path())?;
+    if a.rewind {
+        let bytes = model.keep_past().map_err(|e| format!("--rewind: {e}"))?;
+        println!(
+            "Info: rewind: keeping the last {} s, at most {:.1} MB",
+            crate::model::BACK,
+            bytes as f64 / 1e6
+        );
+    }
     let period = publish_period(a.rate, &model)?;
     let meta = health_meta(Meta::of(&model), !a.no_health_tags)?;
     Ok((model, period, meta))
@@ -1188,4 +1271,19 @@ fn run(a: RunArgs) -> Result<(), String> {
     crate::log::stop();
     println!("Info: stopped");
     ran
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The engine trusts the names in the REP copy from then on, so a stop before the first tick must fill in all of them.
+    #[test]
+    fn a_stop_before_the_first_tick_shows_every_tag() {
+        let plant =
+            "version: 1\ndt: 1\nstates:\n  x: {ode: '1', init: 2}\noutputs:\n  x: {type: analog}\n";
+        let (mut model, sh) = (Model::load(plant).unwrap(), Mutex::default());
+        show_stopped(&mut model, &sh);
+        assert_eq!(lock(&sh).snap, [("x".to_string(), Value::Analog(2.0))]);
+    }
 }

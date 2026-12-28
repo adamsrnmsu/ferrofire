@@ -2,7 +2,7 @@
 
 use super::ladder::Ladder;
 use super::logic::Logic;
-use super::store::Store;
+use super::store::{Memory, Store};
 use crate::model::Value;
 use crate::transport::Requester;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,11 +34,17 @@ fn request(points: &[Pending]) -> Vec<u8> {
 pub struct Output {
     req: Box<dyn Requester>,
     down: bool,
+    /// The time of an ACK in an offline run (`super::offline`); `None`: the wall clock.
+    pub at: Option<Instant>,
 }
 
 impl Output {
     pub fn new(req: Box<dyn Requester>) -> Output {
-        Output { req, down: false }
+        Output {
+            req,
+            down: false,
+            at: None,
+        }
     }
 
     /// Send what the output owns. All points go in one request; if the provider answers `ERR=` they are retried one by one and the
@@ -66,7 +72,7 @@ impl Output {
         for (tag, _, v) in pending {
             match rejected.contains(&tag.as_str()) {
                 true => store.reject_why(tag, *v, why),
-                false => store.ack(tag, *v),
+                false => store.ack_at(tag, *v, self.at.unwrap_or_else(Instant::now)),
             }
         }
     }
@@ -122,13 +128,14 @@ pub fn cycle(
     notes
 }
 
+/// The longest sleep in one go.
+const SLICE: Duration = Duration::from_millis(50);
+
 /// Sleep `d`, waking early when `stop` is cancelled.
 pub fn pause(d: Duration, stop: &CancellationToken) {
     let end = Instant::now() + d;
     while !stop.is_cancelled() && Instant::now() < end {
-        std::thread::sleep(
-            Duration::from_millis(50).min(end.saturating_duration_since(Instant::now())),
-        );
+        std::thread::sleep(SLICE.min(end.saturating_duration_since(Instant::now())));
     }
 }
 
@@ -148,7 +155,31 @@ fn swap(ladder: Option<&mut Ladder>) {
     }
 }
 
-/// Run cycles every `cycle_ms` (plus the work) until `stop`.
+/// What the device's own programs remember now.
+fn memory(logic: &Logic, ladder: Option<&Ladder>) -> Memory {
+    Memory {
+        timers: logic.timers(),
+        ladder: ladder.map(Ladder::checkpoint),
+    }
+}
+
+/// Serve a `REWIND=` that waits, between two cycles: whether the device went back.
+fn rewound(logic: &mut Logic, ladder: Option<&mut Ladder>, store: &Store) -> bool {
+    if !store.rewind_asked() {
+        return false;
+    }
+    // no scan saw this plant second yet: the moment asked for may be this one
+    store.keep_moment(|| memory(logic, ladder.as_deref()));
+    store.go_back(|m| {
+        logic.set_timers(&m.timers);
+        if let Some((l, c)) = ladder.zip(m.ladder.as_ref()) {
+            l.restore(c);
+        }
+    })
+}
+
+/// Run cycles every `cycle_ms` (plus the work) until `stop`. A device that went back in plant time (`REWIND=`) does not scan
+/// until the plant is there too, and then does at once.
 pub fn run(
     mut logic: Logic,
     mut ladder: Option<Ladder>,
@@ -158,14 +189,29 @@ pub fn run(
     stop: CancellationToken,
     reload: Arc<AtomicBool>,
 ) {
+    let mut due = Instant::now();
     while !stop.is_cancelled() {
+        if rewound(&mut logic, ladder.as_mut(), &store) {
+            due = Instant::now();
+        }
+        if !store.with_plant() {
+            pause(SLICE, &stop);
+            continue;
+        }
+        let left = due.saturating_duration_since(Instant::now());
+        if !left.is_zero() {
+            pause(left.min(SLICE), &stop);
+            continue;
+        }
         if reload.swap(false, Ordering::Relaxed) {
             swap(ladder.as_mut());
+            store.forget_moments();
         }
+        store.keep_moment(|| memory(&logic, ladder.as_ref()));
         for n in cycle(&mut logic, ladder.as_mut(), &mut outputs, &store, cycle_ms) {
             tracing::warn!("{n}");
         }
-        pause(Duration::from_millis(cycle_ms), &stop);
+        due = Instant::now() + Duration::from_millis(cycle_ms);
     }
 }
 
@@ -503,6 +549,191 @@ mod tests {
         cycle(&mut logic, Some(&mut l), &mut outs, &s, 100);
         assert_eq!(sent.lock().unwrap()[2], "WRITE=p.y:false\0");
         assert!(!s.is_queued("ty"));
+    }
+
+    /// An RTU with a seal-in rung and a 3 s timer, scanned once per plant second. `start` and `stop` are its own tags.
+    struct Rtu {
+        store: Store,
+        logic: Logic,
+        ladder: Ladder,
+        outs: [Output; 1],
+        sent: Sent,
+    }
+
+    const SEAL: &str = "vars:
+  - {name: start, address: '%IX0.0', type: BOOL}
+  - {name: stop, address: '%IX0.1', type: BOOL}
+  - {name: motor, address: '%QX0.0', type: BOOL}
+  - {name: run, address: '%QX0.1', type: BOOL}
+rungs:
+  - - parallel: [[{contact: start}], [{contact: motor}]]
+    - {contact: stop, nc: true}
+    - {coil: motor}
+  - - {contact: motor}
+    - {timer: TON, instance: t1, preset_ms: 3000}
+    - {coil: run}
+";
+
+    fn rtu(name: &str, control: &str) -> Rtu {
+        let d = std::env::temp_dir().join(format!("ff-scan-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("p.yaml"), SEAL).unwrap();
+        let own = |n: &str| {
+            format!("<internal-tag><name>{n}</name><type>binary</type><status>false</status></internal-tag>")
+        };
+        let xml = format!(
+            "<SCEPTRE><field-device><name>d</name>{control}<tags>{}{}{}\
+            <internal-tag><name>late</name><type>binary</type><status>false</status></internal-tag>\
+            <external-tag><name>motor</name><io>O0</io><type>binary</type></external-tag></tags>\
+            <logic>late = motor,delay:4</logic><ladder><file>p.yaml</file></ladder>\
+            <output><endpoint>tcp://127.0.0.1:1</endpoint><binary><id>O0</id><name>p.motor</name></binary></output>\
+            </field-device></SCEPTRE>",
+            own("start"),
+            own("stop"),
+            own("run")
+        );
+        let cfg = crate::fd::config::Config::parse_in(&xml, &d, &[], &Opts::default()).unwrap();
+        let (o, _, sent) = output((0..200).map(|_| ack()).collect());
+        Rtu {
+            store: cfg.store,
+            logic: cfg.logic,
+            ladder: cfg.ladder.unwrap(),
+            outs: [o],
+            sent,
+        }
+    }
+
+    impl Rtu {
+        /// The scan that sees plant time `t`, a little after the plant published it, with the pulses of the script.
+        fn scan(&mut self, t: f64, script: bool) -> [bool; 3] {
+            self.store.publish_all([], 0, Some((t, 0)));
+            assert!(self.store.with_plant());
+            for (tag, at) in [("start", 5.0), ("stop", 12.0)] {
+                let on = script && t.floor() == at;
+                self.store.write(tag, Value::Binary(on)).unwrap();
+            }
+            self.store.apply_internal();
+            let (logic, ladder) = (&mut self.logic, &mut self.ladder);
+            self.store.keep_moment(|| memory(logic, Some(ladder)));
+            cycle(logic, Some(ladder), &mut self.outs, &self.store, 1000);
+            ["motor", "run", "late"].map(|t| self.store.get_bool(t).unwrap())
+        }
+
+        fn rewind(&mut self, t: f64) -> Result<f64, String> {
+            let mut answer = self.store.ask_rewind(t)?;
+            let back = rewound(&mut self.logic, Some(&mut self.ladder), &self.store);
+            let landed = answer.try_recv().unwrap();
+            assert_eq!(back, landed.is_ok());
+            assert_eq!(self.store.with_plant(), landed.is_err());
+            landed
+        }
+    }
+
+    const REWIND: &str = "<control rewind=\"true\"/>";
+
+    #[test]
+    fn a_sealed_motor_and_its_timers_are_on_again_after_a_rewind_without_a_new_pulse() {
+        let mut r = rtu("rewind", REWIND);
+        let first: Vec<_> = (0..16).map(|t| r.scan(f64::from(t) + 0.2, true)).collect();
+        assert_eq!((first[4], first[10]), ([false; 3], [true; 3]));
+        assert!(!first[15][0], "the stop at 12 s: {first:?}");
+        let on = first.iter().position(|s| s[1]).unwrap(); // the timer is done
+        assert!((8..=9).contains(&on), "{on}");
+        for back in [10, 7, 6] {
+            r.sent.lock().unwrap().clear();
+            assert_eq!(r.rewind(f64::from(back)), Ok(f64::from(back) + 0.2));
+            // the plant is held: what it still sends is of before the rewind
+            r.store.publish_all([("p.motor", 0.0)], 0, Some((15.3, 0)));
+            assert!(!r.store.with_plant() && r.store.get_bool("motor") == Some(true));
+            for t in back..12 {
+                let now = r.scan(f64::from(t), false);
+                assert_eq!(now, first[t as usize], "{t} s after a rewind to {back} s");
+            }
+            assert!(r.sent.lock().unwrap().is_empty(), "no old command");
+            r.scan(12.0, true);
+            for t in 13..16 {
+                assert_eq!(r.scan(f64::from(t), true)[0], first[t as usize][0]);
+            }
+        }
+    }
+
+    /// The negative control: the plant alone goes back, and the device sends it the command of before.
+    #[test]
+    fn a_device_that_does_not_go_back_sends_the_old_command_again() {
+        let mut r = rtu("alone", REWIND);
+        for t in 0..16 {
+            r.scan(f64::from(t), true);
+        }
+        r.sent.lock().unwrap().clear();
+        for t in [10.0, 11.0, 12.5, 13.0] {
+            r.store.publish_all([("p.motor", 1.0)], 0, Some((t, 0))); // the ACK holds the old value for 2 s
+            r.store
+                .publish_at("p.motor", 1.0, 0, Instant::now() + Duration::from_secs(3));
+            r.scan(t, false);
+        }
+        assert_eq!(r.sent.lock().unwrap()[0], "WRITE=p.motor:false\0");
+        // its memory is of another run of the plant now
+        let e = r.rewind(9.0).unwrap_err();
+        assert!(e.contains("they go from 10.000 s to 13.000 s"), "{e}");
+    }
+
+    #[test]
+    fn a_rewind_is_refused_when_it_is_off_too_old_or_not_heard_of_yet() {
+        let mut r = rtu("off", "");
+        let e = r.store.ask_rewind(1.0).unwrap_err();
+        assert!(e.contains("<control rewind=\"true\"/>"), "{e}");
+        assert!(!r.store.rewind_asked());
+        r.scan(3.0, false);
+        assert_eq!(r.store.rewind_span(), None);
+
+        let mut r = rtu("old", REWIND);
+        assert_eq!(r.store.rewind_span(), Some((None, None)));
+        assert!(r
+            .rewind(1.0)
+            .unwrap_err()
+            .contains("has not heard plant time 1.000 s"));
+        for t in 3..6 {
+            r.scan(f64::from(t), false);
+        }
+        assert_eq!(r.store.rewind_span(), Some((Some(3.0), Some(5.0))));
+        assert!(r.rewind(2.0).unwrap_err().contains("they go from 3.000 s"));
+        assert!(r.rewind(5.1).unwrap_err().contains("has not heard"));
+        // heard, but no scan since: the moment is now
+        r.store.publish_all([], 0, Some((6.4, 0)));
+        assert_eq!(r.rewind(6.0), Ok(6.4));
+    }
+
+    /// The real loop: a device that went back stands still until the plant is there, and scans at once then.
+    #[test]
+    fn the_scan_loop_answers_a_rewind_in_its_pause_and_waits_for_the_plant() {
+        let r = rtu("loop", REWIND);
+        let (s, stop) = (r.store.clone(), CancellationToken::new());
+        s.publish_all([], 0, Some((4.0, 0)));
+        let (stop2, outs) = (stop.clone(), Vec::from(r.outs));
+        let (logic, ladder, store) = (r.logic, Some(r.ladder), r.store);
+        let t = std::thread::spawn(move || {
+            run(logic, ladder, outs, store, 30_000, stop2, Arc::default())
+        });
+        let until = |what: &str, f: &dyn Fn() -> bool| {
+            let t = Instant::now();
+            while !f() {
+                assert!(t.elapsed() < Duration::from_secs(10), "{what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        until("the first scan", &|| s.health().cycles == 1);
+        s.publish_all([], 0, Some((9.5, 0)));
+        let mut answer = s.ask_rewind(4.0).unwrap();
+        until("the answer", &|| !s.rewind_asked());
+        assert_eq!(answer.try_recv(), Ok(Ok(4.0)));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(s.health().cycles, 1, "it stands still");
+        s.publish_all([], 0, Some((4.0, 0)));
+        until("a scan when the plant is back", &|| s.health().cycles == 2);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(s.health().cycles, 2, "and then the cycle time counts");
+        stop.cancel();
+        t.join().unwrap();
     }
 
     #[test]

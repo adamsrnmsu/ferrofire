@@ -10,7 +10,7 @@ use crate::datagram::Receiver;
 use crate::hint::lock;
 use crate::log::{pick, run_dirs};
 use crate::model::Value;
-use crate::probe::{follow, json_str, watched};
+use crate::probe::{follow, json_str, watched, START};
 use crate::pull::{read_chunk, requests, update_msg};
 use crate::transport::Requester;
 use crate::tui::Writer;
@@ -154,7 +154,7 @@ static TAGS: std::sync::Mutex<Store> = std::sync::Mutex::new(Store {
     map: BTreeMap::new(),
 });
 
-fn number(v: Value) -> f64 {
+pub(crate) fn number(v: Value) -> f64 {
     match v {
         Value::Analog(x) => x,
         Value::Binary(b) => f64::from(u8::from(b)),
@@ -324,7 +324,7 @@ fn stream(endpoint: String, tags: Vec<String>, t0: Instant, tx: Sender<Msg>) {
 type ReplayRow = (f64, Vec<(String, f64)>);
 
 /// `cycle,t,<tag>,<tag>_stale,...` rows of `probe record` -> (t, the tags with a fresh value in that row). A stale
-/// or empty cell is left out, so the viewer's own clock decides when the tag turns stale.
+/// or empty cell is left out, so the viewer's own clock decides when the tag turns stale. So is `_ff.start`, which is no tag.
 pub fn parse_replay(csv: &str) -> Result<Vec<ReplayRow>, String> {
     let mut lines = csv.lines();
     let head: Vec<&str> = lines.next().unwrap_or("").split(',').collect();
@@ -340,7 +340,7 @@ pub fn parse_replay(csv: &str) -> Result<Vec<ReplayRow>, String> {
         }
         let t = cells[1].parse().map_err(|_| bad())?;
         let fresh = (2..head.len()).step_by(2).filter_map(|i| {
-            let v = cells[i].parse().ok().filter(|_| cells[i + 1] != "1");
+            let v = (cells[i].parse().ok()).filter(|_| cells[i + 1] != "1" && head[i] != START);
             v.map(|v| (head[i].to_string(), v))
         });
         rows.push((t, fresh.collect()));
@@ -904,7 +904,8 @@ mod tests {
 
     #[test]
     fn a_probe_record_csv_replays_its_fresh_cells() {
-        let csv = "cycle,t,a,a_stale,b,b_stale\n1,0.000,1,0,,\n2,0.100,2,0,7,0\n3,0.200,2,1,8,0\n";
+        // the start time in the last two columns is no tag
+        let csv = "cycle,t,a,a_stale,b,b_stale,_ff.start,_ff.start_stale\n1,0.000,1,0,,,1800000000.000,0\n2,0.100,2,0,7,0,1800000000.000,0\n3,0.200,2,1,8,0,1800000000.000,0\n";
         let rows = parse_replay(csv).unwrap();
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0], (0.0, vec![("a".into(), 1.0)])); // b has no value yet

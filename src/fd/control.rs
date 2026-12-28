@@ -1,6 +1,7 @@
 //! The control port (`field-device --control`): the stock command interface (`QUERY`, `READ`, `WRITE`) over every tag of the device,
-//! plus verbs of our own (spec 9.1). `STATUS` and `LOG=<seq>` read the device; `REOPEN=<name>;<key>=<value>...` moves a named
-//! Modbus client connection (only with `<control reopen="true"/>`); `BY=<name>;` in front of a command labels who sent it. A write goes into the store's queue like any protocol write and gets a ledger entry (`via: tui`). Off by default, and
+//! plus verbs of our own (spec 9.1). `STATUS`, `POINTS` and `LOG=<seq>` read the device; `REOPEN=<name>;<key>=<value>...` moves a named
+//! Modbus client connection (only with `<control reopen="true"/>`); `REWIND=<plant time>` puts the device back to an earlier moment
+//! (only with `<control rewind="true"/>`); `BY=<name>;` in front of a command labels who sent it. A write goes into the store's queue like any protocol write and gets a ledger entry (`via: tui`). Off by default, and
 //! it has no authentication: `BY=` is a label only.
 
 use super::cmdif::{self, Points};
@@ -129,6 +130,18 @@ fn ack(body: Json) -> Vec<u8> {
     crate::bennu::with_nul(format!("ACK={body}"))
 }
 
+/// The reply to a verb that changes the device itself, with one log line for every use, refused ones too.
+fn logged(line: &str, by: &str, done: Result<String, String>) -> Vec<u8> {
+    // the whole request (`show` would cut a long path), one line
+    let said = line.replace(char::is_control, "?");
+    let (Ok(how) | Err(how)) = &done;
+    tracing::warn!("control: {said} by {by}: {how}");
+    crate::bennu::with_nul(match done {
+        Ok(how) => format!("ACK={how}"),
+        Err(why) => format!("ERR={why}"),
+    })
+}
+
 /// What the device says about itself.
 pub struct Device {
     pub name: String,
@@ -149,16 +162,11 @@ impl Device {
         let (by, via, line) = labels(line);
         let by = by.as_str();
         match line.split_once('=').unwrap_or((line, "")) {
-            ("REOPEN", rest) => self.reopen_logged(by, rest).await,
+            ("REOPEN", rest) => logged(line, by, self.reopen(rest).await),
+            ("REWIND", rest) => logged(line, by, self.rewind(rest).await),
             ("STATUS", _) => ack(self.status()),
-            ("LOG", seq) => match seq.parse::<u64>() {
-                Ok(seq) => ack(Json::Array(
-                    self.store.log_since(seq).iter().map(entry).collect(),
-                )),
-                Err(_) => {
-                    crate::bennu::with_nul(format!("ERR=LOG needs a sequence number, not '{seq}'"))
-                }
-            },
+            ("POINTS", _) => ack(self.store.points().into_iter().collect()),
+            ("LOG", seq) => self.log(seq),
             _ => {
                 cmdif::reply(
                     line,
@@ -173,17 +181,24 @@ impl Device {
         }
     }
 
-    /// `REOPEN=`, with one log line for every use, refused ones too.
-    async fn reopen_logged(&self, by: &str, rest: &str) -> Vec<u8> {
-        let done = self.reopen(rest).await;
-        // the whole request (`show` would cut a long path), one line
-        let said = rest.replace(char::is_control, "?");
-        let (Ok(how) | Err(how)) = &done;
-        tracing::warn!("control: REOPEN={said} by {by}: {how}");
-        crate::bennu::with_nul(match done {
-            Ok(how) => format!("ACK={how}"),
-            Err(why) => format!("ERR={why}"),
-        })
+    fn log(&self, seq: &str) -> Vec<u8> {
+        match seq.parse() {
+            Ok(seq) => ack(self.store.log_since(seq).iter().map(entry).collect()),
+            Err(_) => {
+                crate::bennu::with_nul(format!("ERR=LOG needs a sequence number, not '{seq}'"))
+            }
+        }
+    }
+
+    /// `REWIND=<plant time>`: the plant time of the moment the device is at now.
+    async fn rewind(&self, rest: &str) -> Result<String, String> {
+        let shown = crate::hint::show(rest);
+        let to = rest.parse().ok().filter(|t: &f64| t.is_finite());
+        let to =
+            to.ok_or_else(|| format!("REWIND needs a plant time in seconds, not `{shown}`"))?;
+        let landed = self.store.ask_rewind(to)?.await;
+        let at = landed.map_err(|_| "the device stopped, or a newer REWIND came")??;
+        Ok(format!("{at:.3}"))
     }
 
     async fn reopen(&self, rest: &str) -> Result<String, String> {
@@ -205,10 +220,13 @@ impl Device {
 
     fn status(&self) -> Json {
         let h = self.store.health();
+        let span = self.store.rewind_span();
+        let waits = !self.store.with_plant();
+        let span = span.map(|(from, to)| json!({"from": from, "to": to, "waits": waits}));
         json!({
             "name": self.name, "cycle": h.cycles, "provider_ok": h.provider_ok, "queued": h.queued,
             "tags": h.tags, "uptime_ms": self.started.elapsed().as_millis() as u64,
-            "config_sha256": self.config_sha256,
+            "config_sha256": self.config_sha256, "rewind": span,
         })
     }
 }
@@ -358,6 +376,63 @@ mod tests {
             say(&d, "LOG").await,
             "ERR=LOG needs a sequence number, not ''\0"
         );
+    }
+
+    #[tokio::test]
+    async fn rewind_is_off_by_default_and_answers_with_the_moment_it_landed_on() {
+        use crate::fd::store::Memory;
+        let d = device();
+        let off = "ERR=REWIND is off: the config needs <control rewind=\"true\"/>\0";
+        assert_eq!(say(&d, "REWIND=1").await, off);
+        assert!(json_of(&say(&d, "STATUS").await)["rewind"].is_null());
+
+        d.store.allow_rewind();
+        let span = json_of(&say(&d, "STATUS").await)["rewind"].clone();
+        assert_eq!(span, json!({"from": null, "to": null, "waits": false}));
+        for bad in ["REWIND=", "REWIND=true", "REWIND=nan", "REWIND"] {
+            let r = say(&d, bad).await;
+            assert!(
+                r.starts_with("ERR=REWIND needs a plant time in seconds"),
+                "{r}"
+            );
+        }
+        for t in [1.25, 2.5] {
+            d.store.publish_all([("p.a", t)], 0, Some((t, 0)));
+            d.store.keep_moment(|| Memory {
+                timers: vec![],
+                ladder: None,
+            });
+        }
+        let span = json_of(&say(&d, "STATUS").await)["rewind"].clone();
+        assert_eq!(span, json!({"from": 1.25, "to": 2.5, "waits": false}));
+        let scan = |d: &Device| {
+            let s = d.store.clone();
+            tokio::task::spawn_blocking(move || {
+                let t = Instant::now();
+                while !s.rewind_asked() {
+                    assert!(t.elapsed().as_secs() < 10, "nobody asked");
+                    std::thread::yield_now();
+                }
+                s.go_back(|_| ());
+            })
+        };
+        let t = scan(&d);
+        assert_eq!(say(&d, "BY=ann;REWIND=1.25").await, "ACK=1.250\0");
+        t.await.unwrap();
+        assert_eq!(d.store.get_f64("ta"), Some(1.25));
+        let waits = json_of(&say(&d, "STATUS").await)["rewind"]["waits"].clone();
+        assert_eq!(waits, true, "for the plant to go back too");
+        let t = scan(&d);
+        assert!(say(&d, "REWIND=0.5").await.starts_with("ERR=no checkpoint"));
+        t.await.unwrap();
+        // a newer request takes the place of one the scan thread did not see yet
+        let mut newer = std::pin::pin!(say(&d, "REWIND=0.5"));
+        let old = tokio::select! {
+            biased;
+            old = say(&d, "REWIND=1.25") => old,
+            _ = &mut newer => unreachable!(),
+        };
+        assert!(old.contains("a newer REWIND came"), "{old}");
     }
 
     #[tokio::test]

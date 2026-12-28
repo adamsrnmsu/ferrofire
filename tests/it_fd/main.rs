@@ -5,10 +5,12 @@
 mod common;
 
 mod ams;
+mod fd_break;
 mod fd_control;
 mod fd_fault;
 mod fd_ladder;
 mod fd_reopen;
+mod fd_rewind;
 mod modbus_client;
 mod opc_gateway;
 mod opcua_server;

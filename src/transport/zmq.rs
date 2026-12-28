@@ -1,6 +1,6 @@
 use super::{Handler, Publisher, Requester};
 use crate::bennu::{
-    cycle_bytes, datagrams_msg, group_for, grow_sndbuf, parse_udp, send_all, udp_sender, with_nul,
+    cycle_bytes, datagrams_at, group_for, grow_sndbuf, parse_udp, send_all, udp_sender, with_nul,
     STOP,
 };
 use crate::hint::{show, RateLimit};
@@ -184,7 +184,8 @@ impl Publisher for Radio {
         let t_ns = crate::clock::now().as_nanos() as u64;
         let cyc = self.cyc.fetch_add(1, Ordering::SeqCst);
         let seq0 = self.seq.load(Ordering::SeqCst);
-        let ds = datagrams_msg(&self.group, msg, seq0, cyc, t_ns);
+        let plant = crate::rewind::plant_time();
+        let ds = datagrams_at(&self.group, msg, (seq0, cyc, t_ns), plant);
         self.seq.fetch_add(ds.len() as u64, Ordering::SeqCst);
         grow_sndbuf(&self.sock, cycle_bytes(&ds));
         let (n, err) = send_all(

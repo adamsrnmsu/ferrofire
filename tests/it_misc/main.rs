@@ -14,6 +14,8 @@ mod toolchain;
 mod bench;
 #[path = "../bennu.rs"]
 mod bennu;
+#[path = "../blame.rs"]
+mod blame;
 #[path = "../chlorine.rs"]
 mod chlorine;
 #[path = "../cli.rs"]
@@ -30,8 +32,12 @@ mod gt;
 mod hil_diagram;
 #[path = "../lu.rs"]
 mod lu;
+#[path = "../margin.rs"]
+mod margin;
 #[path = "../pipes.rs"]
 mod pipes;
+#[path = "../prove.rs"]
+mod prove;
 #[path = "../pull.rs"]
 mod pull;
 #[path = "../pump.rs"]

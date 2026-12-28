@@ -2,6 +2,7 @@
 //! class 0 with the analogs as floats (never an event class: a confirmed event is gone for every other master), IEC 104 sends STARTDT and a general
 //! interrogation, BACnet sends `ReadProperty` of present-value. No command, no time write, no unsolicited enable.
 
+use crate::fd::proto::modbus::device::DEFAULT_RANGE;
 use crate::model::Kind;
 use roxmltree::Node;
 use std::collections::BTreeMap;
@@ -24,8 +25,12 @@ pub struct Server {
     pub element: String,
     /// The DNP3 link address of the outstation (0 for the others).
     pub link: u16,
+    /// The TCP or UDP port of its endpoint; `None` for a serial line.
+    pub port: Option<u16>,
     /// Each point and the device tag it serves.
     pub points: Vec<(Addr, String)>,
+    /// `(min, max)` of each register (Modbus only).
+    pub ranges: BTreeMap<Addr, (f64, f64)>,
 }
 
 const KINDS: [(&str, Kind, bool); 4] = [
@@ -34,16 +39,37 @@ const KINDS: [(&str, Kind, bool); 4] = [
     ("analog-input", Kind::Analog, false),
     ("analog-output", Kind::Analog, true),
 ];
+/// The same four on a `modbus-server`.
+const TABLES: [(&str, Kind, bool); 4] = [
+    ("discrete-input", Kind::Binary, false),
+    ("coil", Kind::Binary, true),
+    ("input-register", Kind::Analog, false),
+    ("holding-register", Kind::Analog, true),
+];
+pub const MODBUS: &str = "modbus-server";
 
-fn number(n: Node, key: &str) -> Option<u16> {
+fn number<T: std::str::FromStr>(n: Node, key: &str) -> Option<T> {
     let c = n.children().find(|c| c.has_tag_name(key))?;
     c.text()?.trim().parse().ok()
 }
 
+fn addr(n: Node) -> Option<Addr> {
+    let mut all = KINDS.iter().chain(&TABLES);
+    let (_, kind, output) = all.find(|k| n.has_tag_name(k.0))?;
+    Some((*kind, *output, number(n, "address")?))
+}
+
 fn point(n: Node) -> Option<(Addr, String)> {
-    let (_, kind, output) = KINDS.iter().find(|k| n.has_tag_name(k.0))?;
     let tag = n.children().find(|c| c.has_tag_name("tag"))?.text()?.trim();
-    Some(((*kind, *output, number(n, "address")?), tag.to_string()))
+    Some((addr(n)?, tag.to_string()))
+}
+
+/// The address and the range of a register. A range of no width has no values.
+fn range(n: Node) -> Option<(Addr, (f64, f64))> {
+    let limits = number(n, "min-value").zip(number(n, "max-value"));
+    let (min, max) = limits.unwrap_or((DEFAULT_RANGE.min, DEFAULT_RANGE.max));
+    let at = addr(n).filter(|a| a.0 == Kind::Analog)?;
+    (min != max).then_some((at, (min, max)))
 }
 
 /// The server elements of a `<comms>` element. A point with no tag or no 16-bit address is left out.
@@ -53,9 +79,27 @@ pub fn servers(comms: Node) -> Vec<Server> {
         .map(|e| Server {
             element: e.tag_name().name().to_string(),
             link: number(e, "address").unwrap_or(0),
+            port: (e.children().find(|c| c.has_tag_name("endpoint")))
+                .and_then(|c| c.text()?.trim().rsplit_once(':')?.1.parse().ok()),
             points: e.children().filter_map(point).collect(),
+            ranges: match e.has_tag_name(MODBUS) {
+                true => e.children().filter_map(range).collect(),
+                false => BTreeMap::new(),
+            },
         })
         .collect()
+}
+
+impl Server {
+    /// The point at `at` as the config names it, such as `holding-register 40000`.
+    pub fn name(&self, at: Addr) -> String {
+        let names = match self.element == MODBUS {
+            true => TABLES,
+            false => KINDS,
+        };
+        let found = names.iter().find(|k| (k.1, k.2) == (at.0, at.1));
+        format!("{} {}", found.map_or("point", |k| k.0), at.2)
+    }
 }
 
 /// Wait for one reply this long, and for a whole poll that long.

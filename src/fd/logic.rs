@@ -236,7 +236,14 @@ struct Parser {
     toks: Vec<Tok>,
     pos: usize,
     strict: bool,
+    /// How many brackets, calls and signs the cursor is in.
+    depth: usize,
 }
+
+/// The parser, `eval` and the drop of an `Expr` all recurse, and a stack overflow ends the process. A `config.xml` can come from
+/// anybody (Studio opens whole topology folders), so an expression has at most this many levels and tokens.
+const MAX_DEPTH: usize = 64;
+const MAX_TOKENS: usize = 4096;
 
 impl Parser {
     fn peek(&self) -> Option<&Tok> {
@@ -294,7 +301,20 @@ impl Parser {
         Ok(lhs)
     }
 
+    /// Every way down goes through here.
     fn prefix(&mut self) -> Res<Expr> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(format!(
+                "more than {MAX_DEPTH} levels of brackets and signs"
+            ));
+        }
+        let e = self.operand();
+        self.depth -= 1;
+        e
+    }
+
+    fn operand(&mut self) -> Res<Expr> {
         if let Some(op) = self.eat_op(&["-", "+", "!"]) {
             let f = UNARY
                 .iter()
@@ -360,7 +380,11 @@ fn parse_expr(src: &str, names: &Names, strict: bool) -> Res<Expr> {
         toks: tokens(src, names)?,
         pos: 0,
         strict,
+        depth: 0,
     };
+    if p.toks.len() > MAX_TOKENS {
+        return Err(format!("more than {MAX_TOKENS} names, numbers and signs"));
+    }
     let e = p.level(0)?;
     match p.peek() {
         None => Ok(e),
@@ -480,6 +504,17 @@ impl Logic {
         }
         notes
     }
+
+    /// What is left of each line's delay: all that `<logic>` remembers from one scan to the next.
+    pub fn timers(&self) -> Vec<Option<i64>> {
+        self.0.iter().map(|l| l.timer).collect()
+    }
+
+    pub fn set_timers(&mut self, timers: &[Option<i64>]) {
+        for (line, t) in self.0.iter_mut().zip(timers) {
+            line.timer = *t;
+        }
+    }
 }
 
 impl Line {
@@ -530,6 +565,26 @@ impl Line {
 mod tests {
     use super::*;
     use crate::fd::store::Layout;
+
+    #[test]
+    fn a_very_deep_or_long_expression_is_an_error_and_no_stack_overflow() {
+        let (_, kinds) = world();
+        let names = Names::new(&kinds);
+        let ok = |src: &str| parse_expr(src, &names, false).is_ok();
+        let nest =
+            |n: usize, open: &str, close: &str| format!("{}x{}", open.repeat(n), close.repeat(n));
+        for (open, close) in [("(", ")"), ("-", ""), ("abs(", ")")] {
+            assert!(ok(&nest(63, open, close)), "{open}");
+            assert!(!ok(&nest(64, open, close)), "{open}");
+            assert!(!ok(&nest(2_000, open, close)), "{open}");
+        }
+        // brackets side by side are not deep
+        assert!(ok(&["(x)"; 200].join(" + ")));
+        // 4096 and 4097 names and signs
+        assert!(ok(&format!("-x{}", " + x".repeat(2047))));
+        assert!(!ok(&format!("x{}", " + x".repeat(2048))));
+        assert!(!ok(&nest(100_000, "(", ")")));
+    }
 
     const SENTINEL: f64 = 0.123;
 

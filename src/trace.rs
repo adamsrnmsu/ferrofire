@@ -83,6 +83,7 @@ pub fn init() {
         let quiet = Targets::new()
             .with_target("opcua_crypto", LevelFilter::OFF)
             .with_target("opcua_core::comms::secure_channel", LevelFilter::OFF)
+            .with_target("opcua_client", LevelFilter::OFF) // the same, and its calls return their errors
             .with_default(LevelFilter::TRACE);
         let _ = Registry::default()
             .with(filter)

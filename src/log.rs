@@ -355,6 +355,18 @@ fn serve_conn(mut s: UnixStream) {
     let _ = s.set_write_timeout(Some(TAIL_WRITE));
     let mut req = String::new();
     if BufReader::new(&s).read_line(&mut req).is_ok_and(|n| n > 0) {
+        let (word, rest) = req.split_once('\t').unwrap_or_default();
+        let talk: Option<fn(&UnixStream, &str)> = match word {
+            "rewind" => Some(crate::rewind::talk),
+            "break" => Some(crate::breakpoint::talk),
+            _ => None,
+        };
+        if let Some(talk) = talk {
+            // a talk of its own (`ferrofire rewind`, `ferrofire break`): the other clients need not wait for its end
+            let rest = rest.to_string();
+            std::thread::spawn(move || talk(&s, &rest));
+            return;
+        }
         let reply = lock(&STATE).command(&req, &s, Instant::now());
         let _ = writeln!(s, "{reply}");
     }

@@ -168,7 +168,7 @@ function Push({ host, file, c, sync, gate, blind }: { host: string; file: string
 
 /** Plain text for a ticket. */
 export function syncText(host: string, kinds: Kind[], at: number | undefined, live: boolean, config?: RunningConfig) {
-  const head = [summary(host, kinds, config), `${at ? `Checked ${new Date(at).toLocaleTimeString()}, ` : ""}${live ? "with the provider" : "endpoints only"}`];
+  const head = [summary(host, kinds, config), `${at ? `Checked ${new Date(at).toLocaleTimeString()}, ` : ""}${live ? "with the provider" : "files only"}`];
   const body = kinds.flatMap((k) => {
     const h = helpFor(k.kind);
     const rows = k.items.map((i) => `  ${i.tag ? i.tag + " " : ""}(${said(i)})`);
@@ -212,7 +212,7 @@ export function SyncTab({ host, sync, file = "", connected = false, arm, blind }
       <h2>Sync</h2>
       {sync.error && <p className="sub">The sync check failed: {sync.error}</p>}
       {r?.provider_error && <p className="sub">The provider did not answer: {r.provider_error}</p>}
-      {r && !r.live && <p className="sub">Connect to compare tags with the provider. Only the endpoints are checked now.</p>}
+      {r && !r.live && <p className="sub">Connect to compare tags with the provider. Only the files are checked now.</p>}
       {r && (
         <div aria-label="Sync summary" className="sum">
           <p>{summary(host, kinds, config)}</p>
