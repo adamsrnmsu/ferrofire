@@ -52,7 +52,7 @@ DELETE need `Content-Type: application/json`.
 
 | Method and path | Body | Returns |
 |---|---|---|
-| `GET /api/blocks` | | the block registry: type, `group` (`signal`, `control`, `power`, `frequency`, `ibr`, `water`, `industrial`, `hardware`), one-sentence `doc`, `about` (what it is, in plain words), `connects` (what it may be wired to), ports, params (each with a plain `help`; the words are in `src/model/diagram/help.yaml`), and for `bus` a drawing hint `shape: "bar"` (absent on every other block) |
+| `GET /api/blocks` | | the block registry: type, `group` (`signal`, `control`, `power`, `frequency`, `ibr`, `water`, `industrial`, `hardware`), one-sentence `doc`, `about` (what it is, in plain words), `connects` (what it may be wired to), ports, params (each with a `label`, a `section`, a plain `help`, and where they apply a `unit`, what an `empty` field means and the `choices` it takes; the words are in `src/model/diagram/help.yaml`), and for `bus` a drawing hint `shape: "bar"` (absent on every other block) |
 | `GET /api/diagrams` | | `[{name, rev, blocks, kind}]`; `kind` is `diagram` or `model` (a run-only model, `blocks` 0) |
 | `POST /api/diagrams` | `{name, diagram?}` | `{rev}` |
 | `GET /api/diagrams/{name}` | | `{kind: "diagram", diagram, rev, ports}`, or `{kind: "model", text, rev, dt}` for a run-only model (`dt` is null when the text has none); `ports` maps each block id to its ports (variadic inputs expanded) as `{name, dir, kind, optional}` (`kind` is `Signal`, `Electrical` or `Fluid`) |
@@ -251,9 +251,9 @@ It has one screen, in two states:
 - **Editor.** A palette of every block type (grouped, searchable, drag or click to add), the canvas (zoom and fit buttons, and a
   map from 20 blocks up; a diagram too big to read whole opens on its middle, and the fit button shows all of it), and an inspector for
   the selected block (parameters, ports, and Explain for its tags). Double-click a block (or focus it and press Enter) to select it and
-  land on its parameters: the inspector scrolls the Parameters table into view and focuses the first field, closing Tutor or Lessons if
-  they covered the inspector. A block with 9 or more parameters (a sensor has 11) gets a **Filter parameters** box (words must all
-  appear, any case, plain text; it also searches the read-only fault tag line); an empty filter shows every row. A field that takes
+  land on its parameters: the inspector scrolls the Settings into view and focuses the first field, closing Tutor or Lessons if
+  they covered the inspector. A block with 9 or more parameters (a sensor has 11) gets a **Find a setting** box (words must all
+  appear, any case, plain text; it searches the name, the label, the group and the help of each, and the read-only fault tag line); an empty filter shows every row. Parameters stand in groups that fold. In a long list a group with nothing set and nothing needed starts folded. A field that takes
   only a number refuses other text: nothing is saved, the field goes back to the stored value and a message says why. A field that
   also takes an expression saves the text, and validation checks it. The canvas does not
   zoom on a double-click. During a live run the inspector is the live panel, so a double-click only selects and says "Stop the run to

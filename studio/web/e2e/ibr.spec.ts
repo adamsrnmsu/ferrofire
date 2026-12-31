@@ -61,6 +61,7 @@ test("pv, wind turbine, battery and inverter: dragged in, set in the inspector, 
     await expect(page.locator(".insp h2")).toHaveText(b.id);
     for (const [name, value] of Object.entries(b.params)) {
       const field = page.locator(".insp").getByLabel(name, { exact: true });
+      if (!(await field.isVisible())) await page.locator(".insp details.group", { has: page.getByLabel(name, { exact: true }) }).locator("summary").click();
       await field.fill(String(value));
       await field.blur();
       await expect.poll(async () => (await stored(request)).diagram.blocks.find((x) => x.id === b.id)!.params?.[name]).toBe(value);

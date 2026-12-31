@@ -1,13 +1,10 @@
-import { useContext, useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { api, ApiError, type Block, type Param, type ParamSpec, type TagInfo } from "./api";
 import { OpenContext } from "./BlockMenu";
-import { paramOp } from "./graph";
+import { groupColor, paramOp } from "./graph";
 import { Ladder } from "./LadderDialog";
 import { matches } from "./PlotChart";
 import { useStore, type Open } from "./store";
-
-/** the allowed words of a Text param with a fixed vocabulary */
-const VOCAB: Record<string, string> = { noise: "none, jitter or gaussian" };
 
 /** `Num` params that validation reads as literals, so no expression either (`literal` in ibr.rs, `check_belt` in industrial.rs). */
 const LITERAL = new Set(["soc_min", "soc_max", "rrpwr", "rrpwr_dn", "length", "pitch", "eye_window"]);
@@ -32,6 +29,7 @@ function ParamRow({ spec, value, commit, o, block, hidden }: { spec: ParamSpec; 
   const [refused, setRefused] = useState<string>();
   const why = useId();
   const what = useId();
+  const called = useId();
   const done = () => {
     const t = text.trim();
     if (t === shown(value)) return; // no edit: a refusal stays on screen
@@ -41,48 +39,83 @@ function ParamRow({ spec, value, commit, o, block, hidden }: { spec: ParamSpec; 
     if (bad) setText(shown(value));
     else commit(text);
   };
+  const field = {
+    className: "in",
+    "aria-label": spec.name,
+    "aria-invalid": refused !== undefined || undefined,
+    "aria-describedby": [refused !== undefined && why, spec.label && called, spec.help && what].filter(Boolean).join(" ") || undefined,
+  };
   return (
     <>
-    <tr hidden={hidden} className={spec.help ? "helped" : undefined}>
-      <td>
-        {spec.name}
-        {spec.required && <span className="sub"> *</span>}
-      </td>
-      <td>
-        <input
-          className="in"
-          aria-label={spec.name}
-          placeholder={VOCAB[spec.name]}
-          title={VOCAB[spec.name]}
-          list={names.length ? `names-${block}-${spec.name}` : undefined}
-          value={text}
-          readOnly={spec.kind === "Points" || spec.kind === "Channels"}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={done}
-          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          aria-invalid={refused !== undefined || undefined}
-          aria-describedby={[refused !== undefined && why, spec.help && what].filter(Boolean).join(" ") || undefined}
-        />
-        {refused !== undefined && (
-          <p id={why} className="err" role="alert">
-            {refused}
-          </p>
-        )}
-        {names.length > 0 && (
-          <datalist id={`names-${block}-${spec.name}`}>
-            {names.map((n) => (
-              <option key={n} value={n} />
-            ))}
-          </datalist>
-        )}
-      </td>
-    </tr>
-    {spec.help && (
-      <tr hidden={hidden} className="help">
-        <td colSpan={2} id={what}>{spec.help}</td>
+      <tr hidden={hidden} className={[spec.help && "helped", !spec.choices && !["Num", "Const"].includes(spec.kind) && "wide"].filter(Boolean).join(" ") || undefined}>
+        <td>
+          <span id={called} className="lbl">
+            {spec.label ?? spec.name}
+          </span>
+          {spec.required && value === undefined && <span className="need">needed</span>}
+          {spec.label && <span className="code">{spec.name}</span>}
+        </td>
+        <td>
+          <span className="field">
+            {spec.choices ? (
+              <select {...field} value={shown(value)} onChange={(e) => commit(e.target.value)}>
+                {/* an empty field keeps the default; a stored word that is not allowed stays in sight */}
+                {(value === undefined || !spec.required) && <option value="">{spec.empty ? `${spec.empty} (default)` : "choose"}</option>}
+                {[...new Set([...spec.choices, ...(value === undefined ? [] : [shown(value)])])].map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            ) : (
+              <input
+                {...field}
+                placeholder={spec.empty}
+                list={names.length ? `names-${block}-${spec.name}` : undefined}
+                value={text}
+                readOnly={spec.kind === "Points" || spec.kind === "Channels"}
+                onChange={(e) => setText(e.target.value)}
+                onBlur={done}
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+              />
+            )}
+            {spec.unit && <span className="unit">{spec.unit}</span>}
+          </span>
+          {refused !== undefined && (
+            <p id={why} className="err" role="alert">
+              {refused}
+            </p>
+          )}
+          {names.length > 0 && (
+            <datalist id={`names-${block}-${spec.name}`}>
+              {names.map((n) => (
+                <option key={n} value={n} />
+              ))}
+            </datalist>
+          )}
+        </td>
       </tr>
-    )}
+      {spec.help && (
+        <tr hidden={hidden} className="help">
+          <td colSpan={2} id={what}>
+            {spec.help}
+            {spec.empty && !spec.choices && <span className="dflt"> Empty means {spec.empty}.</span>}
+          </td>
+        </tr>
+      )}
     </>
+  );
+}
+
+/** One group of the inspector as a card that folds. `force` holds it open while a filter looks inside. */
+function Card({ title, note, start = true, force = false, hidden, children }: { title: string; note?: string; start?: boolean; force?: boolean; hidden?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(start);
+  return (
+    <details className="group" hidden={hidden} open={force || open} onToggle={(e) => !force && setOpen(e.currentTarget.open)}>
+      <summary>
+        {title}
+        {note && <span className="sub">{note}</span>}
+      </summary>
+      {children}
+    </details>
   );
 }
 
@@ -138,17 +171,25 @@ function BlockInfo({ o, block, request, seen }: { o: Open; block: Block; request
   const program = block.params?.program;
   const [filter, setFilter] = useState("");
   const [announce, setAnnounce] = useState("");
-  const table = useRef<HTMLTableElement>(null);
+  const settings = useRef<HTMLDivElement>(null);
   // a double-click (or Enter) asks for the parameters: focus the first field, once per request, whichever block it lands on
   useEffect(() => {
     if (seen.current === request) return;
     seen.current = request;
-    const first = table.current?.querySelector("input");
+    const first = settings.current?.querySelector<HTMLElement>("table input, table select");
+    const card = first?.closest("details");
+    if (card) card.open = true; // a folded field takes no focus
     first?.focus();
-    table.current?.scrollIntoView?.({ block: "nearest" });
+    settings.current?.scrollIntoView?.({ block: "nearest" });
     setAnnounce(`Editing ${block.id}${request % 2 ? "" : "\u00a0"}`); // the alternating no-break space makes a repeat a DOM change, so it is read again
   }, [request, seen, block.id]);
   const ports = o.ports[block.id] ?? [];
+  const params = spec?.params ?? [];
+  const long = params.length >= FILTER_FROM;
+  // the filter reads what the row shows; a wildcard is for the short name alone
+  const found = (p: ParamSpec) => matches(p.name, filter) || matches(`${p.name} ${p.label ?? ""} ${p.section ?? ""} ${p.help ?? ""}`, filter);
+  const isSet = (p: ParamSpec) => block.params?.[p.name] !== undefined;
+  const sections = [...new Set(params.map((p) => p.section ?? "Parameters"))].map((title) => ({ title, of: params.filter((p) => (p.section ?? "Parameters") === title) }));
   const wired = (port: string) => {
     const end = `${block.id}.${port}`;
     return o.diagram.wires.flatMap((w) => (w.from === end ? [`→ ${w.to}`] : w.to === end ? [`← ${w.from}`] : []));
@@ -156,53 +197,71 @@ function BlockInfo({ o, block, request, seen }: { o: Open; block: Block; request
   return (
     <>
       <h2>{block.id}</h2>
-      <div className="sub">
-        {block.type}
-        {spec ? ` · ${spec.group}` : ""}
+      <div className="kind" style={{ "--hue": groupColor(spec?.group ?? "") } as CSSProperties}>
+        {block.type.replaceAll("_", " ")}
+        {spec && <span className="sub">{spec.group}</span>}
       </div>
       {spec && <p className="about">{spec.about ?? spec.doc}</p>}
       {spec?.connects && (
-        <>
+        <div className="connects">
           <h3>Connects to</h3>
-          <p className="about">{spec.connects}</p>
-        </>
+          <p>{spec.connects}</p>
+        </div>
       )}
       {block.type === "feeder" && <button className="btn" onClick={() => openInside(block.id)}>Look inside</button>}
-      <h3>Parameters</h3>
-      {(spec?.params.length ?? 0) >= FILTER_FROM && (
-        <input className="in" aria-label="Filter parameters" placeholder="Filter parameters" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      {params.length > 0 && <h3>Settings</h3>}
+      {long && (
+        <input className="in" aria-label="Filter parameters" placeholder="Find a setting" value={filter} onChange={(e) => setFilter(e.target.value)} />
       )}
       <div role="status" className="sr">
         {announce}
       </div>
-      <table ref={table}>
-        <tbody>
-          {(spec?.params ?? []).map((p) => (
-            <ParamRow
-              hidden={!matches(p.name, filter)}
-              key={`${block.id}.${p.name}=${shown(block.params?.[p.name])}`}
-              spec={p}
-              o={o}
-              block={block.id}
-              value={block.params?.[p.name]}
-              commit={(t) => void edit([paramOp(block.id, p.name, t, p.kind === "List")])}
-            />
-          ))}
-        </tbody>
-      </table>
-      <h3>Ports</h3>
-      <table>
-        <tbody>
-          {ports.map((p) => (
-            <tr key={p.name}>
-              <td>
-                {p.name} · {p.dir.toLowerCase()}
-              </td>
-              <td className="sub">{wired(p.name).join(", ") || (p.optional ? "optional" : "not wired")}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div ref={settings}>
+        {sections.map(({ title, of }, i) => (
+          <Card
+            key={title}
+            title={title}
+            // a long list starts with the groups that matter: the first, what is set, and what is still needed
+            start={i === 0 || !long || of.some((p) => isSet(p) || p.required)}
+            note={of.some((p) => isSet(p) || p.required) ? undefined : "all on default"}
+            force={filter !== ""}
+            hidden={!of.some(found)}
+          >
+            <table>
+              <tbody>
+                {of.map((p) => (
+                  <ParamRow
+                    hidden={!found(p)}
+                    key={`${block.id}.${p.name}=${shown(block.params?.[p.name])}`}
+                    spec={p}
+                    o={o}
+                    block={block.id}
+                    value={block.params?.[p.name]}
+                    commit={(t) => void edit([paramOp(block.id, p.name, t, p.kind === "List")])}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </Card>
+        ))}
+      </div>
+      {ports.length > 0 && <h3>Wiring</h3>}
+      {ports.length > 0 && (
+        <Card title="Ports" note={`${ports.length}`}>
+          <table>
+            <tbody>
+              {ports.map((p) => (
+                <tr key={p.name}>
+                  <td>
+                    {p.name} <span className="code">{p.dir.toLowerCase()}</span>
+                  </td>
+                  <td className="sub">{wired(p.name).join(", ") || (p.optional ? "optional" : "not wired")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
       {block.type === "plc" && typeof program === "string" && (
         <>
           <button className="btn" onClick={() => setLadder(true)}>

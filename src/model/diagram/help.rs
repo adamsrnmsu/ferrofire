@@ -11,7 +11,33 @@ struct Help {
     about: String,
     connects: String,
     #[serde(default)]
-    params: BTreeMap<String, String>,
+    groups: Vec<Group>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Group {
+    title: String,
+    settings: Vec<Setting>,
+}
+
+/// The words of one parameter.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Setting {
+    name: String,
+    /// Its name for a reader who does not know the short one.
+    label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unit: Option<String>,
+    /// What an empty field means.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    empty: Option<String>,
+    /// The words it takes, when only some are allowed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    choices: Vec<String>,
+    /// What it changes.
+    help: String,
 }
 
 static HELP: LazyLock<BTreeMap<String, Help>> = LazyLock::new(|| {
@@ -29,6 +55,7 @@ pub struct BlockInfo {
     /// What it may be wired to.
     connects: &'static str,
     ports: &'static [Port],
+    /// In the order of the help, so the params of one section stand together.
     params: Vec<ParamInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     shape: Option<&'static str>,
@@ -36,20 +63,25 @@ pub struct BlockInfo {
 
 #[derive(Serialize)]
 struct ParamInfo {
-    name: &'static str,
     required: bool,
     kind: ParamKind,
-    /// What the parameter changes.
-    help: &'static str,
+    /// The title of the group it is shown in.
+    section: &'static str,
+    #[serde(flatten)]
+    words: &'static Setting,
 }
 
 fn info(t: &'static BlockType) -> BlockInfo {
     let h = &HELP[t.name];
-    let param = |p: &'static super::ParamSpec| ParamInfo {
-        name: p.name,
-        required: p.required,
-        kind: p.kind,
-        help: &h.params[p.name],
+    let settings = (h.groups.iter()).flat_map(|g| g.settings.iter().map(move |s| (g, s)));
+    let param = |(g, s): (&'static Group, &'static Setting)| {
+        let p = t.params.iter().find(|p| p.name == s.name)?;
+        Some(ParamInfo {
+            required: p.required,
+            kind: p.kind,
+            section: &g.title,
+            words: s,
+        })
     };
     BlockInfo {
         name: t.name,
@@ -58,7 +90,7 @@ fn info(t: &'static BlockType) -> BlockInfo {
         about: &h.about,
         connects: &h.connects,
         ports: t.ports,
-        params: t.params.iter().map(param).collect(),
+        params: settings.filter_map(param).collect(),
         shape: t.shape,
     }
 }
@@ -85,13 +117,14 @@ mod tests {
         );
         for t in registry() {
             let h = &HELP[t.name];
+            let settings = || h.groups.iter().flat_map(|g| &g.settings);
             assert_eq!(
-                names(&mut h.params.keys().map(String::as_str)),
+                names(&mut settings().map(|s| s.name.as_str())),
                 names(&mut t.params.iter().map(|p| p.name)),
                 "{}",
                 t.name
             );
-            let mut texts = h.params.values().chain([&h.about, &h.connects]);
+            let mut texts = settings().map(|s| &s.help).chain([&h.about, &h.connects]);
             assert!(texts.all(|s| s.ends_with('.')), "{}", t.name);
         }
         assert_eq!(catalog().len(), registry().len());

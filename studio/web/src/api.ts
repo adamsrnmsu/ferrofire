@@ -48,7 +48,7 @@ export interface Program { vars: LadderVar[]; rungs: Node[][]; st?: string }
 export interface PortInfo { name: string; dir: "In" | "Out" | "Terminal"; kind: "Signal" | "Electrical" | "Fluid"; optional: boolean }
 export type Ports = Record<string, PortInfo[]>;
 export interface Issue { block: string | null; port: string | null; message: string; severity?: string }
-export interface ParamSpec { name: string; required: boolean; kind: "Num" | "Const" | "Text" | "Expr" | "List" | "Points" | "Channels"; /** what it changes, in plain words */ help?: string }
+export interface ParamSpec { name: string; required: boolean; kind: "Num" | "Const" | "Text" | "Expr" | "List" | "Points" | "Channels"; /** the title of the group it is shown in */ section?: string; label?: string; unit?: string; /** what an empty field means */ empty?: string; /** the only words it takes */ choices?: string[]; /** what it changes, in plain words */ help?: string }
 export interface BlockType { name: string; group: string; doc: string; /** what it is, in plain words */ about?: string; /** what it may be wired to */ connects?: string; ports: PortInfo[]; params: ParamSpec[]; /** a drawing hint: `bar` for a bus */ shape?: "bar" }
 export type Layout = "one_line" | "layered" | "flow" | "geographic" | "subsystem" | "force";
 export interface ArrangeReq { layout: Layout; ids?: string[]; direction?: "lr" | "tb"; coords?: Record<string, [number, number]> }

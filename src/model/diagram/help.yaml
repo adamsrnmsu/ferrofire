@@ -1,500 +1,1505 @@
-# The plain words Studio shows for each block type: what it is, what it connects to, and what each parameter changes.
-# Readers may know nothing about power or water plants. Keep to short sentences, give the unit, say which way "more" goes,
-# and name the default. A test checks that every block and every parameter of the registry is here, and nothing else.
+# The plain words Studio shows for each block type: what it is, what it connects to, and its settings in groups.
+# A setting has a label, its unit, what an empty field means (`empty`), its allowed words (`choices`) and what it changes
+# (`help`). Readers may know nothing about power or water plants. Keep to short sentences and say which way "more" goes.
+# A test checks that every block and every parameter of the registry is here, and nothing else.
 
 # ---- signal ----
 constant:
-  about: A number that never changes. Use it for a fixed set point, such as "keep the tank at 3 m".
-  connects: Its output goes to any signal input, on as many blocks as you like.
-  params:
-    value: The number it gives out. It can also be a formula.
+  about: 'A number that never changes. Use it for a fixed set point, such as "keep the tank at 3 m".'
+  connects: 'Its output goes to any signal input, on as many blocks as you like.'
+  groups:
+    - title: 'Setting'
+      settings:
+        - name: 'value'
+          label: 'Value'
+          help: 'The number it gives out. It can also be a formula.'
 input:
-  about: A knob or switch that people and other programs can turn while the model runs.
-  connects: Its output goes to any signal input. Nothing connects into it, because its value comes from outside.
-  params:
-    tag: The name of the knob. The outside world uses this name to change it.
-    kind: '"analog" is a dial with any number. "binary" is an on/off switch. Analog if empty.'
-    default: Where the knob stands when the run starts.
-    min: The lowest value the knob accepts.
-    max: The highest value the knob accepts.
+  about: 'A knob or switch that people and other programs can turn while the model runs.'
+  connects: 'Its output goes to any signal input. Nothing connects into it, because its value comes from outside.'
+  groups:
+    - title: 'Name'
+      settings:
+        - name: 'tag'
+          label: 'Tag name'
+          help: 'The name of the knob. The outside world uses this name to change it.'
+        - name: 'kind'
+          label: 'Type of knob'
+          empty: 'analog'
+          choices: ['analog', 'binary']
+          help: '"analog" is a dial with any number. "binary" is an on/off switch.'
+    - title: 'Range'
+      settings:
+        - name: 'default'
+          label: 'Start position'
+          help: 'Where the knob stands when the run starts.'
+        - name: 'min'
+          label: 'Lowest allowed'
+          empty: 'no limit'
+          help: 'The lowest value the knob accepts.'
+        - name: 'max'
+          label: 'Highest allowed'
+          empty: 'no limit'
+          help: 'The highest value the knob accepts.'
 output:
-  about: A display. It shows one value of the model to people and other programs.
-  connects: Takes one wire from any signal output. It has no output of its own.
-  params:
-    tag: The name on the display. The outside world uses this name to read the value.
-    kind: '"analog" shows any number. "binary" shows on or off. Analog if empty.'
+  about: 'A display. It shows one value of the model to people and other programs.'
+  connects: 'Takes one wire from any signal output. It has no output of its own.'
+  groups:
+    - title: 'Name'
+      settings:
+        - name: 'tag'
+          label: 'Tag name'
+          help: 'The name on the display. The outside world uses this name to read the value.'
+        - name: 'kind'
+          label: 'Type of display'
+          empty: 'analog'
+          choices: ['analog', 'binary']
+          help: '"analog" shows any number. "binary" shows on or off.'
 gain:
-  about: Makes a signal bigger or smaller by multiplying it.
-  connects: One signal in, one signal out. Works with any signal block.
-  params:
-    gain: What to multiply by. 2 doubles the signal, 0.5 halves it, and -1 flips its sign.
+  about: 'Makes a signal bigger or smaller by multiplying it.'
+  connects: 'One signal in, one signal out. Works with any signal block.'
+  groups:
+    - title: 'Setting'
+      settings:
+        - name: 'gain'
+          label: 'Multiply by'
+          help: 'What to multiply by. 2 doubles the signal, 0.5 halves it, and -1 flips its sign.'
 sum:
-  about: Adds signals together, or takes some away from the others.
-  connects: Takes one signal per sign. The result goes to any signal input.
-  params:
-    signs: 'One + or - for each input. "+-" gives two inputs and does the first minus the second.'
+  about: 'Adds signals together, or takes some away from the others.'
+  connects: 'Takes one signal per sign. The result goes to any signal input.'
+  groups:
+    - title: 'Setting'
+      settings:
+        - name: 'signs'
+          label: 'Signs'
+          help: 'One + or - for each input. "+-" gives two inputs and does the first minus the second.'
 product:
-  about: Multiplies all its inputs together.
-  connects: Takes as many signals as you set in "n". The result goes to any signal input.
-  params:
-    n: How many inputs it has, from 1 to 64.
+  about: 'Multiplies all its inputs together.'
+  connects: 'Takes as many signals as you set in "n". The result goes to any signal input.'
+  groups:
+    - title: 'Setting'
+      settings:
+        - name: 'n'
+          label: 'Number of inputs'
+          help: 'How many inputs it has, from 1 to 64.'
 expression:
-  about: A small calculator. You write the formula and it works out the answer at every step.
-  connects: Takes as many signals as you set in "n". The result goes to any signal input.
-  params:
-    expr: 'The formula. Call the inputs in1, in2 and so on, for example "max(in1, in2) * 2".'
-    n: How many inputs it has, from 1 to 64.
+  about: 'A small calculator. You write the formula and it works out the answer at every step.'
+  connects: 'Takes as many signals as you set in "n". The result goes to any signal input.'
+  groups:
+    - title: 'Formula'
+      settings:
+        - name: 'expr'
+          label: 'Formula'
+          help: 'The formula. Call the inputs in1, in2 and so on, for example "max(in1, in2) * 2".'
+        - name: 'n'
+          label: 'Number of inputs'
+          help: 'How many inputs it has, from 1 to 64.'
 saturation:
-  about: A fence. The signal passes through, but never goes below the bottom or above the top.
-  connects: One signal in, one signal out.
-  params:
-    min: The bottom of the fence. Lower values are held here.
-    max: The top of the fence. Higher values are held here.
+  about: 'A fence. The signal passes through, but never goes below the bottom or above the top.'
+  connects: 'One signal in, one signal out.'
+  groups:
+    - title: 'Limits'
+      settings:
+        - name: 'min'
+          label: 'Lowest'
+          help: 'The bottom of the fence. Lower values are held here.'
+        - name: 'max'
+          label: 'Highest'
+          help: 'The top of the fence. Higher values are held here.'
 deadband:
-  about: Ignores small wiggles. Near zero it gives out 0, so that a control does not react to every little change.
-  connects: One signal in, one signal out. Often sits between an error signal and a controller.
-  params:
-    width: How big a change must be before it counts. Larger ignores more.
+  about: 'Ignores small wiggles. Near zero it gives out 0, so that a control does not react to every little change.'
+  connects: 'One signal in, one signal out. Often sits between an error signal and a controller.'
+  groups:
+    - title: 'Setting'
+      settings:
+        - name: 'width'
+          label: 'Ignore below'
+          help: 'How big a change must be before it counts. Larger ignores more.'
 rate_limiter:
-  about: Stops a signal from jumping. The output moves toward the input at a limited speed.
-  connects: One signal in, one signal out.
-  params:
-    rise: The fastest it may go up, in units per second.
-    fall: The fastest it may go down, in units per second.
+  about: 'Stops a signal from jumping. The output moves toward the input at a limited speed.'
+  connects: 'One signal in, one signal out.'
+  groups:
+    - title: 'Speed limits'
+      settings:
+        - name: 'rise'
+          label: 'Fastest rise'
+          unit: 'per s'
+          help: 'The fastest it may go up.'
+        - name: 'fall'
+          label: 'Fastest fall'
+          unit: 'per s'
+          help: 'The fastest it may go down.'
 switch:
-  about: A railroad switch for signals. It passes one input or the other, depending on a condition.
+  about: 'A railroad switch for signals. It passes one input or the other, depending on a condition.'
   connects: '"cond" takes a true or false signal. "in1" passes when it is true, and "in2" when it is false. The output goes to any signal input.'
 compare:
-  about: Asks a question about two numbers, such as "is the level above 3?", and answers true (1) or false (0).
-  connects: Takes two signals. The answer goes to any signal input, often a switch, an "and", an "or" or a motor.
-  params:
-    op: 'The question: <, <=, >, >=, == (equal) or != (not equal). It reads "in1 op in2".'
+  about: 'Asks a question about two numbers, such as "is the level above 3?", and answers true (1) or false (0).'
+  connects: 'Takes two signals. The answer goes to any signal input, often a switch, an "and", an "or" or a motor.'
+  groups:
+    - title: 'Setting'
+      settings:
+        - name: 'op'
+          label: 'Question'
+          choices: ['<', '<=', '>', '>=', '==', '!=']
+          help: 'The question: <, <=, >, >=, == (equal) or != (not equal). It reads "in1 op in2".'
 and:
-  about: True only when all its inputs are true.
-  connects: Takes as many true or false signals as you set in "n". The answer goes to any signal input.
-  params:
-    n: How many inputs it has, from 1 to 64.
+  about: 'True only when all its inputs are true.'
+  connects: 'Takes as many true or false signals as you set in "n". The answer goes to any signal input.'
+  groups:
+    - title: 'Setting'
+      settings:
+        - name: 'n'
+          label: 'Number of inputs'
+          help: 'How many inputs it has, from 1 to 64.'
 or:
-  about: True when at least one of its inputs is true.
-  connects: Takes as many true or false signals as you set in "n". The answer goes to any signal input.
-  params:
-    n: How many inputs it has, from 1 to 64.
+  about: 'True when at least one of its inputs is true.'
+  connects: 'Takes as many true or false signals as you set in "n". The answer goes to any signal input.'
+  groups:
+    - title: 'Setting'
+      settings:
+        - name: 'n'
+          label: 'Number of inputs'
+          help: 'How many inputs it has, from 1 to 64.'
 not:
-  about: Flips the answer. True becomes false, and false becomes true.
-  connects: One true or false signal in, one out.
+  about: 'Flips the answer. True becomes false, and false becomes true.'
+  connects: 'One true or false signal in, one out.'
 lookup1d:
-  about: Reads a value off a curve that you draw with points. Between two points it follows a straight line.
-  connects: One signal in, one signal out. Good for weather over a day, or a curve from a data sheet.
-  params:
-    x: The input value of each point, from low to high, separated by commas.
-    y: The output value at each of those points. Give as many as in "x".
+  about: 'Reads a value off a curve that you draw with points. Between two points it follows a straight line.'
+  connects: 'One signal in, one signal out. Good for weather over a day, or a curve from a data sheet.'
+  groups:
+    - title: 'Curve'
+      settings:
+        - name: 'x'
+          label: 'Input values'
+          help: 'The input value of each point, from low to high, separated by commas.'
+        - name: 'y'
+          label: 'Output values'
+          help: 'The output value at each of those points. Give as many as in "x".'
 unit_delay:
-  about: Gives out what came in one step ago.
-  connects: One signal in, one signal out.
-  params:
-    init: What it gives out on the first step, before it has seen anything. 0 if empty.
+  about: 'Gives out what came in one step ago.'
+  connects: 'One signal in, one signal out.'
+  groups:
+    - title: 'Start'
+      settings:
+        - name: 'init'
+          label: 'First output'
+          empty: '0'
+          help: 'What it gives out on the first step, before it has seen anything.'
 zoh:
-  about: Takes a snapshot of the signal now and then, and holds it until the next snapshot. A real controller reads its sensors this way.
-  connects: One signal in, one signal out.
-  params:
-    period: The time between two snapshots, in seconds.
-    init: What it gives out before the first snapshot. 0 if empty.
+  about: 'Takes a snapshot of the signal now and then, and holds it until the next snapshot. A real controller reads its sensors this way.'
+  connects: 'One signal in, one signal out.'
+  groups:
+    - title: 'Timing'
+      settings:
+        - name: 'period'
+          label: 'Time between snapshots'
+          unit: 's'
+          help: 'The time between two snapshots.'
+    - title: 'Start'
+      settings:
+        - name: 'init'
+          label: 'First output'
+          empty: '0'
+          help: 'What it gives out before the first snapshot.'
 
 # ---- control ----
 plc:
-  about: The small industrial computer that runs a plant. It reads its inputs, works through your ladder program, and sets its outputs, again and again.
-  connects: You get one input for each %I variable of the program and one output for each %Q variable. Wire them to any signal block.
-  params:
-    program: The name of the ladder program it runs. Use "Edit ladder" to change the program itself.
-    scan: How many model steps between two passes through the program. 1 is the fastest, and the default.
+  about: 'The small industrial computer that runs a plant. It reads its inputs, works through your ladder program, and sets its outputs, again and again.'
+  connects: 'You get one input for each %I variable of the program and one output for each %Q variable. Wire them to any signal block.'
+  groups:
+    - title: 'Program'
+      settings:
+        - name: 'program'
+          label: 'Ladder program'
+          help: 'The name of the ladder program it runs. Use "Edit ladder" to change the program itself.'
+        - name: 'scan'
+          label: 'Steps per pass'
+          empty: '1'
+          help: 'How many model steps between two passes through the program. 1 is the fastest.'
 integrator:
-  about: Adds up its input over time, as a bucket collects water. Feed it a 1 and it becomes a clock.
-  connects: One signal in, one signal out. "reset" is optional and takes a true or false signal that empties the bucket.
-  params:
-    k: How fast it fills. 1 adds the input once every second.
-    init: How full it is at the start. 0 if empty.
-    min: It never goes below this. No limit if empty.
-    max: It never goes above this. No limit if empty.
-    reset_value: The value it jumps to when "reset" turns on. 0 if empty.
+  about: 'Adds up its input over time, as a bucket collects water. Feed it a 1 and it becomes a clock.'
+  connects: 'One signal in, one signal out. "reset" is optional and takes a true or false signal that empties the bucket.'
+  groups:
+    - title: 'Speed'
+      settings:
+        - name: 'k'
+          label: 'Fill speed'
+          help: 'How fast it fills. 1 adds the input once every second.'
+    - title: 'Limits'
+      settings:
+        - name: 'min'
+          label: 'Lowest'
+          empty: 'no limit'
+          help: 'It never goes below this.'
+        - name: 'max'
+          label: 'Highest'
+          empty: 'no limit'
+          help: 'It never goes above this.'
+    - title: 'Start and reset'
+      settings:
+        - name: 'init'
+          label: 'Start value'
+          empty: '0'
+          help: 'How full it is at the start.'
+        - name: 'reset_value'
+          label: 'Value after reset'
+          empty: '0'
+          help: 'The value it jumps to when "reset" turns on.'
 lag:
-  about: Makes a signal react slowly, as a kettle takes time to heat up.
-  connects: One signal in, one signal out.
-  params:
-    k: What to multiply the signal by. Use 1 to leave its size alone.
-    t: How slow it is, in seconds. After this time it has covered about two thirds of the way.
+  about: 'Makes a signal react slowly, as a kettle takes time to heat up.'
+  connects: 'One signal in, one signal out.'
+  groups:
+    - title: 'Response'
+      settings:
+        - name: 'k'
+          label: 'Multiply by'
+          help: 'What to multiply the signal by. Use 1 to leave its size alone.'
+        - name: 't'
+          label: 'Slowness'
+          unit: 's'
+          help: 'How slow it is. After this time it has covered about two thirds of the way.'
 lead_lag:
-  about: Changes how quickly a signal reacts. It can give a sudden change an extra kick, or soften it.
-  connects: One signal in, one signal out. Used to tune control loops.
-  params:
-    t1: The kick, in seconds. Larger than "t2" makes a sudden change hit harder at first.
-    t2: The settling time, in seconds. Larger is slower.
+  about: 'Changes how quickly a signal reacts. It can give a sudden change an extra kick, or soften it.'
+  connects: 'One signal in, one signal out. Used to tune control loops.'
+  groups:
+    - title: 'Response'
+      settings:
+        - name: 't1'
+          label: 'Kick'
+          unit: 's'
+          help: 'The kick. Larger than "t2" makes a sudden change hit harder at first.'
+        - name: 't2'
+          label: 'Settling time'
+          unit: 's'
+          help: 'The settling time. Larger is slower.'
 pid:
-  about: The classic controller, like cruise control in a car. It looks at how far off you are and pushes until the error is gone.
+  about: 'The classic controller, like cruise control in a car. It looks at how far off you are and pushes until the error is gone.'
   connects: 'Wire in the error: a "sum" with signs "+-" that does target minus measurement. The output goes to what it controls, such as a valve, a pump or a motor.'
-  params:
-    kp: How hard it pushes for the error right now. Larger is faster, but too much makes it swing.
-    ki: How hard it pushes for an error that will not go away. It removes the last bit of error.
-    kd: How much it brakes when the error changes fast. 0 turns it off.
-    tf: Smooths the braking part, in seconds. Larger is calmer.
-    min: The lowest output it may give.
-    max: The highest output it may give.
+  groups:
+    - title: 'Tuning'
+      settings:
+        - name: 'kp'
+          label: 'Push now'
+          help: 'How hard it pushes for the error right now. Larger is faster, but too much makes it swing.'
+        - name: 'ki'
+          label: 'Push over time'
+          help: 'How hard it pushes for an error that will not go away. It removes the last bit of error.'
+        - name: 'kd'
+          label: 'Braking'
+          help: 'How much it brakes when the error changes fast. 0 turns it off.'
+        - name: 'tf'
+          label: 'Braking smoothness'
+          unit: 's'
+          help: 'Smooths the braking part. Larger is calmer.'
+    - title: 'Output limits'
+      settings:
+        - name: 'min'
+          label: 'Lowest output'
+          help: 'The lowest output it may give.'
+        - name: 'max'
+          label: 'Highest output'
+          help: 'The highest output it may give.'
 
 # ---- power ----
 bus:
-  about: A meeting point in the power grid, like a power strip. Everything that plugs into the same bus has the same voltage.
+  about: 'A meeting point in the power grid, like a power strip. Everything that plugs into the same bus has the same voltage.'
   connects: 'Plug generators, loads, inverters, and the ends of lines and transformers into it. Two buses cannot join directly: put a line or a transformer between them.'
-  params:
-    number: The bus number. Every bus needs its own whole number.
-    type: '"slack" balances the grid and is where the main supply sits. "pv" has a generator that holds the voltage. "pq" is for everything else, such as loads.'
-    base_kv: The normal voltage here, in kV. It is a label and is not needed to run.
-    vm: The voltage to start from, where 1 is normal. 1 if empty.
-    va: The angle to start from, in degrees. 0 if empty.
-    vmax: Above this voltage a check reports a problem. 1.1 (10 percent high) if empty.
-    vmin: Below this voltage a check reports a problem. 0.9 (10 percent low) if empty.
-    gs: Power that always leaks away at this bus, in MW at normal voltage. 0 if empty.
-    bs: A fixed capacitor that lifts the voltage, in Mvar at normal voltage. Negative pulls it down. 0 if empty.
+  groups:
+    - title: 'Identity'
+      settings:
+        - name: 'number'
+          label: 'Bus number'
+          help: 'The bus number. Every bus needs its own whole number.'
+        - name: 'type'
+          label: 'Role in the grid'
+          choices: ['slack', 'pv', 'pq']
+          help: '"slack" balances the grid and is where the main supply sits. "pv" has a generator that holds the voltage. "pq" is for everything else, such as loads.'
+        - name: 'base_kv'
+          label: 'Normal voltage'
+          unit: 'kV'
+          help: 'The normal voltage here. It is a label and is not needed to run.'
+    - title: 'Voltage limits'
+      settings:
+        - name: 'vmax'
+          label: 'Too high above'
+          empty: '1.1'
+          help: 'Above this voltage a check reports a problem.'
+        - name: 'vmin'
+          label: 'Too low below'
+          empty: '0.9'
+          help: 'Below this voltage a check reports a problem.'
+    - title: 'Start values'
+      settings:
+        - name: 'vm'
+          label: 'Start voltage'
+          empty: '1'
+          help: 'The voltage to start from, where 1 is normal.'
+        - name: 'va'
+          label: 'Start angle'
+          unit: 'deg'
+          empty: '0'
+          help: 'The angle to start from.'
+    - title: 'Fixed equipment'
+      settings:
+        - name: 'gs'
+          label: 'Constant loss'
+          unit: 'MW'
+          empty: '0'
+          help: 'Power that always leaks away at this bus at normal voltage.'
+        - name: 'bs'
+          label: 'Capacitor'
+          unit: 'Mvar'
+          empty: '0'
+          help: 'A fixed capacitor that lifts the voltage at normal voltage. Negative pulls it down.'
 line:
-  about: A power line. It carries electricity from one bus to another.
-  connects: End "a" goes to one bus and end "b" to another. The other ports are readings for any signal input. A breaker can switch it by name.
-  params:
-    r: Resistance, per unit on 100 MVA. Larger wastes more power as heat.
-    x: Reactance, per unit on 100 MVA. Larger makes the line act longer, so that less power gets through.
-    b: Line charging, per unit. Long lines and cables have more of it, and it lifts the voltage. 0 if empty.
-    rate: The most the line should carry, in MVA. Above this it is overloaded. 0 or empty means no limit.
+  about: 'A power line. It carries electricity from one bus to another.'
+  connects: 'End "a" goes to one bus and end "b" to another. The other ports are readings for any signal input. A breaker can switch it by name.'
+  groups:
+    - title: 'Electrical'
+      settings:
+        - name: 'r'
+          label: 'Resistance'
+          unit: 'pu'
+          help: 'Resistance, per unit on 100 MVA. Larger wastes more power as heat.'
+        - name: 'x'
+          label: 'Reactance'
+          unit: 'pu'
+          help: 'Reactance, per unit on 100 MVA. Larger makes the line act longer, so that less power gets through.'
+        - name: 'b'
+          label: 'Line charging'
+          unit: 'pu'
+          empty: '0'
+          help: 'Line charging, per unit. Long lines and cables have more of it, and it lifts the voltage.'
+    - title: 'Limits'
+      settings:
+        - name: 'rate'
+          label: 'Most it can carry'
+          unit: 'MVA'
+          empty: 'no limit'
+          help: 'The most the line should carry. Above this it is overloaded.'
 transformer:
-  about: Steps the voltage up or down between two buses, such as from a big power line to a town.
-  connects: End "a" goes to one bus and end "b" to another. The other ports are readings for any signal input. A breaker can switch it by name.
-  params:
-    r: Resistance, per unit on 100 MVA. Larger wastes more power as heat.
-    x: Reactance, per unit on 100 MVA. Larger lets less power through.
-    b: Charging, per unit. Usually 0, which is also the default.
-    tap: Fine-tunes the voltage. Below 1 raises it at end "b", and above 1 lowers it. 1 if empty.
-    shift: Turns the angle, in degrees, to steer where power flows. 0 if empty.
-    rate: The most it should carry, in MVA. Above this it is overloaded. 0 or empty means no limit.
+  about: 'Steps the voltage up or down between two buses, such as from a big power line to a town.'
+  connects: 'End "a" goes to one bus and end "b" to another. The other ports are readings for any signal input. A breaker can switch it by name.'
+  groups:
+    - title: 'Electrical'
+      settings:
+        - name: 'r'
+          label: 'Resistance'
+          unit: 'pu'
+          help: 'Resistance, per unit on 100 MVA. Larger wastes more power as heat.'
+        - name: 'x'
+          label: 'Reactance'
+          unit: 'pu'
+          help: 'Reactance, per unit on 100 MVA. Larger lets less power through.'
+        - name: 'b'
+          label: 'Charging'
+          unit: 'pu'
+          empty: '0'
+          help: 'Charging, per unit. Usually 0.'
+    - title: 'Voltage control'
+      settings:
+        - name: 'tap'
+          label: 'Tap'
+          empty: '1'
+          help: 'Fine-tunes the voltage. Below 1 raises it at end "b", and above 1 lowers it.'
+        - name: 'shift'
+          label: 'Angle shift'
+          unit: 'deg'
+          empty: '0'
+          help: 'Turns the angle, to steer where power flows.'
+    - title: 'Limits'
+      settings:
+        - name: 'rate'
+          label: 'Most it can carry'
+          unit: 'MVA'
+          empty: 'no limit'
+          help: 'The most it should carry. Above this it is overloaded.'
 breaker:
-  about: The big on/off switch for a power line or a transformer. Open it and no power flows there.
-  connects: It does not plug into a bus. You name its line or transformer in "on". The "closed" input is optional and takes a true (closed) or false (open) signal, such as an input or a plc.
-  params:
-    "on": The name of the line or transformer that it switches.
+  about: 'The big on/off switch for a power line or a transformer. Open it and no power flows there.'
+  connects: 'It does not plug into a bus. You name its line or transformer in "on". The "closed" input is optional and takes a true (closed) or false (open) signal, such as an input or a plc.'
+  groups:
+    - title: 'Target'
+      settings:
+        - name: 'on'
+          label: 'Line or transformer'
+          help: 'The name of the line or transformer that it switches.'
 generator:
-  about: A power plant. It makes electricity and feeds it into the grid.
-  connects: Plugs into one bus. The "p_set" input is optional and tells it how much to make. It takes any signal, often from a governor.
-  params:
-    pg: How much power it makes at the start, in MW. On a slack bus the grid decides instead.
-    qg: Its reactive power at the start, in Mvar. This is the part that props up voltage. 0 if empty.
-    vg: The voltage it tries to hold at its bus, where 1 is normal. 1 if empty.
-    pmin: The least it can make, in MW. 0 if empty.
-    pmax: The most it can make, in MW.
-    qmin: The least reactive power it can make, in Mvar. 0 if empty.
-    qmax: The most reactive power it can make, in Mvar. 0 if empty.
-    h_s: How heavy its spinning parts are, in seconds on the system base. Heavier makes the frequency change more slowly. 0 if empty.
-    cost: 'What its power costs per hour, as a formula: "0.11, 5, 150" means 0.11 x MW x MW + 5 x MW + 150. Used to find the cheapest way to run the grid.'
+  about: 'A power plant. It makes electricity and feeds it into the grid.'
+  connects: 'Plugs into one bus. The "p_set" input is optional and tells it how much to make. It takes any signal, often from a governor.'
+  groups:
+    - title: 'Power'
+      settings:
+        - name: 'pg'
+          label: 'Power at start'
+          unit: 'MW'
+          empty: '0'
+          help: 'How much power it makes at the start. On a slack bus the grid decides instead.'
+        - name: 'pmin'
+          label: 'Least power'
+          unit: 'MW'
+          empty: '0'
+          help: 'The least it can make.'
+        - name: 'pmax'
+          label: 'Most power'
+          unit: 'MW'
+          help: 'The most it can make.'
+    - title: 'Voltage support'
+      settings:
+        - name: 'vg'
+          label: 'Voltage to hold'
+          empty: '1'
+          help: 'The voltage it tries to hold at its bus, where 1 is normal.'
+        - name: 'qg'
+          label: 'Reactive power at start'
+          unit: 'Mvar'
+          empty: '0'
+          help: 'Its reactive power at the start. This is the part that props up voltage.'
+        - name: 'qmin'
+          label: 'Least reactive power'
+          unit: 'Mvar'
+          empty: '0'
+          help: 'The least reactive power it can make.'
+        - name: 'qmax'
+          label: 'Most reactive power'
+          unit: 'Mvar'
+          empty: '0'
+          help: 'The most reactive power it can make.'
+    - title: 'Spin'
+      settings:
+        - name: 'h_s'
+          label: 'Weight of the spin'
+          unit: 's'
+          empty: '0'
+          help: 'How heavy its spinning parts are on the system base. Heavier makes the frequency change more slowly.'
+    - title: 'Money'
+      settings:
+        - name: 'cost'
+          label: 'Cost curve'
+          help: 'What its power costs per hour, as a formula: "0.11, 5, 150" means 0.11 x MW x MW + 5 x MW + 150. Used to find the cheapest way to run the grid.'
 load:
-  about: Something that uses power, such as a town, a factory or a pump.
-  connects: Plugs into one bus, and each bus takes one load. The "p" and "q" inputs are optional and let a signal change how much it uses.
-  params:
-    p_mw: How much power it uses, in MW. 0 if empty.
-    q_mvar: How much reactive power it uses, in Mvar. Motors use a lot of it, and it pulls the voltage down. 0 if empty.
+  about: 'Something that uses power, such as a town, a factory or a pump.'
+  connects: 'Plugs into one bus, and each bus takes one load. The "p" and "q" inputs are optional and let a signal change how much it uses.'
+  groups:
+    - title: 'Power used'
+      settings:
+        - name: 'p_mw'
+          label: 'Power'
+          unit: 'MW'
+          empty: '0'
+          help: 'How much power it uses.'
+        - name: 'q_mvar'
+          label: 'Reactive power'
+          unit: 'Mvar'
+          empty: '0'
+          help: 'How much reactive power it uses. Motors use a lot of it, and it pulls the voltage down.'
 feeder:
-  about: A whole neighborhood grid in one block, read from a file. Use "Look inside" to see its parts.
-  connects: Nothing, it has no ports. Read and change its values by their tags. It cannot share a diagram with buses, lines or other power blocks.
-  params:
-    file: The feeder file, in the same folder as the diagram.
-    vmin: Below this voltage the report shows a problem. 0.95 if empty.
-    vmax: Above this voltage the report shows a problem. 1.05 if empty.
-    max_interval: The longest time between two calculations, in seconds. 1 if empty.
+  about: 'A whole neighborhood grid in one block, read from a file. Use "Look inside" to see its parts.'
+  connects: 'Nothing, it has no ports. Read and change its values by their tags. It cannot share a diagram with buses, lines or other power blocks.'
+  groups:
+    - title: 'File'
+      settings:
+        - name: 'file'
+          label: 'Feeder file'
+          help: 'The feeder file, in the same folder as the diagram.'
+    - title: 'Voltage limits'
+      settings:
+        - name: 'vmin'
+          label: 'Too low below'
+          empty: '0.95'
+          help: 'Below this voltage the report shows a problem.'
+        - name: 'vmax'
+          label: 'Too high above'
+          empty: '1.05'
+          help: 'Above this voltage the report shows a problem.'
+    - title: 'Timing'
+      settings:
+        - name: 'max_interval'
+          label: 'Longest wait'
+          unit: 's'
+          empty: '1'
+          help: 'The longest time between two calculations.'
 
 # ---- frequency ----
 system_frequency:
-  about: The heartbeat of the grid. It slows down when people use more power than the plants make, and speeds up when they use less.
-  connects: It reads the generators by itself, with no wires. "dw" goes to governors, "df_hz" goes to an agc, and "hz" is good for a display. A diagram has only one.
-  params:
-    f0: The normal frequency, in Hz. 60 in North America and 50 in Europe. 60 if empty.
-    base_mva: The reference size of the grid, in MVA. The other numbers are measured against it. 100 if empty.
-    d: How much the grid calms itself when the frequency moves. Larger is steadier. 1 if empty.
+  about: 'The heartbeat of the grid. It slows down when people use more power than the plants make, and speeds up when they use less.'
+  connects: 'It reads the generators by itself, with no wires. "dw" goes to governors, "df_hz" goes to an agc, and "hz" is good for a display. A diagram has only one.'
+  groups:
+    - title: 'Grid'
+      settings:
+        - name: 'f0'
+          label: 'Normal frequency'
+          unit: 'Hz'
+          empty: '60'
+          help: 'The normal frequency. 60 in North America and 50 in Europe.'
+        - name: 'base_mva'
+          label: 'Grid size'
+          unit: 'MVA'
+          empty: '100'
+          help: 'The reference size of the grid. The other numbers are measured against it.'
+        - name: 'd'
+          label: 'Self-calming'
+          empty: '1'
+          help: 'How much the grid calms itself when the frequency moves. Larger is steadier.'
 governor:
-  about: The throttle of a power plant. When the grid slows down, it gives the generator more fuel.
+  about: 'The throttle of a power plant. When the grid slows down, it gives the generator more fuel.'
   connects: 'Wire "dw" from system_frequency, "p_set" from the power you want, and "pm" to the "p_set" of a generator. "agc" is optional and comes from the "z" of an agc.'
-  params:
-    r: How gently it reacts, called droop. Smaller reacts harder. 0.05 if empty.
-    tg: How slowly the throttle moves, in seconds. 0.5 if empty.
-    rating_mw: The size of the power plant, in MW.
-    p_min: The least power it asks for, in MW.
-    p_max: The most power it asks for, in MW.
-    participation: Its share of the correction from the agc. 0.5 takes half. 0 if empty, which ignores the agc.
+  groups:
+    - title: 'Power plant'
+      settings:
+        - name: 'rating_mw'
+          label: 'Plant size'
+          unit: 'MW'
+          help: 'The size of the power plant.'
+        - name: 'p_min'
+          label: 'Least power'
+          unit: 'MW'
+          help: 'The least power it asks for.'
+        - name: 'p_max'
+          label: 'Most power'
+          unit: 'MW'
+          help: 'The most power it asks for.'
+    - title: 'Response'
+      settings:
+        - name: 'r'
+          label: 'Droop'
+          empty: '0.05'
+          help: 'How gently it reacts, called droop. Smaller reacts harder.'
+        - name: 'tg'
+          label: 'Throttle slowness'
+          unit: 's'
+          empty: '0.5'
+          help: 'How slowly the throttle moves.'
+        - name: 'participation'
+          label: 'Share of the agc'
+          empty: '0'
+          help: 'Its share of the correction from the agc. 0.5 takes half. 0 ignores the agc.'
 agc:
-  about: The slow, patient helper that brings the grid back to its normal frequency after the governors have caught a change.
-  connects: Wire "df_hz" from system_frequency, and "z" to the "agc" input of one or more governors.
-  params:
-    ki: How fast it works. Larger is faster, but can swing. 0.1 if empty.
-    bias_mw_per_hz: How many MW it takes to fix 1 Hz.
-    limit_mw: The most it may add or take away, in MW.
+  about: 'The slow, patient helper that brings the grid back to its normal frequency after the governors have caught a change.'
+  connects: 'Wire "df_hz" from system_frequency, and "z" to the "agc" input of one or more governors.'
+  groups:
+    - title: 'Response'
+      settings:
+        - name: 'ki'
+          label: 'Speed'
+          empty: '0.1'
+          help: 'How fast it works. Larger is faster, but can swing.'
+        - name: 'bias_mw_per_hz'
+          label: 'Power per Hz'
+          unit: 'MW/Hz'
+          help: 'How many MW it takes to fix 1 Hz.'
+    - title: 'Limits'
+      settings:
+        - name: 'limit_mw'
+          label: 'Most correction'
+          unit: 'MW'
+          help: 'The most it may add or take away.'
 
 # ---- ibr ----
 pv:
-  about: A solar farm. More sun gives more power, and heat takes a little away.
-  connects: Wire sunlight into "g", from a sun block or any signal in W/m2. The temperature inputs are optional. Wire "p_dc" to an inverter to reach the grid.
-  params:
-    kwp: The size of the farm, as its power in full sun, in kW. 1000 kW is 1 MW.
-    gamma: How much power it loses per degree of heat. -0.004 (0.4 percent) if empty.
-    noct: How hot the panels get on a normal sunny day, in degrees C. 45 if empty.
+  about: 'A solar farm. More sun gives more power, and heat takes a little away.'
+  connects: 'Wire sunlight into "g", from a sun block or any signal in W/m2. The temperature inputs are optional. Wire "p_dc" to an inverter to reach the grid.'
+  groups:
+    - title: 'Size'
+      settings:
+        - name: 'kwp'
+          label: 'Power in full sun'
+          unit: 'kW'
+          help: 'The size of the farm, as its power in full sun. 1000 kW is 1 MW.'
+    - title: 'Heat'
+      settings:
+        - name: 'gamma'
+          label: 'Loss from heat'
+          unit: 'per °C'
+          empty: '-0.004'
+          help: 'How much power it loses per degree of heat.'
+        - name: 'noct'
+          label: 'Normal panel heat'
+          unit: '°C'
+          empty: '45'
+          help: 'How hot the panels get on a normal sunny day.'
 wind_turbine:
-  about: A wind farm. It starts in a light wind, makes full power in a strong one, and stops in a storm.
-  connects: Wire wind speed in m/s into "v", from any signal. Wire "p_dc" to an inverter to reach the grid.
-  params:
-    cut_in: The wind speed where it starts to make power, in m/s.
-    rated_speed: The wind speed where it reaches full power, in m/s.
-    p_rated_mw: Its full power, in MW.
-    cut_out: The wind speed where it stops to protect itself, in m/s.
-    curve_v: 'Optional: wind speeds of your own power curve, from low to high. With a curve, "cut_in", "rated_speed" and "p_rated_mw" are not used.'
-    curve_p: The power at each of those wind speeds, in MW.
-    upstream: How many turbines stand in front and steal some of its wind, from 1 to 50.
-    spacing_m: The distance between turbines in the row, in meters.
-    rotor_m: How wide the rotor is, in meters. Needed with "upstream".
-    ct: How much wind each turbine takes out, between 0 and 1. Needed with "upstream".
-    wake_k: How quickly the wind recovers behind a turbine. Larger is quicker. 0.075, for land, if empty.
+  about: 'A wind farm. It starts in a light wind, makes full power in a strong one, and stops in a storm.'
+  connects: 'Wire wind speed in m/s into "v", from any signal. Wire "p_dc" to an inverter to reach the grid.'
+  groups:
+    - title: 'Wind speeds'
+      settings:
+        - name: 'cut_in'
+          label: 'Starts at'
+          unit: 'm/s'
+          help: 'The wind speed where it starts to make power.'
+        - name: 'rated_speed'
+          label: 'Full power at'
+          unit: 'm/s'
+          help: 'The wind speed where it reaches full power.'
+        - name: 'cut_out'
+          label: 'Stops at'
+          unit: 'm/s'
+          help: 'The wind speed where it stops to protect itself.'
+    - title: 'Size'
+      settings:
+        - name: 'p_rated_mw'
+          label: 'Full power'
+          unit: 'MW'
+          help: 'Its full power.'
+    - title: 'Your own curve'
+      settings:
+        - name: 'curve_v'
+          label: 'Wind speeds'
+          unit: 'm/s'
+          help: 'Optional: wind speeds of your own power curve, from low to high. With a curve, "cut_in", "rated_speed" and "p_rated_mw" are not used.'
+        - name: 'curve_p'
+          label: 'Powers'
+          unit: 'MW'
+          help: 'The power at each of those wind speeds.'
+    - title: 'Turbines in front'
+      settings:
+        - name: 'upstream'
+          label: 'Turbines in front'
+          help: 'How many turbines stand in front and steal some of its wind, from 1 to 50.'
+        - name: 'spacing_m'
+          label: 'Distance apart'
+          unit: 'm'
+          help: 'The distance between turbines in the row.'
+        - name: 'rotor_m'
+          label: 'Rotor width'
+          unit: 'm'
+          help: 'How wide the rotor is. Needed with "upstream".'
+        - name: 'ct'
+          label: 'Wind taken out'
+          help: 'How much wind each turbine takes out, between 0 and 1. Needed with "upstream".'
+        - name: 'wake_k'
+          label: 'Wind recovery'
+          empty: '0.075'
+          help: 'How quickly the wind recovers behind a turbine. Larger is quicker.'
 battery:
-  about: A giant rechargeable battery. It fills up when there is spare power and gives it back later.
+  about: 'A giant rechargeable battery. It fills up when there is spare power and gives it back later.'
   connects: 'Wire "p" from the "p" of its inverter: above 0 empties it and below 0 fills it. Wire "p_dis_avail" to the "p_hi" of the inverter, and "p_chg_avail" through a gain of -1 to "p_lo".'
-  params:
-    e_mwh: How much energy it holds, in MWh. 10 MWh gives 2 MW for about 5 hours.
-    p_dis_max_mw: The fastest it can give power, in MW.
-    p_chg_max_mw: The fastest it can take power in, in MW.
-    eta_rt: How much of the energy you get back after charging, from 0 to 1. 0.9 (90 percent) if empty.
-    soc_min: It stops giving power at this charge. 0 is empty and 1 is full. 0 if empty.
-    soc_max: It stops charging at this charge. 1 (full) if empty.
-    soc_init: How full it is at the start. 0.5 (half) if empty.
+  groups:
+    - title: 'Size'
+      settings:
+        - name: 'e_mwh'
+          label: 'Energy it holds'
+          unit: 'MWh'
+          help: 'How much energy it holds. 10 MWh gives 2 MW for about 5 hours.'
+        - name: 'p_dis_max_mw'
+          label: 'Fastest discharge'
+          unit: 'MW'
+          help: 'The fastest it can give power.'
+        - name: 'p_chg_max_mw'
+          label: 'Fastest charge'
+          unit: 'MW'
+          help: 'The fastest it can take power in.'
+    - title: 'Charge level'
+      settings:
+        - name: 'soc_init'
+          label: 'Charge at start'
+          empty: '0.5'
+          help: 'How full it is at the start.'
+        - name: 'soc_min'
+          label: 'Lowest charge'
+          empty: '0'
+          help: 'It stops giving power at this charge. 0 is empty and 1 is full.'
+        - name: 'soc_max'
+          label: 'Highest charge'
+          empty: '1'
+          help: 'It stops charging at this charge.'
+    - title: 'Losses'
+      settings:
+        - name: 'eta_rt'
+          label: 'Energy you get back'
+          empty: '0.9'
+          help: 'How much of the energy you get back after charging, from 0 to 1.'
 sun:
-  about: Works out how strong the sun is on a panel from the place, the day and the hour. It assumes a clear sky.
-  connects: Wire the time of day in hours into "hour". Wire "g" to a pv block. The "dni" and "dhi" inputs are optional, for measured sunlight.
-  params:
-    lat: How far north the place is, in degrees. South is negative.
-    lon: How far east the place is, in degrees. West is negative, so all of the USA mainland is negative.
-    day: The day of the year, from 1 (January 1) to 366.
-    utc_offset: The time zone, in hours from UTC. New York in winter is -5. 0 if empty.
-    tilt: How steep the panel stands, in degrees. 0 is flat, which is also the default. 90 is upright.
-    azimuth: Which way the panel faces, as a compass direction. 180 (south) if empty.
-    albedo: How much light the ground bounces back, from 0 to 1. Snow is high. 0.25 if empty.
+  about: 'Works out how strong the sun is on a panel from the place, the day and the hour. It assumes a clear sky.'
+  connects: 'Wire the time of day in hours into "hour". Wire "g" to a pv block. The "dni" and "dhi" inputs are optional, for measured sunlight.'
+  groups:
+    - title: 'Place'
+      settings:
+        - name: 'lat'
+          label: 'Latitude'
+          unit: 'deg'
+          help: 'How far north the place is. South is negative.'
+        - name: 'lon'
+          label: 'Longitude'
+          unit: 'deg'
+          help: 'How far east the place is. West is negative, so all of the USA mainland is negative.'
+    - title: 'Time'
+      settings:
+        - name: 'day'
+          label: 'Day of the year'
+          help: 'The day of the year, from 1 (January 1) to 366.'
+        - name: 'utc_offset'
+          label: 'Time zone'
+          unit: 'h'
+          empty: '0'
+          help: 'The time zone, in hours from UTC. New York in winter is -5.'
+    - title: 'Panel'
+      settings:
+        - name: 'tilt'
+          label: 'Tilt'
+          unit: 'deg'
+          empty: '0'
+          help: 'How steep the panel stands. 0 is flat. 90 is upright.'
+        - name: 'azimuth'
+          label: 'Direction'
+          unit: 'deg'
+          empty: '180'
+          help: 'Which way the panel faces, as a compass direction.'
+        - name: 'albedo'
+          label: 'Ground brightness'
+          empty: '0.25'
+          help: 'How much light the ground bounces back, from 0 to 1. Snow is high.'
 inverter:
-  about: The box between a solar farm, a wind farm or a battery and the grid. It turns their power into power the grid can use.
+  about: 'The box between a solar farm, a wind farm or a battery and the grid. It turns their power into power the grid can use.'
   connects: 'Plugs into one "pq" bus. In "forming" mode it needs a "pv" or "slack" bus instead. Wire "p_dc" from a solar or wind block, or "p_set" from a signal that says how much power to give. The other inputs are optional: "p_hi" and "p_lo" come from a battery, "q_set" sets reactive power, and "enable" turns it on or off.'
-  params:
-    mbase: Its size, in MVA. The settings in "pu" are a share of this size.
-    pmax: The most power it gives, as a share of its size. 1 if empty.
-    pmin: The least power. -1 lets it take in full power, to charge a battery. -1 if empty.
-    qmax: The most reactive power it gives, as a share of its size. 1 if empty.
-    qmin: The most reactive power it takes, as a negative share of its size. -1 if empty.
-    tg: How slowly it follows a new order, in seconds. 0.02 if empty.
-    rrpwr: How fast its power may rise, as a share of its size per second. No limit if empty.
-    rrpwr_dn: How fast its power may fall, as a share of its size per second. Same as "rrpwr" if empty.
-    priority: 'What to keep when it is at its limit: "p" keeps real power and "q" keeps reactive power. "p" if empty.'
-    dc_limit: '"instant" cuts its power at once when the sun or wind drops. "lagged" lets it follow a moment later. "lagged" if empty.'
-    vv_v: 'Voltage helper, part 1: four voltages from low to high, where 1 is normal.'
-    vv_q: 'Voltage helper, part 2: the reactive power at each of those voltages, as a share of its size.'
-    fw_db_hz: How far the frequency may rise before it cuts power, in Hz. 0.036 if you set only "fw_k".
-    fw_k: How gently it cuts power when the frequency is high. Smaller cuts harder. 0.05 if you set only "fw_db_hz".
-    uf_db_hz: How far the frequency may fall before it adds power, in Hz. 0.036 if you set only "uf_k".
-    uf_k: How gently it adds power when the frequency is low. Smaller adds more. 0.05 if you set only "uf_db_hz".
-    olrt: How long the voltage and frequency helpers take to do most of their work, in seconds. Off if empty.
-    mode: '"following" goes along with the grid. "forming" makes its own grid, as a generator does. "wecc" is a detailed control for experts. "following" if empty.'
-    h_v: 'Forming mode: how heavy it acts, in seconds, as if it had a spinning wheel. Larger keeps the frequency steadier.'
-    droop: 'Forming mode: how gently it reacts to frequency. Smaller reacts harder. 0.05 if empty.'
-    v_set: 'Forming mode: the voltage it holds, where 1 is normal. 1 if empty.'
-    imax: 'Wecc mode: the most current it can push, as a share of its size. 1 if empty.'
-    trv: 'Wecc mode: how slowly it notices a voltage change, in seconds. 0.02 if empty.'
-    tpord: 'Wecc mode: how slowly its power order follows, in seconds. 0.02 if empty.'
-    vdip: 'Wecc mode: below this voltage it goes into emergency support. 0.8 if empty.'
-    vup: 'Wecc mode: above this voltage it goes into emergency support. 1.2 if empty.'
-    kqv: 'Wecc mode: how hard it supports the voltage in an emergency. 1 if empty.'
-    dbd1: 'Wecc mode: how far above target the voltage may be before the emergency support acts, as a negative number. -0.02 if empty.'
-    dbd2: 'Wecc mode: how far below target the voltage may be before the emergency support acts. 0.02 if empty.'
-    iqh1: 'Wecc mode: the most emergency current it adds to lift the voltage. No real limit (999) if empty.'
-    iql1: 'Wecc mode: the most emergency current it adds to lower the voltage, as a negative number. No real limit (-999) if empty.'
-    vref0: 'Wecc mode: the voltage the emergency support aims for. 1 if empty.'
-    dpmax: 'Wecc mode: how fast the power order may rise, as a share of its size per second. No real limit (999) if empty.'
-    dpmin: 'Wecc mode: how fast the power order may fall, as a negative number. No real limit (-999) if empty.'
-    kp: 'Wecc mode, plant voltage control: how hard it pushes for the error right now. 0 if empty.'
-    ki: 'Wecc mode, plant voltage control: how hard it pushes for an error that stays. 0 if empty.'
-    kc: 'Wecc mode, plant voltage control: how much it eases off as it gives more reactive power. 0 if empty.'
-    vref: 'Wecc mode, plant voltage control: the voltage it aims for. 1 if empty.'
-    dbd: 'Wecc mode, plant voltage control: how big an error it ignores. 0 if empty.'
-    tfltr: 'Wecc mode, plant control: how much it smooths its measurements, in seconds. 0.02 if empty.'
-    vfrz: 'Wecc mode, plant control: below this voltage it stops learning from the error. 0.8 if empty.'
-    ddn: 'Wecc mode: how hard it cuts power when the frequency is high. 0 (off) if empty.'
-    dup: 'Wecc mode: how hard it adds power when the frequency is low. 0 (off) if empty.'
-    fdbd1: 'Wecc mode: how high the frequency may go before "ddn" acts, as a share of normal and 0 or less. 0 if empty.'
-    fdbd2: 'Wecc mode: how low the frequency may go before "dup" acts, as a share of normal. 0 if empty.'
+  groups:
+    - title: 'Main'
+      settings:
+        - name: 'mbase'
+          label: 'Size'
+          unit: 'MVA'
+          help: 'Its size. The settings in "pu" are a share of this size.'
+        - name: 'mode'
+          label: 'Mode'
+          empty: 'following'
+          choices: ['following', 'forming', 'wecc']
+          help: '"following" goes along with the grid. "forming" makes its own grid, as a generator does. "wecc" is a detailed control for experts.'
+        - name: 'tg'
+          label: 'Slowness'
+          unit: 's'
+          empty: '0.02'
+          help: 'How slowly it follows a new order.'
+    - title: 'Power limits'
+      settings:
+        - name: 'pmax'
+          label: 'Most power'
+          unit: 'pu'
+          empty: '1'
+          help: 'The most power it gives, as a share of its size.'
+        - name: 'pmin'
+          label: 'Least power'
+          unit: 'pu'
+          empty: '-1'
+          help: 'The least power. -1 lets it take in full power, to charge a battery.'
+        - name: 'qmax'
+          label: 'Most reactive power given'
+          unit: 'pu'
+          empty: '1'
+          help: 'The most reactive power it gives, as a share of its size.'
+        - name: 'qmin'
+          label: 'Most reactive power taken'
+          unit: 'pu'
+          empty: '-1'
+          help: 'The most reactive power it takes, as a negative share of its size.'
+        - name: 'priority'
+          label: 'Keep first'
+          empty: 'p'
+          choices: ['p', 'q']
+          help: 'What to keep when it is at its limit: "p" keeps real power and "q" keeps reactive power.'
+        - name: 'dc_limit'
+          label: 'When the source drops'
+          empty: 'lagged'
+          choices: ['lagged', 'instant']
+          help: '"instant" cuts its power at once when the sun or wind drops. "lagged" lets it follow a moment later.'
+    - title: 'Speed limits'
+      settings:
+        - name: 'rrpwr'
+          label: 'Fastest rise'
+          unit: 'pu/s'
+          empty: 'no limit'
+          help: 'How fast its power may rise, as a share of its size per second.'
+        - name: 'rrpwr_dn'
+          label: 'Fastest fall'
+          unit: 'pu/s'
+          empty: 'same as rise'
+          help: 'How fast its power may fall, as a share of its size per second.'
+    - title: 'Voltage helper'
+      settings:
+        - name: 'vv_v'
+          label: 'Voltages'
+          help: 'Four voltages from low to high, where 1 is normal.'
+        - name: 'vv_q'
+          label: 'Reactive powers'
+          unit: 'pu'
+          help: 'The reactive power at each of those voltages, as a share of its size.'
+    - title: 'Frequency helper'
+      settings:
+        - name: 'fw_db_hz'
+          label: 'High: ignore up to'
+          unit: 'Hz'
+          help: 'How far the frequency may rise before it cuts power. 0.036 if you set only "fw_k".'
+        - name: 'fw_k'
+          label: 'High: gentleness'
+          help: 'How gently it cuts power when the frequency is high. Smaller cuts harder. 0.05 if you set only "fw_db_hz".'
+        - name: 'uf_db_hz'
+          label: 'Low: ignore up to'
+          unit: 'Hz'
+          help: 'How far the frequency may fall before it adds power. 0.036 if you set only "uf_k".'
+        - name: 'uf_k'
+          label: 'Low: gentleness'
+          help: 'How gently it adds power when the frequency is low. Smaller adds more. 0.05 if you set only "uf_db_hz".'
+        - name: 'olrt'
+          label: 'Helper slowness'
+          unit: 's'
+          empty: 'off'
+          help: 'How long the voltage and frequency helpers take to do most of their work.'
+    - title: 'Forming mode'
+      settings:
+        - name: 'h_v'
+          label: 'Virtual weight'
+          unit: 's'
+          help: 'How heavy it acts, as if it had a spinning wheel. Larger keeps the frequency steadier.'
+        - name: 'droop'
+          label: 'Droop'
+          empty: '0.05'
+          help: 'How gently it reacts to frequency. Smaller reacts harder.'
+        - name: 'v_set'
+          label: 'Voltage to hold'
+          empty: '1'
+          help: 'The voltage it holds, where 1 is normal.'
+    - title: 'Wecc mode: basics'
+      settings:
+        - name: 'imax'
+          label: 'Most current'
+          unit: 'pu'
+          empty: '1'
+          help: 'The most current it can push, as a share of its size.'
+        - name: 'trv'
+          label: 'Voltage slowness'
+          unit: 's'
+          empty: '0.02'
+          help: 'How slowly it notices a voltage change.'
+        - name: 'tpord'
+          label: 'Power slowness'
+          unit: 's'
+          empty: '0.02'
+          help: 'How slowly its power order follows.'
+        - name: 'dpmax'
+          label: 'Fastest power rise'
+          unit: 'pu/s'
+          empty: '999'
+          help: 'How fast the power order may rise, as a share of its size per second.'
+        - name: 'dpmin'
+          label: 'Fastest power fall'
+          unit: 'pu/s'
+          empty: '-999'
+          help: 'How fast the power order may fall, as a negative number.'
+    - title: 'Wecc mode: emergency support'
+      settings:
+        - name: 'vdip'
+          label: 'Low voltage alarm'
+          empty: '0.8'
+          help: 'Below this voltage it goes into emergency support.'
+        - name: 'vup'
+          label: 'High voltage alarm'
+          empty: '1.2'
+          help: 'Above this voltage it goes into emergency support.'
+        - name: 'kqv'
+          label: 'Support strength'
+          empty: '1'
+          help: 'How hard it supports the voltage in an emergency.'
+        - name: 'vref0'
+          label: 'Voltage to aim for'
+          empty: '1'
+          help: 'The voltage the emergency support aims for.'
+        - name: 'dbd1'
+          label: 'Ignore above target'
+          empty: '-0.02'
+          help: 'How far above target the voltage may be before the emergency support acts, as a negative number.'
+        - name: 'dbd2'
+          label: 'Ignore below target'
+          empty: '0.02'
+          help: 'How far below target the voltage may be before the emergency support acts.'
+        - name: 'iqh1'
+          label: 'Most lift'
+          unit: 'pu'
+          empty: '999'
+          help: 'The most emergency current it adds to lift the voltage.'
+        - name: 'iql1'
+          label: 'Most lowering'
+          unit: 'pu'
+          empty: '-999'
+          help: 'The most emergency current it adds to lower the voltage, as a negative number.'
+    - title: 'Wecc mode: plant control'
+      settings:
+        - name: 'kp'
+          label: 'Push now'
+          empty: '0'
+          help: 'How hard it pushes for the error right now.'
+        - name: 'ki'
+          label: 'Push over time'
+          empty: '0'
+          help: 'How hard it pushes for an error that stays.'
+        - name: 'kc'
+          label: 'Ease off'
+          empty: '0'
+          help: 'How much it eases off as it gives more reactive power.'
+        - name: 'vref'
+          label: 'Voltage to aim for'
+          empty: '1'
+          help: 'The voltage it aims for.'
+        - name: 'dbd'
+          label: 'Ignore errors up to'
+          empty: '0'
+          help: 'How big an error it ignores.'
+        - name: 'tfltr'
+          label: 'Smoothing'
+          unit: 's'
+          empty: '0.02'
+          help: 'How much it smooths its measurements.'
+        - name: 'vfrz'
+          label: 'Freeze below'
+          empty: '0.8'
+          help: 'Below this voltage it stops learning from the error.'
+        - name: 'ddn'
+          label: 'High frequency strength'
+          empty: '0'
+          help: 'How hard it cuts power when the frequency is high.'
+        - name: 'dup'
+          label: 'Low frequency strength'
+          empty: '0'
+          help: 'How hard it adds power when the frequency is low.'
+        - name: 'fdbd1'
+          label: 'High frequency margin'
+          empty: '0'
+          help: 'How high the frequency may go before "ddn" acts, as a share of normal and 0 or less.'
+        - name: 'fdbd2'
+          label: 'Low frequency margin'
+          empty: '0'
+          help: 'How low the frequency may go before "dup" acts, as a share of normal.'
 
 # ---- water ----
 tank:
-  about: Holds water. The level goes up when more flows in than out, and down when more flows out.
-  connects: Its water side takes any number of pipes, pumps, valves, gates, weirs, turbines and dosing blocks. Two tanks cannot join directly. The "inflow" input is optional and pours in water from a signal, in m3/s.
-  params:
-    area: How big the floor is, in m2. A larger tank fills more slowly.
-    depth: How tall it is, in meters. Water above this spills.
-    init: How deep the water is at the start, in meters.
-    elev: How high the floor of the tank stands, in meters. Water flows from high to low. 0 if empty.
-    decay: How fast chlorine fades away, as a share per hour. 0 if empty. Only used with a dosing block.
+  about: 'Holds water. The level goes up when more flows in than out, and down when more flows out.'
+  connects: 'Its water side takes any number of pipes, pumps, valves, gates, weirs, turbines and dosing blocks. Two tanks cannot join directly. The "inflow" input is optional and pours in water from a signal, in m3/s.'
+  groups:
+    - title: 'Size'
+      settings:
+        - name: 'area'
+          label: 'Floor area'
+          unit: 'm²'
+          help: 'How big the floor is. A larger tank fills more slowly.'
+        - name: 'depth'
+          label: 'Depth'
+          unit: 'm'
+          help: 'How tall it is. Water above this spills.'
+        - name: 'elev'
+          label: 'Floor height'
+          unit: 'm'
+          empty: '0'
+          help: 'How high the floor of the tank stands. Water flows from high to low.'
+    - title: 'Start'
+      settings:
+        - name: 'init'
+          label: 'Water at start'
+          unit: 'm'
+          help: 'How deep the water is at the start.'
+    - title: 'Water quality'
+      settings:
+        - name: 'decay'
+          label: 'Chlorine fade'
+          unit: 'per h'
+          empty: '0'
+          help: 'How fast chlorine fades away, as a share per hour. Only used with a dosing block.'
 reservoir:
-  about: A lake or river so big that its level does not change, however much water you take.
-  connects: Its water side takes any number of pipes, pumps, valves, gates, weirs and turbines. It cannot join a tank directly. The "head" input is optional and lets a signal set the water level.
-  params:
-    head: How high the water surface is, in meters. Not needed when the "head" input is wired.
-    chlorine: How much chlorine its water has, in mg/L. 0 if empty.
+  about: 'A lake or river so big that its level does not change, however much water you take.'
+  connects: 'Its water side takes any number of pipes, pumps, valves, gates, weirs and turbines. It cannot join a tank directly. The "head" input is optional and lets a signal set the water level.'
+  groups:
+    - title: 'Water'
+      settings:
+        - name: 'head'
+          label: 'Water height'
+          unit: 'm'
+          help: 'How high the water surface is. Not needed when the "head" input is wired.'
+        - name: 'chlorine'
+          label: 'Chlorine'
+          unit: 'mg/L'
+          empty: '0'
+          help: 'How much chlorine its water has.'
 junction:
-  about: A spot where pipes meet, and where water can be taken out, such as a street or a village.
-  connects: Its water side takes pipes, pumps and valves, but not gates, weirs or turbines. The "demand" input is optional and lets a signal set how much water people use.
-  params:
-    elev: How high the spot is, in meters. Higher places get less pressure. 0 if empty.
-    demand: How much water is taken out here, in m3/s. A negative number puts water in. 0 if empty.
+  about: 'A spot where pipes meet, and where water can be taken out, such as a street or a village.'
+  connects: 'Its water side takes pipes, pumps and valves, but not gates, weirs or turbines. The "demand" input is optional and lets a signal set how much water people use.'
+  groups:
+    - title: 'Place'
+      settings:
+        - name: 'elev'
+          label: 'Height'
+          unit: 'm'
+          empty: '0'
+          help: 'How high the spot is. Higher places get less pressure.'
+    - title: 'Water use'
+      settings:
+        - name: 'demand'
+          label: 'Water taken out'
+          unit: 'm³/s'
+          empty: '0'
+          help: 'How much water is taken out here. A negative number puts water in.'
 pipe:
-  about: Carries water under pressure. The longer, thinner or rougher it is, the more pressure is lost on the way.
-  connects: Each end goes to a tank, a reservoir or a junction, and the two ends to different ones. "flow" is a reading for any signal input.
-  params:
-    length: How long it is, in meters. Longer loses more pressure.
-    diameter: How wide it is inside, in meters. Wider lets much more water through.
-    c: How smooth it is inside. About 140 is new and smooth, and 100 is old and rough.
+  about: 'Carries water under pressure. The longer, thinner or rougher it is, the more pressure is lost on the way.'
+  connects: 'Each end goes to a tank, a reservoir or a junction, and the two ends to different ones. "flow" is a reading for any signal input.'
+  groups:
+    - title: 'Size'
+      settings:
+        - name: 'length'
+          label: 'Length'
+          unit: 'm'
+          help: 'How long it is. Longer loses more pressure.'
+        - name: 'diameter'
+          label: 'Inside width'
+          unit: 'm'
+          help: 'How wide it is inside. Wider lets much more water through.'
+        - name: 'c'
+          label: 'Smoothness'
+          help: 'How smooth it is inside. About 140 is new and smooth, and 100 is old and rough.'
 valve:
-  about: A motorized tap. It opens and closes slowly, and only while it has power.
-  connects: Each water end goes to a tank, a reservoir or a junction. "cmd" takes a signal from 0 (closed) to 1 (open). "powered" is optional, and a false signal freezes the valve where it is.
-  params:
-    cv: How much water it lets through when fully open. It is the flow in m3/s at a level difference of 1 m.
-    stroke_s: How long it takes to go from closed to open, in seconds. 60 if empty.
-    init: How far open it is at the start, from 0 to 1. 0 (closed) if empty.
+  about: 'A motorized tap. It opens and closes slowly, and only while it has power.'
+  connects: 'Each water end goes to a tank, a reservoir or a junction. "cmd" takes a signal from 0 (closed) to 1 (open). "powered" is optional, and a false signal freezes the valve where it is.'
+  groups:
+    - title: 'Size'
+      settings:
+        - name: 'cv'
+          label: 'Flow when open'
+          unit: 'm³/s'
+          help: 'How much water it lets through when fully open. It is the flow at a level difference of 1 m.'
+    - title: 'Movement'
+      settings:
+        - name: 'stroke_s'
+          label: 'Time to open'
+          unit: 's'
+          empty: '60'
+          help: 'How long it takes to go from closed to open.'
+        - name: 'init'
+          label: 'Open at start'
+          empty: '0'
+          help: 'How far open it is at the start, from 0 to 1.'
 pump:
-  about: Pushes water uphill, from end "a" to end "b". It never lets water run backward.
-  connects: Each water end goes to a tank, a reservoir or a junction. "speed" takes a signal where 1 is full speed, usually from a motor. Wire "p_mw" to the "p" of a load to make it use power from the grid.
-  params:
-    shutoff_head: The highest it can push water, in meters. At this height no water comes out.
-    rated_head: How high it pushes water at its normal flow, in meters. It must be less than "shutoff_head".
-    rated_flow: Its normal flow, in m3/s.
-    eta: How well it uses its power, from 0 to 1. Larger wastes less. 0.8 if empty.
+  about: 'Pushes water uphill, from end "a" to end "b". It never lets water run backward.'
+  connects: 'Each water end goes to a tank, a reservoir or a junction. "speed" takes a signal where 1 is full speed, usually from a motor. Wire "p_mw" to the "p" of a load to make it use power from the grid.'
+  groups:
+    - title: 'Pump curve'
+      settings:
+        - name: 'shutoff_head'
+          label: 'Highest push'
+          unit: 'm'
+          help: 'The highest it can push water. At this height no water comes out.'
+        - name: 'rated_head'
+          label: 'Normal push'
+          unit: 'm'
+          help: 'How high it pushes water at its normal flow. It must be less than "shutoff_head".'
+        - name: 'rated_flow'
+          label: 'Normal flow'
+          unit: 'm³/s'
+          help: 'Its normal flow.'
+    - title: 'Losses'
+      settings:
+        - name: 'eta'
+          label: 'Efficiency'
+          empty: '0.8'
+          help: 'How well it uses its power, from 0 to 1. Larger wastes less.'
 dosing:
-  about: Drips chlorine into a tank to keep the water clean, and counts how much it used.
-  connects: Its water end goes to a tank and nothing else. "dose" takes a signal in grams per second. "enable" is optional and turns it on or off. It does not work in a diagram with pipes or junctions.
-  params:
-    max_rate: The most chlorine it can feed, in grams per second.
+  about: 'Drips chlorine into a tank to keep the water clean, and counts how much it used.'
+  connects: 'Its water end goes to a tank and nothing else. "dose" takes a signal in grams per second. "enable" is optional and turns it on or off. It does not work in a diagram with pipes or junctions.'
+  groups:
+    - title: 'Limits'
+      settings:
+        - name: 'max_rate'
+          label: 'Most chlorine'
+          unit: 'g/s'
+          help: 'The most chlorine it can feed.'
 spillway_gate:
-  about: A big gate in a dam. Open it to let water go downstream, for example before a flood.
-  connects: Water end "a" is upstream and "b" is downstream. Each goes to a tank or a reservoir. "cmd" takes a signal from 0 (closed) to 1 (open). "powered" is optional, and a false signal freezes the gate where it is.
-  params:
-    width: How wide the gate is, in meters. Wider passes more water.
-    max_open: How far it lifts when fully open, in meters.
-    crest: How high the bottom edge of the opening is, in meters. Water below this stays behind the dam.
-    cd: How easily water gets through the opening. 0.61 if empty, and most people never change it.
-    stroke_s: How long it takes to open all the way, in seconds. 300 (5 minutes) if empty.
-    init: How far open it is at the start, in meters. 0 (closed) if empty.
+  about: 'A big gate in a dam. Open it to let water go downstream, for example before a flood.'
+  connects: 'Water end "a" is upstream and "b" is downstream. Each goes to a tank or a reservoir. "cmd" takes a signal from 0 (closed) to 1 (open). "powered" is optional, and a false signal freezes the gate where it is.'
+  groups:
+    - title: 'Size'
+      settings:
+        - name: 'width'
+          label: 'Width'
+          unit: 'm'
+          help: 'How wide the gate is. Wider passes more water.'
+        - name: 'max_open'
+          label: 'Highest lift'
+          unit: 'm'
+          help: 'How far it lifts when fully open.'
+        - name: 'crest'
+          label: 'Bottom edge height'
+          unit: 'm'
+          help: 'How high the bottom edge of the opening is. Water below this stays behind the dam.'
+        - name: 'cd'
+          label: 'Ease of flow'
+          empty: '0.61'
+          help: 'How easily water gets through the opening. Most people never change it.'
+    - title: 'Movement'
+      settings:
+        - name: 'stroke_s'
+          label: 'Time to open'
+          unit: 's'
+          empty: '300'
+          help: 'How long it takes to open all the way.'
+        - name: 'init'
+          label: 'Open at start'
+          unit: 'm'
+          empty: '0'
+          help: 'How far open it is at the start.'
 weir:
-  about: A low wall that water spills over when it gets high enough. It has no moving parts.
-  connects: Water end "a" is upstream and "b" is downstream. Each goes to a tank or a reservoir. "flow" and "overtopping" are readings for any signal input.
-  params:
-    length: How long the wall is, in meters. Longer spills more water.
-    crest: How high the top of the wall is, in meters. Water spills above this.
-    cw: How easily water runs over the wall. 1.62 if empty, and most people never change it.
+  about: 'A low wall that water spills over when it gets high enough. It has no moving parts.'
+  connects: 'Water end "a" is upstream and "b" is downstream. Each goes to a tank or a reservoir. "flow" and "overtopping" are readings for any signal input.'
+  groups:
+    - title: 'Size'
+      settings:
+        - name: 'length'
+          label: 'Wall length'
+          unit: 'm'
+          help: 'How long the wall is. Longer spills more water.'
+        - name: 'crest'
+          label: 'Wall height'
+          unit: 'm'
+          help: 'How high the top of the wall is. Water spills above this.'
+        - name: 'cw'
+          label: 'Ease of flow'
+          empty: '1.62'
+          help: 'How easily water runs over the wall. Most people never change it.'
 turbine:
-  about: Makes power from falling water, as in a hydro dam.
-  connects: Water end "a" is upstream and "b" is downstream. Each goes to a tank or a reservoir. "gate" takes a signal from 0 (closed) to 1 (open). Wire "p_mw" to the "p_set" of a generator to feed the grid.
-  params:
-    q_max: The most water it takes, in m3/s, when the water falls the normal height.
-    h_rated: The normal height the water falls, in meters.
-    eta: How much of the energy of the water becomes power, from 0 to 1. 0.9 if empty.
+  about: 'Makes power from falling water, as in a hydro dam.'
+  connects: 'Water end "a" is upstream and "b" is downstream. Each goes to a tank or a reservoir. "gate" takes a signal from 0 (closed) to 1 (open). Wire "p_mw" to the "p_set" of a generator to feed the grid.'
+  groups:
+    - title: 'Size'
+      settings:
+        - name: 'q_max'
+          label: 'Most water'
+          unit: 'm³/s'
+          help: 'The most water it takes, when the water falls the normal height.'
+        - name: 'h_rated'
+          label: 'Normal fall'
+          unit: 'm'
+          help: 'The normal height the water falls.'
+    - title: 'Losses'
+      settings:
+        - name: 'eta'
+          label: 'Efficiency'
+          empty: '0.9'
+          help: 'How much of the energy of the water becomes power, from 0 to 1.'
 miter_gate:
-  about: The big swinging doors of a boat lock. They will not open while the water on the two sides is at different heights.
-  connects: Each water end goes to a tank or a reservoir. "cmd" takes a true (open) or false (close) signal. "powered" is optional, and a false signal freezes the doors. Wire "open" to a vessel to let the boat through.
-  params:
-    cv_open: How much water gets through when the doors are open. It is the flow in m3/s at a level difference of 1 m.
-    stroke_s: How long the doors take to open, in seconds. 90 if empty.
-    max_head: The biggest difference in water height at which the doors will still open, in meters. 0.3 if empty.
-    init: How far open the doors are at the start, from 0 to 1. 0 (closed) if empty.
+  about: 'The big swinging doors of a boat lock. They will not open while the water on the two sides is at different heights.'
+  connects: 'Each water end goes to a tank or a reservoir. "cmd" takes a true (open) or false (close) signal. "powered" is optional, and a false signal freezes the doors. Wire "open" to a vessel to let the boat through.'
+  groups:
+    - title: 'Size'
+      settings:
+        - name: 'cv_open'
+          label: 'Flow when open'
+          unit: 'm³/s'
+          help: 'How much water gets through when the doors are open. It is the flow at a level difference of 1 m.'
+    - title: 'Movement'
+      settings:
+        - name: 'stroke_s'
+          label: 'Time to open'
+          unit: 's'
+          empty: '90'
+          help: 'How long the doors take to open.'
+        - name: 'max_head'
+          label: 'Opens up to'
+          unit: 'm'
+          empty: '0.3'
+          help: 'The biggest difference in water height at which the doors will still open.'
+        - name: 'init'
+          label: 'Open at start'
+          empty: '0'
+          help: 'How far open the doors are at the start, from 0 to 1.'
 vessel:
-  about: A boat that travels back and forth and waits at each gate until it opens.
-  connects: It has no water ends. Each "open" input takes the true or false signal of one gate, such as the "open" of a miter_gate. "go" is optional, and a false signal stops the boat.
-  params:
-    n: How many gates are on its way, from 1 to 64. You get one "open" input for each.
-    at: Where each gate is, in meters from the start, separated by commas.
-    length: How long the waterway is, in meters. The boat turns around at each end.
-    speed: How fast the boat goes, in meters per second.
-    x0: Where the boat starts, in meters from the start. 0 if empty.
-    dir0: Which way it goes first. 1 is forward and -1 is back. 1 if empty.
+  about: 'A boat that travels back and forth and waits at each gate until it opens.'
+  connects: 'It has no water ends. Each "open" input takes the true or false signal of one gate, such as the "open" of a miter_gate. "go" is optional, and a false signal stops the boat.'
+  groups:
+    - title: 'Waterway'
+      settings:
+        - name: 'length'
+          label: 'Length'
+          unit: 'm'
+          help: 'How long the waterway is. The boat turns around at each end.'
+        - name: 'n'
+          label: 'Number of gates'
+          help: 'How many gates are on its way, from 1 to 64. You get one "open" input for each.'
+        - name: 'at'
+          label: 'Gate positions'
+          unit: 'm'
+          help: 'Where each gate is, in meters from the start, separated by commas.'
+    - title: 'Boat'
+      settings:
+        - name: 'speed'
+          label: 'Speed'
+          unit: 'm/s'
+          help: 'How fast the boat goes.'
+        - name: 'x0'
+          label: 'Start position'
+          unit: 'm'
+          empty: '0'
+          help: 'Where the boat starts, in meters from the start.'
+        - name: 'dir0'
+          label: 'First direction'
+          empty: '1'
+          choices: ['1', '-1']
+          help: 'Which way it goes first. 1 is forward and -1 is back.'
 
 # ---- industrial ----
 sensor:
-  about: A measuring device, such as a level or pressure gauge. Like a real one it can be slow, noisy or broken.
-  connects: Wire what you want to measure into "in", from any signal. "out" is the reading, for a controller, a plc or a display. "ok" is false when the sensor has a fault.
-  params:
-    min: The lowest value it can show.
-    max: The highest value it can show.
-    gain: What the real value is multiplied by. A value other than 1 makes the reading wrong by a share. 1 if empty.
-    offset: Added to every reading. Use it for a sensor that always reads a bit high or low. 0 if empty.
-    t: How slowly it reacts, in seconds. It reacts at once if empty.
-    step: The smallest change it can show. 0.1 shows 1.2 and 1.3, but nothing between. No rounding if empty.
-    noise: 'How the reading shakes: "none", "jitter" (a smooth wobble) or "gaussian" (random). "none" if empty.'
-    amplitude: How much the reading shakes, in its own units. Only used with noise.
-    seed: Picks a different pattern of shaking. The same number always gives the same pattern. 0 if empty.
-    drift_rate: How fast the reading wanders off when you set the "drift" fault, in units per second. 1 percent of the range if empty.
-    init: The first reading, for a slow sensor. Same as "min" if empty.
+  about: 'A measuring device, such as a level or pressure gauge. Like a real one it can be slow, noisy or broken.'
+  connects: 'Wire what you want to measure into "in", from any signal. "out" is the reading, for a controller, a plc or a display. "ok" is false when the sensor has a fault.'
+  groups:
+    - title: 'Range'
+      settings:
+        - name: 'min'
+          label: 'Lowest reading'
+          help: 'The lowest value it can show.'
+        - name: 'max'
+          label: 'Highest reading'
+          help: 'The highest value it can show.'
+    - title: 'Accuracy'
+      settings:
+        - name: 'gain'
+          label: 'Multiply by'
+          empty: '1'
+          help: 'What the real value is multiplied by. A value other than 1 makes the reading wrong by a share.'
+        - name: 'offset'
+          label: 'Always off by'
+          empty: '0'
+          help: 'Added to every reading. Use it for a sensor that always reads a bit high or low.'
+        - name: 'step'
+          label: 'Smallest change'
+          empty: 'no rounding'
+          help: 'The smallest change it can show. 0.1 shows 1.2 and 1.3, but nothing between.'
+    - title: 'Speed'
+      settings:
+        - name: 't'
+          label: 'Slowness'
+          unit: 's'
+          empty: 'instant'
+          help: 'How slowly it reacts.'
+        - name: 'init'
+          label: 'First reading'
+          empty: 'same as min'
+          help: 'The first reading, for a slow sensor.'
+    - title: 'Noise'
+      settings:
+        - name: 'noise'
+          label: 'Kind of noise'
+          empty: 'none'
+          choices: ['none', 'jitter', 'gaussian']
+          help: 'How the reading shakes: "none", "jitter" (a smooth wobble) or "gaussian" (random).'
+        - name: 'amplitude'
+          label: 'Amount of noise'
+          help: 'How much the reading shakes, in its own units. Only used with noise.'
+        - name: 'seed'
+          label: 'Noise pattern'
+          empty: '0'
+          help: 'Picks a different pattern of shaking. The same number always gives the same pattern.'
+    - title: 'Fault'
+      settings:
+        - name: 'drift_rate'
+          label: 'Drift speed'
+          unit: 'per s'
+          empty: '1% of range'
+          help: 'How fast the reading wanders off when you set the "drift" fault.'
 actuator:
-  about: The muscle of a machine. It moves something toward the position it is told, at a limited speed.
+  about: 'The muscle of a machine. It moves something toward the position it is told, at a limited speed.'
   connects: '"cmd" takes the position you want, from any signal. "powered" is optional, and a false signal stops it where it is. "position" goes to what it moves, such as a turbine gate.'
-  params:
-    min: One end of its travel. 0 if empty.
-    max: The other end of its travel. 1 if empty.
-    stroke_s: How long it takes to go from one end to the other, in seconds. 10 if empty.
-    deadband: It ignores a new order that is this close to where it stands. 0 if empty.
-    init: Where it stands at the start. Same as "min" if empty.
+  groups:
+    - title: 'Travel'
+      settings:
+        - name: 'min'
+          label: 'One end'
+          empty: '0'
+          help: 'One end of its travel.'
+        - name: 'max'
+          label: 'Other end'
+          empty: '1'
+          help: 'The other end of its travel.'
+        - name: 'init'
+          label: 'Start position'
+          empty: 'same as min'
+          help: 'Where it stands at the start.'
+    - title: 'Movement'
+      settings:
+        - name: 'stroke_s'
+          label: 'Time end to end'
+          unit: 's'
+          empty: '10'
+          help: 'How long it takes to go from one end to the other.'
+        - name: 'deadband'
+          label: 'Ignore moves under'
+          empty: '0'
+          help: 'It ignores a new order that is this close to where it stands.'
 belt:
-  about: A conveyor belt that carries boxes from one end to the other and counts them.
+  about: 'A conveyor belt that carries boxes from one end to the other and counts them.'
   connects: '"run" takes a signal from 0 (stop) to 1 (full speed). "feed" is optional, and each time it turns on it puts one box on the belt. The outputs are readings for a plc, a display or the "feed" of the next belt.'
-  params:
-    length: How long the belt is, in meters.
-    max_speed: How fast it moves at full speed, in meters per second.
-    accel_s: How long it takes to reach full speed, in seconds. 2 if empty.
-    max_items: The most boxes it can hold, from 1 to 4096. 64 if empty.
-    pitch: The smallest gap between two boxes, in meters. Worked out from the length and "max_items" if empty.
-    eye_window: How close to the end a box must be before the light sensor sees it, in meters. Same as "pitch" if empty.
-    slip: How much speed is lost when you set the "slip" fault, from 0 to 1. 0.5 (half) if empty.
+  groups:
+    - title: 'Belt'
+      settings:
+        - name: 'length'
+          label: 'Length'
+          unit: 'm'
+          help: 'How long the belt is.'
+        - name: 'max_speed'
+          label: 'Full speed'
+          unit: 'm/s'
+          help: 'How fast it moves at full speed.'
+        - name: 'accel_s'
+          label: 'Time to full speed'
+          unit: 's'
+          empty: '2'
+          help: 'How long it takes to reach full speed.'
+    - title: 'Boxes'
+      settings:
+        - name: 'max_items'
+          label: 'Most boxes'
+          empty: '64'
+          help: 'The most boxes it can hold, from 1 to 4096.'
+        - name: 'pitch'
+          label: 'Smallest gap'
+          unit: 'm'
+          empty: 'automatic'
+          help: 'The smallest gap between two boxes.'
+        - name: 'eye_window'
+          label: 'Light sensor zone'
+          unit: 'm'
+          empty: 'same as gap'
+          help: 'How close to the end a box must be before the light sensor sees it.'
+    - title: 'Fault'
+      settings:
+        - name: 'slip'
+          label: 'Speed lost in a slip'
+          empty: '0.5'
+          help: 'How much speed is lost when you set the "slip" fault, from 0 to 1.'
 motor:
-  about: An electric motor. It speeds up and slows down gradually, and shuts itself off when the voltage is too low.
+  about: 'An electric motor. It speeds up and slows down gradually, and shuts itself off when the voltage is too low.'
   connects: '"run" takes a true or false signal. The rest is optional: "speed_set" sets the speed, "voltage" comes from a bus, and "trip" shuts it off. Wire "speed" to a pump.'
-  params:
-    start_s: How long it takes to go from stopped to full speed, in seconds. 10 if empty.
-    stop_s: How long it takes to come to a stop, in seconds. 10 if empty.
-    min_speed: The slowest it runs, where 1 is full speed. 0 if empty.
-    max_speed: The fastest it runs, where 1 is full speed. 1 if empty.
-    v_min: Below this voltage it shuts off, where 1 is normal. 0.9 if empty. Turn "run" off and on to restart it.
-    eta: How well it uses its power, from 0 to 1. Larger wastes less. 1 if empty.
+  groups:
+    - title: 'Speed'
+      settings:
+        - name: 'min_speed'
+          label: 'Slowest'
+          empty: '0'
+          help: 'The slowest it runs, where 1 is full speed.'
+        - name: 'max_speed'
+          label: 'Fastest'
+          empty: '1'
+          help: 'The fastest it runs, where 1 is full speed.'
+        - name: 'start_s'
+          label: 'Time to start'
+          unit: 's'
+          empty: '10'
+          help: 'How long it takes to go from stopped to full speed.'
+        - name: 'stop_s'
+          label: 'Time to stop'
+          unit: 's'
+          empty: '10'
+          help: 'How long it takes to come to a stop.'
+    - title: 'Power'
+      settings:
+        - name: 'v_min'
+          label: 'Shuts off below'
+          empty: '0.9'
+          help: 'Below this voltage it shuts off, where 1 is normal. Turn "run" off and on to restart it.'
+        - name: 'eta'
+          label: 'Efficiency'
+          empty: '1'
+          help: 'How well it uses its power, from 0 to 1. Larger wastes less.'
 
 # ---- hardware ----
 modbus_device:
-  about: A real device on your network that speaks Modbus, a common language of industrial equipment. The model reads from it and writes to it.
+  about: 'A real device on your network that speaks Modbus, a common language of industrial equipment. The model reads from it and writes to it.'
   connects: 'You get one port for each point in the list. A point that reads the device is an output, and a point that writes to it is an input. Wire them to any signal block. It touches the real device only in Hardware mode.'
-  params:
-    endpoint: The address of the device, such as 192.168.1.50:502.
-    unit_id: The number of the device behind that address, from 0 to 255. 1 if empty.
-    period_ms: The time between two reads, in thousandths of a second. 20 if empty.
-    watchdog: 1 repeats every output all the time, for a device that shuts down when it hears nothing. 0 if empty.
-    points: The list of values to read and write. You cannot change it here. Edit it in the diagram file.
+  groups:
+    - title: 'Connection'
+      settings:
+        - name: 'endpoint'
+          label: 'Address'
+          help: 'The address of the device, such as 192.168.1.50:502.'
+        - name: 'unit_id'
+          label: 'Device number'
+          empty: '1'
+          help: 'The number of the device behind that address, from 0 to 255.'
+        - name: 'period_ms'
+          label: 'Read every'
+          unit: 'ms'
+          empty: '20'
+          help: 'The time between two reads.'
+        - name: 'watchdog'
+          label: 'Keep repeating outputs'
+          empty: '0'
+          choices: ['0', '1']
+          help: '1 repeats every output all the time, for a device that shuts down when it hears nothing.'
+    - title: 'Data'
+      settings:
+        - name: 'points'
+          label: 'Points'
+          help: 'The list of values to read and write. You cannot change it here. Edit it in the diagram file.'
 sel_ams:
-  about: A real test box from SEL that plays pretend voltages and currents into a protection relay.
-  connects: You get three inputs for each channel (size, angle and frequency). Wire any signals to them. It touches the real box only in Hardware mode.
-  params:
-    endpoint: The serial port the box is plugged into.
-    baud: How fast the serial port talks. It must match the box. 9600 if empty.
-    channels: The list of channels to drive. You cannot change it here. Edit it in the diagram file.
+  about: 'A real test box from SEL that plays pretend voltages and currents into a protection relay.'
+  connects: 'You get three inputs for each channel (size, angle and frequency). Wire any signals to them. It touches the real box only in Hardware mode.'
+  groups:
+    - title: 'Connection'
+      settings:
+        - name: 'endpoint'
+          label: 'Serial port'
+          help: 'The serial port the box is plugged into.'
+        - name: 'baud'
+          label: 'Port speed'
+          unit: 'baud'
+          empty: '9600'
+          help: 'How fast the serial port talks. It must match the box.'
+    - title: 'Data'
+      settings:
+        - name: 'channels'
+          label: 'Channels'
+          help: 'The list of channels to drive. You cannot change it here. Edit it in the diagram file.'
 labjack_t4:
-  about: A real LabJack T4, a small box that connects a computer to wires, sensors and switches.
+  about: 'A real LabJack T4, a small box that connects a computer to wires, sensors and switches.'
   connects: '"ain0" to "ain3" are voltages it reads. Wire a signal to "dac0" or "dac1" to put out a voltage from 0 to 5 V. "fio4" to "fio7" are on/off pins, and each one can read or write. It touches the real box only in Hardware mode.'
-  params:
-    endpoint: The address of the box, such as 192.168.1.50:502.
-    unit_id: The number of the device behind that address. 1 if empty.
-    period_ms: The time between two reads, in thousandths of a second. 20 if empty.
-    fio4_dir: '"in" reads pin FIO4, and "out" lets the model switch it. "in" if empty.'
-    fio5_dir: '"in" reads pin FIO5, and "out" lets the model switch it. "in" if empty.'
-    fio6_dir: '"in" reads pin FIO6, and "out" lets the model switch it. "in" if empty.'
-    fio7_dir: '"in" reads pin FIO7, and "out" lets the model switch it. "in" if empty.'
+  groups:
+    - title: 'Connection'
+      settings:
+        - name: 'endpoint'
+          label: 'Address'
+          help: 'The address of the box, such as 192.168.1.50:502.'
+        - name: 'unit_id'
+          label: 'Device number'
+          empty: '1'
+          help: 'The number of the device behind that address.'
+        - name: 'period_ms'
+          label: 'Read every'
+          unit: 'ms'
+          empty: '20'
+          help: 'The time between two reads.'
+    - title: 'Pins'
+      settings:
+        - name: 'fio4_dir'
+          label: 'Pin FIO4'
+          empty: 'in'
+          choices: ['in', 'out']
+          help: '"in" reads pin FIO4, and "out" lets the model switch it.'
+        - name: 'fio5_dir'
+          label: 'Pin FIO5'
+          empty: 'in'
+          choices: ['in', 'out']
+          help: '"in" reads pin FIO5, and "out" lets the model switch it.'
+        - name: 'fio6_dir'
+          label: 'Pin FIO6'
+          empty: 'in'
+          choices: ['in', 'out']
+          help: '"in" reads pin FIO6, and "out" lets the model switch it.'
+        - name: 'fio7_dir'
+          label: 'Pin FIO7'
+          empty: 'in'
+          choices: ['in', 'out']
+          help: '"in" reads pin FIO7, and "out" lets the model switch it.'
 arduino_modbus:
-  about: A real Arduino UNO Q board that runs the ferrofire app. It connects the model to wires, buttons and lights.
+  about: 'A real Arduino UNO Q board that runs the ferrofire app. It connects the model to wires, buttons and lights.'
   connects: '"a0" to "a3" are voltages it reads, and "d2" to "d5" are on/off pins it reads. Wire a signal to "dac0" to put out a voltage from 0 to 3.3 V, or to "d6" to "d9" to switch a pin. It touches the real board only in Hardware mode.'
-  params:
-    endpoint: The address of the board, such as 192.168.1.60:502.
-    period_ms: The time between two reads, in thousandths of a second. 20 if empty.
+  groups:
+    - title: 'Connection'
+      settings:
+        - name: 'endpoint'
+          label: 'Address'
+          help: 'The address of the board, such as 192.168.1.60:502.'
+        - name: 'period_ms'
+          label: 'Read every'
+          unit: 'ms'
+          empty: '20'
+          help: 'The time between two reads.'

@@ -51,7 +51,7 @@ test("a non-number in a number field is refused: nothing is saved, the field goe
   await expect(insp.getByRole("alert")).toHaveText('"lots" is not a number. pmax did not change.');
   await expect(field).toHaveValue("250");
   await expect(field).toHaveAttribute("aria-invalid", "true");
-  await expect(field).toHaveAccessibleDescription('"lots" is not a number. pmax did not change. The most it can make, in MW.');
+  await expect(field).toHaveAccessibleDescription('"lots" is not a number. pmax did not change. Most power The most it can make.');
   await expect(page.locator(".pill.ok")).toBeVisible();
   expect((await stored(request)).rev).toBe(before.rev);
   await field.fill("260");
@@ -76,5 +76,21 @@ test("a click on a block tells what it is, what it connects to and what each par
   const insp = page.locator(".insp");
   await expect(insp).toContainText("A power plant.");
   await expect(insp).toContainText("Plugs into one bus.");
-  await expect(insp.getByLabel("pmax", { exact: true })).toHaveAccessibleDescription("The most it can make, in MW.");
+  await expect(insp.getByLabel("pmax", { exact: true })).toHaveAccessibleDescription("Most power The most it can make.");
+});
+
+test("settings stand in groups: the filter opens a folded one, and a setting with fixed words is a list", async ({ page, request }) => {
+  await request.post(`/api/diagrams/${NAME}/ops`, { headers: { ...auth, "Content-Type": "application/json" }, data: { ops: [{ op: "add_block", id: "sen", type: "sensor", params: { min: 0, max: 5 }, at: [-400, 0] }], base_rev: (await stored(request)).rev } });
+  await page.getByRole("button", { name: "Fit View" }).click();
+  await pickNode(page, "sen");
+  const insp = page.locator(".insp");
+  const noise = insp.getByLabel("noise", { exact: true });
+  await expect(insp.getByLabel("max", { exact: true })).toBeVisible();
+  await expect(noise).toBeHidden();
+  await insp.getByLabel("Filter parameters").fill("shakes");
+  await expect(noise).toBeVisible();
+  await noise.selectOption("jitter");
+  await expect.poll(async () => param(await stored(request), "sen", "noise")).toBe("jitter");
+  await insp.getByLabel("Filter parameters").fill("");
+  await expect(insp.getByLabel("step", { exact: true })).toBeHidden();
 });
