@@ -49,7 +49,8 @@
       ],
       "os": "linux",
       "provider": null,
-      "role": "provider"
+      "role": "provider",
+      "decoy": false
     },
     {
       "config": {
@@ -90,7 +91,8 @@
           "bus-alert.shunt_mvar",
           "bus-alert.active",
           "bus-alert.slack"
-        ]
+        ],
+        "control_logic": false
       },
       "endpoints": {
         "control": "tcp://172.16.1.4:1340",
@@ -118,7 +120,8 @@
       ],
       "os": "linux",
       "provider": "power-provider",
-      "role": "fd-server"
+      "role": "fd-server",
+      "decoy": false
     },
     {
       "config": {
@@ -153,7 +156,8 @@
           "generator-1_bus-243.mw",
           "generator-1_bus-243.mvar",
           "generator-1_bus-243.active"
-        ]
+        ],
+        "control_logic": false
       },
       "endpoints": {
         "control": "tcp://172.16.1.5:1340",
@@ -181,7 +185,8 @@
       ],
       "os": "linux",
       "provider": "power-provider",
-      "role": "fd-server"
+      "role": "fd-server",
+      "decoy": false
     },
     {
       "config": {
@@ -214,7 +219,8 @@
           "branch-1_243-244.target_mw",
           "branch-1_243-244.phase_angle",
           "branch-1_243-244.active"
-        ]
+        ],
+        "control_logic": false
       },
       "endpoints": {
         "control": "tcp://172.16.1.6:1340",
@@ -242,7 +248,8 @@
       ],
       "os": "linux",
       "provider": "power-provider",
-      "role": "fd-server"
+      "role": "fd-server",
+      "decoy": false
     },
     {
       "config": {
@@ -286,7 +293,8 @@
           "branch-1_243-245.target_mw",
           "branch-1_243-245.phase_angle",
           "branch-1_243-245.active"
-        ]
+        ],
+        "control_logic": false
       },
       "endpoints": {
         "control": "tcp://172.16.1.7:1340",
@@ -314,7 +322,8 @@
       ],
       "os": "linux",
       "provider": "power-provider",
-      "role": "fd-server"
+      "role": "fd-server",
+      "decoy": false
     }
   ],
   "reach": {
@@ -322,5 +331,150 @@
     "reach": {}
   },
   "hidden": 4,
-  "push_hosts": []
+  "push_hosts": [],
+  "writable": {
+    "rtu-1": {
+      "bus-242.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "generator-1_bus-242.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      }
+    },
+    "rtu-2": {
+      "bus-243.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "load-1_bus-243.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "generator-1_bus-243.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      }
+    },
+    "rtu-3": {
+      "bus-244.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "branch-1_243-244.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      }
+    },
+    "rtu-4": {
+      "bus-245.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "load-1_bus-245.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "branch-1_242-245.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "branch-1_243-245.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      }
+    },
+    "power-provider": {
+      "bus-242.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "generator-1_bus-242.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "bus-243.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "load-1_bus-243.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "generator-1_bus-243.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "bus-244.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "branch-1_243-244.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "bus-245.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "load-1_bus-245.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "branch-1_242-245.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      },
+      "branch-1_243-245.active": {
+        "yes_no": true,
+        "min": 0,
+        "max": 1,
+        "from": "device"
+      }
+    }
+  },
+  "routes": []
 }

@@ -172,9 +172,20 @@ docker compose -f infra/deploy/range-demo/docker-compose.yml up -d
 
    Select a tag, press `w`, type a value and press `y`. Studio shows the write in the feed in about one second. It then lists the tags that moved.
 
-To try the same-value test, open the Arm tab and press `Arm range writes`. Pick the hosts. Studio checks them by itself. When it says `check passed`, press the red `Arm` button.
-A red bar counts down the arming time. The test reads one tag and writes the same value back. The test never sets a new value.
-Arming ends at once with `Disarm`, or after 15 minutes at most. Stop the demo with `docker compose -f infra/deploy/range-demo/docker-compose.yml down`.
+To write a tag from Studio itself:
+
+1. Press `Send a value` in the empty feed, or click a field device. The Node tab lists "Tags you can write", with what each tag can take and its value now.
+2. Choose a new value and press `Send`. Studio asks you to arm first. It checks the host by itself. When it says `check passed`, press the red button (`Arm ... and send`).
+3. Studio sends the value and says what the tag read before and what it reads now. The feed shows the write as `sent by Studio`, and the tags that moved after it.
+
+A red bar counts down the arming time. While it is there, `Send` writes at once. Arming ends with `Disarm`, or after 15 minutes at most.
+If the value goes back, the logic of the field device sets that tag, and the answer says so.
+
+To see if a write from Studio reaches the provider without a change to the process, open the Arm tab and press `Test the path`. It reads one tag and writes the same value back.
+
+A range can have a decoy: a field device that nobody has a reason to talk to. When a host contacts it, its node and the feed show an alert with the address of that host. See [Decoys](studio.md#decoys).
+
+Stop the demo with `docker compose -f infra/deploy/range-demo/docker-compose.yml down`.
 
 To push a changed config to a field device, the range directory must name the file that `ferrofire watch` watches
 (`push:` in `range.yaml`, see [Push a config](studio.md#push-a-config); the demo names none):

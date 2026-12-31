@@ -1,11 +1,12 @@
-//! The arm gate of the range (spec 8). Studio sets no process value. It can write two things, and each needs an arm
-//! record: the same-value round trip of `range_arm::round_trip`, and the push of a field device config file to the path
-//! that `range.yaml` names, with its undo (`range_push`). A record lasts at most 15 minutes, is for named hosts, and
-//! needs the typed range name. It ends on expiry, on `disarm` and when Studio stops. Every arm, disarm, refusal and write
-//! adds a line to `range-audit.jsonl`. No MCP tool arms or writes.
+//! The arm gate of the range (spec 8). Studio can write three things to a range, and each needs an arm record: a value that a
+//! person typed for one tag (`send`), the value that a tag has already (`send` with no value: a test of the path), and the
+//! push of a field device config file to the path that `range.yaml` names, with its undo (`range_push`). A record lasts at
+//! most 15 minutes, is for named hosts, and needs the typed range name. It ends on expiry, on `disarm` and when Studio stops.
+//! Every arm, disarm, refusal and write adds a line to `range-audit.jsonl`. No MCP tool arms or writes.
 
-use super::range::Range;
+use super::range::{NodeConfig, RNode, Range};
 use super::range_live::RangeHub;
+use super::range_values::sendable;
 use crate::probe::{audit_line, write_request};
 use crate::pull::{read_chunk, update_msg};
 use crate::transport::Requester;
@@ -15,6 +16,7 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub const MAX_MINUTES: u64 = 15;
 /// Lines `GET /api/range/audit` returns.
@@ -31,12 +33,12 @@ pub struct Armed {
 pub struct ArmGate {
     audit: Option<PathBuf>,
     cur: Mutex<Option<Armed>>,
-    /// Tags with a same-value test under way.
+    /// Tags with a write under way.
     busy: Mutex<BTreeSet<String>>,
 }
 
-/// The claim of one tag for a test; it ends on drop.
-/// It owns the gate, so a test that goes on in a blocking task after its client left still holds the tag.
+/// The claim of one tag for a write; it ends on drop.
+/// It owns the gate, so a write that goes on in a blocking task after its client left still holds the tag.
 pub struct Claim(Arc<ArmGate>, String);
 
 impl Drop for Claim {
@@ -75,7 +77,7 @@ impl ArmGate {
         writeln!(f, "{line}").map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// Claim `tag` for one test. `None` while another test of the tag runs.
+    /// Claim `tag` for one write. `None` while another write of the tag runs.
     pub fn claim(self: &Arc<Self>, tag: &str) -> Option<Claim> {
         let fresh = self.busy.lock().unwrap().insert(tag.to_string());
         fresh.then(|| Claim(Arc::clone(self), tag.to_string()))
@@ -158,44 +160,159 @@ impl ArmGate {
     }
 }
 
-/// How a same-value test ended.
+/// How a write to a tag ended.
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     /// Nothing was sent to the provider.
     Refused(String),
-    /// The write was sent, or a later request failed.
-    Failed(String),
-    /// READ before and after, as the provider wrote them.
-    Done { before: String, after: String },
+    /// The write left the box and something failed. `state` is the one of the write, as a ledger says it.
+    Failed {
+        state: &'static str,
+        sent: String,
+        why: String,
+    },
+    Done(Took),
 }
 
-/// The same-value round trip of `tag` of `host`: READ v0, WRITE tag=v0, READ again, expect v0. The process does not change.
-/// It refuses before any WRITE unless the tag is an output of that device, the provider serves it, and v0 is a number.
-pub fn round_trip(hub: &RangeHub, gate: &ArmGate, r: &Range, host: &str, tag: &str) -> Outcome {
-    use Outcome::*;
-    let (rep, mut q, before) = match prepare(hub, r, host, tag) {
-        Ok(p) => p,
-        Err(e) => return Refused(e),
-    };
-    let req = match write_request(&[format!("{tag}={before}")]) {
-        Ok(r) => r,
-        Err(e) => return Refused(e),
-    };
-    // the audit line comes first: if it cannot be written, nothing is sent (spec 8: every write has a line)
-    let points = [format!("{tag}={before}")];
-    if let Err(e) = gate.audit("studio", rep, &points, "write attempt") {
-        return Refused(format!("nothing sent, the audit line failed: {e}"));
+/// A write that the provider took. The values are as the provider wrote them.
+#[derive(Debug, PartialEq)]
+pub struct Took {
+    pub before: String,
+    pub sent: String,
+    /// The last read after the write.
+    pub after: String,
+    /// A read after the write showed the value that was sent.
+    pub shown: bool,
+    /// A device with logic that writes this tag too.
+    pub logic: Option<String>,
+}
+
+impl Took {
+    /// The tag has the value that was sent.
+    pub fn ok(&self) -> bool {
+        same(&self.sent, &self.after)
     }
-    // from here a WRITE leaves the box, and it is sent once
-    let sent = q.call(&req).and_then(|reply| update_msg(&reply));
-    if let Err(e) = sent {
-        return Failed(e);
-    }
-    match read_raw(&mut *q, tag) {
-        Ok(after) => Done { before, after },
-        Err(e) => Failed(e),
+
+    /// What the reads show, for a person.
+    pub fn said(&self) -> String {
+        let short = |v: &str| crate::datagram::value(v).map_or(v.into(), |x| x.to_string());
+        let (was, sent, now) = (short(&self.before), short(&self.sent), short(&self.after));
+        let what = match (self.ok(), self.shown) {
+            (true, _) => return format!("was {was}, reads {now} now"),
+            (false, true) => format!("it read {sent}, then went back to {now}"),
+            (false, false) => format!("the provider took it, but the tag still reads {now}"),
+        };
+        let why = self.logic.as_ref();
+        what + &why.map_or(String::new(), |h| {
+            format!(": the logic of {h} sets this tag")
+        })
     }
 }
+
+/// How long a value that was sent has to show, and the time between two looks.
+const SHOWS: Duration = Duration::from_secs(2);
+const LOOK: Duration = Duration::from_millis(200);
+/// How long it must stay when the logic of a device can set the tag back: longer than the usual scan cycle of 1 s.
+const STAYS: Duration = Duration::from_millis(1500);
+
+/// Write `tag` of `host` to its provider: READ, WRITE, READ again. With no `value` it writes the value that it read, so the
+/// process does not change. It refuses before any WRITE unless a device of the range writes that tag, the value is in its limits,
+/// the provider serves it, and it is a number.
+pub fn send(
+    hub: &RangeHub,
+    gate: &ArmGate,
+    r: &Range,
+    (host, tag): (&str, &str),
+    value: Option<f64>,
+) -> Outcome {
+    match prepare(hub, r, host, tag, value) {
+        Ok(p) => put(gate, r, tag, value, p).unwrap_or_else(|e| e),
+        Err(e) => Outcome::Refused(e),
+    }
+}
+
+/// The audit line, the WRITE and the reads after it.
+fn put(
+    gate: &ArmGate,
+    r: &Range,
+    tag: &str,
+    value: Option<f64>,
+    (rep, mut q, before): Ready,
+) -> Result<Outcome, Outcome> {
+    use Outcome::*;
+    let sent = value.map_or_else(|| before.clone(), |x| as_read(x, &before));
+    let points = [format!("{tag}={sent}")];
+    let req = write_request(&points).map_err(Refused)?;
+    // the audit line comes first: if it cannot be written, nothing is sent (spec 8: every write has a line)
+    let was = value.map_or(String::new(), |_| format!(": was {before}"));
+    gate.audit("studio", rep, &points, &format!("write attempt{was}"))
+        .map_err(|e| Refused(format!("nothing sent, the audit line failed: {e}")))?;
+    let failed = |state, why| Failed {
+        state,
+        sent: sent.clone(),
+        why,
+    };
+    // from here a WRITE leaves the box, and it is sent once
+    let reply = q.call(&req).map_err(|e| failed("no_reply", e))?;
+    update_msg(&reply).map_err(|e| failed("rejected", e))?;
+    let logic = value.and_then(|_| setter(r, rep, tag));
+    let read = match value {
+        Some(_) => read_back(&mut *q, tag, &sent, logic.is_some()),
+        None => read_raw(&mut *q, tag).map(|v| (v, true)),
+    };
+    let (after, shown) = read.map_err(|e| failed("acked", e))?;
+    Ok(Done(Took {
+        before,
+        sent,
+        after,
+        shown,
+        logic,
+    }))
+}
+
+/// `x` in the form that the tag has now: a provider that says `true` gets `true` and not `1`, as from an RTU.
+fn as_read(x: f64, before: &str) -> String {
+    match (x == 0.0 || x == 1.0, before) {
+        (true, "true" | "false") => (x == 1.0).to_string(),
+        _ => x.to_string(),
+    }
+}
+
+/// Read `tag` until it shows `sent` and, with `logic`, for `STAYS` after that. The last value, and whether `sent` was seen.
+fn read_back(
+    q: &mut dyn Requester,
+    tag: &str,
+    sent: &str,
+    logic: bool,
+) -> Result<(String, bool), String> {
+    let start = Instant::now();
+    let stays = if logic { STAYS } else { Duration::ZERO };
+    let mut seen: Option<Instant> = None;
+    loop {
+        let now = read_raw(q, tag)?;
+        let done = match (same(sent, &now), seen) {
+            (true, _) => seen.get_or_insert_with(Instant::now).elapsed() >= stays,
+            (false, Some(_)) => true,
+            (false, None) => start.elapsed() >= SHOWS,
+        };
+        if done {
+            return Ok((now, seen.is_some()));
+        }
+        std::thread::sleep(LOOK);
+    }
+}
+
+/// A device of the provider at `rep` whose logic can write `tag`.
+fn setter(r: &Range, rep: &str, tag: &str) -> Option<String> {
+    let of = |n: &&RNode| {
+        let sets = |c: &NodeConfig| c.control_logic && c.outputs.iter().any(|o| o == tag);
+        n.endpoints.rep.as_deref() == Some(rep) && n.config.as_ref().is_some_and(sets)
+    };
+    r.nodes.iter().find(of).map(|n| n.host.clone())
+}
+
+/// The provider REP, an open connection to it, and the value the tag has now.
+type Ready<'a> = (&'a str, Box<dyn Requester>, String);
 
 /// Every check before a WRITE: the provider REP, an open connection to it, and the number `tag` has now.
 fn prepare<'a>(
@@ -203,8 +320,9 @@ fn prepare<'a>(
     r: &'a Range,
     host: &str,
     tag: &str,
-) -> Result<(&'a str, Box<dyn Requester>, String), String> {
-    let rep = target(r, host, tag)?;
+    value: Option<f64>,
+) -> Result<Ready<'a>, String> {
+    let rep = target(r, host, tag, value)?;
     let served = hub.query_tags(r, rep)?;
     if !served.iter().any(|s| s == tag) {
         return Err(format!("the provider does not serve {tag}"));
@@ -217,23 +335,28 @@ fn prepare<'a>(
     Ok((rep, q, before))
 }
 
-/// The provider REP of `host`, if `tag` is an output of it.
-fn target<'a>(r: &'a Range, host: &str, tag: &str) -> Result<&'a str, String> {
+/// The provider REP of `host`, if `tag` is an output of it that takes `value`.
+fn target<'a>(r: &'a Range, host: &str, tag: &str, value: Option<f64>) -> Result<&'a str, String> {
     let n = (r.nodes.iter().find(|n| n.host == host)).ok_or("the range has no such host")?;
     let rep = (n.endpoints.rep.as_deref()).ok_or("the range names no provider for this host")?;
-    let output = (n.config.as_ref()).is_some_and(|c| c.outputs.iter().any(|o| o == tag));
-    output
-        .then_some(rep)
-        .ok_or_else(|| format!("{tag} is not an output of {host}"))
+    let tags = sendable(r, n);
+    let (spec, _) =
+        (tags.get(tag)).ok_or_else(|| format!("{host} has no output {tag} that takes a write"))?;
+    match value {
+        Some(x) if !x.is_finite() => Err(format!("{x} is not a number that can be sent")),
+        Some(x) => spec
+            .check(tag, crate::model::Value::Analog(x))
+            .map(|()| rep),
+        None => Ok(rep),
+    }
 }
 
-/// True when both texts are the same number (`1` and `1.000000` are).
+/// True when both texts are the same number (`1` and `1.000000` are), to the six decimals that a provider writes.
 pub fn same(before: &str, after: &str) -> bool {
-    let (b, a) = (
-        crate::datagram::value(before),
-        crate::datagram::value(after),
-    );
-    b.is_some() && b == a
+    let of = crate::datagram::value;
+    of(before)
+        .zip(of(after))
+        .is_some_and(|(b, a)| (b - a).abs() <= 1e-6 * b.abs().max(1.0))
 }
 
 /// The value of `tag` as the provider wrote it (`true`, `1.500000`).

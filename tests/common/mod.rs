@@ -30,6 +30,12 @@ pub fn group(addr: &str) -> String {
     }
 }
 
+/// Who contacted the device of `store`: the protocol, the address and how often.
+pub fn met(store: &Store) -> Vec<(&'static str, String, u64)> {
+    let all = store.contacts().into_iter();
+    all.map(|c| (c.via, c.from.to_string(), c.count)).collect()
+}
+
 pub fn kind(t: &str) -> Kind {
     if t == "binary" {
         Kind::Binary

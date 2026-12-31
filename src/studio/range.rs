@@ -94,7 +94,6 @@ pub struct NodeConfig {
     #[serde(skip)]
     pub names: std::collections::HashMap<String, String>,
     /// It has `<logic>` or a `<ladder>` program: it can write provider tags that no operator wrote.
-    #[serde(skip)]
     pub control_logic: bool,
 }
 
@@ -108,6 +107,8 @@ pub struct RNode {
     pub provider: Option<String>,
     pub endpoints: Endpoints,
     pub config: Option<NodeConfig>,
+    /// Nobody has a reason to talk to this host, so each contact is news (`is_decoy`).
+    pub decoy: bool,
     /// The points derived from the scenario and the infrastructure table. They exist before any `config.xml` does.
     pub points: Vec<Point>,
 }
@@ -227,6 +228,8 @@ struct TNode {
     network: Network,
     #[serde(default)]
     injections: Vec<Inject>,
+    #[serde(default)]
+    labels: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -854,8 +857,16 @@ fn node(
             .map(String::from),
         endpoints,
         config,
+        decoy: is_decoy(t, meta),
         points,
     }
+}
+
+/// `labels: {decoy: "true"}` on the topology node, or `decoy: true` in the scenario metadata of the host.
+fn is_decoy(t: &TNode, meta: Option<&BTreeMap<String, serde_json::Value>>) -> bool {
+    let label = t.labels.as_ref().and_then(|l| l.get("decoy"));
+    let mark = label.or_else(|| meta?.get("decoy"));
+    mark.is_some_and(|v| *v == true || *v == "true")
 }
 
 /// The derived points of a field device. A host that cannot be derived gets a warning and no points.
@@ -1220,6 +1231,13 @@ impl Range {
                 })
             })
             .collect()
+    }
+
+    /// The name that the provider has for `tag` of the device `host`, when it is another one.
+    pub(super) fn point_of(&self, host: &str, tag: &str) -> Option<&str> {
+        let n = self.nodes.iter().find(|n| n.host == host)?;
+        let point = n.config.as_ref()?.names.get(tag)?;
+        (point != tag).then_some(point)
     }
 
     /// The full sync diff: the tags of the devices of the first provider against what it serves, then the endpoints of

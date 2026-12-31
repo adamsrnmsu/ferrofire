@@ -23,10 +23,14 @@ function saved(): number {
 
 type Mode = "normal" | "expanded" | "collapsed";
 
-/** The side panel: a handle to resize it, Expand and Collapse. On a phone it is a bottom sheet (see theme.css). */
-export function RangeFrame({ children }: { children: ReactNode }) {
+/** The side panel: a handle to resize it, Expand and Collapse. On a phone it is a bottom sheet (see theme.css). A new `show` number
+ *  opens a collapsed panel. */
+export function RangeFrame({ children, show = 0 }: { children: ReactNode; show?: number }) {
   const [width, setWidth] = useState(saved);
   const [mode, setMode] = useState<Mode>("normal");
+  useEffect(() => {
+    if (show) setMode((m) => (m === "collapsed" ? "normal" : m));
+  }, [show]);
   const drag = useRef<{ x: number; w: number } | undefined>(undefined);
   useEffect(() => void store(() => localStorage.setItem(KEY, String(width))), [width]);
   const key = (e: React.KeyboardEvent) => {

@@ -20,6 +20,8 @@ const KEEP_MS: u64 = 10_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
+    /// Studio sent it to the provider itself. It is in no ledger.
+    Studio,
     /// The gateway has the matching write of an OPC UA client.
     Hmi,
     /// It came in on a control port, of this device or of the gateway.

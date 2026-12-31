@@ -1401,7 +1401,8 @@ enough. Studio itself runs no minimega command.
   read one part of it.
 - A host node has its role, its address and its health: `ok`, `slow`, `down`, `unreachable` or `not_polled`. A field device with no control endpoint is `not_polled`: Studio never asks it. The provider is never `not_polled`. A plain host such as an HMI is not drawn at all (see the hidden count). The health is in words, not
   only in colour. Before Connect the node says `not connected`.
-- The Node tab lists the interfaces, the endpoints and the points of the host.
+- The Node tab lists the tags of the host, its interfaces and its endpoints. The tags that take a value come first, each with
+  what it can take, the value now, a new value and `Send` (see "Send a value"). The other tags are under "Read only tags".
 - An `fd-server` host has points before any `config.xml` exists. Studio derives them from the scenario: the `infrastructure`, and
   the device list under each protocol key. It uses the same device type table and the same address counters as the SCEPTRE
   app. `modbus` and `modbus-serial` share the Modbus counters. The result is in `points` of the node (`name`, `output`, `protocol`, `regtype`, `addr`). A device that Studio cannot
@@ -1413,10 +1414,13 @@ enough. Studio itself runs no minimega command.
 - The Test tab runs a ladder of read-only steps on one host: connect, query, read every tag, ask the device for its status.
   Then it polls each DNP3 and BACnet port as a master, and IEC 104 ports when you tick the box (see "The master poll").
   It writes nothing.
-- The Arm tab arms the same-value test (below) and the config push (see "Push a config"), and shows the audit lines.
-- The write feed lists each write that a field device received, newest first, with the person (`BY=`), the way it came in
-  (`tui`, `control`, `modbus`, `dnp3`, `opcua`), the tag, the value and the state. A column says where the write came from (see "Where a
+- The Arm tab arms Studio, tests the path to the provider without changing anything, and shows the audit lines. Armed, Studio
+  can send a value (Node tab), test the path and push a config (Sync tab, see "Push a config").
+- The write feed lists each write that a field device received and each write that Studio sent, newest first, with the person (`BY=`), the way it came in
+  (`tui`, `control`, `modbus`, `dnp3`, `opcua`, or `provider` for a write from Studio), the tag as the provider calls it, the value and the state. A Modbus or DNP3
+  write has the address of its sender. A column says where the write came from (see "Where a
   write came from"). It also lists the tags that moved after the write.
+  With no write yet, the feed says what makes one, and has a button for the next step: `Connect` or `Send a value`.
   `repeat 3` marks a command that came three times for a value the tag already held. Such a run is one row, with the time of the last one.
 - The impact plot shows the last 120 s of the written tag and the 3 tags that moved most, with a dashed marker at each
   write of those tags. A switch in the plot picks the source. "Since page open" draws the changes the page has seen and
@@ -1425,6 +1429,57 @@ enough. Studio itself runs no minimega command.
   The default is "Since page open". The plot uses the clock of the server, so a browser with a wrong clock still lines up
   the markers. It moves on by itself while nothing changes. The 3 tags are the ones with the biggest change against their
   span. Studio clears the server history when it connects again.
+
+### Send a value
+
+Select a host, then use "Tags you can write" in the Node tab:
+
+1. Choose or type the new value and press `Send`. The line of the tag says what it can take.
+2. If Studio is not armed for this host, the arm dialog opens there. It names the value. Press the red `Arm ... and send`
+   button: Studio arms and sends the value at once.
+3. Read the result under the tags, for example `Sent start = 1: was 0, reads 1 now.`
+
+The value goes straight to the provider, to the endpoint that the field device writes to. It does not go through the field
+device, its protocol or the HMI. So it tests the process and not the way of an operator. To test that way, write on the HMI or
+with `ferrofire opc write`.
+
+- A field device lists the tags of its `<output>`. The provider lists the tags that all its devices write. A gateway sends
+  nothing: it lists each tag that an operator can write, and the RTU that the write ends in, with a button that opens it.
+- The limits come from the model that `model:` names in the scenario (see "Reading a write"). With no model they come from the
+  `min-value` and `max-value` of the register or the point in `config.xml`. When the files give no limit, the line says so and
+  Studio takes any number. The server checks the limits too, and refuses a value outside them.
+- Studio reads the tag after the write, for about two seconds, until it shows the new value. On a device with control logic it
+  looks longer: the logic can put its own value back. Then the answer says so, for example
+  `it read 1, then went back to 0: the logic of rtu-1 sets this tag`. A write from the HMI goes back the same way.
+- Each send is in the audit file twice: the attempt with the old and the new value, and the result.
+
+### Decoys
+
+A decoy is a field device that nobody has a reason to talk to. Mark it in the topology file, or with `decoy: true` in the
+scenario metadata of the host:
+
+```yaml
+nodes:
+  - labels: {decoy: "true"}
+    general: {hostname: rtu-3}
+```
+
+The node then has the word `decoy`. When a host contacts it, the node gets an alert with the address of that host, and the
+same alert stands above the write feed: when, from where, by which protocol, how often, and what it wrote. The Node tab of the decoy has
+the full list. The alert stays until the decoy starts again.
+
+Studio reads this on the control port of the decoy (`contacts` in `STATUS`), so start the decoy with `--control`. An older
+ferrofire on the decoy does not report contacts, and the health text of the host says that.
+
+These are no alert: a host that the range links to the decoy (its provider, and a gateway that polls it), Studio itself, and a
+write that Studio sent. If a port forward or a NAT stands between Studio and the decoy, the test of Studio shows as an unknown address.
+
+Studio does not see everything:
+
+- It sees Modbus, DNP3 and IEC 104 connections. It does not see a ping, an ARP scan, or a try on a port that the decoy does not
+  serve. A packet capture on the decoy finds those.
+- On an OPC UA, IEC 61850, ICCP, SCPI or BACnet server it sees a write, but not a connection that only reads.
+- The device keeps the last 64 addresses.
 
 ### Running config
 
@@ -1564,6 +1619,7 @@ without a control port has no rows in the feed. If the gateway has no control po
 
 | Feed | `source` | Meaning |
 |---|---|---|
+| sent by Studio | `studio` | A person sent it with the Node tab, or tested the path. It went straight to the provider, so no ledger has it. |
 | from the HMI | `hmi` | The gateway has the matching OPC UA write. |
 | no source (red) | `no_source` | Studio has the ledger of the gateway, and there is no such write in it. |
 | changed on the way (orange) | `changed` | The gateway wrote this point at this place in the order, but the RTU got another value. |
@@ -1607,23 +1663,25 @@ Know these limits:
 - A direct write of the value that the HMI writes at the same moment cannot be told from it. One of the two rows is red, but it can be the wrong one.
   The same goes for a value that waits in the gateway, and for the time in which Studio could not read the gateway.
 - The logic of an RTU writes no ledger row, so it is not in the feed.
+- A write that another tool sends straight to the provider, for example `ferrofire probe write`, is in no ledger and not in the feed.
 - The control port has no password and the name in `BY=` is not checked. So "control port" tells the way in, not who it was.
 
 ### Safety rules
 
 1. Studio opens no socket before you press Connect (or start with `--range-connect`). It polls only while a browser page listens to `/api/events`. A test that you or an agent asks for also opens sockets.
 2. Studio opens sockets only to addresses of the range and only to ports that the host serves. At most 16 requests run at once, for the poll and for every route together. Each request times out after 1 second. A master poll is longer: it waits 1 second for each reply and stops after about 5 seconds (a DNP3 poll that the device closed runs once more). It holds one of the 16 places for that time.
-3. No range route writes to a device or a provider, except the same-value test, the config push and its undo. Each of
-   these needs an arm record. Arming lasts at most 15 minutes. It ends at Disarm, at expiry, and when Studio stops. A
+3. No range route writes to a device or a provider, except the send of a value, the same-value test, the config push and its
+   undo. Each of these needs an arm record. Arming lasts at most 15 minutes. It ends at Disarm, at expiry, and when Studio stops. A
    write outside the arm scope gets 403.
-4. The same-value test reads a tag and writes the same value back. The process should not change. It still goes to the real
-   provider, so arm only on a range where that is safe. Studio has no route that sets a new process value. A config push is different: it changes what the device does (see
+4. A send changes the process: arm only on a range where that is safe. Studio sends only to a tag that a field device of the
+   range writes, and only a value inside the limits that the files give (see "Send a value"). A config push changes what the device does (see
    "Push a config").
-   The test proves an ACK: the provider took the write into its queue. It does not prove that the provider applied it,
+   The same-value test ("Test the path") reads a tag and writes the same value back, so the process should not change. It still
+   goes to the real provider. The test proves an ACK: the provider took the write into its queue. It does not prove that the provider applied it,
    because the provider applies its queue at the next tick, after the second read. The answer says `"proves": "ack"`.
-   Studio refuses the test (409) when a device ledger showed a write to the tag in the last 10 seconds, and when another
-   test of the same tag runs. The provider `QUERY` gives names only, so Studio cannot check limits or writability before
-   it sends. The provider refuses a bad write, and Studio shows that refusal.
+   Studio refuses the test (409) when it saw a write to the tag in the last 10 seconds, because the test could put the old value
+   back. It refuses a send and a test (409) while another write of the same tag runs. The provider can still refuse a write,
+   and Studio shows that refusal.
 5. No MCP tool arms or writes. The MCP range tools are read-only.
 6. Arming needs the host list and a read-only check that passes. The dialog runs the check by itself, and the red button names the range and the time. The arm route also needs the range name (`ack`). For a host with a push path, a
    failed `reach` or `control` step shows as a warning and does not stop the arm: a bad config takes a device down, and
@@ -1639,7 +1697,7 @@ All routes use the same guard as the other routes (token, Origin check, JSON con
 
 | Route | Purpose |
 |---|---|
-| `GET /api/range` | the graph of the providers and field devices, the issues and the last health. `hidden` counts the other hosts of the topology, which are not listed. 404 without a range |
+| `GET /api/range` | the graph of the providers and field devices, the issues and the last health. `hidden` counts the other hosts of the topology, which are not listed. `writable` has the tags of each host that take a value, with `yes_no`, `min`, `max` and `from` (`model`, `device` or empty). `routes` has the write tags of each gateway and where they end. 404 without a range |
 | `POST /api/range` | load `{scenario, topology, configs?: {host: xml}, reach?}` as text. 422 with the issues when there are no hosts |
 | `GET /api/range/found` | `{ranges: [{dir, name, hosts, open}], in}`: the ranges Studio can open. `in` is the folder it looked in |
 | `POST /api/range/open` | show the range in `{dir}`, one that `found` lists (404 for any other path). It ends the polling and the arm, and drops the old feed |
@@ -1649,16 +1707,18 @@ All routes use the same guard as the other routes (token, Origin check, JSON con
 | `POST /api/range/{host}/test` | the read-only ladder for one host: `{host, ok, steps}`. With `?poll=true` it adds a `poll` step for each DNP3 and BACnet port, and with `&iec104=true` also for each IEC 104 port (see "The master poll"). `reach` does not connect to IEC 104 or BACnet ports. Every step that has its inputs runs. A step has `status` (`pass`, `fail` or `not_run`), `title`, `endpoint`, `ms`, `summary`, `kind` (why it failed), `items` (`{tag, error}` of the failing tags) and `endpoints` (`{endpoint, status, ms, error}`, for `reach`). `ok` and `detail` stay as before. 409 before Connect |
 | `GET /api/range/arm` | `{armed, hosts, expires_ms, now_ms}`: the arm record and the Studio clock (`expires_ms` and `now_ms` are on the same clock, `expires_ms` is `null` when not armed) |
 | `POST /api/range/arm`, `DELETE /api/range/arm` | arm `{minutes: 1..15, ack: "<range name>", hosts: [..], range_id}`, and disarm. `range_id` is the `id` in the answer of `GET /api/range`: it is new each time Studio loads a range, and an old one gives 409 |
-| `POST /api/range/{host}/test/write` | armed only: the same-value test for `{tag}` |
+| `POST /api/range/{host}/write` | armed only: send `{tag, value}` to the provider of the host. Answers `{host, tag, ok, before, sent, after, said, proves}`. `ok` is false when the tag does not read the new value, and `said` says why. 403 not armed for the host, 409 not connected or another write of the tag runs, 422 a tag or a value that is not allowed, 502 the provider refused it or did not answer |
+| `POST /api/range/{host}/test/write` | armed only: the same-value test for `{tag}`. The same answer |
 | `POST /api/range/{host}/push` | armed only: write the config file of the host to its push path. Body `{sha256}` of the file you saw. Answers `{host, sha256}` (see "Push a config") |
 | `POST /api/range/{host}/push/undo` | armed only: put back the file that the last push replaced. Body `{}`. Answers `{host, sha256}` |
 | `GET /api/range/events?since=N` | the logged events after `N`, the last values and the last event number. Use it after a page reload |
 | `GET /api/range/audit` | the audit lines |
 
-The `range` event of `GET /api/events` has a running number `n`. Its `kind` is `status`, `values`, `write`, `moved` or `missed`. A `missed` event
+The `range` event of `GET /api/events` has a running number `n`. Its `kind` is `status`, `values`, `write`, `moved`, `missed` or `contact`. A `contact` event is a host that
+contacted a decoy: `host`, `from`, `via`, `first_ms`, `t_ms` and `count`. It comes again when the count changes. A `missed` event
 has the `count` of writes that left the ledger of `host` before Studio read them. A
-`write` event has a `source` (see "Where a write came from"). It comes again with the same `seq` when its state or its source changes. Studio
-logs the `status`, `write`, `moved` and `missed` events (the last 500). A `status` event comes when the state of a host changes, or when its detail goes to or from `ok`. A new error text alone (`timed out` after `No route to host`) sends nothing. So the reason on screen is the first error text, and it can be out of date until the host answers `ok` again. It does not log `values`, because they come four times a second.
+`write` event has a `source` (see "Where a write came from"), and `point`, the name of the tag at the provider, when the device has another name for it. It comes again with the same `seq` when its state or its source changes. Studio
+logs the `status`, `write`, `moved`, `missed` and `contact` events (the last 500, and one `contact` for each address and protocol). A `status` event comes when the state of a host changes, or when its detail goes to or from `ok`. A new error text alone (`timed out` after `No route to host`) sends nothing. So the reason on screen is the first error text, and it can be out of date until the host answers `ok` again. It does not log `values`, because they come four times a second.
 
 MCP has four range tools, `range_get`, `range_events`, `range_sync` and `range_test`. All read only.
 `range_events {since?}` returns the same answer as `GET /api/range/events`. For the next call, pass `last` as `since`.

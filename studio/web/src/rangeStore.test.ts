@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Range, RangeEvent } from "./rangeStore";
-import { rangeInitial, rangeReducer, type RangeState } from "./rangeStore";
+import { decoyAlerts, rangeInitial, rangeReducer, sendHost, type RangeState } from "./rangeStore";
 
 const range = { name: "r", nodes: [{ host: "a" }, { host: "b" }], edges: [], issues: [], reach: { control: {}, reach: {} }, health: { a: "ok", b: "unreachable" }, connected: false } as unknown as Range;
 const ev = (e: RangeEvent, n = 1) => ({ type: "event" as const, ev: { ...e, n } });
@@ -30,6 +30,11 @@ describe("rangeReducer", () => {
     expect(s.writes).toHaveLength(2);
     expect(s.writes.find((w) => w.host === "a")!.state).toBe("acked");
     expect(s.writes.find((w) => w.host === "b")!.state).toBe("acked");
+  });
+  it("a write shows the name of the provider, and keeps the name of the device", () => {
+    const s = rangeReducer(loaded, ev(write({ tag: "var_p", point: "p.v" })));
+    expect([s.writes[0]!.tag, s.writes[0]!.own]).toEqual(["p.v", "var_p"]);
+    expect("point" in s.writes[0]!).toBe(false);
   });
   it("write keeps the newest first", () => {
     let s = rangeReducer(loaded, ev(write({ seq: 1 })));
@@ -116,5 +121,41 @@ describe("rangeReducer replay", () => {
   });
   it("connected sets the flag", () => {
     expect(rangeReducer(loaded, { type: "connected", on: true }).connected).toBe(true);
+  });
+});
+
+describe("decoys", () => {
+  const nodes = [
+    { host: "real", role: "fd-server", decoy: false, ifaces: [{ address: "10.0.0.1" }] },
+    { host: "bait", role: "fd-server", decoy: true, ifaces: [{ address: "10.0.0.3" }] },
+  ];
+  const contact = (o: Partial<Extract<RangeEvent, { kind: "contact" }>> = {}): RangeEvent => ({ kind: "contact", host: "bait", from: "10.0.0.9", via: "modbus", first_ms: 1, t_ms: 10, count: 1, ...o });
+  const start = rangeReducer(rangeInitial, { type: "loaded", range: { ...range, nodes } as unknown as Range });
+  const play = (...evs: RangeEvent[]) => evs.reduce((s, e, i) => rangeReducer(s, ev(e, i + 1)), start);
+  it("a contact that comes again takes the place of the one before", () => {
+    const s = play(contact(), contact({ t_ms: 20, count: 2 }), contact({ via: "dnp3" }));
+    expect(s.contacts.map((c) => [c.via, c.count])).toEqual([["dnp3", 1], ["modbus", 2]]);
+    // a replay that is older than the live stream does not bring the old count back
+    const old = rangeReducer(s, { type: "replay", replay: { events: [{ ...contact(), n: 1 }], values: {}, last: 1 } });
+    expect(old.contacts.find((c) => c.via === "modbus")!.count).toBe(2);
+  });
+  it("joins the contacts and the writes of one address on one decoy, newest first", () => {
+    const s = play(contact(), contact({ via: "dnp3", t_ms: 30 }), write({ host: "bait", by: "10.0.0.9", via: "modbus", t_ms: 40 }), contact({ from: "10.0.0.1", t_ms: 50 }));
+    const got = decoyAlerts(s).map((a) => [a.from, a.name, a.t_ms, a.via.length, a.count, a.writes.length]);
+    expect(got).toEqual([["10.0.0.1", "real", 50, 1, 1, 0], ["10.0.0.9", undefined, 40, 2, 2, 1]]);
+  });
+  it("a write of Studio, and anything on a host that is no decoy, is no alert", () => {
+    expect(decoyAlerts(play(write({ host: "bait", source: "studio", by: "studio" }), write({ host: "real", by: "10.0.0.9", seq: 2 })))).toEqual([]);
+  });
+});
+
+describe("sendHost", () => {
+  const takes = { v: { yes_no: true, min: null, max: null, from: "model" } };
+  const at = (writable: object) => ({ writable, nodes: [{ host: "prov", role: "provider" }, { host: "bait", role: "fd-server", decoy: true }, { host: "rtu", role: "fd-server" }, { host: "opc", role: "opc-gateway" }] }) as unknown as Range;
+  it("keeps the host on screen, else takes a real device before the provider and before a decoy", () => {
+    const all = at({ prov: takes, bait: takes, rtu: takes, opc: {} });
+    expect([sendHost(all), sendHost(all, "prov"), sendHost(all, "opc")]).toEqual(["rtu", "prov", "rtu"]);
+    expect(sendHost(at({ prov: takes, bait: takes, rtu: {} }))).toBe("prov");
+    expect(sendHost(at({}))).toBeUndefined();
   });
 });

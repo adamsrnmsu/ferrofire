@@ -38,11 +38,13 @@ interface Props {
   onCancel(): void;
   /** hosts with a push path */
   push?: string[];
+  /** the value that goes out once `host` is armed */
+  then?: { host: string; tag: string; value: number };
   check?(hosts: string[], push: string[]): Promise<string[] | void>;
 }
 
-/** Arm range writes (same-value test, config push): warning, scope, a read-only check, and a button that names the range and the time. */
-export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, push = [], check = checkHosts }: Props) {
+/** Arm range writes (a value for a tag, the test of the path, the config push): warning, scope, a read-only check, and a button that names the range and the time. */
+export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, push = [], then, check = checkHosts }: Props) {
   const [scope, setScope] = useState(initial);
   const [minutes, setMinutes] = useState("5");
   const [round, setRound] = useState(0);
@@ -60,6 +62,8 @@ export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, push = 
   });
   const key = scope.join(",");
   const m = Number(minutes);
+  // without its host in the scope the value cannot go
+  const sends = then && scope.includes(then.host) ? then : undefined;
   const ready = checked === key && scope.length > 0 && minutes !== "" && Number.isInteger(m) && m >= 1 && m <= 15;
   // the check only reads, so it runs by itself: at the start, for each new choice of hosts, and on Check again
   useEffect(() => {
@@ -78,9 +82,18 @@ export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, push = 
     <Modal label="Arm range writes" onClose={onCancel} outside={false}>
       <div ref={box} tabIndex={-1} onKeyDown={trap}>
         <h2>Arm range writes</h2>
+        {sends && (
+          <p>
+            To send{" "}
+            <b className="mono">
+              {sends.tag} = {sends.value}
+            </b>
+            , arm {sends.host} first. Studio sends it as soon as it is armed.
+          </p>
+        )}
         <p className="err">
-          Armed, Studio can write to the hosts you pick in two ways. It can send the same value that a tag has now back to that tag: the process
-          should not change, but it still goes to the real provider. On a host with a push path it can also push the config file and undo that
+          Armed, Studio can write to the hosts you pick, and each write goes to the real range. It can send a value that you type for a tag, and
+          it can test the path with the value that the tag has now. On a host with a push path it can also push the config file and undo that
           push: the device then restarts with other settings. Arming lasts at most 15 minutes and every step goes in the audit file.
         </p>
         <fieldset>
@@ -128,7 +141,7 @@ export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, push = 
             Cancel
           </button>
           <button className="btn red" disabled={!ready} onClick={() => onArm(m, scope, range).catch((e) => setErr(say(e)))}>
-            Arm {range} for {minutes || "?"} min
+            Arm {range} for {minutes || "?"} min{sends && " and send"}
           </button>
         </div>
       </div>

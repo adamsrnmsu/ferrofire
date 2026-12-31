@@ -451,6 +451,8 @@ aside.insp > input.in { text-align: left; width: 100%; box-sizing: border-box; m
 .tabs { display: flex; gap: 4px; margin-bottom: 10px; }
 .tabs .btn[aria-selected="true"] { background: #2563eb; border-color: #2563eb; color: #fff; }
 aside.insp section h3 { text-transform: uppercase; }
+.hnode.alarm { border-color: var(--errbd); box-shadow: 0 0 0 1.5px var(--errbd); }
+.halert { margin: 5px -6px 0; padding: 2px 6px; border-radius: 4px; background: var(--errbg); color: var(--errtx); font-size: 11px; font-weight: 600; }
 .hnode .writing { font-weight: 600; color: light-dark(#1d4ed8, #93c5fd); }
 @media (prefers-reduced-motion: no-preference) { .hnode.pulse { animation: wpulse 1s ease-in-out infinite; } }
 @keyframes wpulse { 50% { box-shadow: 0 0 0 4px #2563eb55; } }
@@ -459,6 +461,11 @@ aside.insp section h3 { text-transform: uppercase; }
 @keyframes wdash { to { stroke-dashoffset: -10; } }
 .wfeed h2, .simin h2 { margin: 0 0 4px; font-size: 13px; }
 .wfeed { max-height: min(260px, 28vh); overflow: auto; padding: 4px 12px; border-top: 1px solid var(--border2); }
+.wfeed .decoys, #rpanel .alerts { margin: 4px 0; padding: 4px 8px; border: 1px solid var(--errbd); border-radius: 6px; background: var(--errbg); color: var(--errtx); font-size: 12px; }
+.wfeed .decoys .btn { padding: 0 6px; }
+.alerts { list-style: none; }
+.wfeed .none { font-size: 12px; }
+.wfeed .none p { margin: 4px 0; }
 .wfeed ul { list-style: none; margin: 0; padding: 0; }
 .wfeed li { padding: 3px 0; font-size: 12px; }
 .wfeed li.picked { background: var(--node); }
@@ -499,6 +506,17 @@ aside.insp.rpanel.collapsed .btn { writing-mode: vertical-rl; padding: 10px 6px;
   .wfeed { max-height: 18vh; }
   .rhandle { display: none; }
 }
+
+aside.insp.rpanel th { text-align: left; }
+aside.insp.rpanel th:last-child { text-align: right; }
+/* the tags of a host that take a value */
+.sends .send { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 0; border-top: 1px solid var(--border2); }
+.sends .what { flex: 1 1 100%; }
+.sends .now { margin-right: auto; font-size: 12px; }
+.sends .in { width: 9em; }
+.sends .said:empty { display: none; }
+.sends .said { font-weight: 600; }
+.sends .said.bad { color: var(--errtx); }
 
 /* cards shared by the Sync and Test tabs */
 .card { border: 1px solid var(--border2); border-radius: 8px; padding: 10px 12px; margin: 10px 0; background: var(--chip); }

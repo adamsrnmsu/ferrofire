@@ -265,7 +265,7 @@ export async function openRange(page) {
   await page.reload();
   await expect(diagramSelect(page)).toBeVisible();
   await page.getByRole("button", { name: "Range", exact: true }).click();
-  await page.getByRole("button", { name: "Connect" }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).first().click();
   const fd = page.locator('.react-flow__node[data-id="e2e-fd"]');
   await expect(fd).toContainText("ok");
   await fd.click();

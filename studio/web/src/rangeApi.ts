@@ -12,6 +12,8 @@ export interface RNodeConfig {
   input_endpoint: string | null;
   output_endpoint: string | null;
   comms: [string, string][];
+  /** it has logic of its own, which can set its outputs back */
+  control_logic: boolean;
 }
 export interface RNode {
   host: string;
@@ -21,7 +23,11 @@ export interface RNode {
   provider: string | null;
   endpoints: REndpoints;
   config: RNodeConfig | null;
+  /** nobody has a reason to talk to this host: each contact is an alert */
+  decoy: boolean;
 }
+/** What a tag takes. A limit that nobody gives is null; `from`: the `model` of the provider, the points of the `device`, or empty. */
+export interface Takes { yes_no: boolean; min: number | null; max: number | null; from: "model" | "device" | "" }
 export interface REdge { from: string; to: string; kind: "provider" | "connected" }
 /** `GET /api/range`: the graph, its issues, and the health of each host. */
 export interface Range {
@@ -38,6 +44,10 @@ export interface Range {
   hidden: number;
   /** hosts `range.yaml` names a push path for */
   push_hosts: string[];
+  /** by host: the provider tags that take a value from Studio */
+  writable: Record<string, Record<string, Takes>>;
+  /** where a write to a tag of a gateway ends: the provider tag `to`, written by `host` */
+  routes: { gateway: string; tag: string; host: string; to: string }[];
 }
 /** `GET /api/range/found`: the ranges Studio can open. `in` is the folder it looked in. */
 export interface FoundRanges { ranges: { dir: string; name: string; hosts: number; open: boolean }[]; in: string }
@@ -81,22 +91,25 @@ export interface TestStep {
   detail: string;
 }
 export interface TestResult { host: string; ok: boolean; steps: TestStep[] }
-/** Where a write in the ledger of a device came from. */
-export type Source = "hmi" | "control" | "unknown" | "changed" | "no_source";
+/** Where a write came from. `studio`: Studio sent it to the provider, and no ledger has it. */
+export type Source = "studio" | "hmi" | "control" | "unknown" | "changed" | "no_source";
 /** An event of the `range` SSE stream. `n` numbers the logged ones (0 for a resync after a lag). */
 export type RangeEvent =
   | { kind: "status"; host: string; state: Health; detail: string }
   /** `count` writes left the ledger of `host` before Studio read them */
   | { kind: "missed"; host: string; count: number }
   | { kind: "values"; values: Record<string, number> }
-  | { kind: "write"; seq: number; t_ms: number; host: string; by: string; via: string; tag: string; value: unknown; state: string; source: Source; reason?: string; /** a command that repeats the value the tag held: the `seq` of the first one of the run, and how many */ first?: number; count?: number }
+  | { kind: "write"; seq: number; t_ms: number; host: string; by: string; via: string; tag: string; /** the name that the provider has for `tag`, when it is another one */ point?: string; value: unknown; state: string; source: Source; reason?: string; /** a command that repeats the value the tag held: the `seq` of the first one of the run, and how many */ first?: number; count?: number }
   | { kind: "moved"; write_seq: number; host: string; tag: string; before: number; after: number; dt_ms: number; rel: number; by_time?: boolean }
+  /** `from` has no business with the decoy `host`, and contacted it `count` times by the protocol `via` */
+  | { kind: "contact"; host: string; from: string; via: string; first_ms: number; t_ms: number; count: number }
   | { kind: "resync" }
   /** not from the server: the browser lost the stream, and the view is stale until the next resync */
   | { kind: "lost" };
 export type Stamped = RangeEvent & { n: number };
 export interface AuditLine { t_ms: number; line: string }
-export interface SameValue { host: string; tag: string; ok: boolean; before: string; after: string; /** the provider acked the write; the server does not prove it was applied */ proves: "ack" }
+/** The answer to a write that the provider took. */
+export interface Written { host: string; tag: string; ok: boolean; before: string; after: string; /** the provider acked the write; the server does not prove it was applied */ proves: "ack"; sent: string; /** what the tag did, in words */ said: string }
 /** The server's last 120 s: each tag's changes as [unix ms, value], and the server clock. */
 export interface History { series: Record<string, [number, number][]>; now_ms: number }
 export interface Replay { events: Stamped[]; values: Record<string, number>; last: number }
@@ -126,7 +139,9 @@ export const rangeApi = {
   /** write the host's config file to its push path; `sha256` is the file the person saw */
   push: (host: string, sha256: string) => api<{ host: string; sha256: string }>("POST", `/api/range/${enc(host)}/push`, { sha256 }),
   undoPush: (host: string) => api<{ host: string; sha256: string }>("POST", `/api/range/${enc(host)}/push/undo`, {}),
-  testWrite: (host: string, tag: string) => api<SameValue>("POST", `/api/range/${enc(host)}/test/write`, { tag }),
+  /** send a value for `tag` to the provider of `host`; 1 and 0 for yes and no */
+  send: (host: string, tag: string, value: number) => api<Written>("POST", `/api/range/${enc(host)}/write`, { tag, value }),
+  testWrite: (host: string, tag: string) => api<Written>("POST", `/api/range/${enc(host)}/test/write`, { tag }),
   /** `poll` also reads each DNP3 and BACnet port as a master (`iec104`: IEC 104 ports too): a person's click only */
   test: (host: string, poll = false, iec104 = false) => api<TestResult>("POST", `/api/range/${enc(host)}/test${poll ? `?poll=true${iec104 ? "&iec104=true" : ""}` : ""}`),
 };

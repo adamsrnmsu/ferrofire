@@ -1,11 +1,11 @@
 //! The range routes (`/api/range`), the shared report that the CLI and MCP use, and the in-memory range.
 //! Apart from the hub, only `provider_query` opens a socket here (`studio range check --server`). The routes that write
-//! (the same-value test, the config push and its undo) need an arm record.
+//! (a value for a tag, the same-value test, the config push and its undo) need an arm record.
 
 use super::http::{blocking, body, refuse, ApiErr, AppState, Res};
 use super::range::{self, Issue, Item, NodeConfig, Query, RNode, Range, Reach};
-use super::range_arm::{round_trip, same, ArmGate, Armed, Claim, Outcome};
-use super::range_live::{provider_of, RangeHub, IN_FLIGHT};
+use super::range_arm::{send, ArmGate, Armed, Claim, Outcome};
+use super::range_live::{provider_of, RangeHub, Sent, IN_FLIGHT};
 use super::range_push::{self, Target, Undos};
 use super::range_test::{ladder, Poll};
 use super::range_values;
@@ -169,8 +169,27 @@ fn view(r: &Range, hub: &RangeHub) -> Value {
         .collect::<BTreeMap<_, _>>());
     v["hidden"] = json!(other.len());
     v["push_hosts"] = json!(r.push.keys().collect::<Vec<_>>());
+    v["writable"] = json!(shown
+        .iter()
+        .map(|n| (&n.host, range_values::sendable(r, n)))
+        .map(|(h, t)| (h, t.into_iter().map(takes).collect::<BTreeMap<_, _>>()))
+        .collect::<BTreeMap<_, _>>());
+    v["routes"] = json!(r.routes.iter().map(|w| route(r, w)).collect::<Vec<_>>());
     v["connected"] = json!(hub.connected());
     v
+}
+
+/// A tag that takes a value, for the browser. A limit that nobody gives is null.
+fn takes((tag, (spec, from)): (String, range_values::Takes)) -> (String, Value) {
+    let yes_no = spec.kind == crate::model::Kind::Binary;
+    let v = json!({ "yes_no": yes_no, "min": spec.min, "max": spec.max, "from": from });
+    (tag, v)
+}
+
+/// The RTU and the provider tag that a write to a gateway tag ends up in.
+fn route(r: &Range, w: &range::Route) -> Value {
+    let tag = r.point_of(&w.rtu, &w.point).unwrap_or(&w.point);
+    json!({ "gateway": w.gateway, "tag": w.tag, "host": w.rtu, "to": tag })
 }
 
 /// What `studio range check`, the `range_sync` MCP tool and the sync route say: the issues of the ingest, the drift items
@@ -271,6 +290,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/range/arm", get(arm_status).post(arm).delete(disarm))
         .route("/api/range/audit", get(audit))
         .route("/api/range/{host}/test/write", post(test_write))
+        .route("/api/range/{host}/write", post(write_value))
         .route("/api/range/{host}/push", post(push_config))
         .route("/api/range/{host}/push/undo", post(undo_config))
 }
@@ -583,7 +603,7 @@ struct ArmReq {
     hosts: Vec<String>,
 }
 
-/// Arm the same-value test for at most 15 minutes, for the named hosts. 422 says why not, 409 that another range is open now.
+/// Arm the writes of Studio for at most 15 minutes, for the named hosts. 422 says why not, 409 that another range is open now.
 async fn arm(State(st): State<AppState>, b: Bytes) -> Res {
     let a: ArmReq = body(&b)?;
     let armed = st.range.arm_as(&a)?;
@@ -620,51 +640,101 @@ struct WriteReq {
     tag: String,
 }
 
-/// The same-value round trip, the only write Studio sends to a provider: READ v0, WRITE tag=v0, READ again. It needs an arm record
-/// that names the host (403 otherwise), and it goes only to the provider of the range. Every answer has an audit line.
-/// `ok` says the provider acked the write and the value reads the same. An ack means queued: the answer has `proves: "ack"`,
-/// because the provider applies the queue at its next tick, so the second read cannot show an applied write.
-async fn test_write(State(st): State<AppState>, UrlPath(host): UrlPath<String>, b: Bytes) -> Res {
-    let r = st.range.get().ok_or_else(no_range)?;
+#[derive(Deserialize)]
+struct ValueReq {
+    tag: String,
+    /// 1 and 0 for yes and no
+    value: f64,
+}
+
+/// The same-value round trip: READ v0, WRITE tag=v0, READ again.
+async fn test_write(st: State<AppState>, UrlPath(host): UrlPath<String>, b: Bytes) -> Res {
     let w: WriteReq = body(&b)?;
-    let (hub, gate) = (&st.range.hub, &st.range.arm);
-    check_write_gate(&st, &host, &w.tag)?;
-    let claim = claim_tag(&st, &w.tag)?;
-    let (h, rr, ho, tag) = (hub.clone(), r.clone(), host.clone(), w.tag.clone());
-    let g = st.range.arm.clone();
-    // The claim moves into the blocking task: a client that leaves does not free the tag while the test still runs.
+    write_tag(st, host, w.tag, None).await
+}
+
+/// Send the value that a person typed for one tag: READ, WRITE, and READ until it shows.
+async fn write_value(st: State<AppState>, UrlPath(host): UrlPath<String>, b: Bytes) -> Res {
+    let w: ValueReq = body(&b)?;
+    write_tag(st, host, w.tag, Some(w.value)).await
+}
+
+/// The two writes that Studio sends to a provider. They need an arm record that names the host (403 otherwise), and go only to the
+/// provider of the host. Every answer has an audit line, and every write that left the box is in the feed.
+/// `ok` says the provider acked the write and the tag reads what was sent. An ack means queued: the provider applies the queue at
+/// its next tick, so the read after a same-value write proves no more than the ack. `proves` says so.
+async fn write_tag(
+    State(st): State<AppState>,
+    host: String,
+    tag: String,
+    value: Option<f64>,
+) -> Res {
+    let r = st.range.get().ok_or_else(no_range)?;
+    check_write_gate(&st, &host, &tag)?;
+    let claim = claim_tag(&st, &tag, value.is_some())?;
+    let (hub, gate) = (st.range.hub.clone(), st.range.arm.clone());
+    // All of it is in the blocking task: a client that leaves does not free the tag while the write still runs, and the
+    // audit line and the row in the feed come all the same.
     let out = blocking(move || {
         let _claim = claim;
-        round_trip(&h, &g, &rr, &ho, &tag)
+        let (at_ms, chosen) = (hub.now_ms(), value.is_some());
+        let out = send(&hub, &gate, &r, (&host, &tag), value);
+        let mut nodes = r.nodes.iter();
+        let server = nodes
+            .find(|n| n.host == host)
+            .and_then(|n| n.endpoints.rep.as_deref());
+        let (points, result) = audit_of(&out, &tag, value);
+        let _ = gate.audit("studio", server.unwrap_or(""), &points, &result);
+        if let Some((value, state, reason)) = fed(&out) {
+            let (host, tag) = (host.as_str(), tag.as_str());
+            let sent = Sent {
+                host,
+                tag,
+                value,
+                state,
+                reason,
+                at_ms,
+            };
+            hub.wrote(&r, sent, chosen);
+        }
+        (host, tag, out)
     })
     .await?;
-    let server = provider_of(&r).map_or("", |p| p.1);
-    let (points, result) = audit_of(&out, &w.tag);
-    let _ = gate.audit("studio", server, &points, &result);
     match out {
-        Outcome::Refused(e) => Err(refuse(StatusCode::UNPROCESSABLE_ENTITY, &e)),
-        Outcome::Failed(e) => Err(refuse(StatusCode::BAD_GATEWAY, &e)),
-        Outcome::Done { before, after } => Ok(Json(
-            json!({ "host": host, "tag": w.tag, "ok": same(&before, &after), "before": before, "after": after, "proves": "ack" }),
-        )),
+        (_, _, Outcome::Refused(e)) => Err(refuse(StatusCode::UNPROCESSABLE_ENTITY, &e)),
+        (_, _, Outcome::Failed { why, .. }) => Err(refuse(StatusCode::BAD_GATEWAY, &why)),
+        (host, tag, Outcome::Done(t)) => Ok(Json(json!({
+            "host": host, "tag": tag, "ok": t.ok(), "before": t.before, "sent": t.sent, "after": t.after,
+            "said": t.said(), "proves": "ack",
+        }))),
     }
 }
 
-/// Claim `tag` for this test. 409, with an audit line, when a device ledger showed a write to it a moment ago (a person
-/// at a terminal may have set a new value, and the test would write the old one back), or when another test of it runs.
-fn claim_tag(st: &AppState, tag: &str) -> Result<Claim, ApiErr> {
+/// The value, the state and the text of a write for the feed. `None` when nothing was sent.
+fn fed(out: &Outcome) -> Option<(f64, &'static str, String)> {
+    let (sent, state, text) = match out {
+        Outcome::Refused(_) => return None,
+        Outcome::Failed { state, sent, why } => (sent, *state, why.clone()),
+        Outcome::Done(t) => (&t.sent, "acked", t.said()),
+    };
+    Some((crate::datagram::value(sent)?, state, text))
+}
+
+/// Claim `tag` for this write. 409, with an audit line, when another write of it runs. A same-value test (not `chosen`) also waits when a
+/// write to the tag was seen a moment ago: a person at a terminal may have set a new value, and the test would write the old one back.
+fn claim_tag(st: &AppState, tag: &str, chosen: bool) -> Result<Claim, ApiErr> {
     let (hub, gate) = (&st.range.hub, &st.range.arm);
     let deny = |why: &str| {
         let _ = gate.audit("studio", "", &[tag.to_string()], &format!("refused: {why}"));
         refuse(StatusCode::CONFLICT, why)
     };
-    if hub.written_recently(tag, hub.now_ms()) {
+    if !chosen && hub.written_recently(tag, hub.now_ms()) {
         return Err(deny(
             "the tag was written a moment ago (last 10 s): wait, then test again",
         ));
     }
     gate.claim(tag)
-        .ok_or_else(|| deny("another test of this tag is running"))
+        .ok_or_else(|| deny("another write of this tag is running"))
 }
 
 /// Refuse (403, with an audit line) unless Studio is armed for `host`; 409 before Connect.
@@ -739,16 +809,20 @@ fn check_push_gate(st: &AppState, r: &Range, host: &str) -> Result<(), ApiErr> {
     })
 }
 
-/// The audit points and result text of one round trip.
-fn audit_of(out: &Outcome, tag: &str) -> (Vec<String>, String) {
-    let point = |v: &str| vec![format!("{tag}={v}")];
-    match out {
-        Outcome::Refused(e) => (vec![tag.to_string()], format!("refused: {e}")),
-        Outcome::Failed(e) => (vec![tag.to_string()], format!("failed: {e}")),
-        Outcome::Done { before, after } if same(before, after) => (point(before), "ok".to_string()),
-        Outcome::Done { before, after } => (
-            point(before),
-            format!("mismatch: read {before}, then {after}"),
-        ),
+/// The audit points and result text of one write.
+fn audit_of(out: &Outcome, tag: &str, value: Option<f64>) -> (Vec<String>, String) {
+    let asked = value.map_or(tag.to_string(), |x| format!("{tag}={x}"));
+    match (out, value) {
+        (Outcome::Refused(e), _) => (vec![asked], format!("refused: {e}")),
+        (Outcome::Failed { why, .. }, _) => (vec![asked], format!("failed: {why}")),
+        (Outcome::Done(t), v) => {
+            let result = match (t.ok(), v) {
+                (true, None) => "ok".to_string(),
+                (false, None) => format!("mismatch: read {}, then {}", t.before, t.after),
+                (true, Some(_)) => format!("ok: {}", t.said()),
+                (false, Some(_)) => format!("not kept: was {}, {}", t.before, t.said()),
+            };
+            (vec![format!("{tag}={}", t.sent)], result)
+        }
     }
 }

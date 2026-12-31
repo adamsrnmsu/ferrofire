@@ -295,10 +295,15 @@ impl Module for Outstation {
 async fn accept(listener: tokio::net::TcpListener, ctx: Ctx) {
     let busy = Arc::new(AtomicBool::new(false));
     let on_conn = |stream: tokio::net::TcpStream| {
+        let store = ctx.store.met_tcp("dnp3", &stream);
         if busy.swap(true, Ordering::SeqCst) {
             return; // ServerAcceptMode::CloseNew: a second master is closed, the first is served on
         }
-        let (ctx, free) = (ctx.clone(), Release(busy.clone()));
+        let free = Release(busy.clone());
+        let ctx = Ctx {
+            store,
+            ..ctx.clone()
+        };
         tokio::spawn(async move {
             serve(net::Conn::Tcp(stream), ctx).await;
             drop(free);
@@ -322,7 +327,8 @@ async fn udp(sock: tokio::net::UdpSocket, ctx: Ctx) {
             _ = tick.tick() => { conn.tick(&mut lock(&ctx.dev), start.elapsed()); continue }
             r = sock.recv_from(&mut buf) => match r { Ok(r) => r, Err(_) => continue },
         };
-        let mut sink = Commands::new(&ctx.store, &ctx.log);
+        let store = ctx.store.met("dnp3", from.ip());
+        let mut sink = Commands::new(&store, &ctx.log);
         let reply = conn.feed(&mut lock(&ctx.dev), &mut sink, &buf[..n], start.elapsed());
         match reply {
             Err(Close(why)) => {

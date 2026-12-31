@@ -6,13 +6,14 @@
 mod rewind;
 pub use rewind::Memory;
 
-use super::ledger::{Entry, Ledger, State, LOCAL};
+use super::ledger::{Contact, Contacts, Entry, Ledger, State, LOCAL};
 use crate::hint::lock;
 use crate::model::{Kind, Value};
 use crate::rewind::PlantTime;
 use foldhash::fast::RandomState;
 use std::collections::{BTreeMap, HashMap as StdMap};
 use std::future::Future;
+use std::net::IpAddr;
 use std::pin::Pin;
 
 /// A map with a fast hasher; the keys are our own point names, so the default flood guard is not needed.
@@ -68,6 +69,7 @@ struct Inner {
     asked: HashMap<String, Asked>,
     dropped: u64,
     ledger: Ledger,
+    contacts: Contacts,
     /// Scan cycles finished, and whether the last one saw every provider answer (or had nothing to send).
     cycles: u64,
     provider_ok: bool,
@@ -115,9 +117,9 @@ pub struct Layout {
     pub internal: Vec<(String, Value)>,
 }
 
-/// Shared handle; clone it into every task.
+/// Shared handle; clone it into every task. One that `met` gave knows the host it writes for.
 #[derive(Clone)]
-pub struct Store(Arc<Mutex<Inner>>);
+pub struct Store(Arc<Mutex<Inner>>, Option<IpAddr>);
 
 /// What a tag of `kind` holds before anything set it.
 pub fn zero(kind: Kind) -> Value {
@@ -165,7 +167,7 @@ impl Store {
             s.order.push(tag.clone());
             s.internal.insert(tag, v);
         }
-        Store(Arc::new(Mutex::new(s)))
+        Store(Arc::new(Mutex::new(s)), None)
     }
 
     pub fn get(&self, tag: &str) -> Option<Value> {
@@ -238,6 +240,27 @@ impl Store {
         self.put(tag, v, Some((by, via)), true)
     }
 
+    /// A client on `from` reached the `via` server: remember it. What it writes through the returned handle is in the ledger under
+    /// its address, because Modbus and DNP3 carry no name.
+    pub fn met(&self, via: &'static str, from: IpAddr) -> Store {
+        let from = from.to_canonical();
+        lock(&self.0).contacts.met(via, from);
+        Store(self.0.clone(), Some(from))
+    }
+
+    /// `met` for the other side of `s`. A client that is gone already has no address, and nothing to say.
+    pub fn met_tcp(&self, via: &'static str, s: &tokio::net::TcpStream) -> Store {
+        match s.peer_addr() {
+            Ok(a) => self.met(via, a.ip()),
+            Err(_) => self.clone(),
+        }
+    }
+
+    /// The hosts that contacted the protocol servers, the last one last.
+    pub fn contacts(&self) -> Vec<Contact> {
+        lock(&self.0).contacts.all().to_vec()
+    }
+
     pub fn add_reopen(&self, name: String, reopen: Reopen) {
         lock(&self.0).reopen.push((name, reopen));
     }
@@ -261,6 +284,8 @@ impl Store {
         who: Option<(&str, &'static str)>,
         asked: bool,
     ) -> Result<(), WriteError> {
+        let from = self.1.map(|a| a.to_string());
+        let who = who.map(|(by, via)| (from.as_deref().unwrap_or(by), via));
         let mut s = lock(&self.0);
         let cur = s.get(tag).ok_or(WriteError::UnknownTag)?;
         if kind_of(cur) != kind_of(v) {

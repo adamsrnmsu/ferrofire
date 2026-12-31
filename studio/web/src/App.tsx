@@ -19,7 +19,7 @@ import { disarmRun, issuesOf, startRun, stopRun } from "./live";
 import { Palette } from "./Palette";
 import { RangePanel } from "./RangePanel";
 import { RangeView } from "./RangeView";
-import { driftCounts, useArm, useRange, useSync, type WriteRow } from "./rangeStore";
+import { decoyAlerts, driftCounts, sendHost, useArm, useRange, useSync, type WriteRow } from "./rangeStore";
 import { ImpactPlot } from "./ImpactPlot";
 import { WriteFeed } from "./WriteFeed";
 import { TimeBar } from "./TimeBar";
@@ -79,6 +79,7 @@ export function App() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const sync = useSync(range.range, range.connected);
   const drift = useMemo(() => driftCounts(sync.report), [sync.report]);
+  const alerts = useMemo(() => decoyAlerts(range), [range.range, range.contacts, range.writes]); // eslint-disable-line react-hooks/exhaustive-deps
   // a block id means nothing in another diagram, and the simulate drawer belongs to one
   useEffect(() => {
     setSelected(undefined);
@@ -86,6 +87,13 @@ export function App() {
     setSim(false);
   }, [state.open?.name]);
   const toast = (text: string) => dispatch({ type: "toast", text });
+  const connectRange = (on: boolean) => void setConnected(on).catch((e) => toast(say(e)));
+  // from the empty write feed to a tag that takes a value
+  const [sendAsk, setSendAsk] = useState(0);
+  const startSend = () => {
+    setRangeHost(range.range ? sendHost(range.range, rangeHost) : undefined);
+    setSendAsk((n) => n + 1);
+  };
   // double-click, Enter on a node: select just that block and land on its parameters
   const [editRequest, setEditRequest] = useState(0);
   const editSeen = useRef(0);
@@ -381,7 +389,7 @@ export function App() {
         <div className="center">
           <div className="canvas" aria-label={rangeMode ? "Range" : undefined}>
             {rangeMode ? (
-              <RangeView state={range} theme={state.theme} selected={rangeHost} onSelect={setRangeHost} onConnect={(on) => void setConnected(on).catch((e) => toast(say(e)))} drift={drift} arm={arm} onOpen={pickRange} />
+              <RangeView state={range} theme={state.theme} selected={rangeHost} onSelect={setRangeHost} onConnect={connectRange} drift={drift} arm={arm} alerts={alerts} onOpen={pickRange} />
             ) : state.open?.model !== undefined ? (
               <pre className="sub" aria-label="Model text">
                 {state.open.model}
@@ -394,7 +402,18 @@ export function App() {
           </div>
           {rangeMode && range.range && (
             <>
-              <WriteFeed writes={range.writes} missed={range.missed} focused={focusedWrite} onFocus={(w) => (setFocusedWrite(w), setRangeHost(w.host))} />
+              <WriteFeed
+                writes={range.writes}
+                missed={range.missed}
+                alerts={alerts}
+                connected={range.connected}
+                blind={range.range.nodes.filter((n) => n.role.startsWith("fd-") && !n.endpoints.control).map((n) => n.host)}
+                onConnect={() => connectRange(true)}
+                onSend={sendHost(range.range) ? startSend : undefined}
+                onPick={setRangeHost}
+                focused={focusedWrite}
+                onFocus={(w) => (setFocusedWrite(w), setRangeHost(w.host))}
+              />
               <ImpactPlot writes={range.writes} trace={range.trace} row={focusedWrite && range.writes.find((w) => w.host === focusedWrite.host && w.seq === focusedWrite.seq)} />
             </>
           )}
@@ -407,7 +426,7 @@ export function App() {
           {!rangeMode && state.open && (state.run || (!sim && state.plot.name === state.open.name && state.plot.hist.length > 0)) && <LivePlots key={state.open.name} />}
           {canvas && !state.run && sim && <RunPanel key={state.open!.name} onClose={() => setSim(false)} />}
         </div>
-        {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} /> : analyze && state.run ? <AnalyzePanel key={state.run.name} name={state.run.name} onClose={() => setAnalyze(false)} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : <aside />}
+        {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} onConnect={connectRange} onSelect={setRangeHost} send={sendAsk} /> : analyze && state.run ? <AnalyzePanel key={state.run.name} name={state.run.name} onClose={() => setAnalyze(false)} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : <aside />}
       </main>
       {asking && hwShown && <HardwareAsk name={state.open!.name} onChange={setHardware} onClose={() => setAsking(false)} />}
       {coords && canvas && <GeographicDialog picked={picked} onClose={() => setCoords(false)} />}

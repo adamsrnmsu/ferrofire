@@ -181,6 +181,7 @@ async fn startdt_gi_command_over_tcp() {
         heads(&m.asdus(ms(500)).await),
         [(100, 7), (1, 20), (13, 20), (100, 10)]
     );
+    assert_eq!(common::met(&d.store), [("iec104", "127.0.0.1".into(), 1)]);
     m.i(&[45, 1, 6, 0, 1, 0, 0, 0, 0, 1]).await;
     assert_eq!(
         m.asdus(ms(500)).await,

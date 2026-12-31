@@ -494,3 +494,68 @@ fn a_modbus_host_with_no_config_is_named() {
         "info rtu-1: no config.xml that Studio can read: the Modbus registers are not checked";
     assert_eq!(lines(&d, false), [DEVICE_LOGIC, want]);
 }
+
+/// The limits come from the model of the provider, which refuses the rest. Without it, the registers of the device say what an
+/// operator could send, and an on/off point that writes the tag takes 0 and 1 only.
+#[test]
+fn a_tag_takes_what_the_model_says_and_without_it_what_the_points_carry() {
+    use ferrofire::model::Kind;
+    use ferrofire::studio::range_values::{sendable, Takes};
+    let takes = |name: &str, edits: &[(&str, &str, &str)], host: &str| {
+        let d = waterway(name, "modbus", edits);
+        let r = load(&d);
+        std::fs::remove_dir_all(&d).ok();
+        let n = r.nodes.iter().find(|n| n.host == host).unwrap();
+        let got = |(t, (s, from)): (String, Takes)| (t, s.kind, s.min, s.max, from);
+        sendable(&r, n).into_iter().map(got).collect::<Vec<_>>()
+    };
+    let no_model = (
+        "waterway-scenario.yaml",
+        "        model: /phenix/topologies/waterway-arm64/injects/waterway.yaml\n",
+        "",
+    );
+    let gate = |kind, max, from| ("lowergate.open".to_string(), kind, 0.0, max, from);
+    let valve = |kind, max, from| ("lowervalve.open".to_string(), kind, 0.0, max, from);
+
+    let model = takes("limits-model", &[], "rtu-1");
+    assert_eq!(model.len(), 2);
+    assert!(
+        model.iter().all(|t| (t.1, t.4) == (Kind::Binary, "model")),
+        "{model:?}"
+    );
+    // the provider takes the outputs of both devices, the gateway has no provider
+    let all = takes("limits-provider", &[], "waterway-provider");
+    assert_eq!(all.len(), 4, "{all:?}");
+    let gateway = takes("limits-gateway", &[], "opc");
+    assert_eq!(gateway, []);
+    // an output that only the provider computes takes no write: the model says so, and without it nobody does
+    let height = (
+        "rtu-1/config.xml",
+        "<output>",
+        "<output><analog><id>h</id><name>lock.height</name></analog>",
+    );
+    assert_eq!(takes("limits-noinput", &[height], "rtu-1").len(), 2);
+    let any = &takes("limits-unknown", &[no_model, height], "rtu-1")[0];
+    assert_eq!(
+        (any.0.as_str(), any.3, any.4),
+        ("lock.height", f64::INFINITY, "")
+    );
+
+    let device = takes("limits-device", &[no_model], "rtu-1");
+    assert_eq!(
+        device,
+        [
+            gate(Kind::Analog, 1000.0, "device"),
+            valve(Kind::Analog, 1000.0, "device")
+        ]
+    );
+    // a second register over the same tag widens the range, and a coil makes it a yes/no tag
+    let register = (
+        "rtu-1/config.xml",
+        "<modbus-server>",
+        "<modbus-server><holding-register><address>9</address><max-value>-5</max-value><min-value>2000</min-value><tag>var_rtu-1_O40000</tag></holding-register><coil><address>7</address><tag>var_rtu-1_O40001</tag></coil>",
+    );
+    let more = takes("limits-more", &[no_model, register], "rtu-1");
+    assert_eq!((more[0].2, more[0].3), (-5.0, 2000.0), "{more:?}");
+    assert_eq!(more[1].1, Kind::Binary, "{more:?}");
+}

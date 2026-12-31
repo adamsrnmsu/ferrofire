@@ -152,6 +152,11 @@ async fn master_and_outstation_read_and_command_over_udp() {
         || server.store.is_queued("gen-toggle") && server.store.is_queued("gen-mw-setpoint"),
     )
     .await;
+    let mut log = server.store.log_since(0).into_iter();
+    assert!(log.len() > 0 && log.all(|e| e.by == "127.0.0.1"));
+    let (via, from, n) = common::met(&server.store).remove(0);
+    assert_eq!((via, from.as_str()), ("dnp3", "127.0.0.1"));
+    assert!(n > 1, "each datagram counts");
 }
 
 #[tokio::test(flavor = "multi_thread")]
