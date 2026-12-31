@@ -1308,6 +1308,13 @@ async fn run_routes_round_trip() {
     let w = json!({"writes": []});
     let (s, _) = call(&app, "POST", "/api/diagrams/a/run/writes", Some(w)).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+    for (path, b) in [("clock", json!({})), ("look", json!({"t": 0}))] {
+        let u = format!("/api/diagrams/a/run/{path}");
+        assert_eq!(
+            call(&app, "POST", &u, Some(b)).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
     assert_eq!(call(&app, "GET", "/api/runs", None).await.1, json!([]));
     let (s, v) = call(
         &app,
@@ -1373,6 +1380,25 @@ async fn run_routes_round_trip() {
     let (t, rows) = (h["t"].as_array().unwrap(), h["rows"].as_array().unwrap());
     assert_eq!(t.len(), rows.len());
     assert_eq!(rows.last().unwrap()[o.unwrap()], 6.0);
+    // its clock: faster, then the first moment again, and on from there
+    assert_eq!(v["clock"]["speed"], 1.0);
+    let b = json!({"speed": 5});
+    let (s, v) = call(&app, "POST", "/api/diagrams/a/run/clock", Some(b)).await;
+    assert_eq!((s, &v["clock"]["speed"]), (StatusCode::OK, &json!(5.0)));
+    for b in [json!({"speed": 0}), json!({"sped": 2})] {
+        let (s, v) = call(&app, "POST", "/api/diagrams/a/run/clock", Some(b)).await;
+        assert!(s.is_client_error(), "{v}");
+    }
+    let b = Some(json!({"t": 0}));
+    let (s, v) = call(&app, "POST", "/api/diagrams/a/run/look", b.clone()).await;
+    assert_eq!(
+        (s, &v["t"], &v["values"]["o"]),
+        (StatusCode::OK, &json!(0.0), &json!(0.0))
+    );
+    assert_eq!(v["clock"]["paused"], true);
+    let (s, v) = call(&app, "POST", "/api/diagrams/a/run/back", b).await;
+    assert_eq!((s, &v["values"]["o"]), (StatusCode::OK, &json!(0.0)));
+    assert_eq!(v["clock"]["paused"], false);
     let (s, v) = call(&app, "DELETE", "/api/diagrams/a/run", None).await;
     assert_eq!((s, v), (StatusCode::OK, json!({})));
     let mut last = None;

@@ -72,7 +72,10 @@ DELETE need `Content-Type: application/json`.
 | `GET /api/bundles/{file}` | | the executable |
 | `POST /api/diagrams/{name}/run` | `{publish_ms?, hardware?}` | `{tags}`: starts a live run (see below; `hardware: true` drives the diagram's hardware blocks, see "Hardware mode"); 409 if it already runs or four are going, 422 `{error, issues}` if it does not load |
 | `POST /api/diagrams/{name}/run/writes` | `{writes: [{tag, value}]}` | `{refused: [{tag, reason}]}`; 404 if not running; a run's tag list also holds `<plc>.force.<var>` and `<plc>.forceval.<var>` for every variable of a plc block, declared only when compiled for a run (not by `tags`, `check`, `bundle` or `simulate`), see [Ladder logic](ladder.md) |
-| `GET /api/diagrams/{name}/run/history` | | `{tags, t, rows}`: the last 120 simulated seconds of the run, one row per time in `t` and one value per tag in each row (`null` where a tag had none), so a page that opens on a run draws its plot from before; a run with many tags keeps fewer samples over the same time (at most 500,000 values); 404 if not running |
+| `GET /api/diagrams/{name}/run/history` | | `{tags, t, rows}`: the last 600 simulated seconds of the run, one row per time in `t` and one value per tag in each row (`null` where a tag had none), so a page that opens on a run draws its plot from before; a run with many tags keeps fewer samples over the same time (at most 500,000 values); 404 if not running |
+| `POST /api/diagrams/{name}/run/clock` | `{speed?, paused?, step?}` | the `RunEvent` after it: sets the speed (0.1 to 50, 1 is real time), stops or starts the time, or with `step: true` stops it and takes one step; see [Speed and the past](#speed-and-the-past); 422 for a speed out of range or a run with hardware, 404 if not running |
+| `POST /api/diagrams/{name}/run/look` | `{t}` | the `RunEvent` of the newest kept moment that is not after `t`; the run is paused; 422 with a reason if that moment is not kept, or for a run with hardware |
+| `POST /api/diagrams/{name}/run/back` | `{t}` | the `RunEvent` after it: puts the run back to that moment and goes on from there; 422 with a reason as for `look`, or when the model cannot go back |
 | `POST /api/diagrams/{name}/run/apply` | | `{rev}`: puts the saved ladder programs into the live run and keeps its state, see [Online edit](ladder.md#online-edit); 404 if not running; 422 while hardware is armed, when more than programs and block positions changed, or when the diagram does not load (with `issues`) |
 | `POST /api/diagrams/{name}/run/disarm` | | `{}`: writes every hardware output its `safe` value and stops writing, the run goes on; 404 if not running |
 | `POST /api/diagrams/{name}/analyze/power` | `{n1?, budget_s?}` | the power report of the live run, plus `n1` when asked, see [Analyze: Power](#analyze-power) |
@@ -167,17 +170,17 @@ The `text` and `dt` fields are set only for a run-only model. The same stream ca
 
 ### Live run
 
-A live run compiles the diagram as it is when started and steps it on its own thread at its `dt` of wall clock (1.0x,
-no pause), until it is stopped, its diagram is deleted, or the server exits. Closing the browser does not stop it.
+A live run compiles the diagram as it is when started and steps it on its own thread at its `dt` of wall clock, or faster or
+slower (see [Speed and the past](#speed-and-the-past)), until it is stopped, its diagram is deleted, or the server exits. Closing the browser does not stop it.
 There is one run per diagram and at most four at a time. Editing the diagram during a run does not change the run, until you apply ladder program changes with
 [Apply to run](ladder.md#online-edit).
 
-While a run goes, `/api/events` also sends `run` events, every `publish_ms` (default 100, clamped to 50..=1000, and
-rounded to a whole number of steps). The data is a `RunEvent`: `name`, `rev` (the revision the run steps: its start, or the last apply), `t`
+While a run goes, `/api/events` also sends `run` events, every `publish_ms` of wall time (default 100, clamped to 50..=1000, and
+rounded to a whole number of steps), and at once after a change of its clock or a write to a paused run. The data is a `RunEvent`: `name`, `rev` (the revision the run steps: its start, or the last apply), `t`
 (simulated seconds), `step_ms` (the longest step since the last event), `overruns` (steps so far that finished after
 their deadline plus `dt`), `values` (every listed tag, binary as 0 or 1), `ports` (every block output port keyed
 `block.port`; an `input` block's port holds its tag's value), `hardware` (`off`, `armed` or `disarmed`, see "Hardware mode"), `ladder` (what each `plc` block shows live, see
-[Ladder logic](ladder.md#editor-and-live-view); the key is absent when no block is a `plc`), `ripple` (see below) and `stopped`. The final event of a run has `stopped` set
+[Ladder logic](ladder.md#editor-and-live-view); the key is absent when no block is a `plc`), `ripple` (see below), `clock` (see [Speed and the past](#speed-and-the-past)) and `stopped`. The final event of a run has `stopped` set
 to `stopped`, `deleted` or `error: ...` (a panic, or a value that is not finite). `resync` is sent to a reader that
 fell behind, as for diagram events.
 
@@ -192,8 +195,30 @@ moved stays in `effect` until the 8 seconds are over, and a new write starts ove
 after the write, so on a plant that moves by itself a block can be listed that would have moved anyway.
 
 Writes are checked one by one, by the tag's kind, writability and limits (`tags` lists them, and `start` returns the
-same list). An accepted write is applied before the next step. A refused one comes back in `refused` with its reason;
+same list). An accepted write is applied before the next step, or at once when the run is paused. A refused one comes back in `refused` with its reason;
 the others still apply and the run goes on.
+
+#### Speed and the past
+
+Each step is `dt` long at any speed, so a run gives the same numbers at 0.1x and at 50x. Only the wall time between two steps
+changes. A change of speed starts from the current step: steps that were late before it are not made up for. `overruns` counts the
+steps that ended after the next one was due at the speed asked for.
+
+The `clock` of a `RunEvent` holds `speed` (as asked for), `reached` (measured over about the last second; less than `speed` when
+the computer cannot keep up), `paused`, `from` (the oldest moment that is kept, `null` when none is), `no_back` (why the model cannot go back,
+else `null`) and `locked` (why the run has to stay at real time, else `null`).
+
+A run keeps one checkpoint per simulated second for the last 600 seconds, in at most about 64 MB. A model too big for that keeps
+fewer seconds. `look` reads a checkpoint and changes nothing but the pause. `back` puts the model back to it: values, integrators,
+timers, the power solver and transport lines are as they were, waiting writes are dropped, and what came after is forgotten. The
+same writes from there give the same numbers again. A model with a distribution feeder, a HELICS section or hardware blocks can be looked
+at but not put back. Applying a ladder program starts the past anew.
+
+A run that was started with hardware stays at real time, armed or disarmed: `clock`, `look` and `back` answer 422 and it keeps no past.
+
+`time_scale` in the head of a diagram says how many seconds the model's own clock moves per second of the run, for a model that is
+built to run faster than the real plant (`net1`: 360, one hour in 10 s). It is above 0, and the solver does not read it. Studio shows it next
+to the speed.
 
 Disk is polled once a second. A file changed by hand, or by another studio process, is reloaded and broadcast. A file
 that no longer parses keeps the last good diagram in memory and sends an `error` event; it is never overwritten.

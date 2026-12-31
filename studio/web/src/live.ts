@@ -48,12 +48,18 @@ export interface Sample { t: number; v: Record<string, number> }
 /** The samples of the last `seconds` up to `t`. */
 export const window = (h: Sample[], t: number, seconds = 120): Sample[] => h.filter((s) => s.t >= t - seconds);
 
-/** `e` added to the history. A run that starts over (time went back) starts the history over. */
+/** As far back as a run can go. */
+export const PAST = 600;
+const FINE = 1200;
+
+/** `e` added to the history: the newest samples, and one a second of those before. What came after `e` is gone, for the run went back. */
 export function push(h: Sample[], e: RunEvent): Sample[] {
   const last = h[h.length - 1];
   if (last && e.t === last.t) return h;
-  const base = last && e.t < last.t ? [] : h;
-  return window([...base, { t: e.t, v: e.values }], e.t);
+  const base = last && e.t < last.t ? h.filter((s) => s.t < e.t) : h;
+  const fine = base.length - FINE;
+  const thin = base.filter((s, i) => i >= fine || Math.floor(s.t) !== Math.floor(base[i - 1]?.t ?? -1));
+  return window([...thin, { t: e.t, v: e.values }], e.t, PAST);
 }
 
 /** The server's record of the run, then what this page has seen after it: a page that opens on a run in progress goes on with its plot. */
@@ -126,6 +132,12 @@ export async function startRun(name: string, hardware = false): Promise<RunEvent
   await api("POST", `${base(name)}/run`, hardware ? { hardware } : {});
   return api<RunEvent>("GET", `${base(name)}/run`).catch(() => undefined);
 }
+/** The speed, pause or one step of a run; it tells everybody with its next event. */
+export const setClock = (name: string, c: { speed?: number; paused?: boolean; step?: boolean }) => api("POST", `${base(name)}/run/clock`, c);
+/** The run as it was at `t`; the run stands still from then on. */
+export const lookAt = (name: string, t: number) => api<RunEvent>("POST", `${base(name)}/run/look`, { t });
+/** Go on from `t`: the plant is put back to it. */
+export const goBack = (name: string, t: number) => api("POST", `${base(name)}/run/back`, { t });
 export const stopRun = (name: string) => api("DELETE", `${base(name)}/run`);
 export const writeTags = (name: string, writes: { tag: string; value: number | boolean }[]) =>
   api<{ refused: { tag: string; reason: string }[] }>("POST", `${base(name)}/run/writes`, { writes });

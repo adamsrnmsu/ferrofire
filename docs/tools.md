@@ -456,7 +456,7 @@ What happens, in this order:
 
 What does not go back:
 
-- A model with a power section, a water network, transport lines, hardware or HELICS. `run --rewind` refuses it at the start and names the reason.
+- A model with a distribution feeder, hardware or HELICS. `run --rewind` refuses it at the start and names the reason.
 - The clocks of the hosts, the logs, and the write log of a device.
 - What a protocol server or client remembers, such as DNP3 events that wait for the master, and external modules.
 - Any host that is not a field device, such as an HMI or a historian. It sees the values change to the earlier ones.

@@ -4,8 +4,8 @@
 use serde::Serialize;
 use std::collections::{BTreeMap, VecDeque};
 
-/// Simulated seconds kept: what the live plot shows.
-const SECONDS: f64 = 120.0;
+/// Simulated seconds kept: as far back as a run can go (`model::BACK`).
+const SECONDS: f64 = 600.0;
 /// Most values kept. A run with many tags keeps fewer samples, further apart, over the same time.
 const MAX_VALUES: usize = 500_000;
 
@@ -47,6 +47,14 @@ impl History {
         }
     }
 
+    /// The run went back to `t`: what came after it is no more.
+    pub fn cut(&mut self, t: f64) {
+        let n = self.t.partition_point(|x| *x <= t);
+        self.t.truncate(n);
+        self.rows.truncate(n);
+        self.wait = 0;
+    }
+
     /// Drop every second sample, the newest one stays, and take half as many from here on.
     fn halve(&mut self) {
         let odd = self.t.len() % 2;
@@ -81,16 +89,29 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_last_120_s() {
+    fn keeps_the_last_600_s() {
         let mut h = History::default();
-        for k in 0..=2000 {
+        for k in 0..=7000 {
             h.push(k as f64 / 10.0, &at(k as f64, 1));
         }
-        assert_eq!((h.t.front(), h.t.back()), (Some(&80.0), Some(&200.0)));
+        assert_eq!((h.t.front(), h.t.back()), (Some(&100.0), Some(&700.0)));
         assert_eq!(h.rows.len(), h.t.len());
-        assert_eq!(h.rows.back(), Some(&vec![2000.0]));
-        h.push(200.0, &at(9.0, 1));
-        assert_eq!(h.t.len(), 1201, "the same time again is no new sample");
+        assert_eq!(h.rows.back(), Some(&vec![7000.0]));
+        h.push(700.0, &at(9.0, 1));
+        assert_eq!(h.t.len(), 6001, "the same time again is no new sample");
+    }
+
+    #[test]
+    fn a_run_that_goes_back_loses_what_came_after() {
+        let mut h = History::default();
+        for k in 0..=50 {
+            h.push(k as f64 / 10.0, &at(k as f64, 1));
+        }
+        h.cut(3.0);
+        assert_eq!((h.t.back(), h.rows.back()), (Some(&3.0), Some(&vec![30.0])));
+        h.push(3.1, &at(7.0, 1));
+        assert_eq!((h.t.len(), h.rows.len()), (32, 32));
+        assert_eq!(h.rows.back(), Some(&vec![7.0]));
     }
 
     #[test]

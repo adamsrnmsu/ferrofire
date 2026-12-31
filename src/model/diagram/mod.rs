@@ -33,6 +33,10 @@ pub struct Diagram {
     pub dt: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub substeps: Option<usize>,
+    /// Seconds on the model's own clock per second of the run, for a model that is built to run faster than the real plant. The
+    /// solver does not read it: Studio shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_scale: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "ordered")]
     pub params: Vec<(String, f64)>,
     #[serde(default)]
@@ -1453,6 +1457,9 @@ pub fn device_blocks(d: &Diagram) -> HashMap<String, String> {
 /// wires.
 fn checked(d: &Diagram) -> Result<Cow<'_, Diagram>, String> {
     check_ids(d)?;
+    if d.time_scale.is_some_and(|x| x <= 0.0) {
+        return Err("diagram: time_scale must be a number above 0".into());
+    }
     let on = enabled(d);
     check_blocks(&on)?;
     Ok(on)

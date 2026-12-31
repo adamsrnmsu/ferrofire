@@ -26,9 +26,19 @@ function useBox() {
   return [ref, size] as const;
 }
 
+/** The value of `y` at the time `at`: that of the last sample until then. */
+const valueAt = (t: number[], y: number[], at = Infinity) => y.filter((v, i) => t[i]! <= at && Number.isFinite(v)).pop();
+/** The moment that is looked at, and what came after it. */
+const Moment = ({ x, end, h }: { x: number; end: number; h: number }) => (
+  <g className="moment">
+    <rect x={x} width={Math.max(0, end - x)} height={h} />
+    <line x1={x} x2={x} y2={h} />
+  </g>
+);
+
 /** A responsive SVG line plot of `lines` against `t`. `range` fixes the time axis. With `fill`, the plot is as tall as its box
- * (never under `height`), for the expanded drawer and the plot window. */
-export function Plot({ title, unit = "", t, lines, range, height = 190, fill = false, xLabel = "time (s)" }: { title: string; unit?: string; xLabel?: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean }) {
+ * (never under `height`), for the expanded drawer and the plot window. `at` marks a moment, and the legend has the values then. */
+export function Plot({ title, unit = "", t, lines, range, height = 190, fill = false, xLabel = "time (s)", at }: { title: string; unit?: string; xLabel?: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean; at?: number }) {
   const [ref, size] = useBox();
   const w = size.w;
   const h = fill ? Math.max(height, size.h) : height;
@@ -42,6 +52,7 @@ export function Plot({ title, unit = "", t, lines, range, height = 190, fill = f
         {lines.map((l, i) => (
           <span key={l.name}>
             <span style={{ color: seriesColor(i) }}>━</span> {l.name}
+            {at !== undefined && <b> {sig(valueAt(t, l.y, at) ?? NaN)}</b>}
           </span>
         ))}
       </div>
@@ -75,6 +86,7 @@ export function Plot({ title, unit = "", t, lines, range, height = 190, fill = f
                 </g>
               )),
         )}
+        {at !== undefined && <Moment x={s.x(at)} end={w - MARGIN.r} h={h - MARGIN.b} />}
       </svg>
       </div>
     </div>
@@ -84,13 +96,13 @@ export function Plot({ title, unit = "", t, lines, range, height = 190, fill = f
 const LANE = 17;
 /** On/off tags as lanes, one under the other: a band while on, a thin line while off, the state now in words. Tags that flipped
  * come first, so a breaker that opened is not lost between the ones that did nothing. */
-export function Lanes({ title, t, lines, range, height = 190, fill = false }: { title: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean }) {
+export function Lanes({ title, t, lines, range, height = 190, fill = false, at }: { title: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean; at?: number }) {
   const [ref, { w }] = useBox();
   const s = scale(t, [], w, 0, range);
   // the names take what the longest needs, up to 40 % of the width
   const name = Math.min(w * 0.4, 12 + 6.7 * Math.max(...lines.map((l) => l.name.length)));
   const x = (v: number) => name + ((s.x(v) - MARGIN.l) / (w - MARGIN.l - MARGIN.r)) * (w - name - 58);
-  const lanes = lines.map((l) => ({ ...l, ...spans(t, l.y), now: l.y.filter(Number.isFinite).pop() }));
+  const lanes = lines.map((l) => ({ ...l, ...spans(t, l.y), now: valueAt(t, l.y, at) }));
   const flipped = lanes.filter((l) => l.flips);
   const still = lanes.filter((l) => !l.flips);
   const row = (l: (typeof lanes)[number], i: number) => {
@@ -122,6 +134,7 @@ export function Lanes({ title, t, lines, range, height = 190, fill = false }: { 
         <div className="sub">{label}</div>
         <svg width={w} height={rows.length * LANE} role="img" aria-label={`${title}: ${label}`}>
           {rows.map(row)}
+          {at !== undefined && <Moment x={x(at)} end={x(s.span[1])} h={rows.length * LANE} />}
         </svg>
       </>
     );

@@ -16,7 +16,9 @@ export interface State {
   registry: BlockType[];
   diagrams: Summary[];
   open?: Open;
+  /** what is on show: the newest event, or an earlier moment of the run while `live` holds the newest one */
   run?: RunEvent;
+  live?: RunEvent;
   /** the programs the live run steps, taken when its revision was the one open (a start or an apply); undefined when not known */
   runPrograms?: Record<string, Program>;
   toasts: Toast[];
@@ -35,6 +37,8 @@ export type Action =
   | { type: "loaded"; registry?: BlockType[]; diagrams?: Summary[]; open?: Open | null }
   | { type: "event"; event: WsEvent }
   | { type: "run"; run: RunEvent | undefined }
+  /** show an earlier moment of the run, or with none the newest one again */
+  | { type: "look"; run: RunEvent | undefined }
   /** what the server kept of the live run of `name` */
   | { type: "history"; name: string; history: RunHistory }
   | { type: "plotTags"; tags: string[] | undefined }
@@ -88,11 +92,14 @@ function onEvent(s: State, e: WsEvent): State {
 }
 
 export function reducer(s: State, a: Action): State {
-  const n = apply(s, a);
+  const n = settle(apply(s, a));
   if (n.run === undefined) return n.runPrograms === undefined ? n : { ...n, runPrograms: undefined };
   if (n.runPrograms !== undefined && n.run.rev === s.run?.rev) return n;
   return { ...n, runPrograms: n.run.rev === n.open?.rev ? (n.open.diagram.programs ?? {}) : undefined };
 }
+
+/** No run, no earlier moment of it. */
+const settle = (s: State): State => (s.run === undefined && s.live !== undefined ? { ...s, live: undefined } : s);
 
 /** A run is live and the saved ladder programs are not, or are not known to be, the ones it steps. */
 export const pendingPrograms = (s: State): boolean =>
@@ -134,9 +141,16 @@ function apply(s: State, a: Action): State {
       if (a.run !== undefined && a.run.name !== s.open?.name) return s;
       // the last event of a run ends the live view, and says why
       if (a.run?.stopped) return withToast({ ...s, run: undefined }, `Run stopped: ${a.run.stopped}`);
-      const base = a.run && s.plot.name !== a.run.name ? { name: a.run.name, hist: [] } : s.plot;
-      return { ...s, run: a.run, plot: a.run ? { ...base, hist: push(base.hist, a.run) } : s.plot };
+      if (!a.run) return { ...s, run: undefined };
+      // a new run starts its plots over; the ones of the last run are shown until then
+      const hist = s.run === undefined || s.plot.name !== a.run.name ? [] : s.plot.hist;
+      const plot = { ...(s.plot.name === a.run.name ? s.plot : { name: a.run.name }), hist: push(hist, a.run) };
+      // an earlier moment stays on show, until the run goes on from it
+      return s.live && a.run.t >= s.live.t ? { ...s, live: a.run, plot } : { ...s, run: a.run, live: undefined, plot };
     }
+    case "look":
+      if (!a.run) return { ...s, run: s.live ?? s.run, live: undefined };
+      return s.run?.name === a.run.name ? { ...s, run: a.run, live: s.live ?? s.run } : s;
     case "history":
       return s.run?.name === a.name && s.plot.name === a.name ? { ...s, plot: { ...s.plot, hist: resume(a.history, s.plot.hist) } } : s;
     case "plotTags":

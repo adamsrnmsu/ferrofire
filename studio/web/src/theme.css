@@ -131,6 +131,8 @@ main { flex: 1; min-height: 0; display: flex; }
   background: var(--canvas);
 }
 .canvas .empty { padding: 14px; }
+/* the text of a run-only model scrolls in its place */
+.canvas > pre { height: 100%; margin: 0; padding: 10px 14px; overflow: auto; }
 .react-flow { --xy-background-color: var(--canvas); --xy-node-background-color: transparent; --xy-node-border: none; --xy-handle-background-color: var(--border2); }
 .react-flow__edge-path { stroke: var(--wire); stroke-width: 2.4; }
 .react-flow__edge.sig .react-flow__edge-path { stroke: #6366f1; stroke-width: 1.6; stroke-dasharray: 5 4; opacity: 0.8; }
@@ -194,12 +196,60 @@ aside.insp td:last-child { text-align: right; }
 header .btn.pri { background: #2563eb; border-color: #2563eb; }
 header .btn.red { background: #dc2626; border-color: #dc2626; }
 header .btn[aria-pressed="true"] { border-color: #93c5fd; }
-.status { display: inline-flex; align-items: center; }
+.status { display: inline-flex; align-items: center; gap: 8px; }
 .mono { font: 12px ui-monospace, Menlo, monospace; }
 .pill.live { background: #7f1d1d; color: #fecaca; }
 .pill.forced { background: #7c2d12; color: #fed7aa; }
 .menu { position: relative; display: inline-flex; gap: 6px; align-items: center; }
 .drop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 5; display: flex; flex-direction: column; gap: 4px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 6px; }
+
+.timebar { flex-shrink: 0; display: flex; flex-direction: column; gap: 4px; padding: 6px 14px; background: var(--panel); border-top: 1px solid var(--border); }
+.timebar > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.timebar input[type="range"] { accent-color: #2563eb; margin: 0; }
+.timebar .btn { padding: 3px 9px; }
+.timebar .act { display: inline-flex; gap: 8px; width: 170px; }
+.timebar .act .btn { flex: 1; white-space: nowrap; }
+.timebar .past > input { flex: 1 1 220px; }
+.timebar .past .mono { min-width: 150px; }
+.timebar .past .from { min-width: 0; color: var(--sub); }
+.timebar .now { min-width: 104px; }
+.timebar .now.on { color: light-dark(#b91c1c, #fca5a5); border-color: currentColor; opacity: 1; }
+.timebar .icon { display: inline-flex; padding: 2px 6px; }
+.timebar .icon svg { width: 24px; height: 22px; fill: currentColor; }
+/* the words wrap in their place: the slider must not move under the pointer */
+.timebar .speed > [role="status"] { flex: 1 1 240px; }
+.timebar .speed > .sub { flex-basis: 100%; }
+.timebar .stops { display: inline-flex; flex-direction: column; width: 250px; }
+.timebar .stops > span { display: flex; justify-content: space-between; font-size: 10.5px; line-height: 12px; color: var(--sub); }
+/* each label is as wide as the thumb, so it stands under its stop */
+.timebar .stops > span > span { width: 16px; display: flex; justify-content: center; }
+.timebar .stops .on { color: var(--ink); font-weight: 700; }
+.timebar .slip { color: var(--errtx); font-weight: 600; }
+.moment line { stroke: var(--ink); stroke-width: 1.5; }
+.moment rect { fill: var(--panel); opacity: 0.6; }
+aside.insp fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+aside.insp fieldset:disabled { opacity: 0.6; }
+.lockview { flex-shrink: 0; padding: 6px 14px 0; background: var(--panel); border-top: 1px solid var(--border); }
+.lockview summary { cursor: pointer; font-weight: 700; }
+.lockview summary .sub { font-weight: 400; margin-left: 8px; }
+.lockview svg { display: block; width: 100%; max-height: 210px; }
+.lockview text { fill: var(--ink); font-size: 12.5px; }
+.lockview .level { font-weight: 700; }
+.lockview .ground { fill: var(--dead); }
+.lockview .water rect { fill: var(--fluid); opacity: 0.35; }
+.lockview .water line { stroke: var(--fluid); stroke-width: 2; }
+.lockview .gate rect { fill: var(--ink); }
+.lockview .gate.open rect { fill: var(--s1); }
+.lockview .valve path { fill: var(--sub); }
+.lockview .valve.on path { fill: var(--fluid); }
+.lockview .valve .pipe { stroke: var(--sub); stroke-width: 3; }
+.lockview .valve.on .pipe { stroke: var(--fluid); stroke-dasharray: 6 4; }
+.lockview .hull { fill: var(--s3); }
+.lockview .cabin { fill: var(--panel); stroke: var(--ink); stroke-width: 1.5; }
+@media (prefers-reduced-motion: no-preference) {
+  .lockview .boat { transition: transform 0.15s linear; }
+  .lockview .valve.on .pipe { animation: wdash 0.6s linear infinite; }
+}
 
 .drawer { height: 290px; flex-shrink: 0; background: var(--panel); border-top: 1px solid var(--border); display: flex; min-height: 0; }
 .drawer.full { height: 70vh; }

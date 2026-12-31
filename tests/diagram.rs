@@ -178,6 +178,28 @@ fn rejects_bad_blocks_and_headers() {
     assert!(e.contains('t'), "{e}");
 }
 
+/// The time scale says how the model was built: it is kept with the diagram and changes nothing about the run.
+#[test]
+fn a_time_scale_is_kept_and_changes_no_number() {
+    let plain = doc(&[c("c"), y("a", "ta")].join(","), &w("c.out", "a.in"));
+    let scaled = format!("{plain}time_scale: 360\n");
+    let d = parse(&scaled).unwrap();
+    assert_eq!(d.time_scale, Some(360.0));
+    assert_eq!(parse(&to_yaml(&d)).unwrap(), d);
+    assert!(!to_yaml(&parse(&plain).unwrap()).contains("time_scale"));
+    let (mut a, mut b) = (Model::load(&plain).unwrap(), Model::load(&scaled).unwrap());
+    a.step(0.1);
+    b.step(0.1);
+    assert_eq!((a.time, a.get("ta")), (b.time, b.get("ta")));
+    for bad in ["0", "-1"] {
+        let e = err(&format!("{plain}time_scale: {bad}\n"));
+        assert!(e.contains("time_scale must be"), "{e}");
+    }
+    for bad in [".nan", ".inf"] {
+        err(&format!("{plain}time_scale: {bad}\n"));
+    }
+}
+
 #[test]
 fn publish_order_and_substeps() {
     let blocks = [c("c"), y("a", "ta"), y("b", "tb")].join(",");

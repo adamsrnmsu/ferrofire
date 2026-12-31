@@ -8,6 +8,8 @@ export interface Diagram {
   version: number;
   dt: number;
   substeps?: number;
+  /** seconds on the model's own clock per second of the run, for a model built to run faster than the real plant */
+  time_scale?: number;
   params?: Record<string, number>;
   blocks: Block[];
   wires: Wire[];
@@ -112,8 +114,11 @@ export interface RunEvent {
   ladder?: Record<string, number>;
   /** for some seconds after a write: the tags it changed, their blocks, and the blocks downstream that changed since */
   ripple?: Ripple;
+  clock?: Clock;
   stopped: string | null;
 }
+/** How fast a run goes: `speed` as asked for (1 is real time), `reached` as measured. `from` is the oldest moment kept; `no_back` and `locked` say why the run cannot go back, or has to stay at real time. */
+export interface Clock { speed: number; reached: number; paused: boolean; from: number | null; no_back: string | null; locked: string | null }
 export interface Ripple { tags: string[]; cause: string[]; effect: string[] }
 /** The recent values of a run (`GET /api/diagrams/{name}/run/history`): one row per time, one value per tag. */
 export interface RunHistory { tags: string[]; t: number[]; rows: (number | null)[][] }

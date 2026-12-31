@@ -7,6 +7,7 @@ pub mod history;
 pub mod http;
 pub mod lessons;
 pub mod mcp;
+pub mod pace;
 pub mod range;
 pub mod range_arm;
 pub mod range_http;

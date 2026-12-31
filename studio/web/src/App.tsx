@@ -14,6 +14,7 @@ import { TutorPanel } from "./TutorPanel";
 import { AnalyzePanel } from "./AnalyzePanel";
 import { MoreMenu, useSmallScreen } from "./MoreMenu";
 import { Forces, LivePanel, LivePlots, LiveStatus } from "./LivePanel";
+import { LockView } from "./LockView";
 import { disarmRun, issuesOf, startRun, stopRun } from "./live";
 import { Palette } from "./Palette";
 import { RangePanel } from "./RangePanel";
@@ -21,6 +22,7 @@ import { RangeView } from "./RangeView";
 import { driftCounts, useArm, useRange, useSync, type WriteRow } from "./rangeStore";
 import { ImpactPlot } from "./ImpactPlot";
 import { WriteFeed } from "./WriteFeed";
+import { TimeBar } from "./TimeBar";
 import { TemplateDialog } from "./TemplateDialog";
 import { RunPanel } from "./RunPanel";
 import { say, snapshot, useStore, type Step } from "./store";
@@ -394,6 +396,12 @@ export function App() {
             <>
               <WriteFeed writes={range.writes} missed={range.missed} focused={focusedWrite} onFocus={(w) => (setFocusedWrite(w), setRangeHost(w.host))} />
               <ImpactPlot writes={range.writes} trace={range.trace} row={focusedWrite && range.writes.find((w) => w.host === focusedWrite.host && w.seq === focusedWrite.seq)} />
+            </>
+          )}
+          {!rangeMode && state.run && (
+            <>
+              <LockView />
+              <TimeBar key={state.run.name} />
             </>
           )}
           {!rangeMode && state.open && (state.run || (!sim && state.plot.name === state.open.name && state.plot.hist.length > 0)) && <LivePlots key={state.open.name} />}

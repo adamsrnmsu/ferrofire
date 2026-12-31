@@ -187,6 +187,23 @@ export const views = [
     ],
   },
   {
+    id: "lock-and-dam-past",
+    name: "lock-and-dam past",
+    async open(page) {
+      await api(page, "DELETE", "/api/diagrams/lock-and-dam/run");
+      await pick(page, "lock-and-dam");
+      await page.getByRole("button", { name: "▶ Run live" }).click();
+      await page.getByLabel("Speed").fill("8");
+      await expect(page.locator(".lockview")).toContainText("waits at the lower gate");
+      await page.getByLabel("Moment of the run").fill("20");
+      await expect(page.locator(".timebar")).toContainText("You are looking at the past.");
+    },
+    crops: [
+      { name: "lock", locator: (page) => page.locator(".lockview") },
+      { name: "time", locator: (page) => page.locator(".timebar") },
+    ],
+  },
+  {
     id: "hardware-dialog",
     name: "hardware dialog",
     async open(page) {

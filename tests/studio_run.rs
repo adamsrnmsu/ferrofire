@@ -3,7 +3,7 @@
 use ferrofire::model::diagram::{parse, Diagram};
 use ferrofire::studio::actions::Source;
 use ferrofire::studio::run::{
-    check_tag_count, guarded, publish_interval, watch_deleted, RunError, RunEvent, Runs,
+    check_tag_count, guarded, publish_interval, watch_deleted, RunError, RunEvent, Runs, SetClock,
 };
 use ferrofire::studio::workspace::{Event, EventKind, Kind};
 use ferrofire::studio::{state, StudioArgs};
@@ -874,4 +874,125 @@ fn a_run_keeps_its_recent_values() {
     assert_eq!(h.rows.front(), Some(&vec![1.0, 1.0]));
     assert_eq!(h.rows.back(), Some(&vec![4.0, 4.0]));
     r.stop("a", "stopped").unwrap();
+}
+
+fn clock(speed: Option<f64>, paused: Option<bool>, step: bool) -> SetClock {
+    SetClock {
+        speed,
+        paused,
+        step,
+    }
+}
+
+/// The lock with a vessel that is under way, 1 m further in each 0.5 s.
+fn under_way(r: &Runs) -> f64 {
+    let models = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/models");
+    let lock = dg(&std::fs::read_to_string(models.join("lock-and-dam.yaml")).unwrap());
+    r.start("l", &lock, 1, &models, pub100(), false, || true)
+        .unwrap();
+    r.write("l", &[("vessel.go".to_string(), json!(true))])
+        .unwrap();
+    until(r, "l", |e| e.values["vessel.x"] > 0.2).t
+}
+
+#[test]
+fn a_run_goes_faster_and_slower_and_makes_the_same_steps() {
+    let (r, mut rx) = runs();
+    under_way(&r);
+    let e = r.set_clock("l", clock(Some(10.0), None, false)).unwrap();
+    assert_eq!((e.clock.speed, e.clock.paused), (10.0, false));
+    assert_eq!(r.status("l").unwrap().clock.speed, 10.0, "told at once");
+    let fast = Instant::now();
+    nap(1.0);
+    let moved = r.status("l").unwrap().t - e.t;
+    let wall = fast.elapsed().as_secs_f64();
+    assert!(
+        (6.0..=11.0 * wall).contains(&moved),
+        "{moved} s in {wall} s"
+    );
+    let e = r.set_clock("l", clock(Some(0.5), None, false)).unwrap();
+    drain(&mut rx);
+    nap(1.0);
+    let moved = r.status("l").unwrap().t - e.t;
+    assert!((0.2..=0.8).contains(&moved), "{moved}");
+    let bad = r.set_clock("l", clock(Some(1000.0), None, false));
+    assert!(matches!(bad, Err(RunError::Refused(m)) if m.contains("0.1 to 50")));
+    assert_eq!(r.status("l").unwrap().clock.speed, 0.5);
+    r.stop("l", "stopped").unwrap();
+}
+
+#[test]
+fn a_paused_run_stands_still_takes_writes_and_makes_one_step() {
+    let (r, _rx) = runs();
+    under_way(&r);
+    let still = r.set_clock("l", clock(None, Some(true), false)).unwrap();
+    assert!(still.clock.paused);
+    nap(0.4);
+    assert_eq!(r.status("l").unwrap().t, still.t);
+    // a write shows at once, and time does not move for it
+    r.write("l", &[("fill_valve.cmd".to_string(), json!(1))])
+        .unwrap();
+    let e = until(&r, "l", |e| e.values["fill_valve.cmd"] == 1.0);
+    assert_eq!(e.t, still.t);
+    assert!(e.ripple.is_some_and(|x| x.tags == ["fill_valve.cmd"]));
+    let one = r.set_clock("l", clock(None, None, true)).unwrap();
+    let dt = one.t - still.t;
+    assert!((dt - 0.1).abs() < 1e-9 && one.clock.paused, "{dt}");
+    assert!(one.values["vessel.x"] > still.values["vessel.x"]);
+    r.set_clock("l", clock(None, Some(false), false)).unwrap();
+    let on = until(&r, "l", |e| e.t > one.t + 0.3);
+    assert_eq!(on.clock.speed, 1.0);
+    r.stop("l", "stopped").unwrap();
+}
+
+#[test]
+fn a_run_goes_on_from_an_earlier_moment() {
+    let (r, mut rx) = runs();
+    under_way(&r);
+    r.set_clock("l", clock(Some(20.0), None, false)).unwrap();
+    until(&r, "l", |e| e.t > 12.0);
+    let then = r.look("l", 6.4).unwrap();
+    assert_eq!(then.t, 6.0, "one moment is kept per second");
+    let still = r.status("l").unwrap();
+    assert!(still.clock.paused && still.t > 12.0, "the run waits");
+    assert!(then.values["vessel.x"] < still.values["vessel.x"] - 5.0);
+    assert_eq!(then.clock.from, Some(0.0));
+    let saw = drain(&mut rx)
+        .into_iter()
+        .find(|e| (e.t - 6.0).abs() < 0.05);
+    let on = r.back("l", then.t).unwrap();
+    assert_eq!((on.t, &on.values), (6.0, &then.values));
+    let saw = saw.expect("an event each 2 s of the run at 20x");
+    assert_eq!(saw.values, then.values, "what was told at that moment");
+    let h = r.history("l").unwrap();
+    assert!(*h.t.back().unwrap() < 12.0, "what came after is gone");
+    // another choice from there: the vessel stops
+    r.write("l", &[("vessel.go".to_string(), json!(false))])
+        .unwrap();
+    let e = until(&r, "l", |e| e.t > 12.0);
+    assert!(
+        e.values["vessel.x"] < still.values["vessel.x"] - 3.0,
+        "{e:?}"
+    );
+    assert!(matches!(r.look("l", -5.0), Err(RunError::Refused(m)) if m.contains("checkpoint")));
+    r.stop("l", "stopped").unwrap();
+    assert_eq!(r.back("l", 1.0).unwrap_err(), RunError::NotRunning);
+}
+
+#[test]
+fn a_model_that_cannot_go_back_can_be_looked_at() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/feeder");
+    let text = std::fs::read_to_string(dir.join("ieee13.e2e.yaml")).unwrap();
+    let (r, _rx) = runs();
+    let name = "f".into();
+    let src = Source::Model { name, text };
+    r.start("f", src, 1, &dir, pub100(), false, || true)
+        .unwrap();
+    r.set_clock("f", clock(Some(10.0), None, false)).unwrap();
+    until(&r, "f", |e| e.t > 3.0);
+    let e = r.look("f", 1.5).unwrap();
+    let why = e.clock.no_back.clone().unwrap();
+    assert!(e.t < 2.0 && why.contains("feeder"), "{why}");
+    assert_eq!(r.back("f", 1.0).unwrap_err(), RunError::Refused(why));
+    r.stop("f", "stopped").unwrap();
 }

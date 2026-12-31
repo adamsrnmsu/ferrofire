@@ -7,6 +7,7 @@
 # Outputs: env.hour, env.v (m/s), a1.p to b3.p (MW) and grid.p (MW, negative when the grid takes power).
 version: 2
 dt: 0.1
+time_scale: 360   # the clock: 1 h per 10 s
 blocks:
   # ---- grid, step-up transformer, collector bus ----
   - {id: grid, type: generator, params: {pg: 0, vg: 1.0, qmax: 20, qmin: -20, pmax: 20, pmin: -20}, at: [0, 0]}

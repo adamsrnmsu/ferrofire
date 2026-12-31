@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunEvent, TagInfo } from "./api";
 import type { StudioEvent } from "./events";
-import { blockLabel, controls, faultBadge, modeName, push, readings, resume, sensorFault, switchWord, window as within } from "./live";
+import { blockLabel, controls, faultBadge, modeName, push, readings, resume, sensorFault, switchWord, window as within, type Sample } from "./live";
 import { LivePanel } from "./LivePanel";
 import { StoreProvider, useStore, type State } from "./store";
 
@@ -136,13 +136,24 @@ describe("window", () => {
     expect(within(h, 300, 10)).toHaveLength(11);
   });
 
-  it("push appends, trims, and starts over when the run restarts", () => {
+  it("push appends, trims to 10 minutes, and drops what came after when the run goes back", () => {
     let hist = push([], ev({ t: 1, values: { f: 60 } }));
     hist = push(hist, ev({ t: 2 }));
     hist = push(hist, ev({ t: 2 })); // a repeat of the same instant adds nothing
     expect(hist.map((s) => s.t)).toEqual([1, 2]);
     expect(push(hist, ev({ t: 0.1 })).map((s) => s.t)).toEqual([0.1]);
-    expect(push(hist, ev({ t: 200 })).map((s) => s.t)).toEqual([200]);
+    expect(push(hist, ev({ t: 1.5 })).map((s) => s.t)).toEqual([1, 1.5]);
+    expect(push(hist, ev({ t: 600 })).map((s) => s.t)).toEqual([1, 2, 600]);
+    expect(push(hist, ev({ t: 800 })).map((s) => s.t)).toEqual([800]);
+  });
+
+  it("push keeps the newest samples and one a second of those before", () => {
+    let hist: Sample[] = [];
+    for (let k = 0; k <= 5000; k++) hist = push(hist, ev({ t: k / 10 }));
+    expect(hist).toHaveLength(380 + 1201);
+    expect(hist.slice(0, 3).map((s) => s.t)).toEqual([0, 1, 2]);
+    expect(hist.at(-1)!.t).toBe(500);
+    expect(hist.at(-1201)!.t).toBe(380);
   });
 });
 

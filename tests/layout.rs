@@ -11,6 +11,7 @@ fn diag(blocks: &[(&str, &str)], wires: &[(&str, &str)]) -> Diagram {
         version: 2,
         dt: 0.1,
         substeps: None,
+        time_scale: None,
         params: vec![],
         blocks: (blocks.iter())
             .map(|(id, ty)| Block {

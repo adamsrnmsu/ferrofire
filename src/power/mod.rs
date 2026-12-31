@@ -21,6 +21,7 @@ pub mod sc;
 use crate::model::Kind;
 use case::*;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Islands {
@@ -363,8 +364,9 @@ pub struct Power {
     ramp: Option<Ramp>,
     gen_dev: Vec<String>,
     br_dev: Vec<String>,
-    tags: Vec<Tag>,
-    by_name: HashMap<String, usize>,
+    /// Behind an `Arc`, so a clone (a checkpoint a second, a fix search) copies the state and not the names.
+    tags: Arc<Vec<Tag>>,
+    by_name: Arc<HashMap<String, usize>>,
     bus_active: Vec<bool>,
     bus_slack: Vec<bool>,
     sc: sc::Params,
@@ -499,8 +501,8 @@ impl Power {
             ramp: None,
             gen_dev: vec![],
             br_dev: vec![],
-            tags: vec![],
-            by_name: HashMap::new(),
+            tags: Arc::default(),
+            by_name: Arc::default(),
             bus_active: case.bus.iter().map(|b| b[BUS_TYPE] != NONE).collect(),
             bus_slack: case.bus.iter().map(|b| b[BUS_TYPE] == REF).collect(),
             sc: sc::Params::default(),
@@ -533,8 +535,8 @@ impl Power {
     }
 
     fn add(&mut self, name: String, kind: Kind, f: F, row: usize, writable: bool) {
-        self.by_name.insert(name.clone(), self.tags.len());
-        self.tags.push(Tag {
+        Arc::make_mut(&mut self.by_name).insert(name.clone(), self.tags.len());
+        Arc::make_mut(&mut self.tags).push(Tag {
             name,
             kind,
             f,
@@ -773,6 +775,15 @@ impl Power {
         } else {
             self.gen_isl[i - nb]
         }) as f64
+    }
+
+    /// About what a clone takes: the case arrays are nearly all of it.
+    pub fn bytes(&self) -> usize {
+        let c = &self.case;
+        size_of::<Power>()
+            + size_of_val(&c.bus[..])
+            + size_of_val(&c.gen[..])
+            + size_of_val(&c.branch[..])
     }
 
     pub fn n_tags(&self) -> usize {

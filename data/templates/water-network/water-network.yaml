@@ -12,6 +12,7 @@
 # Outputs: demand.hour, demand.factor, pump.on, pump.flow (m3/s), tank.level (m), j5.pressure (m of water).
 version: 2
 dt: 0.1
+time_scale: 360   # the clock: 1 h per 10 s
 blocks:
   # ---- pump control ----
   - {id: on_level, type: constant, params: {value: 2}, at: [0, -340]}

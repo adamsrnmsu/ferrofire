@@ -32,7 +32,7 @@ says which. `ieee9` and `lock-and-dam` are diagrams; `waterway` is run-only.
 
 Press **▶ Run live**. The model starts stepping in real time on the server. The right-hand panel turns into live controls, a switch or a
 number box for every writable tag, and plots fill in below. Closing the browser does not stop the run; **■ Stop** does. The plots of the
-last run stay below until you close them. A page that you reload, or open later, shows the last 2 minutes of the run from before.
+last run stay below until you close them. A page that you reload, or open later, shows the run from before, up to 10 minutes back.
 
 When something is switched, on this page or from outside, its block gets a red ring and the word "switched" for 8 seconds. Every
 block downstream that changed because of it gets a yellow ring and the word "changed", also on the small map of a large diagram. The bar over the canvas names
@@ -45,6 +45,26 @@ On/off tags, such as breakers, are drawn in lanes, one under the other. The ones
 **Normalize**, next to **Tags**, puts the analog lines on one scale. **Percent of rating** shows each tag as a percent of the rating of its block (`mva_max`, or `mw_max` for a generator). A tag with no rating is not shown, and a note under the plot names it. **Change from start of plot** starts every line at 0. **Scale 0 to 1** stretches each line between its own lowest and highest value. **Absolute value** removes the sign, so a line flow that grows in either direction goes up. The on/off lanes do not change.
 
 Double-click a block to go straight to its parameters: the inspector opens on that block with the first field ready to type in. A block with a long list (a sensor has 11) has a **Filter parameters** box above the table. While a model is running, parameters cannot be edited: stop the run first. Right-click a block for a menu of Edit parameters, Duplicate, Copy id and Delete (and Edit ladder on a `plc`).
+
+### Faster, slower and back in time
+
+The bar under the canvas is the time of the run:
+
+- The turtle, the slider and the rabbit set the speed, from 0.1x to 50x. The words next to them say whether that is real time, slower or
+  faster, and how much the computer reaches when it cannot keep up. The steps are the same at any speed, so the results are too.
+- **Pause** stops the time. **One step** takes one step. **Go on** starts the time again.
+- Drag the long slider to the left to look at an earlier moment. The canvas, the plots and the picture show that moment, and the run waits.
+  **Back to now** at the right end returns to the present.
+- **Go on from here** takes the plant back to the moment you look at. The run goes on from there and forgets what came after, so you can make another
+  choice and see what happens.
+
+Some models are built to run faster than the real plant. `net1` runs one hour in 10 s, and the bar says so: "Model clock: 1 hour in 10 s". This is a
+property of the model (its tank and its clock block are scaled for it). The speed slider comes on top.
+
+A run that drives hardware stays at real time, because the devices do. Its bar says why.
+
+`lock-and-dam` and `waterway` also show the lock from the side: the water, the gates, the valves and the boat. Drag the time slider and the boat moves back.
+Click the title of the picture to fold it away.
 
 ![The lock and dam model running, with live controls](img/studio/lock-and-dam-live.png)
 

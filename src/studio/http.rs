@@ -97,6 +97,15 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
         )
         .route("/api/diagrams/{name}/run/writes", post(run_writes))
         .route("/api/diagrams/{name}/run/history", get(run_history))
+        .route("/api/diagrams/{name}/run/clock", post(run_clock))
+        .route(
+            "/api/diagrams/{name}/run/look",
+            post(|s, n, b| run_moment(s, n, b, Runs::look)),
+        )
+        .route(
+            "/api/diagrams/{name}/run/back",
+            post(|s, n, b| run_moment(s, n, b, Runs::back)),
+        )
         .route("/api/diagrams/{name}/run/apply", post(run_apply))
         .route("/api/diagrams/{name}/run/disarm", post(run_disarm))
         .route("/api/diagrams/{name}/analyze/power", post(analyze_power))
@@ -1131,6 +1140,30 @@ async fn run_stop(State(st): State<AppState>, Path(name): Path<String>) -> Res {
     let runs = st.runs.clone();
     blocking(move || runs.stop(&name, "stopped")).await??;
     ok(json!({}))
+}
+
+/// Speed, pause or one step (see `Runs::set_clock`).
+async fn run_clock(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
+    let c: run::SetClock = body(&b)?;
+    let runs = st.runs.clone();
+    ok(json!(blocking(move || runs.set_clock(&name, c)).await??))
+}
+
+/// A moment of the run, in simulated seconds.
+#[derive(Deserialize)]
+struct Moment {
+    t: f64,
+}
+
+/// Look at a moment of the run, or go on from it (`Runs::look`, `Runs::back`).
+async fn run_moment(
+    State(st): State<AppState>,
+    Path(name): Path<String>,
+    b: Bytes,
+    turn: fn(&Runs, &str, f64) -> Result<RunEvent, RunError>,
+) -> Res {
+    let (runs, at) = (st.runs.clone(), body::<Moment>(&b)?);
+    ok(json!(blocking(move || turn(&runs, &name, at.t)).await??))
 }
 
 async fn run_disarm(State(st): State<AppState>, Path(name): Path<String>) -> Res {

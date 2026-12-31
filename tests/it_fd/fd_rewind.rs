@@ -324,14 +324,17 @@ fn a_provider_or_a_device_that_does_not_keep_its_past_says_so() {
 
 #[test]
 fn a_model_that_cannot_go_back_is_refused_at_the_start() {
-    let model = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models/pump-station.yaml");
+    let model = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/feeder/ieee13.e2e.yaml"
+    );
     let o = Command::new(BIN)
         .args(["run", model, "--rewind"])
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&o.stderr);
     assert!(
-        !o.status.success() && said.contains("--rewind: the model has a power section"),
+        !o.status.success() && said.contains("--rewind: the model has a distribution feeder"),
         "{said}"
     );
 }
