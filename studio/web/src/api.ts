@@ -165,12 +165,15 @@ export function token(): string | null {
   return sessionStorage.getItem(KEY);
 }
 
-/** What the link asks to show, read once and removed from the address bar: a reload keeps no old choice. */
+/** What the link asks to show, read once and removed from the address bar: a reload keeps no old choice. After a `#`, so that a
+ *  link can change what an open page shows and not load it again, or after a `?`. */
 export function linked(): { diagram?: string; range: boolean } {
   const url = new URL(window.location.href);
+  const hash = new URLSearchParams(url.hash.slice(1));
   const take = (k: string) => {
-    const v = url.searchParams.get(k) ?? undefined;
+    const v = url.searchParams.get(k) ?? hash.get(k) ?? undefined;
     url.searchParams.delete(k);
+    if (hash.has(k)) url.hash = "";
     return v;
   };
   const out = { diagram: take("diagram"), range: take("range") !== undefined };

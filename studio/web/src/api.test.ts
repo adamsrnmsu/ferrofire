@@ -33,6 +33,17 @@ describe("linked", () => {
     expect(window.location.search).toBe("?x=1");
     expect(linked()).toEqual({ diagram: undefined, range: false });
   });
+
+  it("reads the part after # too, and leaves one that names nothing to show", () => {
+    window.history.replaceState(null, "", "/?x=1#diagram=net%201");
+    expect(linked()).toEqual({ diagram: "net 1", range: false });
+    expect(window.location.search + window.location.hash).toBe("?x=1");
+    window.history.replaceState(null, "", "/#range");
+    expect(linked()).toEqual({ diagram: undefined, range: true });
+    window.history.replaceState(null, "", "/#part");
+    expect(linked()).toEqual({ diagram: undefined, range: false });
+    expect(window.location.hash).toBe("#part");
+  });
 });
 
 describe("api", () => {

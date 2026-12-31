@@ -121,3 +121,17 @@ test.describe("dark mode", () => {
     expect(lightness(await background(page))).toBeGreaterThan(180);
   });
 });
+
+test("a link with # changes what an open page shows, and the page does not load again", async ({ page }) => {
+  await openEditor(page);
+  await pick(page, "ieee9");
+  const link = (to: string) => page.evaluate((h) => ((window as { same?: boolean }).same = true, void (window.location.hash = h)), to);
+  await link("diagram=lock-and-dam");
+  await expect(page.getByLabel("Diagram", { exact: true })).toHaveValue("lock-and-dam");
+  await link("range");
+  await expect(page.getByRole("button", { name: "Range", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await link("diagram=lock-and-dam");
+  await expect(page.locator(".react-flow__node").first()).toBeVisible();
+  expect(await page.evaluate(() => (window as { same?: boolean }).same)).toBe(true);
+  expect(new URL(page.url()).hash).toBe("");
+});

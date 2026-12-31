@@ -115,6 +115,22 @@ describe("App", () => {
     expect(host.textContent).toContain("rev 1");
   });
 
+  it("a link to a diagram or the range shows it in the open page, with no reload", async () => {
+    const follow = (hash: string) =>
+      act(async () => {
+        window.history.replaceState(null, "", hash);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+    await follow("#diagram=a");
+    expect(host.textContent).toContain("a: 1 blocks");
+    await follow("#range");
+    expect(host.querySelector("[aria-label='Range network']")).not.toBeNull();
+    await follow("#diagram=a");
+    expect(host.querySelector("[aria-label='Range network']")).toBeNull();
+    expect(host.textContent).toContain("a: 1 blocks");
+    expect(window.location.hash).toBe("");
+  });
+
   it("a run-only model shows its text and offers Run but no editing", async () => {
     await change(host.querySelector("select")!, "m", HTMLSelectElement.prototype);
     expect(host.querySelector("[aria-label='Model text']")!.textContent).toBe("version: 1\n");

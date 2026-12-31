@@ -1350,8 +1350,9 @@ a topology. Choose one and Studio shows it and connects. With two or more ranges
 button, so you can go from one range to another. That ends an arm, and the feed starts empty. Before you choose, the other
 range routes answer 404.
 
-A link can name what to show: `/?range` opens the Range view, and `/?diagram=NAME` opens a diagram. A link never opens or
-connects a range: a person does that with the list or the Connect button.
+A link can name what to show: `/?range` opens the Range view, and `/?diagram=NAME` opens a diagram. With `/#range` and
+`/#diagram=NAME`, a page that is open already changes to it and does not load again, so its plots and answers stay. A link
+never opens or connects a range: a person does that with the list or the Connect button.
 
 `--range-connect` connects at start, as the Connect button does. Studio still polls only while a browser page listens to
 `/api/events`. A host that does not answer does not delay the start. With `--mcp-stdio` there is no page, so Studio polls

@@ -71,13 +71,18 @@ export function App() {
   const arm = useArm();
   // the server ends the arm with the range it was for
   const pickRange = (dir: string) => openRange(dir).then(() => (arm.lost(), setRangeHost(undefined), setFocusedWrite(undefined)));
-  // a link can name what to show: ?diagram=<name>, or ?range=<name> (?range= alone is the Range view as it is)
+  // a link can name what to show: a diagram, or the Range view as it is
   useEffect(() => {
-    const { diagram, range } = linked();
-    if (diagram) void open(diagram);
-    // a link shows the view only: opening and connecting a range is for a person to press
-    if (range) setRangeMode(true);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    const follow = () => {
+      const { diagram, range } = linked();
+      if (diagram) void open(diagram);
+      // a link shows the view only: opening and connecting a range is for a person to press
+      if (diagram || range) setRangeMode(range);
+    };
+    follow();
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, [open]);
   const sync = useSync(range.range, range.connected);
   const drift = useMemo(() => driftCounts(sync.report), [sync.report]);
   const alerts = useMemo(() => decoyAlerts(range), [range.range, range.contacts, range.writes]); // eslint-disable-line react-hooks/exhaustive-deps
