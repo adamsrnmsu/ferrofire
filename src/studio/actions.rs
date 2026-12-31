@@ -10,7 +10,7 @@ use crate::model::diagram::{
 use crate::model::{Kind, Model, Value, WriteSpec};
 use crate::power::case::{parse_m, parse_py};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -205,6 +205,16 @@ pub(crate) fn check_write(
 pub enum Source {
     Diagram(Diagram),
     Model { name: String, text: String },
+}
+
+impl Source {
+    /// Device name -> the block that makes it, so that a result can be shown on the canvas. Empty without blocks.
+    pub fn blocks(&self) -> HashMap<String, String> {
+        match self {
+            Source::Diagram(d) => crate::model::diagram::device_blocks(d),
+            Source::Model { .. } => HashMap::new(),
+        }
+    }
 }
 
 impl From<&Diagram> for Source {

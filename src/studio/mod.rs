@@ -21,6 +21,7 @@ mod range_tunnel;
 pub mod range_values;
 pub mod ripple;
 pub mod run;
+pub mod safety;
 pub mod suggest;
 #[cfg(feature = "elastic")]
 pub mod tutor;

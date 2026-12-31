@@ -2,6 +2,7 @@ import { createContext, createElement, useCallback, useContext, useEffect, useRe
 import { api, ApiError, type ArrangeReq, type BlockType, type Diagram, type Issue, type Kind, type Moved, type Op, type Ports, type Program, type RunEvent, type RunHistory, type Summary, type WsEvent } from "./api";
 import { connect } from "./events";
 import { push, resume, type Sample } from "./live";
+import type { Paint } from "./paint";
 import { undoOps } from "./graph";
 import { emitRange } from "./rangeStore";
 import { lessonDiagram, pushUndo } from "./lessons";
@@ -31,6 +32,8 @@ export interface State {
   fit: number;
   /** the live plot's history and picked tags; `picked` undefined means the default pick */
   plot: { name: string; hist: Sample[]; picked?: string[] };
+  /** the result of an analysis, drawn on the blocks */
+  paint?: Paint;
 }
 export type Step = "undo" | "redo";
 export type Action =
@@ -44,6 +47,8 @@ export type Action =
   | { type: "plotTags"; tags: string[] | undefined }
   /** close the plots of a run that ended; the picked tags stay */
   | { type: "plotClear" }
+  /** draw a result on the blocks, or with none take it off */
+  | { type: "paint"; paint: Paint | undefined }
   | { type: "issues"; name: string; issues: Issue[] }
   | { type: "conflictReloaded"; open: Open }
   | { type: "toast"; text: string }
@@ -157,6 +162,8 @@ function apply(s: State, a: Action): State {
       return { ...s, plot: { ...s.plot, picked: a.tags } };
     case "plotClear":
       return { ...s, plot: { ...s.plot, hist: [] } };
+    case "paint":
+      return { ...s, paint: a.paint };
     case "issues":
       // a validation of a diagram that is no longer the open one is dropped
       return s.open?.name === a.name ? { ...s, open: { ...s.open, issues: a.issues } } : s;

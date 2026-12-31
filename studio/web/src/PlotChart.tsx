@@ -37,12 +37,12 @@ const Moment = ({ x, end, h }: { x: number; end: number; h: number }) => (
 );
 
 /** A responsive SVG line plot of `lines` against `t`. `range` fixes the time axis. With `fill`, the plot is as tall as its box
- * (never under `height`), for the expanded drawer and the plot window. `at` marks a moment, and the legend has the values then. */
-export function Plot({ title, unit = "", t, lines, range, height = 190, fill = false, xLabel = "time (s)", at }: { title: string; unit?: string; xLabel?: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean; at?: number }) {
+ * (never under `height`), for the expanded drawer and the plot window. `at` marks a moment, and the legend has the values then. `limit` is a dashed line across. */
+export function Plot({ title, unit = "", t, lines, range, height = 190, fill = false, xLabel = "time (s)", at, limit }: { limit?: { at: number; name: string }; title: string; unit?: string; xLabel?: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean; at?: number }) {
   const [ref, size] = useBox();
   const w = size.w;
   const h = fill ? Math.max(height, size.h) : height;
-  const s = scale(t, lines.map((l) => l.y), w, h, range);
+  const s = scale(t, [...lines.map((l) => l.y), ...(limit ? [t.map(() => limit.at)] : [])], w, h, range);
   return (
     <div className={fill ? "plot fill" : "plot"}>
       <div className="pt">
@@ -85,6 +85,12 @@ export function Plot({ title, unit = "", t, lines, range, height = 190, fill = f
                   </text>
                 </g>
               )),
+        )}
+        {limit && (
+          <g className="limitline">
+            <line x1={MARGIN.l} x2={w - MARGIN.r} y1={s.y(limit.at)} y2={s.y(limit.at)} />
+            <text x={MARGIN.l + 6} y={s.y(limit.at) - 5}>{limit.name}</text>
+          </g>
         )}
         {at !== undefined && <Moment x={s.x(at)} end={w - MARGIN.r} h={h - MARGIN.b} />}
       </svg>

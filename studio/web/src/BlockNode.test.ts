@@ -8,9 +8,9 @@ import type { BlockNode as BlockNodeT } from "./graph";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const h = vi.hoisted(() => ({ run: undefined as unknown, measure: vi.fn() }));
+const h = vi.hoisted(() => ({ run: undefined as unknown, paint: undefined as unknown, measure: vi.fn() }));
 vi.mock("@xyflow/react", async (orig) => ({ ...(await orig<typeof import("@xyflow/react")>()), useUpdateNodeInternals: () => h.measure }));
-vi.mock("./store", async (orig) => ({ ...(await orig<typeof import("./store")>()), useStore: () => ({ state: { registry: [], run: h.run, open: undefined } }) }));
+vi.mock("./store", async (orig) => ({ ...(await orig<typeof import("./store")>()), useStore: () => ({ state: { registry: [], run: h.run, paint: h.paint, open: undefined } }) }));
 
 let root: ReturnType<typeof createRoot> | undefined;
 let host: HTMLElement;
@@ -18,6 +18,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   h.run = undefined;
+  h.paint = undefined;
 });
 
 // the node needs React Flow's provider, which only the canvas supplies, so a unit test supplies its own
@@ -68,4 +69,19 @@ it("a block is measured again when it gains a port, and not when it is drawn fir
   expect(h.measure).not.toHaveBeenCalled();
   await draw("sum", vi.fn(), [port("in1"), port("in2")]);
   expect(h.measure).toHaveBeenCalledExactlyOnceWith("plc1");
+});
+
+describe("a result on the block", () => {
+  it("has the colour of its step, the value in words, and a ring with a word when it is bad", async () => {
+    h.paint = { scales: [], blocks: { plc1: { hue: "warm", step: 4, text: "153 %", mark: "over its rating" } } };
+    const n = (await draw("line", vi.fn())).querySelector(".node")!;
+    expect(["paint", "warm4", "alert"].every((c) => n.classList.contains(c))).toBe(true);
+    expect([n.querySelector(".spot")!.textContent, n.querySelector(".spotmark")!.textContent]).toEqual(["153 %", "over its rating"]);
+  });
+  it("a block with no value in the result has none of it", async () => {
+    h.paint = { scales: [], blocks: { other: { text: "1" } } };
+    const n = (await draw("line", vi.fn())).querySelector(".node")!;
+    expect(n.classList.contains("paint")).toBe(false);
+    expect(n.querySelector(".spot")).toBeNull();
+  });
 });

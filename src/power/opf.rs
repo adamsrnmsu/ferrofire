@@ -11,7 +11,7 @@ use super::case::*;
 use super::mips::{kkt_side, qps_mips, Exit, Lin, Opts, Solution, MAX_IT};
 use super::pf::{make_bdc, Bdc, Net};
 use super::sc::{bus_name, island};
-use super::DENSE_LIMIT_BYTES;
+use super::{analyze::opts, runpf_retry, Snapshot, DENSE_LIMIT_BYTES};
 use serde::Serialize;
 use std::f64::consts::PI;
 
@@ -165,6 +165,37 @@ fn costs(case: &Case, n: &Net, gen_dev: &[String]) -> Result<Vec<[f64; 3]>, Stri
         out.push(cost(case.gencost.get(r).map_or(&[], Vec::as_slice), who)?);
     }
     Ok(out)
+}
+
+/// The present dispatch, to hold an OPF next to it: what each generator gives now, in case row order, and the cost of that.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Present {
+    pub cost: f64,
+    pub gens: Vec<PresentGen>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct PresentGen {
+    pub name: String,
+    pub pg_mw: f64,
+}
+
+/// [`Present`] of the solved power flow of `s`. `None` when it does not solve, or for a grid that an OPF refuses.
+pub fn present(s: &Snapshot) -> Option<Present> {
+    let r = runpf_retry(&s.case, &opts(s), s.split).ok()?;
+    let (n, _) = island(&r.case, "OPF").ok().filter(|_| r.success)?;
+    let c = costs(&r.case, &n, &s.gen_dev).ok()?;
+    let mut order: Vec<usize> = (0..n.gen.len()).collect();
+    order.sort_by_key(|&k| n.gen_ext[k]);
+    let gens = order.iter().map(|&k| PresentGen {
+        name: s.gen_dev[n.gen_ext[k]].clone(),
+        pg_mw: n.gen[k][PG],
+    });
+    let cost = (n.gen.iter().zip(&c)).map(|(g, [c2, c1, c0])| (c2 * g[PG] + c1) * g[PG] + c0);
+    Some(Present {
+        cost: cost.sum(),
+        gens: gens.collect(),
+    })
 }
 
 /// `opf_setup` DC: the power balance rows `[B, -Cg] x = -(PD + GS) / baseMVA - Pbusinj`.

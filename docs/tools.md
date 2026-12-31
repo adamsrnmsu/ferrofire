@@ -271,6 +271,8 @@ ferrofire margin model.yaml --event drain.open=0 --limit 'tank.level < 9.5' --ac
 ```
 
 ```
+A person has 618.2 s to notice, decide and do pump.run=false.
+
 drain.open=0: `tank.level < 9.5` breaks 672 s after it.
 pump.run=false keeps it up to 621.9 s after the event. Done at 622 s, the limit breaks at 718.9 s.
 
@@ -282,6 +284,9 @@ OPC script: 621.9 - 2.7 = 619.2 s to spare: in time
 RTU logic: 621.9 - 1.2 = 620.7 s to spare: in time
     1.2 = publish 0.1 + RTU scan 1 + model step 0.1
 ```
+
+The first line is the answer: the time that a person has left, that a person is too late, or that nobody can save the limit. The
+rest is how it was found. Studio draws the same answer: see [Analyze: Safety](studio.md#analyze-safety).
 
 The level needs 672 s to 9.5 m. The pump runs down for 100 s after it is stopped, so the last moment to stop it is 50 s earlier.
 
@@ -347,7 +352,9 @@ ferrofire prove --model waterway.yaml --fd rtu-1.xml --fd rtu-2.xml \
 ```
 
 ```
-`lowergate.open && uppergate.open` becomes true with one write:
+One write is enough to make `lowergate.open && uppergate.open` true, at 33 of 60 moments. The more moments, the easier it is to attack.
+
+The first one:
   rtu-2 dnp3-server analog-output 3 (uppergate.open) = 1 at 0 s
   true from 0.05 s on, for 1 s
   ferrofire opc write -u opc.tcp://GATEWAY:4840 'rtu-2.uppergate.open' 1
@@ -363,6 +370,9 @@ Searched: 961 runs of 60 s. One without a write, then each of these writes at 0 
   ...
   rtu-2 modbus-server holding-register 40000 (uppergate.open): 0, 1 sent as 1.007095 (the provider refuses it)
 ```
+
+The first line is the answer. To see which of two rules is easier to attack, run prove for each one and compare the moments, or let
+Studio draw them under each other: see [Analyze: Safety](studio.md#analyze-safety).
 
 The logic of rtu-2 shuts the gate again, but only on its next scan, so both gates are open for one scan. A check of the lower gate in
 that logic does not help, because the logic still acts a scan too late. A check in the plant itself does: the model opens a gate only

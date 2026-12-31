@@ -2,7 +2,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AnalyzePanel } from "./AnalyzePanel";
-import { StoreProvider } from "./store";
+import type { Paint } from "./paint";
+import { StoreProvider, useStore } from "./store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock("./events", () => ({ connect: () => () => {} }));
@@ -23,12 +24,15 @@ let root: ReturnType<typeof createRoot>;
 
 const reply = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: "", text: async () => JSON.stringify(body) });
 
-const mount = async () => {
+let painted: Paint | undefined;
+const Probe = () => ((painted = useStore().state.paint), null);
+const mount = async (props: Partial<Parameters<typeof AnalyzePanel>[0]> = {}, show = true) => {
   vi.stubGlobal("fetch", async (url: string, init: { method?: string; body?: string } = {}) => {
     const m = init.method ?? "GET";
     if (url.endsWith("/analyze/power")) return reply(200, { ...report(true), ...power, ...(init.body?.includes("true") && { n1: { rows: [], skipped: [], not_run: 0 } }) });
     if (url.endsWith("/analyze/screen")) return reply(200, { rows: [{ element: "branch-a", splits: true, worst: null, overloads: 0 }] });
     if (url.endsWith("/analyze/fixes")) return reply(200, { converged: true, not_run: 2, lists: [{ problem: "island", buses: [5], fixes: [] }] });
+    if (url.endsWith("/safety")) return reply(200, { tags: [], rtus: { from: "made", names: [], left: [] }, blocks: {} });
     if (url.endsWith("/tags")) return reply(200, { tags });
     if (url.endsWith("/analyze/scenarios") && m === "GET") {
       const g = getScenarios();
@@ -48,7 +52,7 @@ const mount = async () => {
     }
     return reply(200, []);
   });
-  await act(async () => root.render(createElement(StoreProvider, null, createElement(AnalyzePanel, { name: "g", onClose() {} }))));
+  await act(async () => root.render(createElement(StoreProvider, null, createElement(Probe), show ? createElement(AnalyzePanel, { name: "g", onClose() {}, ...props }) : null)));
 };
 const flush = () => act(async () => {});
 const text = () => host.textContent ?? "";
@@ -182,5 +186,54 @@ describe("AnalyzePanel Power", () => {
     await click("Analyze again");
     await flush();
     expect(screen()).toBeNull();
+  });
+});
+
+describe("AnalyzePanel on the canvas", () => {
+  const grid = { blocks: { "bus-5": "b5", "branch-a": "la" }, buses: [{ bus: 5, tag: "bus-5", vm: 0.8, va: 0, vmin: 0.9, vmax: 1.1, status: "low" }], branches: [{ device: "branch-a", from: 1, to: 2, on: true, mva: 1, rate_a: 1, rate_c: null, loading: 40, loss_mw: 0, loss_mvar: 0 }] };
+  it("the blocks show the view that is open, and nothing once the panel is closed", async () => {
+    power = grid;
+    await mount();
+    expect(text()).toContain("1 of 1 bus voltages is outside the limits.");
+    expect(painted!.blocks["b5"]).toMatchObject({ text: "0.800", mark: "too low" });
+    await tab("Branches");
+    expect(painted!.blocks).toEqual({ la: { text: "40 %", mark: undefined, hue: "warm", step: 2 } });
+    await tab("Scenarios");
+    expect(painted).toBeUndefined();
+    await tab("Power");
+    expect(painted).toBeDefined();
+    await mount({}, false);
+    expect(painted).toBeUndefined();
+  });
+
+  it("a press on a result marks its block", async () => {
+    const marks: string[] = [];
+    power = grid;
+    await mount({ onMark: (b) => marks.push(b), selected: "b5" });
+    const row = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("button.rk")].find((b) => b.title === `Show ${name} on the canvas`)!;
+    expect(row("bus-5").getAttribute("aria-pressed")).toBe("true");
+    await tab("Branches");
+    await act(async () => row("branch-a").click());
+    expect(marks).toEqual(["la"]);
+    expect(row("branch-a").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("the newest result of the N-1 view is on top", async () => {
+    await mount();
+    await tab("N-1");
+    await click("Fast DC screen");
+    await click("Run N-1");
+    const heads = () => [...host.querySelectorAll("#analyze-N-1 h3")].map((x) => x.textContent).filter((t) => t === "N-1" || t === "Fast DC screen");
+    expect(heads()).toEqual(["N-1", "Fast DC screen"]);
+    await click("Fast DC screen");
+    expect(heads()).toEqual(["Fast DC screen", "N-1"]);
+  });
+
+  it("with no run it opens on Safety, and the other two say what they need", async () => {
+    await mount({ live: false });
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toBe("Safety");
+    await tab("Power");
+    expect(text()).toContain("Press Run live first.");
+    expect(button("Analyze again")).toBeUndefined();
   });
 });

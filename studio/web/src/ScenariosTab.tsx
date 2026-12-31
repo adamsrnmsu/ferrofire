@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { Delta, Edit, PowerReport, ScenarioReply, TagInfo } from "./api";
 import { byChange, comparePlots, editLabel, failBanner, fmtChange, fmtLoading, fmtNum, powerElements } from "./analyze";
+import { scenarioAnswer } from "./answers";
+import { Answer, Fold, Rows, type Marking } from "./Pictures";
 import { Violations } from "./Violations";
 import { Plot } from "./PlotChart";
 import { parseValue } from "./RunPanel";
@@ -18,6 +20,7 @@ export interface Scen {
   show(key: string): void;
   remove(i: number): void;
   plot(tags: string[]): void;
+  on?: Marking;
 }
 
 export const keyOf = (edits: Edit[]): string => JSON.stringify(edits);
@@ -78,7 +81,7 @@ function Form({ tags, busy, run }: Pick<Scen, "tags" | "busy"> & { run(edits: Ed
 
 const ROW = (cells: (string | number)[]) => cells.map((c, i) => <td key={i}>{c}</td>);
 
-function PowerCompare({ base, scenario, delta, plot }: { base: PowerReport; scenario: PowerReport; delta: Delta | null; plot(tags: string[]): void }) {
+function PowerCompare({ base, scenario, delta, plot, on }: { base: PowerReport; scenario: PowerReport; delta: Delta | null; plot(tags: string[]): void; on?: Marking }) {
   if (delta === null) {
     const [bad, text] = scenario.converged ? [base, "the base case"] : [scenario, "the scenario"];
     return (
@@ -91,8 +94,23 @@ function PowerCompare({ base, scenario, delta, plot }: { base: PowerReport; scen
   const t = delta.totals;
   const buses = delta.buses.map((d, i) => ({ name: base.buses[i]!.tag, b: base.buses[i]!.vm, s: scenario.buses[i]!.vm, d: d.vm }));
   const branches = delta.branches.map((d, i) => ({ name: d.device, b: base.branches[i]!.mva, s: scenario.branches[i]!.mva, d: d.mva, loading: scenario.branches[i]!.loading }));
+  const full = byChange(branches, (r) => r.d).filter((r) => r.loading !== null);
+  const was = new Map(base.branches.map((b) => [b.device, b.loading]));
+  const volts = byChange(buses, (r) => r.d);
+  const [lo, hi] = [Math.min(...volts.flatMap((v) => [v.b, v.s])) - 0.005, Math.max(...volts.flatMap((v) => [v.b, v.s])) + 0.005];
+  const key = <><i className="was" />before &nbsp;</>;
   return (
     <>
+      <Answer a={scenarioAnswer(base, scenario, delta.added, delta.removed)} />
+      {volts.length > 0 && (
+        <Rows title="Voltage, the largest change first" dots span={[lo, hi]} ends={[`${fmtNum(lo, 2)} pu`, `${fmtNum(hi, 2)} pu`]} on={on} legend={<>{key}<i className="dot" />after</>}
+          rows={volts.map((v) => ({ name: v.name.replace(/\.voltage$/, ""), text: `${fmtNum(v.s)} pu (${fmtChange(v.d)})`, at: v.s, was: v.b }))} />
+      )}
+      {full.length > 0 && (
+        <Rows title="Loading, the largest change first" hue="warm" span={[0, Math.max(100, ...full.map((r) => r.loading!))]} ends={["0 %", ""]} line={{ at: 100, name: "100 %" }} on={on} legend={key}
+          rows={full.map((r) => ({ name: r.name, text: fmtLoading(r.loading), at: r.loading, was: was.get(r.name) ?? undefined, bad: r.loading! > 100 ? "over its rating" : undefined }))} />
+      )}
+      <Fold>
       <p className="sub">
         Load {fmtNum(base.totals.load_mw, 1)} MW to {fmtNum(scenario.totals.load_mw, 1)} MW ({fmtChange(t.load_mw, 1)}), loss {fmtNum(base.totals.loss_mw, 2)} MW to {fmtNum(scenario.totals.loss_mw, 2)} MW ({fmtChange(t.loss_mw, 2)}). Loading is against RATE_A.
       </p>
@@ -104,6 +122,7 @@ function PowerCompare({ base, scenario, delta, plot }: { base: PowerReport; scen
         <thead><tr><th>Branch</th><th>MVA base</th><th>MVA scenario</th><th>Change</th><th>Loading</th></tr></thead>
         <tbody>{byChange(branches, (r) => r.d).map((r) => <tr key={r.name}>{ROW([r.name, fmtNum(r.b, 1), fmtNum(r.s, 1), fmtChange(r.d, 1), fmtLoading(r.loading)])}</tr>)}</tbody>
       </table>
+      </Fold>
       <h3>New violations</h3>
       <Violations rep={{ violations: delta.added }} plot={plot} label="New violations" />
       <h3>Cleared violations</h3>
@@ -112,8 +131,8 @@ function PowerCompare({ base, scenario, delta, plot }: { base: PowerReport; scen
   );
 }
 
-function Result({ r, plot }: { r: ScenarioReply; plot(tags: string[]): void }) {
-  if (r.path === "power") return <PowerCompare base={r.base} scenario={r.scenario} delta={r.delta} plot={plot} />;
+function Result({ r, plot, on }: { r: ScenarioReply; plot(tags: string[]): void; on?: Marking }) {
+  if (r.path === "power") return <PowerCompare base={r.base} scenario={r.scenario} delta={r.delta} plot={plot} on={on} />;
   return (
     <>
       <p className="sub">Preview from the initial state: {r.seconds} s of model time on the saved diagram. The live run does not change.</p>
@@ -147,7 +166,7 @@ export function ScenariosTab(s: Scen) {
           );
         })}
       </ul>
-      {reply !== undefined && <Result r={reply} plot={s.plot} />}
+      {reply !== undefined && <Result r={reply} plot={s.plot} on={s.on} />}
     </>
   );
 }

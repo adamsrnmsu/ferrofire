@@ -51,6 +51,10 @@ const PAD = 30;
 const FIT = { padding: 0.15, maxZoom: 1 };
 /** below this zoom a block's name is hard to read, so a big diagram opens on its middle; the fit button shows all of it */
 const READABLE = 0.7;
+/** a result is read by its colours, so it may be smaller */
+const PAINT_ZOOM = 0.45;
+/** the key of the colours is above the blocks */
+const PAINT_PAD = { top: "72px", right: "30px", bottom: "30px", left: "30px" } as const;
 /** a diagram this big gets a map */
 const MAP_FROM = 20;
 /** a duplicate sits this far right and down: about a block, so the copy does not hide the original */
@@ -74,6 +78,11 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
     const h = setTimeout(() => void rf.fitView({ ...FIT, minZoom: READABLE }), 50);
     return () => clearTimeout(h);
   }, [live, rf]);
+  // a result on the blocks: show all of them at once, unless the user has moved the view
+  const painted = Object.keys(state.paint?.blocks ?? {}).join();
+  useEffect(() => {
+    if (painted && !moved.current) void rf.fitView({ nodes: painted.split(",").map((id) => ({ id })), padding: PAINT_PAD, minZoom: PAINT_ZOOM, maxZoom: 1 });
+  }, [painted, rf]);
   const sel = useRef(selected);
   sel.current = selected;
   // the diagram (or its issues) is the truth; selection alone must not reset a drag in progress
@@ -217,6 +226,7 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
+      className={state.paint ? "painted" : undefined}
       colorMode={state.theme}
       connectionMode={ConnectionMode.Loose}
       deleteKeyCode={DELETE}
@@ -285,6 +295,20 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
         <Panel position="top-center" className="ripple" role="status">
           <span className="switched">switched: {state.run.ripple.tags.slice(0, 3).join(", ")}{state.run.ripple.tags.length > 3 && ` and ${state.run.ripple.tags.length - 3} more`}</span>
           <span className="changed">{changedBy(state.run.ripple.effect.length)}</span>
+        </Panel>
+      )}
+      {state.paint && state.paint.scales.length > 0 && (
+        <Panel position="top-left" className="scale" aria-label="Colours of the result">
+          {state.paint.scales.map((s) => (
+            <div key={s.title}>
+              <b>{s.title}</b>
+              {s.lo === s.hi ? (
+                <><i className={`${s.hue}1`} /> {s.lo} everywhere</>
+              ) : (
+                <>{s.lo} {[0, 1, 2, 3, 4].map((n) => <i key={n} className={`${s.hue}${n}`} />)} {s.hi}</>
+              )}
+            </div>
+          ))}
         </Panel>
       )}
       {boxes.length > 0 && (

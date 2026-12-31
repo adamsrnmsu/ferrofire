@@ -1956,6 +1956,20 @@ impl Model {
         self.inputs.keys().map(String::as_str)
     }
 
+    /// Publish the inputs too, by name after the other tags. A provider takes a write only to a published tag, so a range
+    /// whose RTU writes an input has it published.
+    pub fn publish_inputs(&mut self) {
+        let hidden = |t: &&String| !self.by_name.contains_key(*t);
+        let mut tags: Vec<String> = self.inputs.keys().filter(hidden).cloned().collect();
+        tags.sort();
+        for tag in tags {
+            let i = &self.inputs[&tag];
+            let kind = [Kind::Analog, Kind::Binary][usize::from(i.is_bool)];
+            self.by_name.insert(tag.clone(), self.published.len());
+            self.published.push((tag, kind, i.slot));
+        }
+    }
+
     /// True when a write to `tag` would be accepted (a model input, or a writable power tag).
     pub fn writable(&self, tag: &str) -> bool {
         self.inputs.contains_key(tag)

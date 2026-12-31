@@ -68,6 +68,32 @@ Click the title of the picture to fold it away.
 
 ![The lock and dam model running, with live controls](img/studio/lock-and-dam-live.png)
 
+### Ask questions with Analyze
+
+Press **Analyze** next to an open model. Each answer starts with one sentence, then has a picture, and the tables are folded under it. A grid also gets the answer
+in colour on its blocks, with a key at the top left. Press a row of a picture to select its block.
+
+**Power** and **Scenarios** need a grid that runs live:
+
+1. Open `ieee9`, press **Run live**, then **Analyze**. The buses have the colour of their voltage.
+2. Press **Branches** to see how full each line is, and **N-1** then **Run N-1** to see which part must not fail.
+3. Press **OPF**, choose **AC** and press **Run OPF**. You see what the cheapest dispatch costs against now, what each generator should do, and the price at
+   each bus.
+
+![The cheapest dispatch of ieee9: prices and line loading on the diagram](img/studio/analyze-opf.png)
+
+**Safety** needs no run. It has two questions about the saved model:
+
+- **Can one write break it?** Give what must never happen, or take the examples, and press **Find the weak moments**. Each rule has a strip, and a red cell is a
+  moment at which one false write is enough. More red is easier to attack.
+- **How long is there to act?** Give what goes wrong, what must stay true and what a person can do, and press **Find the time left**.
+
+Put the config files of your RTUs (`rtu-1.xml`) beside the model file, and the writes go through them.
+
+![Which gate of the lock is easier to attack](img/studio/analyze-safety.png)
+
+The [Studio reference](studio.md#analyze-power) has every view and the routes behind them.
+
 ## Build and run a ladder program
 
 A PLC runs a *ladder program*: rungs of contacts and coils that read inputs and set outputs on a fixed scan. In the studio a `plc` block

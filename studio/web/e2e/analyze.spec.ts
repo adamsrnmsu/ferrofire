@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { KIND } from "../src/analyze";
-import { json, openEditor, pick, stopRun } from "./helpers";
+import { json, node, openEditor, pick, stopRun, unfold } from "./helpers";
 
 // 400 MW on bus 5 converges with low voltage and thermal violations (tests/studio_analyze.rs BUS5_LOAD)
 const BUS5_LOAD = 400;
@@ -17,6 +17,7 @@ async function analyze(page: Page) {
   await pick(page, "ieee9");
   await page.getByRole("button", { name: "▶ Run live" }).click();
   await page.getByRole("button", { name: "Analyze", exact: true }).click();
+  await unfold(page);
   await expect(page.getByRole("table", { name: "Buses" }).locator("tbody tr")).toHaveCount(9);
 }
 
@@ -87,6 +88,7 @@ test("N-1 lists the outages", async ({ page }) => {
   await analyze(page);
   await page.getByRole("tab", { name: "N-1" }).click();
   await page.getByRole("button", { name: "Run N-1" }).click();
+  await unfold(page);
   // 9 branches and the 2 generators that are not on the reference bus
   await expect(page.getByRole("table", { name: "Outages" }).locator("tbody tr")).toHaveCount(11);
   await expect(page.getByRole("table", { name: "Outages" }).locator("thead th")).toContainText(["Islands", "New violations"]);
@@ -101,6 +103,7 @@ test("A refused N-1 keeps the base report and shows the error", async ({ page })
   await page.getByRole("button", { name: "Run N-1" }).click();
   await expect(page.getByRole("alert")).toContainText("An N-1 is already running");
   await page.getByRole("tab", { name: "Buses" }).click();
+  await unfold(page);
   await expect(page.getByRole("table", { name: "Buses" }).locator("tbody tr")).toHaveCount(9);
 });
 
@@ -124,6 +127,7 @@ async function analyzeFeeder(page: Page) {
   await expect(async () => {
     await page.getByRole("button", { name: "Analyze again" }).click();
     await expect(page.getByText("The feeder is still solving")).toHaveCount(0, { timeout: 1000 });
+    await unfold(page);
     await expect(rows).toHaveCount(41, { timeout: 1000 });
   }).toPass();
 }
@@ -134,6 +138,7 @@ test("Analyze shows the ieee13 feeder report", async ({ page }) => {
   await expect(tabs).toHaveText(["Nodes", "Elements", "Violations"]);
   await expect(page.getByText("0.990 to 1.000 pu")).toBeVisible();
   await page.getByRole("tab", { name: "Elements" }).click();
+  await unfold(page);
   await expect(page.getByRole("table", { name: "Elements" }).locator("tbody tr").first()).toBeVisible();
   // the keys of the tab list work for the feeder views too: the last view is Violations, and it wraps
   await page.getByRole("tab", { name: "Elements" }).focus();
@@ -174,6 +179,7 @@ test("An outage scenario shows the change against the base", async ({ page }) =>
   await page.getByLabel("Element").selectOption("branch-1_4-5");
   await page.getByRole("button", { name: "Add edit" }).click();
   await page.getByRole("button", { name: "Run scenario" }).click();
+  await unfold(page);
   await expect(page.getByRole("table", { name: "Bus changes" }).locator("tbody tr")).toHaveCount(9);
   await expect(page.getByRole("button", { name: "Remove branch-1_4-5 out", exact: true })).toBeVisible();
   await expect(page.getByText("Loading is against RATE_A.")).toBeVisible();
@@ -204,6 +210,7 @@ test("A stale branch pick does not leak into a generator edit", async ({ page })
 test("The scenario list outlives a reload", async ({ page }) => {
   await analyze(page);
   await outage(page);
+  await unfold(page);
   await expect(page.getByRole("table", { name: "Bus changes" })).toBeVisible();
   await page.reload();
   await pick(page, "ieee9");
@@ -224,8 +231,10 @@ test("An N-1 row runs as a scenario", async ({ page }) => {
   await analyze(page);
   await page.getByRole("tab", { name: "N-1" }).click();
   await page.getByRole("button", { name: "Run N-1" }).click();
+  await unfold(page);
   await page.getByRole("button", { name: "Run branch-1_4-5 out as a scenario" }).click();
   await expect(page.getByRole("tab", { name: "Scenarios" })).toHaveAttribute("aria-selected", "true");
+  await unfold(page);
   await expect(page.getByRole("table", { name: "Bus changes" }).locator("tbody tr")).toHaveCount(9);
 });
 
@@ -276,6 +285,7 @@ test("An N-1 row with violations offers fixes", async ({ page, request }) => {
   await lowVoltage(page, request);
   await page.getByRole("tab", { name: "N-1" }).click();
   await page.getByRole("button", { name: "Run N-1" }).click();
+  await unfold(page);
   const row = page.getByRole("table", { name: "Outages" }).locator("tbody tr", { has: page.getByRole("button", { name: /^Suggest fixes with/ }) }).first();
   const outage = (await row.locator("td").first().textContent()) ?? "";
   await row.getByRole("button", { name: /^Suggest fixes with/ }).click();
@@ -286,6 +296,7 @@ test("The DC screen lists outages and checks one with AC", async ({ page }) => {
   await analyze(page);
   await page.getByRole("tab", { name: "N-1" }).click();
   await page.getByRole("button", { name: "Fast DC screen" }).click();
+  await unfold(page);
   const rows = page.getByRole("table", { name: "DC screen" }).locator("tbody tr");
   await expect(rows).toHaveCount(9);
   await expect(rows.filter({ hasText: "Splits the grid" }).first()).toBeVisible();
@@ -300,6 +311,7 @@ test("A branch shows its sensitivity", async ({ page }) => {
   await page.getByRole("button", { name: "Sensitivity of branch-1_4-5" }).click();
   await expect(page.getByRole("heading", { name: "Sensitivity of branch-1_4-5" })).toBeVisible();
   await expect(page.getByText(/^Flow [\d.]+ MW from bus \d to bus \d$/)).toBeVisible();
+  await unfold(page);
   for (const t of ["Buses", "Generators", "Outages"]) await expect(page.getByRole("table", { name: t })).toBeVisible();
 });
 
@@ -307,6 +319,7 @@ test("short circuit shows every bus", async ({ page }) => {
   await analyze(page);
   await page.getByRole("tab", { name: "N-1" }).click();
   await page.getByRole("button", { name: "Short circuit" }).click();
+  await unfold(page);
   await expect(page.getByRole("table", { name: "Short circuit" }).locator("tbody tr")).toHaveCount(9);
   await expect(page.getByText(/^Typical values used for/)).toBeVisible();
 });
@@ -329,6 +342,7 @@ test("the OPF view runs the cheapest dispatch", async ({ page }) => {
   await analyze(page);
   await page.getByRole("tab", { name: "OPF" }).click();
   await page.getByRole("button", { name: "Run OPF" }).click();
+  await unfold(page);
   await expect(page.getByText(/^Total cost: \d+\.\d\d \$\/h\. Solved in \d+ iterations\.$/)).toBeVisible();
   await expect(page.getByRole("table", { name: "Dispatch" }).locator("tbody tr")).toHaveCount(3);
 });
@@ -340,7 +354,50 @@ test("the OPF view runs the AC OPF when AC is chosen", async ({ page }) => {
   await page.getByRole("radio", { name: "DC" }).press("ArrowRight");
   await expect(page.getByRole("radio", { name: "AC" })).toBeChecked();
   await page.getByRole("button", { name: "Run OPF" }).click();
+  await unfold(page);
   await expect(page.getByText(/^AC OPF: losses, reactive power and voltage limits\. Branch losses \d+\.\d\d MW\.$/)).toBeVisible();
   await expect(page.getByRole("table", { name: "Dispatch" }).locator("thead th")).toHaveCount(9);
   await expect(page.getByRole("table", { name: "Prices" }).locator("tbody tr")).toHaveCount(9);
+});
+
+test("the OPF answers first, colours the diagram, and a result marks its block", async ({ page }) => {
+  await analyze(page);
+  await expect(page.getByLabel("Colours of the result")).toContainText("Voltage (pu)");
+  await page.getByRole("tab", { name: "OPF" }).click();
+  // no OPF yet, so nothing of the other views is left on the blocks
+  await expect(page.getByLabel("Colours of the result")).toHaveCount(0);
+  await page.getByRole("radio", { name: "AC" }).check();
+  await page.getByRole("button", { name: "Run OPF" }).click();
+  await expect(page.getByText(/^The cheapest way to carry this load costs \d+\.\d\d \$\/h\.$/)).toBeVisible();
+  await expect(page.getByRole("table", { name: "Dispatch" })).toHaveCount(0); // folded
+  await expect(page.getByLabel("Colours of the result")).toContainText("Price ($/MWh)");
+  await expect(page.getByLabel("Colours of the result")).toContainText("Line loading");
+  // the price on the block is the price in the panel, and all the buses are in view
+  const row = page.getByRole("region", { name: "What one more MW costs at each bus" }).getByRole("button", { name: /^bus-9/ });
+  const price = ((await row.locator(".rt").textContent()) ?? "").replace(" $/MWh", "");
+  await expect(node(page, "bus_9").locator(".spot")).toHaveText(price);
+  for (const id of ["bus_1", "bus_5", "bus_9"]) await expect(node(page, id)).toBeInViewport();
+  await row.click();
+  await expect(row).toHaveAttribute("aria-pressed", "true");
+  await expect(node(page, "bus_9").locator(".node.picked")).toBeVisible();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.locator(".node.paint")).toHaveCount(0);
+});
+
+test("Safety needs no run: it compares two rules and finds the time to act", async ({ page }) => {
+  await openEditor(page);
+  await pick(page, "tank-start-stop");
+  await page.getByRole("button", { name: "Analyze", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Safety" })).toHaveAttribute("aria-selected", "true");
+  await page.getByLabel("Rule name").fill("Wrong");
+  await page.getByLabel("Rule", { exact: true }).fill("no_such_tag > 1");
+  await page.getByRole("button", { name: "Add rule" }).click();
+  await page.getByRole("button", { name: "Find the weak moments" }).click();
+  // the rule that cannot be read says why, and the others have their answer
+  await expect(page.locator(".strip [role=alert]")).toContainText("no_such_tag");
+  await expect(page.getByRole("button", { name: /one write is enough: \d+ of \d+ moments$/ }).first()).toBeVisible();
+  await expect(page.getByText(/one write is enough, at \d+ of \d+ moments\./)).toBeVisible();
+  await page.getByRole("button", { name: "Find the time left" }).click();
+  await expect(page.getByRole("region", { name: "Time to act" }).locator(".answer")).toHaveText(/^(A person|Nobody)/);
+  await expect(page.locator(".limitline")).toBeVisible();
 });

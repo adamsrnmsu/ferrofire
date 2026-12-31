@@ -26,14 +26,22 @@ export function BlockNode({ id, data, selected }: NodeProps<BlockNodeT>) {
   const offTitle = data.disabled ? " · disabled" : "";
   const hit = rippleOf(state, id);
   const ring = hit ? ` ${hit}` : "";
-  const chip = hit && <span className="hitword">{hit}</span>;
+  const spot = state.paint?.blocks[id];
+  const paint = spot ? ` paint${spot.hue ? ` ${spot.hue}${spot.step}` : ""}${spot.mark ? " alert" : ""}` : "";
+  const chip = (
+    <>
+      {hit && <span className="hitword">{hit}</span>}
+      {spot?.mark && <span className="spotmark">{spot.mark}</span>}
+      {spot && <span className="spot">{spot.text}</span>}
+    </>
+  );
   if (data.bar !== undefined) {
     // a bus: a bar with its one terminal on both faces, so a wire leaves toward whichever side the other end is on
     const handle = (suffix: string, position: Position) => (
       <Handle key={suffix} id={"t" + suffix} type="source" position={position} title="t · terminal" className={`h-terminal${data.badPorts.includes("t") ? " bad" : ""}`} />
     );
     return (
-      <div className={`node bar${off}${ring}${selected ? " picked" : ""}${data.messages.length ? " bad" : ""}${data.mark ? ` mark-${data.mark}` : ""}`} style={{ "--c": groupColor(group), width: data.bar } as React.CSSProperties} title={`${id} · ${data.type}${offTitle}`}>
+      <div className={`node bar${off}${ring}${paint}${selected ? " picked" : ""}${data.messages.length ? " bad" : ""}${data.mark ? ` mark-${data.mark}` : ""}`} style={{ "--c": groupColor(group), width: data.bar } as React.CSSProperties} title={`${id} · ${data.type}${offTitle}`}>
         <span className="id">
           {id}
           {data.disabled && " (disabled)"}
@@ -57,7 +65,7 @@ export function BlockNode({ id, data, selected }: NodeProps<BlockNodeT>) {
   }
   return (
     <div
-      className={`node${off}${ring}${selected ? " picked" : ""}${data.messages.length ? " bad" : ""}${data.mark ? ` mark-${data.mark}` : ""}`}
+      className={`node${off}${ring}${paint}${selected ? " picked" : ""}${data.messages.length ? " bad" : ""}${data.mark ? ` mark-${data.mark}` : ""}`}
       style={{ "--c": groupColor(group), height: 64 } as React.CSSProperties}
       title={data.disabled ? `${id} · disabled` : undefined}
     >

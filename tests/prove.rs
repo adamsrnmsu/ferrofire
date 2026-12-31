@@ -3,7 +3,7 @@
 
 use crate::common::ports::free_port;
 use ferrofire::model::Value;
-use ferrofire::prove::{Chain, Rtu, Write};
+use ferrofire::prove::{answer, quiet_run, Ask, Chain, Limit, Rtu, Write, POINTS};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -146,7 +146,8 @@ fn one_dnp3_write_opens_both_gates_for_one_scan() {
         json!({"value": 1.0, "sent": 66.0 * 1000.0 / 65535.0, "refused": true})
     );
     let text = d.text(BOTH_OPEN, "60", &["--opc", &opc]);
-    let start = "`lowergate.open && uppergate.open` becomes true with one write:\n  \
+    let start = "One write is enough to make `lowergate.open && uppergate.open` true, at 33 of 60 moments. \
+        The more moments, the easier it is to attack.\n\nThe first one:\n  \
         rtu-2 dnp3-server analog-output 3 (uppergate.open) = 1 at 0 s\n  true from 0.05 s on, for 1 s\n  \
         ferrofire opc write -u opc.tcp://GATEWAY:4840 'rtu-2.uppergate.open' 1\n";
     assert!(text.starts_with(start), "{text}");
@@ -252,7 +253,7 @@ fn a_permissive_in_the_plant_closes_the_hole_and_the_search_is_listed() {
     let d = Dir::waterway("permissive", permissive);
     assert_eq!(
         d.text(BOTH_OPEN, "120", &["--every", "2"]),
-        "none found: no single write that was tried makes `lowergate.open && uppergate.open` true.\n\n\
+        "No single write that was tried makes `lowergate.open && uppergate.open` true, at any of 60 moments.\n\n\
          Searched: 961 runs of 120 s. One without a write, then each of these writes at 0 to 118 s, every 2 s:\n  \
          rtu-1 dnp3-server analog-output 3 (lowergate.cmd): 0, 1\n  \
          rtu-1 dnp3-server analog-output 5 (lowervalve.open): 0, 1\n  \
@@ -388,7 +389,7 @@ fn the_ends_come_from_the_model_and_what_has_none_is_named() {
         ])
     );
     let text = d.text("level.sp > 99", "2", &[]);
-    assert!(text.starts_with("none found"), "{text}");
+    assert!(text.starts_with("No single write"), "{text}");
     assert!(
         text.contains("\nNot searched:\n  rtu dnp3-server analog-output 2 (trim)"),
         "{text}"
@@ -427,6 +428,61 @@ fn what_prove_cannot_run_is_refused() {
     );
     let j = d.json("tank.level > 300", "50", &["--every", "10"]);
     assert_eq!(j["searched"]["moments"], 5);
+}
+
+/// What Studio asks: as many moments as fit its picture, a time limit, and the numbers of the rules over a run with no write.
+#[test]
+fn a_question_keeps_to_its_moments_and_its_time() {
+    let d = Dir::waterway("ask", |_, t| t);
+    let rtus = ["rtu-1.xml", "rtu-2.xml"].map(|f| Rtu::read(&d.path(f)).unwrap());
+    let model = d.path("model.yaml");
+    let ask = Ask {
+        model: &model,
+        inputs: false,
+        rtus: &rtus,
+        never: BOTH_OPEN,
+        length: 60.0,
+        every: None,
+        moments: Some(60),
+        limit: Limit {
+            threads: 4,
+            until: None,
+        },
+    };
+    assert_eq!(answer(ask).unwrap(), d.json(BOTH_OPEN, "60", &[]));
+    let few = answer(Ask {
+        moments: Some(7),
+        ..ask
+    })
+    .unwrap();
+    // 1200 steps in 7 parts of 172
+    assert_eq!(few["searched"]["moments"], 7);
+    assert_eq!(few["searched"]["every"], 8.6);
+    let over = Limit {
+        threads: 4,
+        until: Some(Instant::now()),
+    };
+    let late = Ask { limit: over, ..ask };
+    let e = answer(late).unwrap_err();
+    assert!(e.contains("took too long"), "{e}");
+
+    let rules = |r: &[&str]| r.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+    let height = rules(&["lock.height > 5.5 && lowergate.open", "lock.height < 14.5"]);
+    let run = quiet_run(ask, &height).unwrap();
+    let lines = run["lines"].as_array().unwrap();
+    assert_eq!(
+        lines.len(),
+        1,
+        "one line for the tag of both rules, none for the gate"
+    );
+    assert_eq!(lines[0]["tag"], "lock.height");
+    let v = lines[0]["v"].as_array().unwrap();
+    assert_eq!(v.len(), run["t"].as_array().unwrap().len());
+    assert!(v.len() > 200 && v.len() <= POINTS, "{}", v.len());
+    let top = v.iter().map(|x| x.as_f64().unwrap()).fold(0.0, f64::max);
+    assert!(top > 14.0, "the logic of the RTUs fills the lock: {top}");
+    assert_eq!(quiet_run(ask, &rules(&["true"])).unwrap(), Json::Null);
+    assert!(quiet_run(late, &height).is_err());
 }
 
 // ---- the live range ----------------------------------------------------------------------------------------------
@@ -627,6 +683,7 @@ fn the_offline_run_is_the_live_run_and_the_script_breaks_the_rule() {
                 };
                 offline.entry(tag.into()).or_default().insert(k, v);
             }
+            true
         });
         match differs(&live, &offline, SCAN).or_else(|| differs(&offline, &live, SCAN)) {
             None => return,
@@ -764,6 +821,7 @@ fn a_seldom_sent_tag_leaves_the_hole_open_as_long_live() {
     let mut offline = vec![];
     chain.run(first + 60, Some(&write), |k, m| {
         offline.extend(m.holds(&rule).then_some(k));
+        true
     });
     assert_eq!(offline[0], first);
     let end = *offline.last().unwrap();

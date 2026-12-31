@@ -276,6 +276,8 @@ export interface NMinus1 { rows: OutageRow[]; not_run: number; skipped: string[]
 export interface PowerReport {
   kind: "balanced"; converged: boolean; error: string | null; buses: BusRes[]; branches: BranchRes[];
   totals: PowerTotals; violations: Violation[]; n1?: NMinus1;
+  /** the block that makes each device; empty for a model with no blocks */
+  blocks?: Record<string, string>;
 }
 // feeder report: names mirror src/power/feeder/report.rs
 export type ElemRole = "line" | "switch" | "transformer" | "regulator";
@@ -367,7 +369,33 @@ export interface OpfBus { name: string; va_deg: number; lmp: number; vm_pu?: num
 export interface OpfGen { name: string; bus: string; pg_mw: number; pmin_mw: number; pmax_mw: number; mu_pmin: number; mu_pmax: number; qg_mvar?: number; qmin_mvar?: number | null; qmax_mvar?: number | null; mu_qmin?: number; mu_qmax?: number }
 export interface OpfBranch { name: string; pf_mw: number; rate_a_mw: number | null; mu_sf: number; mu_st: number; mu_angmin: number; mu_angmax: number; qf_mvar?: number; pt_mw?: number; qt_mvar?: number }
 export interface Binding { name: string; limit: "pmin" | "pmax" | "qmin" | "qmax" | "vmin" | "vmax" | "flow_from" | "flow_to" | "ang_min" | "ang_max"; mu: number }
-export interface OpfResult { converged: boolean; iterations: number; cost: number; buses: OpfBus[]; gens: OpfGen[]; branches: OpfBranch[]; binding: Binding[]; unreached: string[] }
+/** What the live run does now, with the same cost curves. `null` when a generator has no cost. */
+export interface Present { cost: number; gens: { name: string; pg_mw: number }[] }
+export interface OpfResult { converged: boolean; iterations: number; cost: number; buses: OpfBus[]; gens: OpfGen[]; branches: OpfBranch[]; binding: Binding[]; unreached: string[]; now?: Present | null }
 /** The cheapest dispatch that meets the load inside every limit. Takes the N-1 slot: a 409 means another long run holds it. */
 export const analyzeOpf = (name: string, mode: OpfMode): Promise<OpfResult> =>
   api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/opf`, { mode });
+
+// ---- safety (`.../safety`); names mirror src/studio/safety.rs, src/prove.rs and src/margin.rs ----
+/** The RTUs a write goes through: the devices of the diagram, config files beside the model, or one made up. `left`: what was left out, and why. */
+export interface SafetyRtus { from: "devices" | "files" | "made"; names: string[]; left: string[] }
+export interface Safety { tags: TagInfo[]; rtus: SafetyRtus; blocks: Record<string, string> }
+/** One write that makes the rule true. `moments` are spans of the times it works at, first to last. */
+export interface Finding { provider_tag: string; value: number; hits: number; moments: [number, number][]; rtu_point: string; sent_at: number }
+export interface Proof { never: string; result: "found" | "none found" | "true without a write"; findings: Finding[]; searched: { every: number; for: number; moments: number; runs: number; points: unknown[] }; without_a_write: { from: number } | null; not_searched: string[]; note: string }
+export type ProofReply = Proof | { never: string; error: string };
+export interface Proofs { results: ProofReply[]; quiet: { t: number[]; lines: { tag: string; v: number[] }[] } | null; rtus: SafetyRtus }
+export interface MarginLayer { layer: "HMI person" | "OPC script" | "RTU logic"; verdict: "in time" | "too late" | "not judged"; left: number | null; delay: number | null; parts: Record<string, number | null> }
+export interface Margin {
+  event: string; limit: string; action: string; horizon: number; result: "limit holds" | "action never helps" | "action helps only later" | "last moment";
+  breaks: number | null; last: number | null; layers: MarginLayer[]; note: string;
+  /** the first line is with no action; the second one with the action at `act` */
+  curve: { tag: string; t: number[]; lines: { act: number | null; v: number[] }[] } | null; rtus: SafetyRtus;
+}
+export interface MarginAsk { event: string; limit: string; action: string; hmi_poll?: number }
+const safety = (name: string) => `/api/diagrams/${encodeURIComponent(name)}/safety`;
+export const loadSafety = (name: string): Promise<Safety> => api("GET", safety(name));
+/** For each rule, every moment at which one write through an RTU makes it true. It runs the saved model, not the live run. */
+export const proveRules = (name: string, rules: string[], seconds: number): Promise<Proofs> => api("POST", `${safety(name)}/prove`, { rules, seconds });
+/** How long there is to act after an event before a limit breaks. */
+export const findMargin = (name: string, ask: MarginAsk): Promise<Margin> => api("POST", `${safety(name)}/margin`, ask);

@@ -30,7 +30,7 @@ afterEach(async () => {
   await act(() => root.unmount());
 });
 const show = (p?: PvCurve, q?: QvCurve, busy = false) => act(async () => root.render(createElement(Stability, { pv: p, qv: q, busy, runPv() {}, runQv() {} })));
-const text = () => [...host.querySelectorAll(".sub")].map((p) => p.textContent);
+const text = () => [...host.querySelectorAll(".sub, .answer")].map((p) => p.textContent);
 const btn = (n: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === n)!;
 
 describe("Stability", () => {

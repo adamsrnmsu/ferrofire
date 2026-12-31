@@ -89,6 +89,9 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/analyze/scenarios` | `{edits, tags?, seconds?}` | base, scenario and change of the live power case, or two offline traces, see [Analyze: Scenarios](#analyze-scenarios) |
 | `GET /api/diagrams/{name}/analyze/scenarios` | | `{scenarios: [{edits}]}`, the saved list, empty when there is no file, see [Analyze: Scenarios](#analyze-scenarios); 422 if the file does not parse or has a bad edit |
 | `PUT /api/diagrams/{name}/analyze/scenarios` | `{scenarios: [{edits}]}` | the list as saved; 400 if a scenario has no edit or an edit is not valid, an empty list removes the file |
+| `GET /api/diagrams/{name}/safety` | | `{tags, blocks, rtus}`: the names that a rule can use, and the RTUs that a test writes through, see [Analyze: Safety](#analyze-safety) |
+| `POST /api/diagrams/{name}/safety/prove` | `{rules, seconds}` | for each rule, the moments at which one write breaks it, see [Analyze: Safety](#analyze-safety) |
+| `POST /api/diagrams/{name}/safety/margin` | `{event, limit, action, hmi_poll?, horizon?}` | how long there is to act before a limit breaks, see [Analyze: Safety](#analyze-safety) |
 | `POST /api/diagrams/{name}/hardware/check` | | `{devices: [{block, endpoint, ok, note?, error?, outputs: [{port, safe}], watchdog, inputs: [{port, value}]}]}`: connects to each hardware block's device and polls it once; writes nothing. A `sel_ams` only has its port opened, and `note` says so |
 | `GET /api/diagrams/{name}/run` | | the latest run event; 404 if not running |
 | `DELETE /api/diagrams/{name}/run` | | `{}`; 404 if not running |
@@ -1788,16 +1791,22 @@ Q-limit violation is new when the generator sits on the other limit than in the 
 island without the reference bus runs on a local reference, and this ignores the generator PMAX. The `totals` hold
 `shunt_mw` and `shunt_mvar`, the bus shunts at their solved voltage, so generation minus load, loss and shunt is zero.
 
-In the page, press Analyze while a run is going. The panel closes when the run stops. It has the sub-tabs Buses,
-Branches, Violations, N-1, Stability and OPF (a feeder: Nodes, Elements, Violations). Each violation has a plot button that
-opens its tags. In Violations, press Suggest fixes to list actions for the live case. In N-1, press Run N-1 to start the
+The report also has `blocks`: for each device, the block that makes it, so a page can show a result on the diagram.
+
+In the page, press Analyze. Power and Scenarios work on a live run, and the panel closes when that run stops. With no run
+the panel opens on [Safety](#analyze-safety). Power has the sub-tabs Buses, Branches, Violations, N-1, Stability and OPF (a
+feeder: Nodes, Elements, Violations). Each view has the same order: one sentence with the answer, then a picture, then the
+tables, folded under "All the numbers". The diagram shows the result too: the blocks have the colour of their value, a key at
+the top left tells the scale, and a red ring with a word marks a part that is at or over a limit. Press a row of a picture
+to select its block on the diagram. The line above a view has the time of the report. When the run is more than 10 s
+further, it asks you to press Analyze again. Each violation has a plot button that opens its tags. In Violations, press Suggest fixes to list actions for the live case. In N-1, press Run N-1 to start the
 outages, Fast DC screen for an estimate of them, or Short circuit. A row with violations has a Suggest fixes button, and its
-list is titled "Fixes with <element> out". In Branches, press Sensitivity on a row. Press Analyze again to take a new copy
+list is titled "Fixes with <element> out". In Branches, press "What moves it?" on a row. Press Analyze again to take a new copy
 of the case.
 
 The run thread gives the server a copy of the case between two steps. The analysis then runs on other threads, and one
 core stays free for the run. For one request, N-1 does not make the run miss its steps. The server runs one N-1 at a
-time. A second request with `n1` true gets 409 until the first ends. A fix search, a PV or QV curve and an OPF use the same slot. Closing the page does not stop an N-1, so it holds
+time. A second request with `n1` true gets 409 until the first ends. A fix search, a PV or QV curve, an OPF and a safety test use the same slot. Closing the page does not stop an N-1, so it holds
 the slot until it ends or its budget runs out. The base report is never refused. Up to 4 runs can go at once. On a host
 with one core, N-1 uses one thread. In these cases a run can miss steps. A panic in the analysis is a 500. It does not
 stop the server or the run.
@@ -1818,7 +1827,7 @@ Errors:
 
 - 404: the diagram has no live run.
 - 422: the diagram has no power model, or it is a feeder and `n1` is true.
-- 409: `n1` is true and an N-1, a fix search, a PV or QV curve or an OPF is running. The text says to try again when it ends.
+- 409: `n1` is true and an N-1, a fix search, a PV or QV curve, an OPF or a safety test is running. The text says to try again when it ends.
 - 400: the body is not valid JSON.
 
 ## Analyze: Scenarios
@@ -1878,8 +1887,9 @@ Errors:
   load.
 
 The Analyze panel has a Scenarios tab for this route. The form builds a list of edits: Outage, Generator out, Load
-growth or Tag write. For a tag with modes, Tag write offers the mode names. "Run scenario" sends the list. On the power path, the tab shows the load and loss of the base and
-the scenario, then the bus and branch changes with the largest change first, then the new and cleared violations. On the
+growth or Tag write. For a tag with modes, Tag write offers the mode names. "Run scenario" sends the list. On the power path, the tab says first what the
+scenario breaks or clears. Then two pictures show each bus and branch before and after, with the largest change first. The
+tables have the load and loss of the base and the scenario, the changes, and the new and cleared violations. On the
 cyber path, it shows one plot for each traced tag with a base line and a scenario line. The list is saved with the `PUT`
 route above, so it stays after a page reload. Each row of the N-1 table has a "run as scenario" button for its outage.
 
@@ -1941,7 +1951,7 @@ Errors:
 - 400: an edit is a `load_scale`, or the body is not valid JSON.
 - 422: the diagram has no power model, or it is a feeder, or an edit names a tag outside the power model, or a
   read-only power tag.
-- 409: an N-1, a fix search, a PV or QV curve or an OPF is running.
+- 409: an N-1, a fix search, a PV or QV curve, an OPF or a safety test is running.
 
 ## Analyze: DC screen and branch sensitivity
 
@@ -2069,7 +2079,7 @@ Errors:
 
 - 404: the diagram has no live run.
 - 400: the body of `qv` has no `bus`.
-- 409: an N-1, a fix search, another curve or an OPF is running.
+- 409: an N-1, a fix search, another curve, an OPF or a safety test is running.
 - 422: the diagram has no power model, or it is a feeder, or the base case does not converge, or no reference bus has
   a generator in service. For `pv`, also when nothing grows, the island has no load, or the
   curve cannot locate the nose. For `qv`, also when the bus is
@@ -2113,6 +2123,13 @@ The reply has these fields:
   above 0.0001, as in MATPOWER `printpf`. `mu` is in $/MWh, or $/h per degree for an angle limit. For AC, a Q limit is in
   $/MVArh, a flow limit in $/MVAh and a voltage limit in $/h per p.u.
 - `unreached`: buses outside the island.
+- `now`: what the generators of the run do now, `{cost, gens: [{name, pg_mw}]}`, with the same cost curves. The view compares
+  the two. It is `null` when the power flow of now does not solve.
+
+The view starts with the cost, what it saves against now, which limits are in the way, and why the price is not the same at
+each bus. DC leaves out the losses, so only the AC result gives a saving. Then it has the cost of now, DC and AC side by side,
+a bar for each generator between its limits with a tick at what it does now, the price at each bus and the loading of each
+line. The diagram has the price on each bus, the loading on each line and the output on each generator.
 
 An AC reply has these fields too:
 
@@ -2128,13 +2145,70 @@ also where MATPOWER finds the curve not binding. It has no flow limits on curren
 Errors:
 
 - 404: the diagram has no live run.
-- 409: an N-1, a fix search, a curve or another OPF is running.
+- 409: an N-1, a fix search, a curve, a safety test or another OPF is running.
 - 400: the body is not JSON, or `mode` is not `dc` or `ac`.
 - 422: the diagram has no power model, or it is a feeder (OPF covers balanced cases), or a generator in service has no
   cost, no `pmax` or an infinite `pmin` or `pmax`, or a cost has a degree above 2, or the generators cannot meet the load
   inside their limits, or the case is too large for the dense solver (512 MB), or the solver does not converge. For DC
   also when every generator in service has `pmin` equal to `pmax` (MATPOWER solves that case). For AC also for a PQ
   capability curve, or a dispatchable load that is not at its power factor.
+
+## Analyze: Safety
+
+Safety is the third tab of the Analyze panel. It needs no run: it tests the saved model by itself, off line, so a live run and
+a range do not feel it. It has the two questions of the commands [`prove`](tools.md#prove) and [`margin`](tools.md#margin), and
+it runs the same code.
+
+**Can one write break it?** A rule says what must never happen, for example `lock.height > 5.5 && lowergate.open`. The panel
+starts with rules that fit the model, when it knows some, and you can add your own. A rule uses the names of the model, or
+the name of a block and its port, such as `bus_9.voltage`. Press "Find the weak moments". The test sends one false write at
+each moment of the first 60 s (or the time you give) and looks if the rule breaks.
+
+- The first sentence says which rule is the easiest to attack, and at how many moments one write is enough.
+- Each rule has a strip with a cell for each moment. A tall red cell is a moment at which one write is enough. The strips are
+  under each other on one time axis, so you compare them at a glance.
+- Under the strips, a plot shows what the plant does with no write. It tells why a moment is weak.
+- Press a strip to see its writes, when each one works and the RTU point it goes through. The blocks that they write to get
+  a red ring on the diagram.
+
+**How long is there to act?** You give what goes wrong (`drain.open=0`), what must stay true (`tank.level < 3.5`) and what a
+person can do (`pump.run=false`). Press "Find the time left". The first sentence says how many seconds a person has to
+notice, decide and act, or that nobody can save it. A bar shows the time from the event to the last moment and to the broken
+limit, for a person and for the RTU by itself. A plot shows the value with no action and with the action at the last moment,
+with a line at the limit.
+
+The writes go through the RTUs of the model, and the panel says which ones:
+
+1. The `devices` of the diagram that are an RTU.
+2. Without them, the field device config files (`*.xml`) beside the model file. A file that does not fit the model is left out, and the panel
+   says why.
+3. Without both, one RTU that is made up, with a point for every input of the model.
+
+`GET /api/diagrams/{name}/safety` gives `tags`, `blocks` (device name to block) and `rtus` as `{from, names, left}`. `from` is
+`devices`, `files` or `made`.
+
+`POST .../safety/prove` takes `{"rules": ["..."], "seconds": 60}`. The reply has one item in `results` for each rule, in that
+order: the object of `ferrofire prove --json`, or `{never, error}` when the rule does not parse. `quiet` has the tags of the
+rules in the run with no write. A search has at most 60 moments, so a longer time has wider steps. All
+the rules together get 30 s of computing. A rule that did not end in that time has an `error`.
+
+`POST .../safety/margin` takes `{"event", "limit", "action", "hmi_poll", "horizon"}`; the last two are optional. The reply is
+the object of `ferrofire margin --json`, plus `curve`: the first tag of the limit over time, with no action and with the action at
+the last moment.
+
+Limits:
+
+- An OPC script is not judged. Use `ferrofire margin --opc` for that.
+- A name with a hyphen, such as `bus-9.voltage`, cannot be in a rule, because `-` is a minus there. The page replaces the name by the
+  block. A model file with no blocks has no other name for it.
+- What the two commands do not say holds here too: see [Prove](tools.md#prove) and [Margin](tools.md#margin).
+
+Errors:
+
+- 404: no diagram with that name.
+- 400: `seconds`, `hmi_poll` or `horizon` is not more than 0 or is above 86400, or the body is not valid JSON.
+- 409: an N-1, a fix search, a curve, an OPF or another safety test is running.
+- 422: the model does not load, nobody can write a tag of it, or an event, limit or action does not fit it. The text has the reason.
 
 ## Security
 

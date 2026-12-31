@@ -58,7 +58,7 @@ export function App() {
   const [lessons, setLessons] = useState(false);
   const [tutor, setTutor] = useState(false);
   const [analyze, setAnalyze] = useState(false);
-  // the panel belongs to one run: close it when the run ends
+  // with no run it has the Safety part only. The rest belongs to one run, so it closes when that run ends
   useEffect(() => { if (!state.run) setAnalyze(false); }, [state.run]);
   // a run takes the bottom drawer, and its plots stay there after Stop until Simulate or their own close
   useEffect(() => { if (state.run) setSim(false); }, [state.run === undefined]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -100,7 +100,8 @@ export function App() {
   const editParameters = (id: string) => {
     setSelected(id);
     if (state.run) return toast("Stop the run to edit parameters.");
-    // Tutor and Lessons sit over the inspector
+    // these panels sit over the inspector
+    setAnalyze(false);
     setTutor(false);
     setLessons(false);
     setEditRequest((n) => n + 1);
@@ -273,7 +274,7 @@ export function App() {
           <button className="btn" aria-pressed={tutor} onClick={() => setTutor(!tutor)}>
             Tutor
           </button>
-          {state.run && (
+          {state.open && (
             <button className="btn" aria-pressed={analyze} onClick={() => setAnalyze(!analyze)}>
               Analyze
             </button>
@@ -426,7 +427,7 @@ export function App() {
           {!rangeMode && state.open && (state.run || (!sim && state.plot.name === state.open.name && state.plot.hist.length > 0)) && <LivePlots key={state.open.name} />}
           {canvas && !state.run && sim && <RunPanel key={state.open!.name} onClose={() => setSim(false)} />}
         </div>
-        {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} onConnect={connectRange} onSelect={setRangeHost} send={sendAsk} /> : analyze && state.run ? <AnalyzePanel key={state.run.name} name={state.run.name} onClose={() => setAnalyze(false)} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : <aside />}
+        {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} onConnect={connectRange} onSelect={setRangeHost} send={sendAsk} /> : analyze && state.open ? <AnalyzePanel key={state.open.name} name={state.open.name} live={state.run !== undefined} selected={selected} onMark={canvas ? setSelected : undefined} onClose={() => setAnalyze(false)} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : <aside />}
       </main>
       {asking && hwShown && <HardwareAsk name={state.open!.name} onChange={setHardware} onClose={() => setAsking(false)} />}
       {coords && canvas && <GeographicDialog picked={picked} onClose={() => setCoords(false)} />}

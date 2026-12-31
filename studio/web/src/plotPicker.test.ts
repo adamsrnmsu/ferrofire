@@ -207,4 +207,15 @@ describe("plots", () => {
     expect(draw(createElement(Plot, { title: "p", t, lines: [{ ...line, gap: "no reading" }] })).querySelector(".gap text")!.textContent).toBe("flow: no reading");
     expect(draw(createElement(Plot, { title: "p", t, lines: [line] })).querySelector(".gap")).toBeNull();
   });
+  it("a plot draws a limit with its name, also when no line comes near it", () => {
+    const lines = [{ name: "level", y: [1, 2] }];
+    const y = (at: number) => {
+      const host = draw(createElement(Plot, { title: "p", t: [0, 1], lines, limit: { at, name: `limit ${at}` } }));
+      expect(host.querySelector(".limitline text")!.textContent).toBe(`limit ${at}`);
+      return Number(host.querySelector(".limitline line")!.getAttribute("y1"));
+    };
+    expect(y(3.5)).toBeGreaterThan(0); // inside the chart, above the line
+    expect(y(3.5)).toBeLessThan(y(0));
+    expect(draw(createElement(Plot, { title: "p", t: [0, 1], lines })).querySelector(".limitline")).toBeNull();
+  });
 });

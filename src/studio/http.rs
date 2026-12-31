@@ -147,6 +147,7 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
         .route("/api/lessons/{name}/steps/{n}/reset", post(lesson_reset))
         .route("/api/bundles/{file}", get(download))
         .merge(super::range_http::routes())
+        .merge(super::safety::routes())
         .route("/api/events", get(events))
         .fallback(spa)
         .with_state(state.clone());
@@ -683,11 +684,11 @@ struct AnalyzePower {
 }
 
 /// The N-1 slot when `n1` is true (409 when taken), else none.
-fn n1_slot(runs: &Runs, n1: bool) -> Result<Option<N1Slot>, ApiErr> {
+pub(super) fn n1_slot(runs: &Runs, n1: bool) -> Result<Option<N1Slot>, ApiErr> {
     let busy = || {
         refuse(
             StatusCode::CONFLICT,
-            "An N-1, a fix search, a PV or QV curve or an OPF is already running. Try again when it ends.",
+            "Another analysis is already running. Try again when it ends.",
         )
     };
     n1.then(|| runs.n1_slot().ok_or_else(busy)).transpose()
@@ -723,7 +724,9 @@ async fn analyze_power(State(st): State<AppState>, Path(name): Path<String>, b: 
         let s = runs
             .power_snapshot(&name)?
             .map_err(|m| refuse(StatusCode::UNPROCESSABLE_ENTITY, m))?;
-        let v = power_reply(s, r.n1, budget)?;
+        let mut v = power_reply(s, r.n1, budget)?;
+        let src = st.ws.lock().unwrap().source(&name);
+        v["blocks"] = json!(src.map(|(s, _)| s.blocks()).unwrap_or_default());
         Ok::<_, ApiErr>(v)
     })
     .await??;
@@ -798,7 +801,9 @@ async fn analyze_opf(State(st): State<AppState>, Path(name): Path<String>, b: By
     };
     let slot = n1_slot(&st.runs, true)?;
     dc_reply(st, name, slot, opf::FEEDER_OPF, move |s| {
-        solve(&s.case, &s.gen_dev, &s.branch_dev)
+        let mut v = json!(solve(&s.case, &s.gen_dev, &s.branch_dev)?);
+        v["now"] = json!(opf::present(s));
+        Ok(v)
     })
     .await
 }
