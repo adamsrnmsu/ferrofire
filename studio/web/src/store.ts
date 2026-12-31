@@ -3,6 +3,7 @@ import { api, ApiError, type ArrangeReq, type BlockType, type Diagram, type Issu
 import { connect } from "./events";
 import { push, resume, type Sample } from "./live";
 import type { Paint } from "./paint";
+import { insideOf } from "./boxes";
 import { undoOps } from "./graph";
 import { emitRange } from "./rangeStore";
 import { lessonDiagram, pushUndo } from "./lessons";
@@ -182,9 +183,14 @@ function apply(s: State, a: Action): State {
   }
 }
 
-/** What the last write did to a block of the canvas: it was switched, or it changed because of that. */
-export const rippleOf = (s: State, id: string): "switched" | "changed" | undefined =>
-  s.run?.ripple?.cause.includes(id) ? "switched" : s.run?.ripple?.effect.includes(id) ? "changed" : undefined;
+/** What the last write did to a block of the canvas, or to one inside a box: it was switched, or it changed because of that. */
+export function rippleOf(s: State, id: string): "switched" | "changed" | undefined {
+  const r = s.run?.ripple;
+  if (!r) return undefined;
+  const ids = [id, ...(s.open ? insideOf(s.open.diagram, id) : [])];
+  const any = (xs: string[]) => ids.some((x) => xs.includes(x));
+  return any(r.cause) ? "switched" : any(r.effect) ? "changed" : undefined;
+}
 
 const isLesson = (name: string) => name.startsWith(lessonDiagram(""));
 
@@ -371,7 +377,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const n = moved.length;
           // the undo is worked out now, from the diagram as it was drawn before the arrange
           if (n === 0) return dispatch({ type: "toast", text: "Already arranged." });
-          const ops = undoOps(o.diagram, moved);
+          const ops = undoOps(o.diagram, moved, req.in);
           dispatch({ type: "arranged", text: `Arranged ${n} ${n === 1 ? "block" : "blocks"}.`, undo: { name: o.name, rev: r.rev, ops } });
         },
       }),

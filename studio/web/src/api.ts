@@ -2,7 +2,9 @@
 // about types, ports, tags and issues comes from these replies.
 
 export type Param = number | string | number[];
-export interface Block { id: string; type: string; params?: Record<string, Param>; at?: [number, number]; disabled?: boolean }
+export interface Block { id: string; type: string; params?: Record<string, Param>; at?: [number, number]; disabled?: boolean; /** the subsystem it is in */ in?: string }
+/** A box that groups blocks on the canvas. */
+export interface Subsystem { id: string; title?: string; in?: string; at?: [number, number] }
 export interface Wire { from: string; to: string }
 export interface Diagram {
   version: number;
@@ -11,6 +13,7 @@ export interface Diagram {
   /** seconds on the model's own clock per second of the run, for a model built to run faster than the real plant */
   time_scale?: number;
   params?: Record<string, number>;
+  subsystems?: Subsystem[];
   blocks: Block[];
   wires: Wire[];
   publish?: string[];
@@ -47,16 +50,19 @@ export type Node =
 export interface Program { vars: LadderVar[]; rungs: Node[][]; st?: string }
 export interface PortInfo { name: string; dir: "In" | "Out" | "Terminal"; kind: "Signal" | "Electrical" | "Fluid"; optional: boolean }
 export type Ports = Record<string, PortInfo[]>;
-export interface Issue { block: string | null; port: string | null; message: string; severity?: string }
+export interface Issue { block: string | null; port: string | null; message: string; severity?: string; /** where the block is, when it is in a subsystem: `Pump house › pump` */ path?: string }
 export interface ParamSpec { name: string; required: boolean; kind: "Num" | "Const" | "Text" | "Expr" | "List" | "Points" | "Channels"; /** the title of the group it is shown in */ section?: string; label?: string; unit?: string; /** what an empty field means */ empty?: string; /** the only words it takes */ choices?: string[]; /** what it changes, in plain words */ help?: string }
 export interface BlockType { name: string; group: string; doc: string; /** what it is, in plain words */ about?: string; /** what it may be wired to */ connects?: string; ports: PortInfo[]; params: ParamSpec[]; /** a drawing hint: `bar` for a bus */ shape?: "bar" }
 export type Layout = "one_line" | "layered" | "flow" | "geographic" | "subsystem" | "force";
-export interface ArrangeReq { layout: Layout; ids?: string[]; direction?: "lr" | "tb"; coords?: Record<string, [number, number]> }
+export interface ArrangeReq { layout: Layout; ids?: string[]; /** the subsystem to arrange the inside of */ in?: string; direction?: "lr" | "tb"; coords?: Record<string, [number, number]> }
 /** A block an arrange moved; `from` is null when it had no stored position. */
 export interface Moved { id: string; from: [number, number] | null; to: [number, number] }
 /** One edit operation (docs/studio.md, "Edit operations"). */
 export type Op =
-  | { op: "add_block"; id: string; type: string; params?: Record<string, Param>; at?: [number, number] }
+  | { op: "add_block"; id: string; type: string; params?: Record<string, Param>; at?: [number, number]; in?: string }
+  | { op: "make_subsystem"; id: string; title?: string; ids: string[]; in?: string; at?: [number, number] }
+  | { op: "dissolve_subsystem"; id: string }
+  | { op: "rename_subsystem"; id: string; title: string }
   | { op: "remove_block"; id: string }
   | { op: "set_disabled"; id: string; disabled: boolean }
   | { op: "rename_block"; id: string; to: string }

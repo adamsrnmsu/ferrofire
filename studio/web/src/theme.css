@@ -374,8 +374,8 @@ dialog.scrim::backdrop { background: none; }
 .node.bar .id { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .node.bar.picked { border-color: #2563eb; }
 .node.bar .react-flow__handle { opacity: 0.85; }
-.subsystem { position: absolute; top: 0; left: 0; pointer-events: none; border: 1.5px dashed var(--c); border-radius: 12px; background: color-mix(in srgb, var(--c) 6%, transparent); z-index: -1; }
-.subsystem span { position: absolute; top: 4px; left: 10px; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; color: var(--c); }
+.kind { position: absolute; top: 0; left: 0; pointer-events: none; border: 1.5px dashed var(--c); border-radius: 12px; background: color-mix(in srgb, var(--c) 6%, transparent); z-index: -1; }
+.kind span { position: absolute; top: 4px; left: 10px; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; color: var(--c); }
 .toast .undo { background: none; border: 0; padding: 0; color: #93c5fd; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 
 .steps { display: flex; gap: 12px; list-style: none; padding: 0; margin: 0 0 8px; font-size: 11.5px; color: var(--sub, #64748b); }
@@ -491,6 +491,25 @@ aside.insp > input.in { text-align: left; width: 100%; box-sizing: border-box; m
 .node.bar.off { background: var(--panel); color: var(--sub); }
 .react-flow__edge.off .react-flow__edge-path { opacity: 0.3; }
 .nodeladder { position: absolute; right: 6px; bottom: 4px; font-size: 11px; padding: 1px 6px; }
+
+/* a subsystem, its ports, and the ports outside it that its blocks are wired to */
+.node.box { --c: light-dark(#7c3aed, #a78bfa); border-width: 1.5px; background: color-mix(in srgb, var(--c) 8%, var(--node)); }
+.node.box .id { padding-right: 46px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node.box .fault { top: -15px; }
+.node.box .nodeladder { top: 6px; bottom: auto; }
+.boxport { position: absolute; width: 96px; height: 16px; font: 10.5px/16px ui-monospace, Menlo, monospace; color: var(--sub); }
+.boxport span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.boxport.wide { width: 198px; }
+.boxport.both { left: 0; text-align: center; }
+.boxport.left { left: 0; padding-left: 12px; }
+.boxport.right { right: 0; padding-right: 10px; text-align: right; }
+.react-flow__handle.more { width: 16px; height: 16px; border-radius: 99px; background: var(--c); color: light-dark(#fff, #0f172a); font: 700 12px/13px system-ui; text-align: center; }
+.react-flow__handle.more::after { content: "+"; pointer-events: none; }
+.outside { width: 160px; height: 28px; padding: 0 10px; border: 1px dashed var(--border2); border-radius: 99px; background: var(--panel); color: var(--sub); font: 11px/26px ui-monospace, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outside.left { text-align: right; }
+.crumbs.where { padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.portlist { display: flex; flex-direction: column; gap: 4px; max-height: 45vh; overflow-y: auto; margin: 8px 0; }
+.portlist .btn { text-align: left; font-family: ui-monospace, Menlo, monospace; }
 
 /* the inside of a feeder: a one-line picture over the whole canvas */
 .goinside { position: absolute; top: 10px; right: 24px; z-index: 1; }

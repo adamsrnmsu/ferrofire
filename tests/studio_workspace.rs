@@ -15,6 +15,7 @@ fn dir(t: &str) -> PathBuf {
 
 fn add(id: &str, ty: &str, params: &[(&str, Param)]) -> Op {
     Op::AddBlock {
+        within: None,
         id: id.into(),
         ty: ty.into(),
         params: params
@@ -172,6 +173,7 @@ fn structure_is_checked() {
     no(
         &mut ws,
         &[Op::AddBlock {
+            within: None,
             id: "z".into(),
             ty: "constant".into(),
             params: BTreeMap::new(),

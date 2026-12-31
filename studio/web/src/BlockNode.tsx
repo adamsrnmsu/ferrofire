@@ -1,24 +1,93 @@
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import { useContext, useEffect, useRef } from "react";
+import type { PortInfo } from "./api";
 import { OpenContext } from "./BlockMenu";
-import { groupColor, type BlockNode as BlockNodeT } from "./graph";
-import { useBlockLabel, useFaultBadge } from "./LivePanel";
+import { ANY, insideOf } from "./boxes";
+import { boxSize, groupColor, OTHER, type BlockNode as BlockNodeT } from "./graph";
+import { useBlockLabel, useBoxBadge, useFaultBadge } from "./LivePanel";
 import { rippleOf, useStore } from "./store";
 
 const SIDE = { In: Position.Left, Out: Position.Right, Terminal: Position.Top } as const;
 
-export function BlockNode({ id, data, selected }: NodeProps<BlockNodeT>) {
-  const { state } = useStore();
+/** A variadic block gains handles without changing size, so tell React Flow to measure again when `shape` changes; it measures a new block by itself. */
+function useMeasure(id: string, shape: string) {
   const update = useUpdateNodeInternals();
-  const group = state.registry.find((b) => b.name === data.type)?.group ?? "";
-  const by = (dir: keyof typeof SIDE) => data.ports.filter((p) => p.dir === dir);
-  // a variadic block gains handles without changing size, so tell React Flow to measure again; it measures a new block by itself
-  const shape = data.ports.map((p) => p.name + p.dir).join();
   const measured = useRef(shape);
   useEffect(() => {
     if (measured.current !== shape) update(id);
     measured.current = shape;
   }, [id, shape, update]);
+}
+
+const handleClass = (p: PortInfo, bad: string[]) => `h-${p.dir.toLowerCase()}${p.kind === "Fluid" ? " fluid" : ""}${bad.includes(p.name) ? " bad" : ""}`;
+
+/** A subsystem: one box for the blocks that it holds, with a port for each wire over its edge. */
+export function BoxNode({ id, data, selected }: NodeProps<BlockNodeT>) {
+  const { state } = useStore();
+  const { title, count, left, right, both } = data.box!;
+  useMeasure(id, [left, right, both].map((ps) => ps.map((p) => p.name + p.dir).join()).join("|"));
+  const badge = useBoxBadge(id);
+  const openInside = useContext(OpenContext);
+  const hit = rippleOf(state, id);
+  const marked = state.paint && state.open ? insideOf(state.open.diagram, id).find((b) => state.paint!.blocks[b]?.mark) : undefined;
+  return (
+    <div
+      className={`node box${data.disabled ? " off" : ""}${hit ? ` ${hit}` : ""}${marked ? " paint alert" : ""}${selected ? " picked" : ""}${data.messages.length ? " bad" : ""}${data.mark ? ` mark-${data.mark}` : ""}`}
+      style={{ width: 200, height: boxSize(data.box!)[1] }}
+      title={`${title} · subsystem ${id}`}
+    >
+      {hit && <span className="hitword">{hit}</span>}
+      {marked && <span className="spotmark">{`${marked}: ${state.paint!.blocks[marked]!.mark}`}</span>}
+      <div className="id">{title}</div>
+      <div className="ty">{count} {count === 1 ? "block" : "blocks"}{data.disabled ? " · disabled" : ""}</div>
+      <button className="btn nodrag nodeladder" aria-label={`Look inside ${title}`} title="See the blocks that are inside" onClick={() => openInside(id)}>
+        Open
+      </button>
+      {badge && <div className="fault">⚠ {badge}</div>}
+      {([["left", left], ["right", right]] as const).flatMap(([side, ports]) =>
+        ports.map((p, i) => (
+          <div key={p.name} className={`boxport ${side}${i >= (side === "left" ? right : left).length ? " wide" : ""}`} style={{ top: 44 + 20 * i }}>
+            <span title={p.name}>{p.name}</span>
+            <Handle id={p.name} type={side === "left" ? "target" : "source"} position={side === "left" ? Position.Left : Position.Right} title={`${p.name} · ${p.dir.toLowerCase()}`} className={handleClass(p, data.badPorts)} />
+          </div>
+        )),
+      )}
+      {both.map((p, i) => (
+        <div key={p.name} className="boxport wide both" style={{ top: 44 + 20 * (Math.max(left.length, right.length) + i) }}>
+          <span title={p.name}>{p.name}</span>
+          {([["", Position.Left], [OTHER, Position.Right]] as const).map(([suffix, side]) => (
+            <Handle key={side} id={p.name + suffix} type="source" position={side} title={`${p.name} · terminal`} className={handleClass(p, data.badPorts)} />
+          ))}
+        </div>
+      ))}
+      <Handle id={ANY} type="source" position={Position.Bottom} className="more" title="Drag from here to wire a port that is inside" />
+      {data.messages.length > 0 && (
+        <div className="msg">
+          ⚠ {data.messages[0]}
+          {data.messages.length > 1 && ` (and ${data.messages.length - 1} more)`}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A port outside the box on show that a block in it is wired to. */
+export function OutsideNode({ data }: NodeProps<BlockNodeT>) {
+  const p = data.ports[0]!;
+  const left = data.side === "left";
+  return (
+    <div className={`outside ${data.side}`} title={`${p.name} is outside this subsystem`}>
+      {p.name}
+      <Handle id={p.name} type={left ? "source" : "target"} position={left ? Position.Right : Position.Left} className={handleClass(p, [])} />
+    </div>
+  );
+}
+
+export function BlockNode({ id, data, selected }: NodeProps<BlockNodeT>) {
+  const { state } = useStore();
+  const group = state.registry.find((b) => b.name === data.type)?.group ?? "";
+  const by = (dir: keyof typeof SIDE) => data.ports.filter((p) => p.dir === dir);
+  useMeasure(id, data.ports.map((p) => p.name + p.dir).join());
   const label = useBlockLabel(id);
   const fault = useFaultBadge(id);
   const openInside = useContext(OpenContext);
@@ -100,7 +169,7 @@ export function BlockNode({ id, data, selected }: NodeProps<BlockNodeT>) {
               type={dir === "In" ? "target" : "source"}
               position={SIDE[dir]}
               title={`${p.name} · ${dir.toLowerCase()}${p.optional ? " · optional" : ""}`}
-              className={`h-${dir.toLowerCase()}${p.kind === "Fluid" ? " fluid" : ""}${data.badPorts.includes(p.name) ? " bad" : ""}`}
+              className={handleClass(p, data.badPorts)}
               style={dir === "Terminal" ? { left: at } : { top: at }}
             />
           );

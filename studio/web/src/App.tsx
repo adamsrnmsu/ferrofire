@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, linked, type Issue } from "./api";
+import { around, boxOf, homeOf, nameOf } from "./boxes";
 import { ArrangeMenu, GeographicDialog, keepInView } from "./ArrangeMenu";
 import { inField, OpenContext, plcWithProgram } from "./BlockMenu";
 import { Ladder } from "./LadderDialog";
@@ -26,7 +27,7 @@ import { WriteFeed } from "./WriteFeed";
 import { TimeBar } from "./TimeBar";
 import { TemplateDialog } from "./TemplateDialog";
 import { RunPanel } from "./RunPanel";
-import { say, snapshot, useStore, type Step } from "./store";
+import { say, snapshot, useStore, type Open, type Step } from "./store";
 import { Toasts } from "./Toasts";
 
 const NEW = "\u0000new";
@@ -50,7 +51,7 @@ export function App() {
   const [selected, setSelected] = useState<string>();
   const [dragFrom, setDragFrom] = useState<{ block: string; port: string }>();
   const [picked, setPicked] = useState<string[]>([]);
-  const [subsystems, setSubsystems] = useState(false);
+  const [kinds, setKinds] = useState(false);
   const [sim, setSim] = useState(false);
   const [importing, setImporting] = useState(false);
   // Hardware mode is off on every page load, and off again whenever the run ends or another diagram opens
@@ -129,7 +130,20 @@ export function App() {
   useEffect(() => setEntered(undefined), [state.open?.name]);
   const feederOf = (o: typeof state.open) => (o?.model !== undefined ? (/^[^#\n]*\bfeeder:/m.test(o.model) ? "feeder" : undefined) : o?.diagram.blocks.find((b) => b.type === "feeder")?.id);
   const inside = !rangeMode && entered !== undefined && entered === feederOf(state.open) ? entered : undefined;
-  const openInside = (id: string) => (id === feederOf(state.open) ? setEntered(id) : openLadder(id));
+  // the subsystem on show. One that is gone (an undo, another diagram) is the outer canvas
+  const [box, setBox] = useState<string>();
+  useEffect(() => setBox(undefined), [state.open?.name]);
+  const d = state.open?.diagram;
+  const scope = d && boxOf(d, box) ? box : undefined;
+  /** Show the inside of `to`, or the outer canvas; `at` is selected there. */
+  const goTo = (to: string | undefined, at?: string) => {
+    setBox(to);
+    setSelected(at);
+    setPicked(at === undefined ? [] : [at]);
+  };
+  // from a list or a result: the block can be on another canvas
+  const select = (id: string | undefined) => (id !== undefined && d ? goTo(homeOf(d, id), id) : setSelected(id));
+  const openInside = (id: string) => (d && boxOf(d, id) ? goTo(id) : id === feederOf(state.open) ? setEntered(id) : openLadder(id));
   const plcs = !rangeMode && canvasOf(state.open) ? plcWithProgram(state.open!.diagram.blocks) : [];
   useEffect(() => setLadder(undefined), [state.open?.name]);
   const running = state.open?.name;
@@ -190,7 +204,7 @@ export function App() {
   );
   const pill = (
     <>
-      {canvas && <IssuePill issues={state.open!.issues} select={setSelected} />}
+      {canvas && <IssuePill issues={state.open!.issues} select={select} />}
     </>
   );
   const tools = (
@@ -272,7 +286,7 @@ export function App() {
   );
   const rest = (
     <>
-      {canvas && <ArrangeMenu picked={picked} subsystems={subsystems} onSubsystems={setSubsystems} onGeographic={() => setCoords(true)} />}
+      {canvas && <ArrangeMenu picked={picked} scope={scope} kinds={kinds} onKinds={setKinds} onGeographic={() => setCoords(true)} />}
       {!rangeMode && state.open && <Bundle key={state.open.name} {...bundle} />}
       {canvas && (
         <button className="btn" onClick={() => setDevices(true)}>
@@ -402,8 +416,9 @@ export function App() {
         </div>
       )}
       <main>
-        {!rangeMode && !inside && <Palette selected={selected} from={dragFrom} />}
+        {!rangeMode && !inside && <Palette selected={d && boxOf(d, selected) ? undefined : selected} scope={scope} from={dragFrom} />}
         <div className="center">
+          {canvas && scope !== undefined && <Crumbs open={state.open!} scope={scope} goTo={goTo} />}
           <div className="canvas" aria-label={rangeMode ? "Range" : undefined}>
             {rangeMode ? (
               <RangeView state={range} theme={state.theme} selected={rangeHost} onSelect={setRangeHost} onConnect={connectRange} drift={drift} arm={arm} alerts={alerts} onOpen={pickRange} />
@@ -417,7 +432,7 @@ export function App() {
                 </pre>
               </>
             ) : state.open ? (
-              <Canvas open={state.open} selected={selected} onSelect={setSelected} onDragFrom={setDragFrom} onPick={setPicked} onEditParameters={editParameters} onLadder={openLadder} onInside={openInside} subsystems={subsystems} />
+              <Canvas key={scope ?? ""} open={state.open} scope={scope} selected={selected} onSelect={setSelected} onDragFrom={setDragFrom} onPick={setPicked} onEditParameters={editParameters} onLadder={openLadder} onInside={openInside} onOut={() => goTo(undefined)} kinds={kinds} />
             ) : (
               <p className="sub empty">Choose or create a diagram.</p>
             )}
@@ -448,10 +463,10 @@ export function App() {
           {!rangeMode && state.open && (state.run || (!sim && state.plot.name === state.open.name && state.plot.hist.length > 0)) && <LivePlots key={state.open.name} />}
           {canvas && !state.run && sim && <RunPanel key={state.open!.name} onClose={() => setSim(false)} />}
         </div>
-        {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} onConnect={connectRange} onSelect={setRangeHost} send={sendAsk} /> : analyze && state.open ? <AnalyzePanel key={state.open.name} name={state.open.name} live={state.run !== undefined} selected={selected} onMark={canvas ? setSelected : undefined} onClose={() => setAnalyze(false)} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : inside ? null : <aside />}
+        {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} onConnect={connectRange} onSelect={setRangeHost} send={sendAsk} /> : analyze && state.open ? <AnalyzePanel key={state.open.name} name={state.open.name} live={state.run !== undefined} selected={selected} onMark={canvas ? select : undefined} onClose={() => setAnalyze(false)} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : inside ? null : <aside />}
       </main>
       {asking && hwShown && <HardwareAsk name={state.open!.name} onChange={setHardware} onClose={() => setAsking(false)} />}
-      {coords && canvas && <GeographicDialog picked={picked} onClose={() => setCoords(false)} />}
+      {coords && canvas && <GeographicDialog picked={picked} scope={scope} onClose={() => setCoords(false)} />}
       {devices && canvas && <DevicesDialog onClose={() => setDevices(false)} />}
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
       {templating && <TemplateDialog onClose={() => setTemplating(false)} />}
@@ -461,11 +476,30 @@ export function App() {
   );
 }
 
+/** Where the canvas is when it shows the inside of a subsystem, and the ways out. */
+function Crumbs({ open, scope, goTo }: { open: Open; scope: string; goTo(to: string | undefined, at?: string): void }) {
+  const [here, ...above] = around(open.diagram, scope);
+  return (
+    <nav className="crumbs where" aria-label="Where you are">
+      <button className="btn" onClick={() => goTo(above[0]?.id, scope)}>← Back</button>
+      <button className="crumb" onClick={() => goTo(undefined)}>{open.name}</button>
+      {above.reverse().map((s) => (
+        <span key={s.id}>
+          <span aria-hidden="true">› </span>
+          <button className="crumb" onClick={() => goTo(s.id)}>{nameOf(s)}</button>
+        </span>
+      ))}
+      <span aria-hidden="true">›</span>
+      <b aria-current="page">{here && nameOf(here)}</b>
+    </nav>
+  );
+}
+
 function IssuePill({ issues: all, select }: { issues: Issue[]; select(id: string): void }) {
   const issues = all.filter((i) => i.severity !== "warning");
   if (issues.length === 0) return <span className="pill ok">valid</span>;
   const first = issues.find((i) => i.block !== null);
-  const where = first?.block ? ` · ${first.block}${first.port ? "." + first.port : ""}` : "";
+  const where = first?.block ? ` · ${first.path ?? first.block}${first.port ? "." + first.port : ""}` : "";
   const label = `${issues.length} ${issues.length === 1 ? "issue" : "issues"}${where}`;
   // the header cuts a long label off, so the title carries it too
   return (

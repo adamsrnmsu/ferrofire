@@ -109,10 +109,11 @@ Status codes: 400 bad name, body or op; 401 missing or wrong token; 403 foreign 
 
 `ops` is a list of objects with an `op` field, applied in order and atomically (all or none):
 
-`add_block {id, type, params?, at?}`, `remove_block {id}` (also drops its wires), `set_params {id, params}` (`null`
+`add_block {id, type, params?, at?, in?}` (`in` is the subsystem to put it in), `remove_block {id}` (also drops its wires; a subsystem goes with all that is in it), `set_params {id, params}` (`null`
 removes a param), `set_disabled {id, disabled}` and `rename_block {id, to}` (both below), `move {id, at: [x, y]}`, `connect {from: "block.port", to: "block.port"}`,
 `disconnect {from, to}`, `set_model {dt?, substeps?, params?: [[name, value]], publish?: [tag]}`,
-`arrange {layout, ids?, direction?, coords?}` (below), `set_devices {devices}` (replaces the RTUs and FEPs, see [Devices](#devices)), `set_program {name, program: {vars, rungs}}` (creates or
+`make_subsystem {id, title?, ids, in?, at?}`, `dissolve_subsystem {id}` and `rename_subsystem {id, title}` (see [Subsystems](#subsystems)),
+`arrange {layout, ids?, in?, direction?, coords?}` (below), `set_devices {devices}` (replaces the RTUs and FEPs, see [Devices](#devices)), `set_program {name, program: {vars, rungs}}` (creates or
 replaces the ladder program `name`, which must be a valid id: lowercase letters, digits and `_`, so a TC6 `pou` named
 `Main`, or a variable or instance named `TON0`, fails `set_program` (`set_program` never renames); `import_tc6` folds TC6 names to lowercase first, so those load as `main` and `ton0`; never deletes one: to drop an abandoned program, `replace_diagram` without it). Program contents are not checked at edit time, only by `validate` and `import_tc6 {xml, into?}` (each `pou` with an LD body
 becomes a program, as `set_program` would, its name and every name in it folded to lowercase because IEC identifiers ignore case; two names that differ only in case are refused; `into` names the program to set when the file has exactly one LD pou, and fails otherwise; with `into` the pou name is not checked, because the program takes the `into` name; a bad file fails the whole edit). `GET /api/diagrams/{name}` carries
@@ -134,14 +135,49 @@ Deleting a diagram whose file is already gone succeeds. A diagram whose file on 
 up before an edit; one that does not parse refuses every edit and replace (400, naming the parse error) until the file
 is fixed or removed, so an edit never saves over the user's hand edit. Changes on disk are noticed by mtime and size.
 
+### Subsystems
+
+A subsystem is a box that groups blocks on the canvas, to keep a big diagram readable. It is a label and nothing more: the
+solver ignores it, and no tag, value or id changes when you make one or take it away. A diagram without one is stored as
+before. In the file:
+
+```yaml
+version: 2
+dt: 0.1
+subsystems:
+  - {id: pump_house, title: Pump house, at: [320, 120]}
+  - {id: spare, in: pump_house, at: [0, 200]}   # a box in a box
+blocks:
+  - {id: pump, type: pump, in: pump_house, at: [40, 60]}   # `at` is the place inside the box
+```
+
+A box and a block never share an id. `validate` refuses a box that is not there, an id used twice and a box that is in itself.
+
+`make_subsystem {id, title?, ids, in?, at?}` puts `ids` (blocks and boxes of one canvas) in a new box; `at` is their top-left
+corner when left out. With `ids: []` it makes an empty box in `in`. `dissolve_subsystem {id}` takes a box away and puts what was in
+it back where it was. `rename_subsystem` changes the title only (80 characters at most). `move` and `remove_block` take the id of a box too.
+
+In the editor:
+
+1. Pick blocks with Shift and a drag, or with Shift and clicks.
+2. Right-click one of them, choose **Make a subsystem** and give it a name.
+3. Double-click the box, or press **Open** on it, to go in. **← Back** and the names above the canvas bring you out.
+
+Each wire over the edge of a box makes a port on it with the name of the port inside, such as `pump.flow`. Drop a wire on the box, or
+drag one from its **+**, and a list of the free ports inside that fit opens. Inside a box, a port that is outside is a name on the edge of the
+canvas. Duplicate and Copy take the whole box with the wires in it, and the copies get fresh ids. **Take the box away** keeps the blocks, Delete
+removes them. In a run the box shows the worst that is inside: a fault, then an open breaker, then a forced value. Validate and Explain say where
+a block is, as `Pump house › pump`.
+
 ### Arrange
 
-`arrange {layout, ids?, direction?, coords?}` lays blocks out automatically and rewrites their `at`, once, in the
+`arrange {layout, ids?, in?, direction?, coords?}` lays blocks out automatically and rewrites their `at`, once, in the
 edit's single revision; nothing re-lays out later. `layout` is `one_line`, `layered`, `flow`, `geographic`,
 `subsystem` or `force`. `layered` puts inputs left and outputs right (`direction` `lr`, the default) or top to bottom
 (`tb`); separate pieces of the diagram sit side by side, left to right in block order. `ids` arranges only those
 blocks, which keep their old top-left corner, and the rest stay put (an arranged block is pushed clear of them).
-Sizes: a block is 160 x 64, a `bus` a bar 24 high and `max(160, 120 * wires on bus.t)` wide, the grid 20, gaps 80
+It works on one canvas: the inside of the subsystem `in`, or the outer canvas without it, where a subsystem counts as one block.
+Sizes: a block is 160 x 64, a subsystem 200 wide and 60 high plus 20 for each row of ports (an input and an output share one), a `bus` a bar 24 high and `max(160, 120 * wires on bus.t)` wide, the grid 20, gaps 80
 between columns and 60 between rows. The layout does not need a valid diagram: wires that do not resolve are ignored.
 It is deterministic.
 `flow` is `layered` over the fluid graph (each link's `a` upstream of its `b`), with signal blocks above the block they
@@ -258,12 +294,12 @@ It has one screen, in two states:
   also takes an expression saves the text, and validation checks it. The canvas does not
   zoom on a double-click. During a live run the inspector is the live panel, so a double-click only selects and says "Stop the run to
   edit parameters." A `feeder` block opens its inside on a double-click or Enter instead, also in a run (see [Look inside a feeder](#look-inside-a-feeder)).
-  Right-click a block (or focus it and press the ContextMenu key or Shift+F10) for a menu: Look inside (a `feeder` only), Edit parameters (the same as a
+  Right-click a block (or focus it and press the ContextMenu key or Shift+F10) for a menu: Look inside (a `feeder` or a [subsystem](#subsystems)), Make a subsystem, Edit parameters (the same as a
   double-click), Edit ladder (a `plc` only),
   Duplicate (same type and parameters, a fresh id that raises a trailing number, 160 px down and right, no wires; a
   duplicated `plc` gets its own copy of the ladder program), Rename (a box for the new id: Enter applies, Escape
   cancels, a refused id shows why), Copy, Copy id, Disable or Enable, and Delete (the same ops
-  as the Delete key). With several blocks selected the menu shows Duplicate, Copy, Disable or Enable and Delete, and
+  as the Delete key). With several blocks selected the menu shows Duplicate, Copy, Make a subsystem, Disable or Enable and Delete, and
   acts on all. A disabled block is drawn dashed and faded with the word "disabled", and its wires are faded. It closes on Escape (focus returns to the block), an outside or pane click, or a pan or scroll, and
   is moved to stay inside the window. During a live run it behaves as the keyboard does: Delete and Duplicate still edit the saved
   diagram (the run uses the model compiled at its start). When the diagram has a `plc` with a program, the header has a **Ladder**
@@ -278,7 +314,7 @@ It has one screen, in two states:
   `arrange` op (with two or more blocks picked it arranges only those), fits the view and leaves an "Arranged N blocks.
   Undo" toast for 30 seconds; Undo replays `moved` with the arrange's `rev` as `base_rev`, and says "Can't undo: the
   diagram changed since it was arranged" if anything was edited meanwhile. A `bus` is drawn as a bar, and Show
-  subsystems draws one labelled box per block group from the current positions (a view; nothing is stored). Validate shows the issues
+  kinds draws one labelled frame per block group from the current positions (a view; nothing is stored). Validate shows the issues
   as a pill and a red outline on the block. Simulate opens a drawer: seconds, timed writes and tags in, plots out, with
   any refused writes listed. The Tags picker (here and in the live panel) has a filter box: type words (all must appear, any case) to narrow the list, and use `*` for any text and `?` for one character to match a whole tag (`*.active`, `bus-?.voltage`). **Select shown** plots the matches. One plot holds 24 number tags and 200 on/off tags, counting those already picked; with more than that shown the button is off, and a note says how many there are and offers a filter that fits. The group select starts with the on/off tags that flipped in the plot and all on/off tags. **Clear** unchecks all, **Picked only** lists the checked ones (the list draws the first 200 matches), and Escape clears the filter then closes the picker. The picked tags of the live plot are kept for the browser tab, over a reload. On/off tags are drawn as lanes, one under the other: a band while on, a thin line while off, the state now in words, and the ones that flipped first. The Normalize select (also in both drawers) shows the analog plot as None, Percent of rating (the absolute value over the `mva_max` tag of the same block, else its `mw_max`, and a tag with neither is left out and named under the plot), Change from start of plot, Scale 0 to 1 (each line on its own range) or Absolute value. The axis title names the unit. Bundle builds the executable for an architecture and downloads it; Import reads a Python or
   MATLAB case. A selected `plc` block has an Edit ladder button: a wide dialog that draws the block's program as a

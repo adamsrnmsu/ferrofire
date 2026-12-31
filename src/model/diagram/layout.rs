@@ -1,7 +1,7 @@
 //! Automatic layouts: pure functions from a diagram to new `at` positions. Wires that do not resolve are ignored,
 //! so a half-built diagram arranges without an error. Ties break by block order; nothing here depends on hash order.
 
-use super::{find_type, Block, Diagram};
+use super::{boxes, find_type, Block, Diagram};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
@@ -17,6 +17,10 @@ type Placed = Vec<(usize, [f64; 2])>;
 pub const BLOCK_W: f64 = 160.0;
 pub const BLOCK_H: f64 = 64.0;
 pub const BAR_H: f64 = 24.0;
+/// A box is this wide, and has a head this high and a row this high for each port.
+pub const BOX_W: f64 = 200.0;
+pub const BOX_HEAD: f64 = 60.0;
+pub const BOX_ROW: f64 = 20.0;
 pub const GRID: f64 = 20.0;
 pub const COL_GAP: f64 = 80.0;
 pub const ROW_GAP: f64 = 60.0;
@@ -64,6 +68,9 @@ pub struct ArrangeRequest {
     pub layout: Layout,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ids: Option<Vec<String>>,
+    /// The box whose canvas to arrange; the outer canvas without it. A box counts as one block.
+    #[serde(rename = "in", default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -72,6 +79,10 @@ pub struct ArrangeRequest {
 
 /// The nominal size of a block as drawn: a `bus` is a bar as wide as its terminal wires need, the rest are boxes.
 pub fn size(d: &Diagram, b: &Block) -> [f64; 2] {
+    if b.ty == boxes::BOX {
+        let rows = super::num(b, boxes::ROWS).unwrap_or(0.0);
+        return [BOX_W, BOX_HEAD + BOX_ROW * rows];
+    }
     if find_type(b).map_or(true, |t| t.shape != Some("bar")) {
         return [BLOCK_W, BLOCK_H];
     }

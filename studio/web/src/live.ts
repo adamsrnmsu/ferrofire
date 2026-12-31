@@ -1,6 +1,8 @@
 // The pure parts of the live run view, and the three calls the view makes.
 import { useEffect, useState } from "react";
 import { api, ApiError, type Diagram, type HwCheck, type Issue, type RunEvent, type RunHistory, type TagInfo } from "./api";
+import { insideOf } from "./boxes";
+import { forcedTags } from "./ladder";
 import type { Line } from "./PlotChart";
 
 export type Control =
@@ -41,6 +43,16 @@ export function faultBadge(tags: TagInfo[], values: Record<string, number>, id: 
   const k = Math.floor(v + 0.5);
   // a non-zero value with no mode name (out of range, NaN) still shows, as the number
   return k === 0 ? undefined : modeName(t, v) ?? `? (${sig(v)})`;
+}
+
+/** What is wrong in a box, the worst first: a faulted device, an open breaker, a forced value. */
+export function boxBadge(d: Diagram, tags: TagInfo[], run: Pick<RunEvent, "values" | "ports">, id: string): string | undefined {
+  const inside = insideOf(d, id);
+  const faults = inside.flatMap((b) => faultBadge(tags, run.values, b)?.replace(/^/, `${b}: `) ?? []);
+  const open = inside.filter((b) => run.ports[`${b}.closed`] === 0 && d.blocks.find((x) => x.id === b)?.type === "breaker").map((b) => `${b} open`);
+  const forced = forcedTags(run.values).filter((t) => inside.includes(t.split(".")[0]!)).map((t) => `${t.replace(".force.", ".")} forced`);
+  const all = [...faults, ...open, ...forced];
+  return all.length > 1 ? `${all[0]} (and ${all.length - 1} more)` : all[0];
 }
 
 export interface Sample { t: number; v: Record<string, number> }

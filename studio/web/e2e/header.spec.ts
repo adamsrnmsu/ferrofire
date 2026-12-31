@@ -110,7 +110,7 @@ test("on a small screen the header fits: rare buttons are in the More menu", asy
   await expect(header.getByRole("button", { name: "▶ Run live" })).toBeVisible();
   await expect(lessons).toBeHidden();
   await more.click();
-  for (const name of ["Undo", "Redo", "Validate", "Simulate", "Arrange ▾", "Show subsystems", "Bundle ▾", "New from template…", "Lessons", "Tutor", "Import…", "Toggle theme"])
+  for (const name of ["Undo", "Redo", "Validate", "Simulate", "Arrange ▾", "Show kinds", "Bundle ▾", "New from template…", "Lessons", "Tutor", "Import…", "Toggle theme"])
     await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(lessons).toBeHidden();

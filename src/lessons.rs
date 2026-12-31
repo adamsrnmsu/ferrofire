@@ -490,6 +490,7 @@ pub fn find(name: &str) -> Option<Lesson> {
 /// What a new diagram starts as (the same as the workspace's).
 fn empty() -> Diagram {
     Diagram {
+        subsystems: vec![],
         version: 2,
         dt: 0.05,
         substeps: None,

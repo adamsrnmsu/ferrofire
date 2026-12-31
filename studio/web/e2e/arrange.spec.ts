@@ -78,9 +78,9 @@ test("process flow leaves no two blocks overlapping, then undo", async ({ page, 
   await undo(page, before);
 });
 
-test("by subsystem moves blocks, then undo", async ({ page, request }) => {
+test("by kind moves blocks, then undo", async ({ page, request }) => {
   const d = await open(page, request, "ieee9", NINE);
-  const before = await run(page, "By subsystem");
+  const before = await run(page, "By kind");
   // regions run left to right: the grid (buses, loads), then the controls (governors, AGC)
   const r = await rects(page);
   const ids = (t: string[]) => d.blocks.filter((b) => t.includes(b.type)).map((b) => b.id);

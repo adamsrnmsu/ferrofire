@@ -1,6 +1,7 @@
 // Diagram <-> React Flow, and the op builders. Ports, issues and directions all come from the API; nothing here
 // knows what a block is.
 import type { Edge, Node } from "@xyflow/react";
+import { drawn, endOf, insideOf, nameOf, split, viewOf, type Edging, type View } from "./boxes";
 import type { Block, BlockType, Diagram, Issue, Moved, Op, Param, PortInfo, Ports } from "./api";
 
 export interface BlockData extends Record<string, unknown> {
@@ -16,8 +17,13 @@ export interface BlockData extends Record<string, unknown> {
   disabled?: boolean;
   /** the width of a bus drawn as a bar; absent for a box */
   bar?: number;
+  /** a subsystem: its name, how many blocks it holds, and the ports its wires make on each side */
+  box?: Edging & { title: string; count: number };
+  /** an end outside the box on show: the edge of the canvas it is on */
+  side?: "left" | "right";
 }
-export type BlockNode = Node<BlockData, "block">;
+/** A block, a box that holds blocks, or the name of a port that is outside the box on show. */
+export type BlockNode = Node<BlockData, "block" | "box" | "outside">;
 
 /** A block without a stored position goes on a grid, in diagram order. */
 export const spot = (i: number): [number, number] => [(i % 6) * 200, Math.floor(i / 6) * 110];
@@ -30,22 +36,43 @@ export function size(d: Diagram, b: Block, registry: BlockType[]): [number, numb
   return [Math.max(160, 120 * d.wires.filter((w) => w.from === t || w.to === t).length), 24];
 }
 
-/** A bar has two handles for its terminal; the lower one is named `t#b` and means the same port. */
-const BELOW = "#b";
-export const portName = (handle: string | null | undefined): string => (handle ?? "").replace(BELOW, "");
+/** A bar has two handles for its terminal, and a box for each of its terminals; the lower or right one is named `t#b` and means the same port. */
+export const OTHER = "#b";
+export const portName = (handle: string | null | undefined): string => (handle ?? "").replace(OTHER, "");
 
-export function toFlow(d: Diagram, ports: Ports, issues: Issue[], selected?: string, registry: BlockType[] = [], marks: Record<string, "ok" | "fail"> = {}): { nodes: BlockNode[]; edges: Edge[] } {
-  const pos = new Map(d.blocks.map((b, i) => [b.id, b.at ?? spot(i)]));
-  const box = new Map(d.blocks.map((b) => [b.id, size(d, b, registry)]));
+const BOX: [number, number] = [200, 60];
+/** A box is 200 wide and has a row for each input and output beside it, then one for each terminal, as src/model/diagram/layout.rs has it. */
+export const boxSize = (b: Edging): [number, number] => [BOX[0], BOX[1] + 20 * (Math.max(b.left.length, b.right.length) + b.both.length)];
+const OUTSIDE: [number, number] = [160, 28];
+
+/** Where the ends outside go: beside the block they are wired to, on the edge of the canvas, one under the other. */
+function outsideSpots(outside: View["outside"], pos: Map<string, [number, number]>, box: Map<string, [number, number]>): [number, number][] {
+  const lefts = [...pos].map(([, p]) => p[0]);
+  const rights = [...pos].map(([id, p]) => p[0] + box.get(id)![0]);
+  const x = { left: Math.min(...lefts) - OUTSIDE[0] - 80, right: Math.max(...rights) + 80 };
+  const next = { left: -Infinity, right: -Infinity };
+  const order = outside.map((o, i) => ({ o, i, y: pos.get(o.at)?.[1] ?? 0 })).sort((a, b) => a.y - b.y || a.i - b.i);
+  const out: [number, number][] = [];
+  for (const { o, i, y } of order) {
+    const at = Math.max(y + 18, next[o.side]);
+    next[o.side] = at + OUTSIDE[1] + 12;
+    out[i] = [x[o.side], at];
+  }
+  return out;
+}
+
+/** The canvas of box `scope`, or the outer one. */
+export function toFlow(d: Diagram, ports: Ports, issues: Issue[], selected?: string, registry: BlockType[] = [], marks: Record<string, "ok" | "fail"> = {}, scope?: string): { nodes: BlockNode[]; edges: Edge[] } {
+  const v = viewOf(d, ports, scope);
+  const pos = new Map([...v.blocks, ...v.boxes].map((b, i) => [b.id, b.at ?? spot(i)]));
+  const box = new Map([...v.blocks.map((b) => [b.id, size(d, b, registry)] as const), ...v.boxes.map((b) => [b.id, boxSize(b)] as const)]);
   const bar = (id: string) => registry.find((t) => t.name === d.blocks.find((b) => b.id === id)?.type)?.shape === "bar";
-  const nodes = d.blocks.map((b, i): BlockNode => {
+  const node = (id: string) => ({ id, position: { x: pos.get(id)![0], y: pos.get(id)![1] }, selected: id === selected });
+  const nodes = v.blocks.map((b): BlockNode => {
     const mine = issues.filter((x) => x.block === b.id);
-    const [x, y] = b.at ?? spot(i);
     return {
-      id: b.id,
+      ...node(b.id),
       type: "block",
-      position: { x, y },
-      selected: b.id === selected,
       data: {
         type: b.type,
         ports: ports[b.id] ?? [],
@@ -57,10 +84,40 @@ export function toFlow(d: Diagram, ports: Ports, issues: Issue[], selected?: str
       },
     };
   });
+  const boxes = v.boxes.map((b): BlockNode => {
+    const inside = insideOf(d, b.id);
+    const mine = issues.filter((x) => x.block !== null && inside.includes(x.block));
+    const marked = inside.flatMap((id) => marks[id] ?? []);
+    return {
+      ...node(b.id),
+      type: "box",
+      data: {
+        type: "subsystem",
+        ports: [...b.left, ...b.right, ...b.both],
+        messages: mine.map((x) => `${x.block}: ${x.message}`),
+        badPorts: mine.flatMap((x) => (x.port ? [`${x.block}.${x.port}`] : [])),
+        ...(marked.length ? { mark: marked.includes("fail") ? "fail" : "ok" } : {}),
+        ...(inside.length && inside.every((id) => d.blocks.find((x) => x.id === id)!.disabled) ? { disabled: true } : {}),
+        box: { title: nameOf(b), count: inside.length, left: b.left, right: b.right, both: b.both },
+      },
+    };
+  });
+  const spots = outsideSpots(v.outside, pos, box);
+  const outside = v.outside.map((o, i): BlockNode => {
+    pos.set(o.id, spots[i]!);
+    box.set(o.id, OUTSIDE);
+    return {
+      ...node(o.id),
+      type: "outside",
+      draggable: false,
+      selectable: false,
+      deletable: false,
+      focusable: false,
+      data: { type: "outside", ports: [o.port], messages: [], badPorts: [], side: o.side },
+    };
+  });
   const off = new Set(d.blocks.filter((b) => b.disabled).map((b) => b.id));
-  const edges = d.wires.map((w): Edge => {
-    const [source = "", sourceHandle = ""] = split(w.from);
-    const [target = "", targetHandle = ""] = split(w.to);
+  const edges = v.wires.map(({ wire: w, from: [source, sourceHandle], to: [target, targetHandle] }): Edge => {
     const kind = kindOf(ports, w.from) ?? "Signal";
     // a wire to a bar leaves by the bottom handle when the other end sits below the bar
     const lower = (id: string, other: string) => {
@@ -69,7 +126,10 @@ export function toFlow(d: Diagram, ports: Ports, issues: Issue[], selected?: str
       // a wire to a block the diagram lacks is the server's to judge: size it as a box
       return bar(id) && oy + (box.get(other)?.[1] ?? 64) / 2 > y + box.get(id)![1] / 2;
     };
-    const side = (id: string, other: string, h: string) => (lower(id, other) && h === "t" ? "t" + BELOW : h);
+    // and one to a terminal of a box by the side that the other end is on
+    const mid = (id: string) => (pos.get(id)?.[0] ?? 0) + (box.get(id)?.[0] ?? 160) / 2;
+    const right = (id: string, other: string, h: string) => mid(other) > mid(id) && !!v.boxes.find((b) => b.id === id)?.both.some((p) => p.name === h);
+    const side = (id: string, other: string, h: string) => ((lower(id, other) && h === "t") || right(id, other, h) ? h + OTHER : h);
     return {
       id: `${w.from}->${w.to}`,
       source,
@@ -77,10 +137,10 @@ export function toFlow(d: Diagram, ports: Ports, issues: Issue[], selected?: str
       target,
       targetHandle: side(target, source, targetHandle),
       type: { Signal: "default", Electrical: "smoothstep", Fluid: "straight" }[kind],
-      className: { Signal: "sig", Electrical: "elec", Fluid: "fluid" }[kind] + (off.has(source) || off.has(target) ? " off" : ""),
+      className: { Signal: "sig", Electrical: "elec", Fluid: "fluid" }[kind] + (off.has(split(w.from)[0]) || off.has(split(w.to)[0]) ? " off" : ""),
     };
   });
-  return { nodes, edges };
+  return { nodes: [...nodes, ...boxes, ...outside], edges };
 }
 
 /** `ids`, and the buses that they are wired to. */
@@ -90,21 +150,15 @@ export function withBars(ids: string[], nodes: BlockNode[], edges: Edge[]): stri
   return [...new Set([...ids, ...ends.filter((id) => bars.has(id))])];
 }
 
-/** `block.port` -> [block, port]; the port is everything after the first dot. */
-const split = (end: string): [string, string] => {
-  const i = end.indexOf(".");
-  return i < 0 ? [end, ""] : [end.slice(0, i), end.slice(i + 1)];
-};
-
 /** `<type>_<n>`, the lowest n >= 1 not used as a block id. */
 export function nextId(d: Diagram, type: string): string {
-  const used = new Set(d.blocks.map((b) => b.id));
+  const used = new Set([...d.blocks, ...(d.subsystems ?? [])].map((b) => b.id));
   let n = 1;
   while (used.has(`${type}_${n}`)) n++;
   return `${type}_${n}`;
 }
 
-export const addOp = (d: Diagram, type: string, at: [number, number]): Op => ({ op: "add_block", id: nextId(d, type), type, at });
+export const addOp = (d: Diagram, type: string, at: [number, number], scope?: string): Op => ({ op: "add_block", id: nextId(d, type), type, at, ...(scope === undefined ? {} : { in: scope }) });
 export const moveOp = (id: string, at: [number, number]): Op => ({ op: "move", id, at });
 
 interface Conn { source: string; sourceHandle: string | null; target: string; targetHandle: string | null }
@@ -115,8 +169,8 @@ const dirOf = (ports: Ports, end: string) => portOf(ports, end)?.dir;
 /** Wires join ports of one kind (read from the API, never from the block type). A handle the ports map does not
  *  know is left to the server to judge. */
 export function canConnect(c: Conn, ports: Ports): boolean {
-  const a = kindOf(ports, `${c.source}.${portName(c.sourceHandle)}`);
-  const b = kindOf(ports, `${c.target}.${portName(c.targetHandle)}`);
+  const a = kindOf(ports, endOf(c.source, portName(c.sourceHandle)));
+  const b = kindOf(ports, endOf(c.target, portName(c.targetHandle)));
   return a === undefined || b === undefined || a === b;
 }
 
@@ -135,8 +189,8 @@ export const fitFirst = <T,>(xs: T[], fit: (x: T) => boolean): T[] => [...xs.fil
 
 /** An In or Out handle fixes the direction whichever way it was drawn; a terminal pair stays as drawn. */
 export function connectOp(c: Conn, ports: Ports): Op {
-  const a = `${c.source}.${portName(c.sourceHandle)}`;
-  const b = `${c.target}.${portName(c.targetHandle)}`;
+  const a = endOf(c.source, portName(c.sourceHandle));
+  const b = endOf(c.target, portName(c.targetHandle));
   const back = dirOf(ports, a) === "In" || dirOf(ports, b) === "Out";
   return back ? { op: "connect", from: b, to: a } : { op: "connect", from: a, to: b };
 }
@@ -144,14 +198,27 @@ export function connectOp(c: Conn, ports: Ports): Op {
 type EdgeEnds = Pick<Edge, "source" | "sourceHandle" | "target" | "targetHandle">;
 export const disconnectOp = (e: EdgeEnds): Op => ({
   op: "disconnect",
-  from: `${e.source}.${portName(e.sourceHandle)}`,
-  to: `${e.target}.${portName(e.targetHandle)}`,
+  from: endOf(e.source, portName(e.sourceHandle)),
+  to: endOf(e.target, portName(e.targetHandle)),
 });
 
 /** The ops that put an arrange's blocks back: a block that had no position goes to the spot the canvas drew for it. */
-export function undoOps(d: Diagram, moved: Moved[]): Op[] {
-  return moved.map((m) => moveOp(m.id, m.from ?? spot(Math.max(0, d.blocks.findIndex((b) => b.id === m.id)))));
+export function undoOps(d: Diagram, moved: Moved[], scope?: string): Op[] {
+  const order = drawn(d, scope);
+  return moved.map((m) => moveOp(m.id, m.from ?? spot(Math.max(0, order.findIndex((b) => b.id === m.id)))));
 }
+
+/** Give what has no position on the canvas of `scope` the one it is drawn at: a change of what is on the canvas would move it. */
+const pinOps = (d: Diagram, scope?: string): Op[] => drawn(d, scope).flatMap((b, i) => (b.at ? [] : [moveOp(b.id, spot(i))]));
+
+/** Put `ids`, all on the canvas of `scope`, in a new box. */
+export const groupOps = (d: Diagram, ids: string[], id: string, title: string, scope?: string): Op[] => [
+  ...pinOps(d, scope),
+  { op: "make_subsystem", id, ...(title.trim() ? { title: title.trim() } : {}), ids },
+];
+
+/** Take box `id`, on the canvas of `scope`, away. */
+export const ungroupOps = (d: Diagram, id: string, scope?: string): Op[] => [...pinOps(d, scope), ...pinOps(d, id), { op: "dissolve_subsystem", id }];
 
 /** A deleted block takes its wires with it, so only the wires of surviving blocks need their own op. */
 export function removeOps(nodes: { id: string }[], edges: EdgeEnds[]): Op[] {

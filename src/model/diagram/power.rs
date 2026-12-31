@@ -825,6 +825,7 @@ wires:
                 .collect(),
             at: None,
             disabled: false,
+            within: None,
         };
         let g = former_row(&b, 2);
         assert_eq!(

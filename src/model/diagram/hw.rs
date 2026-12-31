@@ -531,6 +531,7 @@ mod tests {
                 .collect::<BTreeMap<_, _>>(),
             at: None,
             disabled: false,
+            within: None,
         }
     }
     fn ep() -> (&'static str, Param) {
@@ -643,6 +644,7 @@ mod tests {
             ..block("arduino_modbus", &[("endpoint", Param::Text(ep.into()))])
         };
         let d = |a: &str, b: &str| Diagram {
+            subsystems: vec![],
             version: 2,
             dt: 0.02,
             substeps: None,

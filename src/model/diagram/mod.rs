@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
+pub mod boxes;
 pub mod devices;
 mod fluid;
 mod freq;
@@ -24,6 +25,7 @@ mod solar;
 pub mod tc6;
 mod wecc;
 
+pub use boxes::Subsystem;
 pub use devices::{Device, DeviceKind, DevicePoint};
 pub use hw::{ChannelParam, PointParam};
 
@@ -40,6 +42,9 @@ pub struct Diagram {
     pub time_scale: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "ordered")]
     pub params: Vec<(String, f64)>,
+    /// Boxes that group blocks on the canvas; only a drawing reads them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subsystems: Vec<Subsystem>,
     #[serde(default)]
     pub blocks: Vec<Block>,
     #[serde(default)]
@@ -60,6 +65,9 @@ pub struct Block {
     pub id: String,
     #[serde(rename = "type")]
     pub ty: String,
+    /// The box this block is in.
+    #[serde(rename = "in", default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, Param>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1458,6 +1466,7 @@ pub fn device_blocks(d: &Diagram) -> HashMap<String, String> {
 /// wires.
 fn checked(d: &Diagram) -> Result<Cow<'_, Diagram>, String> {
     check_ids(d)?;
+    boxes::check(d)?;
     if d.time_scale.is_some_and(|x| x <= 0.0) {
         return Err("diagram: time_scale must be a number above 0".into());
     }

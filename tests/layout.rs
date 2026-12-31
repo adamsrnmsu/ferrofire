@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 
 fn diag(blocks: &[(&str, &str)], wires: &[(&str, &str)]) -> Diagram {
     Diagram {
+        subsystems: vec![],
         version: 2,
         dt: 0.1,
         substeps: None,
@@ -20,6 +21,7 @@ fn diag(blocks: &[(&str, &str)], wires: &[(&str, &str)]) -> Diagram {
                 params: BTreeMap::new(),
                 at: None,
                 disabled: false,
+                within: None,
             })
             .collect(),
         wires: (wires.iter())
@@ -45,6 +47,7 @@ fn arrange(d: &Diagram, req: &ArrangeRequest) -> Result<Vec<(String, [f64; 2])>,
 fn req(layout: Layout) -> ArrangeRequest {
     ArrangeRequest {
         layout,
+        within: None,
         ids: None,
         direction: None,
         coords: None,

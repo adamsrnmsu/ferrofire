@@ -84,12 +84,14 @@ struct EditArgs {
     /// Diagram name
     name: String,
     /// Edit operations, applied in order and atomically. Each is an object with an `op` field: \
-    /// add_block {id, type, params?, at?}, remove_block {id}, set_disabled {id, disabled} (a disabled block and its wires stay in the file but are not compiled), \
+    /// add_block {id, type, params?, at?, in?} (in: the subsystem to put it in), remove_block {id} (a subsystem goes with all that is in it), set_disabled {id, disabled} (a disabled block and its wires stay in the file but are not compiled), \
     /// rename_block {id, to} (the id, its wire ends, `id.port` tags and a breaker's `on`), \
+    /// make_subsystem {id, title?, ids: [block or subsystem id], at?} (put blocks of one canvas in one box: a view only, every tag and number stays; ids: [] with in? makes an empty one), \
+    /// dissolve_subsystem {id} (take the box away, keep the blocks), rename_subsystem {id, title}, \
     /// set_params {id, params} (null removes a param), \
     /// move {id, at: [x, y]}, connect {from: "block.port", to: "block.port"}, disconnect {from, to}, \
     /// set_model {dt?, substeps?, params?: [[name, value]], publish?: [tag]}, \
-    /// arrange {layout, ids?, direction?, coords?} (as arrange_diagram), \
+    /// arrange {layout, ids?, in?, direction?, coords?} (as arrange_diagram), \
     /// set_program {name, program: {vars, rungs} | {st}} (create or replace a ladder program, or a Structured Text \
     /// one; ST with an error is refused with line and column), \
     /// import_tc6 {xml, into?} (set each LD pou of a PLCopen TC6 file as a program, names lowercased; into: the program name to use, for a file with exactly one LD pou), \
@@ -108,6 +110,9 @@ struct ArrangeArgs {
     layout: String,
     /// Arrange only these block ids; the rest stay where they are
     ids: Option<Vec<String>>,
+    /// The subsystem whose blocks to arrange; without it the outer canvas, where a subsystem counts as one block
+    #[serde(rename = "in")]
+    within: Option<String>,
     /// `lr` (default) or `tb`, for `layered`
     direction: Option<String>,
     /// For `geographic`: block id or bus number to [x, y]
@@ -411,14 +416,14 @@ impl StudioMcp {
     }
 
     #[tool(
-        description = "Lay out a diagram's blocks automatically (one revision): one_line (power: buses as bars, generators above, loads below), layered (control: inputs left to outputs right, or direction tb), flow, geographic (needs coords: {block id or bus number: [x, y]}), subsystem, force. ids limits it to those blocks; the others stay put. Returns the new revision and `moved`: [{id, from, to}], from null for a block that had no position."
+        description = "Lay out a diagram's blocks automatically (one revision): one_line (power: buses as bars, generators above, loads below), layered (control: inputs left to outputs right, or direction tb), flow, geographic (needs coords: {block id or bus number: [x, y]}), subsystem (by kind of block: grid, water, controls), force. ids limits it to those blocks; the others stay put. Returns the new revision and `moved`: [{id, from, to}], from null for a block that had no position."
     )]
     async fn arrange_diagram(&self, Parameters(a): Parameters<ArrangeArgs>) -> Out {
         if let Some(m) = layout::unknown_layout(&a.layout) {
             return Err(m);
         }
         let req = parse::<ArrangeRequest>(json!({
-            "layout": a.layout, "ids": a.ids, "direction": a.direction, "coords": a.coords,
+            "layout": a.layout, "ids": a.ids, "in": a.within, "direction": a.direction, "coords": a.coords,
         }))?;
         let w = self.state.ws.clone();
         let e = blocking(move || edit_shared(&w, &a.name, a.base_rev, &[Op::Arrange(req)]))
