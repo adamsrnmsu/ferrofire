@@ -1739,6 +1739,22 @@ async fn ok(app: &Router, method: &str, uri: &str, body: Value) -> Value {
 }
 
 #[tokio::test]
+async fn safety_refuses_too_many_rules_and_a_rule_that_is_too_deep() {
+    let app = app_of("safe-large", waterway());
+    let ask = |rules: Vec<String>| json!({"rules": rules, "seconds": 1.0});
+    let (s, v) = call(&app, "POST", PROVE, ask(vec![LOWER.into(); 21])).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v.to_string().contains("At most 20 rules"), "{v}");
+    let deep = "(".repeat(100_000) + "1" + &")".repeat(100_000);
+    let v = ok(&app, "POST", PROVE, ask(vec![deep.clone()])).await;
+    let error = v["results"][0]["error"].as_str().unwrap();
+    assert!(error.ends_with("too many levels of brackets, signs and choices"));
+    let limit = json!({"event": "pump.run=0", "limit": deep, "action": "pump.run=1"});
+    let (s, _) = call(&app, "POST", MARGIN, limit).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
 async fn safety_compares_the_rules_through_the_rtus_beside_the_model() {
     let app = app_of("safe-files", waterway());
     beside("safe-files", "rtu-1", |t| t);

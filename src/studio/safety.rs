@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 const BUDGET: Duration = Duration::from_secs(30);
 /// The strip of a rule has this many cells at most.
 const MOMENTS: usize = 60;
+/// The most rules of one question.
+const RULES: usize = 20;
 /// The longest run that can be asked for, in seconds of plant time.
 const LONGEST: f64 = 86_400.0;
 /// A larger file is no config.xml.
@@ -228,6 +230,10 @@ struct ProveReq {
 async fn prove(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
     let r: ProveReq = body(&b)?;
     let length = seconds("The time", r.seconds)?;
+    if r.rules.len() > RULES {
+        let msg = format!("At most {RULES} rules can be asked at once.");
+        return Err(refuse(StatusCode::BAD_REQUEST, &msg));
+    }
     let slot = n1_slot(&st.runs, true)?;
     let v = blocking(move || {
         let _slot = slot;

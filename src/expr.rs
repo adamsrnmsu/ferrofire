@@ -306,7 +306,17 @@ struct P<'a> {
     t: Vec<(Tok, usize)>,
     i: usize,
     syms: &'a HashMap<String, usize>,
+    /// How many `ternary` and `bin` calls the cursor is in.
+    depth: usize,
+    /// How many binary operators were read.
+    ops: usize,
 }
+
+/// The parser, `eval` and the drop of a `Node` all recurse, and a stack overflow ends the process. The text can come from anybody
+/// (a rule or a model in Studio), so an expression has at most this many levels and binary operators. A tree is no higher than the
+/// two together. Structured text of 256 operators comes here as 256 brackets in each other, and a bracket is two levels.
+const MAX_DEPTH: usize = 1024;
+const MAX_OPS: usize = 2048;
 
 /// (precedence, right-assoc, op) of a binary operator symbol.
 fn binding(s: &str) -> Option<(u8, bool, BinFn)> {
@@ -342,7 +352,25 @@ impl P<'_> {
         }
     }
 
+    /// One level down. Every way down goes through here.
+    fn deeper(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<Node, ParseError>,
+    ) -> Result<Node, ParseError> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return self.err("too many levels of brackets, signs and choices");
+        }
+        let n = parse(self);
+        self.depth -= 1;
+        n
+    }
+
     fn ternary(&mut self) -> Result<Node, ParseError> {
+        self.deeper(Self::choice)
+    }
+
+    fn choice(&mut self) -> Result<Node, ParseError> {
         let c = self.bin(0)?;
         if self.eat("?") {
             let a = self.ternary()?;
@@ -354,6 +382,10 @@ impl P<'_> {
     }
 
     fn bin(&mut self, min: u8) -> Result<Node, ParseError> {
+        self.deeper(|p| p.chain(min))
+    }
+
+    fn chain(&mut self, min: u8) -> Result<Node, ParseError> {
         let mut lhs = self.unary()?;
         while let Tok::Sym(s) = self.peek().clone() {
             let Some((prec, right, op)) = binding(s) else {
@@ -361,6 +393,10 @@ impl P<'_> {
             };
             if prec < min {
                 break;
+            }
+            self.ops += 1;
+            if self.ops > MAX_OPS {
+                return self.err(format!("more than {MAX_OPS} operators"));
             }
             self.i += 1;
             let rhs = self.bin(if right { prec } else { prec + 1 })?;
@@ -463,6 +499,8 @@ pub fn compile(src: &str, syms: &HashMap<String, usize>) -> Result<Node, ParseEr
         t: lex(src)?,
         i: 0,
         syms,
+        depth: 0,
+        ops: 0,
     };
     let n = p.ternary()?;
     if *p.peek() != Tok::End {
@@ -618,6 +656,40 @@ mod tests {
 
     fn g(seed: f64, n: f64) -> f64 {
         gauss(seed, n)
+    }
+
+    #[test]
+    fn a_deep_or_long_expression_is_an_error_and_not_a_crash() {
+        let parse = |s: &str| compile(s, &HashMap::new()).map_err(|e| e.msg);
+        let refused = |s: &str, why: &str| assert!(parse(s).unwrap_err().contains(why));
+        let n = 100_000;
+        refused(&("(".repeat(n) + "1" + &")".repeat(n)), "too many levels");
+        refused(&("-".repeat(n) + "1"), "too many levels");
+        refused(&("!".repeat(n) + "1"), "too many levels");
+        refused(&("1?1:".repeat(n) + "1"), "too many levels");
+        refused(&("2^".repeat(n) + "1"), "too many levels");
+        refused(
+            &("abs(".repeat(n) + "1" + &")".repeat(n)),
+            "too many levels",
+        );
+        refused(&("1+".repeat(n) + "1"), "operators");
+        // the largest that are taken fit in half of the 2 MB that a thread has
+        fn value(s: &str) -> f64 {
+            let s = s.to_string();
+            let run = move || compile(&s, &HashMap::new()).unwrap().eval(&[]);
+            let small = std::thread::Builder::new().stack_size(1 << 20);
+            small.spawn(run).unwrap().join().unwrap()
+        }
+        let nested = |n: usize| "(".repeat(n) + "1" + &"+1)".repeat(n);
+        assert_eq!(value(&nested(MAX_DEPTH / 2 - 2)), 511.0);
+        refused(&nested(MAX_DEPTH / 2 - 1), "too many levels");
+        assert_eq!(value(&("1+".repeat(MAX_OPS) + "1")), 2049.0);
+        refused(&("1+".repeat(MAX_OPS + 1) + "1"), "operators");
+        // `ternary` and `bin` for the whole, and one `bin` for each sign
+        assert_eq!(value(&("-".repeat(MAX_DEPTH - 2) + "1")), 1.0);
+        refused(&("-".repeat(MAX_DEPTH - 1) + "1"), "too many levels");
+        // levels side by side do not add up
+        assert_eq!(value(&(vec!["((1))"; 1000].join("+"))), 1000.0);
     }
 
     #[test]

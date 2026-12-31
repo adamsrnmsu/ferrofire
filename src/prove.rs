@@ -537,6 +537,7 @@ struct Search<'a> {
 
 impl Search<'_> {
     fn new(ask: Ask) -> Result<Search, String> {
+        ask.limit.check()?; // before the model is read: one question can ask for many searches
         let chain = ask.chain()?;
         chain.model.condition(ask.never)?;
         let (points, left) = points(ask.rtus, &chain)?;
@@ -1034,6 +1035,24 @@ fn frames(p: &Point, t: &Try) -> Option<Vec<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_whose_time_is_up_does_not_read_the_model() {
+        let ask = Ask {
+            model: "no-such-model.yaml",
+            inputs: false,
+            rtus: &[],
+            never: "1",
+            length: 1.0,
+            every: None,
+            moments: None,
+            limit: Limit {
+                threads: 1,
+                until: Some(Instant::now()),
+            },
+        };
+        assert_eq!(answer(ask).unwrap_err(), SLOW);
+    }
 
     const THOUSAND: Range = Range {
         min: 0.0,
