@@ -44,7 +44,31 @@ On/off tags, such as breakers, are drawn in lanes, one under the other. The ones
 
 **Normalize**, next to **Tags**, puts the analog lines on one scale. **Percent of rating** shows each tag as a percent of the rating of its block (`mva_max`, or `mw_max` for a generator). A tag with no rating is not shown, and a note under the plot names it. **Change from start of plot** starts every line at 0. **Scale 0 to 1** stretches each line between its own lowest and highest value. **Absolute value** removes the sign, so a line flow that grows in either direction goes up. The on/off lanes do not change.
 
-Double-click a block to go straight to its parameters: the inspector opens on that block with the first field ready to type in. A block with a long list (a sensor has 11) has a **Filter parameters** box above the table. While a model is running, parameters cannot be edited: stop the run first. Right-click a block for a menu of Edit parameters, Duplicate, Copy id and Delete (and Edit ladder on a `plc`).
+Double-click a block to go straight to its parameters: the inspector opens on that block with the first field ready to type in. A block with a long list (a sensor has 11) has a **Filter parameters** box above the table. While a model is running, parameters cannot be edited: stop the run first. Right-click a block for a menu of Edit parameters, Duplicate, Copy id and Delete (and Edit ladder on a `plc`). A `feeder` block is different: a double-click goes inside it.
+
+### Look inside a feeder
+
+A `feeder` block is one block for a whole town of buses, lines and loads. To see them, double-click the block, press **Open** on it, or
+right-click it and choose **Look inside**. A model that is only a feeder and has no canvas has a **Look inside the feeder** button.
+
+![Inside the 13 bus feeder during a run, with its switch open and two buses dark](img/studio/feeder-inside.png)
+
+You see one line per cable, from the supply on the left to the last house on the right. The key at the top says what each sign is. Under a
+bus are its loads (kW) and capacitors (kvar).
+
+1. Press **▶ Run live**. Each bus gets a colour and its voltage, for the phase that is furthest from normal. The words `low`, `high` and `dark` say
+   what is wrong.
+2. In **Live controls**, turn off a switch, for example `branch_671692.active`. The switch says `open`, and the buses behind it say `dark`.
+3. Click a bus or a line to see each phase, and which tag opens or closes it.
+4. Type a name in **Find a bus** to go to it.
+5. Press **← Back**, or the name of the diagram, to go out.
+
+From far away the words are too small to read, so the shape says it: a triangle up is high, a triangle down is low, a hollow box is dark.
+Zoom in for the words. The inside is for looking only: the parts come from the feeder file. The places in the picture are worked out from
+the lines, they are not places on a map.
+
+A feeder with more than 300 buses is shown in parts, the 300 nearest to the bus you look for. A box such as **812 more** goes on
+from there.
 
 ### Faster, slower and back in time
 

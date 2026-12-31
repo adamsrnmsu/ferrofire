@@ -11,7 +11,13 @@ import { StoreProvider } from "./store";
 const h = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), api: h.api }));
 // the canvas needs a real layout engine; it is covered by the build and the e2e tests
-vi.mock("./Canvas", () => ({ Canvas: ({ open }: { open: { name: string; diagram: { blocks: unknown[] } } }) => `${open.name}: ${open.diagram.blocks.length} blocks` }));
+vi.mock("./Canvas", () => ({
+  Canvas: ({ open, onInside }: { open: { name: string; diagram: { blocks: { id: string }[] } }; onInside(id: string): void }) => [
+    `${open.name}: ${open.diagram.blocks.length} blocks`,
+    createElement("button", { key: "in", onClick: () => onInside(open.diagram.blocks.at(-1)!.id) }, "enter"),
+  ],
+}));
+vi.mock("./FeederView", () => ({ FeederView: ({ block, onBack }: { block: string; onBack(): void }) => createElement("button", { onClick: onBack }, `inside ${block}`) }));
 // React Flow needs a real layout engine; RangeView.test.ts covers the view
 vi.mock("./RangeView", () => ({ RangeView: ({ state, onSelect }: { state: { range?: { nodes: { host: string }[] } | null }; onSelect(h: string): void }) => createElement("div", { "aria-label": "Range network" }, state.range ? state.range.nodes.map((n) => createElement("button", { key: n.host, onClick: () => onSelect(n.host) }, n.host)) : "no range") }));
 vi.mock("./events", () => ({ connect: (_e: unknown, r: () => void) => (queueMicrotask(r), () => {}) }));
@@ -19,6 +25,8 @@ vi.mock("./events", () => ({ connect: (_e: unknown, r: () => void) => (queueMicr
 const dg = { version: 2, dt: 0.01, blocks: [{ id: "b0", type: "gain" }], wires: [] };
 let list: { name: string; rev: number; blocks: number; kind: string }[];
 let rangeReply: unknown;
+let model: string;
+let blocks: { id: string; type: string }[];
 let host: HTMLElement;
 let root: ReturnType<typeof createRoot>;
 
@@ -33,6 +41,8 @@ beforeEach(async () => {
   list = [{ name: "a", rev: 1, blocks: 1, kind: "diagram" }, { name: "m", rev: 2, blocks: 0, kind: "model" }];
   h.api.mockReset();
   rangeReply = undefined;
+  model = "version: 1\n";
+  blocks = dg.blocks;
   h.api.mockImplementation(async (m: string, p: string, b?: { name: string }) => {
     if (p.startsWith("/api/range/events")) return { events: [], values: {}, last: 0 };
     if (p === "/api/range") {
@@ -47,8 +57,8 @@ beforeEach(async () => {
     }
     if (p === "/api/diagrams") return list;
     if (p.endsWith("/validate")) return { issues: [] };
-    if (p === "/api/diagrams/m") return { kind: "model", rev: 2, text: "version: 1\n" };
-    return { kind: "diagram", diagram: dg, rev: 1, ports: {} };
+    if (p === "/api/diagrams/m") return { kind: "model", rev: 2, text: model };
+    return { kind: "diagram", diagram: { ...dg, blocks }, rev: 1, ports: {} };
   });
   host = document.createElement("div");
   root = createRoot(host);
@@ -112,6 +122,44 @@ describe("App", () => {
     expect(buttons).toContain("▶ Run live");
     for (const gone of ["Validate", "Simulate"]) expect(buttons).not.toContain(gone);
     expect(host.querySelector(".pill")).toBeNull();
+  });
+
+  it("the inside of a feeder takes the place of its diagram, and Back returns to it", async () => {
+    blocks = [...dg.blocks, { id: "fd", type: "feeder" }];
+    await change(host.querySelector("select")!, "a", HTMLSelectElement.prototype);
+    expect(host.querySelector("aside.pal")).not.toBeNull();
+    await press("enter");
+    expect(labels()).toContain("inside fd");
+    expect(host.textContent).not.toContain("a: 2 blocks");
+    // no palette and no inspector: nothing in there can be edited, but it can be run
+    expect(host.querySelectorAll("aside")).toHaveLength(0);
+    expect(labels()).toContain("▶ Run live");
+    expect(labels()).not.toContain("Validate");
+    await press("inside fd");
+    expect(host.textContent).toContain("a: 2 blocks");
+  });
+
+  it("another diagram does not open inside its feeder", async () => {
+    blocks = [{ id: "fd", type: "feeder" }];
+    list = [...list, { name: "b", rev: 1, blocks: 1, kind: "diagram" }];
+    await change(host.querySelector("select")!, "a", HTMLSelectElement.prototype);
+    await press("enter");
+    await change(host.querySelector("select")!, "m", HTMLSelectElement.prototype);
+    expect(labels()).not.toContain("inside fd");
+    await change(host.querySelector("select")!, "a", HTMLSelectElement.prototype);
+    expect(host.textContent).toContain("a: 1 blocks");
+  });
+
+  it("a run-only model with a feeder can be looked into, another one cannot", async () => {
+    await change(host.querySelector("select")!, "m", HTMLSelectElement.prototype);
+    expect(labels()).not.toContain("Look inside the feeder");
+    await change(host.querySelector("select")!, "a", HTMLSelectElement.prototype);
+    model = "version: 1\npower: {feeder: x.feeder.json}\n";
+    await change(host.querySelector("select")!, "m", HTMLSelectElement.prototype);
+    await press("Look inside the feeder");
+    expect(labels()).toContain("inside feeder");
+    await press("inside feeder");
+    expect(host.querySelector("[aria-label='Model text']")).not.toBeNull();
   });
 
   it("New from template opens the dialog", async () => {

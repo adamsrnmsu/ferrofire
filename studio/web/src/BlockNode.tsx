@@ -1,6 +1,6 @@
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import { useContext, useEffect, useRef } from "react";
-import { LadderContext } from "./BlockMenu";
+import { OpenContext } from "./BlockMenu";
 import { groupColor, type BlockNode as BlockNodeT } from "./graph";
 import { useBlockLabel, useFaultBadge } from "./LivePanel";
 import { rippleOf, useStore } from "./store";
@@ -21,7 +21,7 @@ export function BlockNode({ id, data, selected }: NodeProps<BlockNodeT>) {
   }, [id, shape, update]);
   const label = useBlockLabel(id);
   const fault = useFaultBadge(id);
-  const openLadder = useContext(LadderContext);
+  const openInside = useContext(OpenContext);
   const off = data.disabled ? " off" : "";
   const offTitle = data.disabled ? " · disabled" : "";
   const hit = rippleOf(state, id);
@@ -81,8 +81,13 @@ export function BlockNode({ id, data, selected }: NodeProps<BlockNodeT>) {
         </div>
       )}
       {data.type === "plc" && (
-        <button className="btn nodrag nodeladder" aria-label={`Edit ladder ${id}`} title="Open the ladder editor" onClick={() => openLadder(id)}>
+        <button className="btn nodrag nodeladder" aria-label={`Edit ladder ${id}`} title="Open the ladder editor" onClick={() => openInside(id)}>
           ladder
+        </button>
+      )}
+      {data.type === "feeder" && (
+        <button className="btn nodrag nodeladder" aria-label={`Look inside ${id}`} title="See the buses, lines and loads that are inside" onClick={() => openInside(id)}>
+          Open
         </button>
       )}
       {(["In", "Out", "Terminal"] as const).flatMap((dir) =>

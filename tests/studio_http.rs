@@ -1234,6 +1234,46 @@ async fn tags_route_answers_and_422s_a_broken_diagram() {
 const SENSOR: &str = "version: 2\ndt: 0.05\nblocks:\n  - {id: i, type: input, params: {tag: i, min: 0, max: 10}}\n  - {id: s, type: sensor, params: {min: 0, max: 10}}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: i.out, to: s.in}\n  - {from: s.out, to: o.in}\n";
 
 #[tokio::test]
+async fn the_feeder_route_shows_what_is_inside_without_a_run() {
+    let (app, _, d) = app("feeder-inside");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/feeder/ieee13.feeder.json");
+    std::fs::copy(fixture, d.join("ieee13.feeder.json")).unwrap();
+    let block = |file: &str| {
+        format!("version: 2\ndt: 0.05\nblocks: [{{id: f, type: feeder, params: {{file: {file}, vmax: 1.02}}}}]\nwires: []\n")
+    };
+    make(&app, "fd", &block("ieee13.feeder.json")).await;
+    let (s, v) = call(&app, "GET", "/api/diagrams/fd/feeder", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["buses"].as_array().unwrap().len(), 16);
+    assert_eq!(
+        (v["vmin"].as_f64(), v["vmax"].as_f64()),
+        (Some(0.95), Some(1.02))
+    );
+    // a file that is not there is named, and a diagram without a feeder says so
+    make(&app, "gone", &block("gone.json")).await;
+    let (s, v) = call(&app, "GET", "/api/diagrams/gone/feeder", None).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(v["error"].as_str().unwrap().contains("gone.json"), "{v}");
+    make(&app, "none", "version: 2\ndt: 0.1\nblocks: []\nwires: []\n").await;
+    let (s, v) = call(&app, "GET", "/api/diagrams/none/feeder", None).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some("this model has no feeder"))
+    );
+    // a run-only model from the template, without its data: the command that gets it is in the answer
+    let new = json!({"name": "ieee123"});
+    let (s, _) = call(&app, "POST", "/api/templates/ieee123/new", Some(new)).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, v) = call(&app, "GET", "/api/diagrams/ieee123/feeder", None).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        v["error"].as_str().unwrap().contains("make ieee123-export"),
+        "{v}"
+    );
+}
+
+#[tokio::test]
 async fn blocks_api_lists_sensor_in_industrial() {
     let (app, _, _) = app("sensor-blocks");
     let (_, v) = call(&app, "GET", "/api/blocks", None).await;
@@ -1326,6 +1366,13 @@ async fn run_routes_round_trip() {
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["tags"][1]["tag"], "i");
     assert_eq!(v["tags"][1]["max"], 10.0);
+    // it steps once before the write below, so its first moment is from before the write, also on a busy machine
+    loop {
+        let f = next_frame(&mut stream).await;
+        if f.contains("event: run\n") && !f.contains("\"t\":0.0,") {
+            break;
+        }
+    }
     assert_eq!(call(&app, "GET", "/api/runs", None).await.1, json!(["a"]));
     let (s, v) = call(&app, "POST", "/api/diagrams/a/run", Some(json!({}))).await;
     assert_eq!(s, StatusCode::CONFLICT, "{v}");

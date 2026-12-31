@@ -2899,3 +2899,200 @@ fn a_control_finds_its_capacitor_and_line_by_class() {
     assert_eq!(value(&fd, "shunt_cap1.active"), 0.0);
     assert_eq!(value(&fd, "shunt_cap1.current_mag_p1"), 0.0, "it is open");
 }
+
+// ---- the picture: what is inside, by name ----
+
+use ferrofire::power::feeder::picture;
+
+/// Every name a page looks up is a tag of the model: buses, links (a reactor has no tags), loads and capacitors.
+fn assert_picture_names_are_tags(f: &FeederFile) {
+    let (p, fd) = (picture(f, RANGE_A), Feeder::new(f.clone()).unwrap());
+    let mut want: Vec<String> = vec![];
+    for b in &p.buses {
+        let slots = 1..=b.phases.len().min(3);
+        want.extend(slots.map(|k| format!("bus_{}.voltage_mag_p{k}", b.name)));
+    }
+    for l in p.links.iter().filter(|l| l.kind != ElemRole::Reactor) {
+        want.push(format!("{}.active", l.device));
+        want.extend(
+            l.winding
+                .map(|w| format!("{}.tap_setting_wdg{w}", l.device)),
+        );
+    }
+    want.extend(p.hung.iter().map(|h| format!("{}.active", h.device)));
+    let missing: Vec<&String> = (want.iter())
+        .filter(|t| fd.tag_index(t).is_none())
+        .collect();
+    assert_eq!(missing, Vec::<&String>::new(), "{}", f.name);
+}
+
+/// (buses, lines, switches, transformers, regulators, reactors, capacitors, loads)
+fn parts(p: &ferrofire::power::feeder::Picture) -> [usize; 8] {
+    use ElemRole::*;
+    let links = |k| p.links.iter().filter(|l| l.kind == k).count();
+    let hung = |k| p.hung.iter().filter(|h| h.kind == k).count();
+    [
+        p.buses.len(),
+        links(Line),
+        links(Switch),
+        links(Transformer),
+        links(Regulator),
+        links(Reactor),
+        hung(Capacitor),
+        hung(Load),
+    ]
+}
+
+#[test]
+fn a_picture_has_every_part_of_the_feeder_by_its_tag_name() {
+    let f = load("ieee13");
+    let p = picture(&f, (0.9, 1.1));
+    assert_eq!(
+        (p.name.as_str(), p.vmin, p.vmax),
+        ("ieee13nodeckt", 0.9, 1.1)
+    );
+    assert_eq!(parts(&p), [16, 11, 1, 2, 3, 0, 2, 15]);
+    assert_eq!(p.source, Some(0));
+    let v = serde_json::to_value(&p).unwrap();
+    let find = |list: &str, device: &str| {
+        let all = v[list].as_array().unwrap();
+        all.iter().find(|x| x["device"] == device).unwrap().clone()
+    };
+    let at = |name: &str| p.buses.iter().position(|b| b.name == name).unwrap();
+    assert_eq!(v["buses"][at("684")]["phases"], json!([1, 3]));
+    assert_eq!(
+        p.buses[at("634")].kv,
+        f.node_kv[f.buses[at("634")].nodes[0]]
+    );
+    assert_eq!(
+        find("links", "branch_671692"),
+        json!({"kind": "switch", "device": "branch_671692", "from": at("671"), "to": at("692"), "phases": [1, 2, 3], "on": true, "winding": null})
+    );
+    assert_eq!(
+        find("links", "transformer_reg2"),
+        json!({"kind": "regulator", "device": "transformer_reg2", "from": at("650"), "to": at("rg60"), "phases": [2], "on": true, "winding": 2})
+    );
+    assert_eq!(
+        find("hung", "shunt_cap2"),
+        json!({"kind": "capacitor", "device": "shunt_cap2", "bus": at("611"), "kw": 0.0, "kvar": 100.0, "on": true})
+    );
+    // the three pieces of a load are one load
+    let l671 = f.loads.iter().filter(|l| l.load == "671");
+    let (kw, kvar) = l671.fold((0.0, 0.0), |a, l| (a.0 + l.kw, a.1 + l.kvar));
+    assert!(kw > 1000.0, "{kw}");
+    assert_eq!(
+        find("hung", "load_671"),
+        json!({"kind": "load", "device": "load_671", "bus": at("671"), "kw": kw, "kvar": kvar, "on": true})
+    );
+    assert_picture_names_are_tags(&f);
+
+    let f = load("ieee123");
+    assert_eq!(parts(&picture(&f, RANGE_A)), [132, 118, 8, 1, 7, 0, 4, 91]);
+    assert_picture_names_are_tags(&f);
+}
+
+#[test]
+fn a_picture_shows_what_the_8500_has_and_the_small_feeders_do_not() {
+    let mut f = load("ieee13");
+    let bus = |f: &FeederFile, name: &str| f.buses.iter().position(|b| b.name == name).unwrap();
+    let (b634, b645, b680, b692) = (
+        bus(&f, "634"),
+        bus(&f, "645"),
+        bus(&f, "680"),
+        bus(&f, "692"),
+    );
+    // an open switch from 645 to a phase of 680 that no bus lists: the name of the node says where it is
+    let sw = element(&f, "671692");
+    let lone = f.nodes.len() as isize;
+    f.nodes.push("680.7".into());
+    f.nodes.push("NOWHERE.1".into());
+    let mut tie = f.elements[sw].clone();
+    (tie.name, tie.enabled) = ("tie".into(), false);
+    (tie.nodes, tie.phase) = (vec![f.buses[b645].nodes[1] as isize, lone], vec![3, 3]);
+    // a node with no bus at all is not drawn
+    let mut stray = tie.clone();
+    (stray.name, stray.nodes) = ("stray".into(), vec![lone + 1, lone + 1]);
+    // a transformer with its second and third winding on one bus is one link, on two buses two
+    let mut three = f.elements[element(&f, "xfm1")].clone();
+    let n = |b: usize| f.buses[b].nodes[0] as isize;
+    (three.name, three.phase) = ("three".into(), vec![1, 0, 1, 0, 2, 0]);
+    three.nodes = vec![n(b692), -1, n(b634), -1, n(b634), -1];
+    let mut split = three.clone();
+    (split.name, split.nodes[4]) = ("split".into(), n(b680));
+    // its neutral is a node of the bus, not ground: that is no phase
+    split.nodes[1] = f.buses[b692].nodes[1] as isize;
+    // a capacitor between two buses is a link
+    let mut series = f.elements[element(&f, "cap2")].clone();
+    (series.name, series.nodes) = ("series".into(), vec![n(b692), n(b634)]);
+    let mut react = series.clone();
+    (react.class, react.name) = (Class::Reactor, "hsb".into());
+    f.elements.extend([tie, stray, three, split, series, react]);
+    // each regulator has the winding of its own tap
+    f.regulators[0].winding = 1;
+    let p = picture(&f, RANGE_A);
+    let taps = |k: usize| {
+        let device = format!("transformer_{}", f.regulators[k].transformer);
+        p.links.iter().find(|l| l.device == device).unwrap().winding
+    };
+    assert_eq!([taps(0), taps(1)], [Some(1), Some(2)]);
+    let link = |device: &str| {
+        let all = p.links.iter().filter(|l| l.device == device);
+        all.map(|l| (l.kind, l.from, l.to, l.phases.clone(), l.on))
+            .collect::<Vec<_>>()
+    };
+    use ElemRole::*;
+    assert_eq!(link("branch_tie"), [(Switch, b645, b680, vec![3], false)]);
+    assert_eq!(link("branch_stray"), []);
+    assert_eq!(
+        link("transformer_three"),
+        [(Transformer, b692, b634, vec![1], true)]
+    );
+    let to = |b| (Transformer, b692, b, vec![1], true);
+    assert_eq!(link("transformer_split"), [to(b634), to(b680)]);
+    assert_eq!(link("shunt_series").len(), 1);
+    assert_eq!(
+        link("reactor_hsb"),
+        [(Reactor, b692, b634, link("reactor_hsb")[0].3.clone(), true)]
+    );
+    assert!(!p.hung.iter().any(|h| h.device == "shunt_series"));
+    // a load between two phases sits on the bus of the first end that has one
+    f.loads[0].a = -1;
+    f.loads[0].b = n(b680);
+    f.loads[0].load = "odd".into();
+    let p = picture(&f, RANGE_A);
+    let odd = p.hung.iter().find(|h| h.device == "load_odd").unwrap();
+    assert_eq!((odd.bus, odd.kw), (b680, f.loads[0].kw));
+}
+
+#[test]
+#[ignore = "manual: make ieee8500 (needs make ieee8500-export)"]
+fn a_picture_of_the_8500_names_its_tags() {
+    let f = load8500();
+    let t = Instant::now();
+    let p = picture(&f, RANGE_A);
+    println!("{:?} in {:?}", parts(&p), t.elapsed());
+    assert_eq!(p.buses.len(), 4876);
+    assert_eq!(p.links.iter().filter(|l| !l.on).count(), 5);
+    assert_picture_names_are_tags(&f);
+}
+
+#[test]
+fn a_model_gives_the_picture_of_its_feeder_without_a_run() {
+    use ferrofire::model::feeder_picture;
+    let y = fixture_model("ieee13", "  vmin: 0.97\n  vmax: 1.03\n");
+    let p = feeder_picture(&y, None).unwrap().unwrap();
+    assert_eq!((p.buses.len(), p.vmin, p.vmax), (16, 0.97, 1.03));
+    // a diagram names a file beside it
+    let dir = fixture("ieee13");
+    let y = "version: 2\ndt: 0.05\nblocks: [{id: f, type: feeder, params: {file: ieee13.feeder.json}}]\nwires: []\n";
+    let p = feeder_picture(y, dir.parent()).unwrap().unwrap();
+    assert_eq!((p.buses.len(), p.vmin), (16, RANGE_A.0));
+    let e = feeder_picture(y, Some(Path::new("/no/such"))).unwrap_err();
+    assert!(e.contains("/no/such/ieee13.feeder.json"), "{e}");
+    let bad = fixture_model("ieee13", "  vmin: 2.0\n");
+    assert!(feeder_picture(&bad, None).is_err());
+    let none = "version: 1\ndt: 0.1\n";
+    assert_eq!(feeder_picture(none, None).unwrap(), None);
+    let case = include_str!("../data/models/ieee9.yaml");
+    assert_eq!(feeder_picture(case, None).unwrap(), None);
+}

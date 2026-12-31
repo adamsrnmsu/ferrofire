@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useContext, useEffect, useId, useRef, useState, type RefObject } from "react";
 import { api, ApiError, type Block, type Param, type ParamSpec, type TagInfo } from "./api";
+import { OpenContext } from "./BlockMenu";
 import { paramOp } from "./graph";
 import { Ladder } from "./LadderDialog";
 import { matches } from "./PlotChart";
@@ -125,6 +126,7 @@ function BlockInfo({ o, block, request, seen }: { o: Open; block: Block; request
   const { state, edit } = useStore();
   const spec = state.registry.find((b) => b.name === block.type);
   const [ladder, setLadder] = useState(false);
+  const openInside = useContext(OpenContext);
   const program = block.params?.program;
   const [filter, setFilter] = useState("");
   const [announce, setAnnounce] = useState("");
@@ -151,6 +153,7 @@ function BlockInfo({ o, block, request, seen }: { o: Open; block: Block; request
         {spec ? ` · ${spec.group}` : ""}
       </div>
       {spec && <p className="sub">{spec.doc}</p>}
+      {block.type === "feeder" && <button className="btn" onClick={() => openInside(block.id)}>Look inside</button>}
       <h3>Parameters</h3>
       {(spec?.params.length ?? 0) >= FILTER_FROM && (
         <input className="in" aria-label="Filter parameters" placeholder="Filter parameters" value={filter} onChange={(e) => setFilter(e.target.value)} />

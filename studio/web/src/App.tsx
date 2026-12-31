@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, linked, type Issue } from "./api";
 import { ArrangeMenu, GeographicDialog, keepInView } from "./ArrangeMenu";
-import { inField, LadderContext, plcWithProgram } from "./BlockMenu";
+import { inField, OpenContext, plcWithProgram } from "./BlockMenu";
 import { Ladder } from "./LadderDialog";
+import { FeederView } from "./FeederView";
 import { DevicesDialog } from "./DevicesDialog";
 import { Bundle, useBundle } from "./Bundle";
 import { Canvas } from "./Canvas";
@@ -114,11 +115,17 @@ export function App() {
     if (typeof program === "string") setLadder({ block: id, program });
     else toast(`${id} has no ladder program.`);
   };
+  // what the canvas shows in place of the diagram: the inside of its feeder. A run-only model has no block to open, so its feeder has a plain name
+  const [entered, setEntered] = useState<string>();
+  useEffect(() => setEntered(undefined), [state.open?.name]);
+  const feederOf = (o: typeof state.open) => (o?.model !== undefined ? (/^[^#\n]*\bfeeder:/m.test(o.model) ? "feeder" : undefined) : o?.diagram.blocks.find((b) => b.type === "feeder")?.id);
+  const inside = !rangeMode && entered !== undefined && entered === feederOf(state.open) ? entered : undefined;
+  const openInside = (id: string) => (id === feederOf(state.open) ? setEntered(id) : openLadder(id));
   const plcs = !rangeMode && canvasOf(state.open) ? plcWithProgram(state.open!.diagram.blocks) : [];
   useEffect(() => setLadder(undefined), [state.open?.name]);
   const running = state.open?.name;
   // a run-only model has no canvas: it runs, but there is nothing to validate, simulate or arrange
-  const canvas = !rangeMode && state.open !== undefined && state.open.model === undefined;
+  const canvas = !rangeMode && !inside && state.open !== undefined && state.open.model === undefined;
   useEffect(() => {
     if (!canvas) return;
     const onKey = (e: KeyboardEvent) => {
@@ -292,7 +299,7 @@ export function App() {
     </button>
   );
   return (
-    <LadderContext.Provider value={openLadder}>
+    <OpenContext.Provider value={openInside}>
       <header>
         <h1 className="logo">
           <b>ferro</b>fire studio
@@ -386,17 +393,22 @@ export function App() {
         </div>
       )}
       <main>
-        {!rangeMode && <Palette selected={selected} from={dragFrom} />}
+        {!rangeMode && !inside && <Palette selected={selected} from={dragFrom} />}
         <div className="center">
           <div className="canvas" aria-label={rangeMode ? "Range" : undefined}>
             {rangeMode ? (
               <RangeView state={range} theme={state.theme} selected={rangeHost} onSelect={setRangeHost} onConnect={connectRange} drift={drift} arm={arm} alerts={alerts} onOpen={pickRange} />
+            ) : inside ? (
+              <FeederView key={state.open!.name} block={inside} onBack={() => setEntered(undefined)} />
             ) : state.open?.model !== undefined ? (
-              <pre className="sub" aria-label="Model text">
-                {state.open.model}
-              </pre>
+              <>
+                {feederOf(state.open) && <button className="btn goinside" onClick={() => setEntered("feeder")}>Look inside the feeder</button>}
+                <pre className="sub" aria-label="Model text">
+                  {state.open.model}
+                </pre>
+              </>
             ) : state.open ? (
-              <Canvas open={state.open} selected={selected} onSelect={setSelected} onDragFrom={setDragFrom} onPick={setPicked} onEditParameters={editParameters} onLadder={openLadder} subsystems={subsystems} />
+              <Canvas open={state.open} selected={selected} onSelect={setSelected} onDragFrom={setDragFrom} onPick={setPicked} onEditParameters={editParameters} onLadder={openLadder} onInside={openInside} subsystems={subsystems} />
             ) : (
               <p className="sub empty">Choose or create a diagram.</p>
             )}
@@ -427,7 +439,7 @@ export function App() {
           {!rangeMode && state.open && (state.run || (!sim && state.plot.name === state.open.name && state.plot.hist.length > 0)) && <LivePlots key={state.open.name} />}
           {canvas && !state.run && sim && <RunPanel key={state.open!.name} onClose={() => setSim(false)} />}
         </div>
-        {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} onConnect={connectRange} onSelect={setRangeHost} send={sendAsk} /> : analyze && state.open ? <AnalyzePanel key={state.open.name} name={state.open.name} live={state.run !== undefined} selected={selected} onMark={canvas ? setSelected : undefined} onClose={() => setAnalyze(false)} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : <aside />}
+        {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} onConnect={connectRange} onSelect={setRangeHost} send={sendAsk} /> : analyze && state.open ? <AnalyzePanel key={state.open.name} name={state.open.name} live={state.run !== undefined} selected={selected} onMark={canvas ? setSelected : undefined} onClose={() => setAnalyze(false)} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : inside ? null : <aside />}
       </main>
       {asking && hwShown && <HardwareAsk name={state.open!.name} onChange={setHardware} onClose={() => setAsking(false)} />}
       {coords && canvas && <GeographicDialog picked={picked} onClose={() => setCoords(false)} />}
@@ -436,7 +448,7 @@ export function App() {
       {templating && <TemplateDialog onClose={() => setTemplating(false)} />}
       {ladder && <Ladder key={ladder.block} name={ladder.program} block={ladder.block} onClose={() => setLadder(undefined)} />}
       <Toasts />
-    </LadderContext.Provider>
+    </OpenContext.Provider>
   );
 }
 

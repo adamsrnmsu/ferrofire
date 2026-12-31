@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BlockNode } from "./BlockNode";
-import { LadderContext } from "./BlockMenu";
+import { OpenContext } from "./BlockMenu";
 import type { BlockNode as BlockNodeT } from "./graph";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -25,9 +25,19 @@ afterEach(async () => {
 async function draw(type: string, open: (id: string) => void, ports: unknown[] = []) {
   if (!root) root = createRoot((host = document.createElement("div")));
   const props = { id: "plc1", data: { type, ports, messages: [], badPorts: [] }, selected: false } as unknown as NodeProps<BlockNodeT>;
-  await act(async () => root!.render(createElement(ReactFlowProvider, null, createElement(LadderContext.Provider, { value: open }, createElement(BlockNode, props)))));
+  await act(async () => root!.render(createElement(ReactFlowProvider, null, createElement(OpenContext.Provider, { value: open }, createElement(BlockNode, props)))));
   return host;
 }
+
+describe("BlockNode open button", () => {
+  it("a feeder has an Open button that opens its own inside", async () => {
+    const open = vi.fn();
+    const b = (await draw("feeder", open)).querySelector<HTMLButtonElement>('button[aria-label="Look inside plc1"]')!;
+    expect(b.textContent).toBe("Open");
+    await act(async () => b.click());
+    expect(open).toHaveBeenCalledExactlyOnceWith("plc1");
+  });
+});
 
 describe("BlockNode ladder button", () => {
   it("a plc node has a ladder button that opens its own ladder", async () => {

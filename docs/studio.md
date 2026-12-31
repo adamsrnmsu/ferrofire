@@ -63,6 +63,7 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/simulate` | `{seconds, writes?, tags?}` | `{t, series, refused}`; 422 `{issues}` if it does not load, 400 for a bad request |
 | `GET /api/diagrams/{name}/tags` | | `{tags: [{tag, kind, writable, min, max, refused}]}` in publish order, then the model's `input` tags (`kind` is `analog` or `binary`, infinite limits are `null`, `refused` says why a tag is not writable); 422 `{issues}` if the diagram does not load |
 | `GET /api/diagrams/{name}/explain?tag=` | | `{text}` |
+| `GET /api/diagrams/{name}/feeder` | | what is inside the feeder: `{name, vmin, vmax, source, buses, links, hung}`, see [Look inside a feeder](#look-inside-a-feeder); 404 if the model has no feeder |
 | `POST /api/diagrams/{name}/bundle` | `{arch}` (`x86_64` or `aarch64`) | `{path, url}` |
 | `GET /api/diagrams/{name}/devices/tags` | | `{tags}` as `.../tags`, only the tags an RTU can serve, see [Devices](#devices) |
 | `POST /api/diagrams/{name}/devices/configs` | | `{configs: {device: config.xml}}`; 400 `{error}` naming the device and tag |
@@ -256,7 +257,8 @@ It has one screen, in two states:
   only a number refuses other text: nothing is saved, the field goes back to the stored value and a message says why. A field that
   also takes an expression saves the text, and validation checks it. The canvas does not
   zoom on a double-click. During a live run the inspector is the live panel, so a double-click only selects and says "Stop the run to
-  edit parameters." Right-click a block (or focus it and press the ContextMenu key or Shift+F10) for a menu: Edit parameters (the same as a
+  edit parameters." A `feeder` block opens its inside on a double-click or Enter instead, also in a run (see [Look inside a feeder](#look-inside-a-feeder)).
+  Right-click a block (or focus it and press the ContextMenu key or Shift+F10) for a menu: Look inside (a `feeder` only), Edit parameters (the same as a
   double-click), Edit ladder (a `plc` only),
   Duplicate (same type and parameters, a fresh id that raises a trailing number, 160 px down and right, no wires; a
   duplicated `plc` gets its own copy of the ladder program), Rename (a box for the new id: Enter applies, Escape
@@ -423,6 +425,32 @@ The `feeder` block (power group) runs an unbalanced distribution feeder from a f
 - A diagram has one `feeder` block. It cannot share a diagram with a `bus`, `line`, `transformer`, `breaker`, `generator`, `load` or `inverter` block. Other blocks can be there.
 - A bundle carries the feeder file with the diagram.
 - A run in Studio is refused above 50,000 tags, as for a run-only model. The file is read each time the diagram is checked.
+
+### Look inside a feeder
+
+**Open** on the block, a double-click, Enter, **Look inside** in its menu or in the inspector, and **Look inside the feeder** on a
+run-only model show the parts of the file in place of the canvas. [The guide](studio-guide.md#look-inside-a-feeder) has the steps.
+
+`GET /api/diagrams/{name}/feeder` gives the parts. It reads only the feeder file, so it needs no run and no model build:
+
+| Field | Meaning |
+|---|---|
+| `name`, `vmin`, `vmax` | the name in the file, and the voltage limits of the diagram |
+| `source` | the index of the bus that the supply feeds, or `null` |
+| `buses` | `[{name, kv, phases}]`. `kv` is line to neutral. The voltage tags are `bus_<name>.voltage_mag_p1` and on, one per entry of `phases` |
+| `links` | `[{kind, device, from, to, phases, on, winding}]`, one per pair of buses that an element joins. `kind` is `line`, `switch`, `transformer`, `regulator`, `reactor` or `capacitor`. `device` is the first part of its tags, `from` and `to` are indices of buses, `on` is the state in the file, and `winding` is the one with the tap of a regulator |
+| `hung` | `[{kind, device, bus, kw, kvar, on}]`: a `load`, `capacitor` or `reactor` on one bus, with the power in the file |
+
+It answers 404 for a model with no feeder, and 422 with the reason when the file cannot be read. For a template whose data is
+not here yet, the reason names the command that gets it.
+
+- The page draws a tree from the supply. A switch that the file has open does not decide where a bus goes, and is drawn as a tie. The file has no
+  coordinates, so the picture is not a map.
+- The colour of a bus is its phase that is furthest from the middle of `vmin` and `vmax`. A phase at 0 counts only when all of them are at 0:
+  then the bus is `dark`.
+- Above 300 buses the page draws the 300 nearest to the bus that you look for. It opens the IEEE 8500 feeder (4,876 buses) this way. That
+  feeder has too many tags for a run in Studio, so it has no live values.
+- Nothing inside can be edited. A switch, load or tap changes with a write to its tag, from Live controls or from outside.
 
 ## IBR blocks
 

@@ -10,6 +10,7 @@ use std::sync::Arc;
 pub const RANGE_A: (f64, f64) = (0.95, 1.05);
 pub const FEEDER_UNSOLVED: &str = "The feeder is still solving. Press Analyze again.";
 
+/// What an element is. A report has the first four, a picture all of them.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ElemRole {
@@ -17,6 +18,9 @@ pub enum ElemRole {
     Switch,
     Transformer,
     Regulator,
+    Capacitor,
+    Reactor,
+    Load,
 }
 
 /// A phase node: `node` is `bus_<bus>.<node number>`, `tag` the bus tag that publishes it (none past the third node of

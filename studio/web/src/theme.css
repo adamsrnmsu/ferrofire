@@ -454,6 +454,69 @@ aside.insp > input.in { text-align: left; width: 100%; box-sizing: border-box; m
 .react-flow__edge.off .react-flow__edge-path { opacity: 0.3; }
 .nodeladder { position: absolute; right: 6px; bottom: 4px; font-size: 11px; padding: 1px 6px; }
 
+/* the inside of a feeder: a one-line picture over the whole canvas */
+.goinside { position: absolute; top: 10px; right: 24px; z-index: 1; }
+.inside { height: 100%; display: flex; flex-direction: column; }
+.inside > p { padding: 0 14px; white-space: pre-line; }
+.crumbs, .fbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 14px; background: var(--panel); }
+.crumbs { padding-bottom: 0; }
+.fbar { border-bottom: 1px solid var(--border); }
+.fbar .fkey { border: 0; padding: 0; white-space: normal; }
+.fbar .fkey div { flex-wrap: wrap; justify-content: flex-start; }
+.fmap .react-flow__handle { width: 1px; height: 1px; min-width: 0; min-height: 0; border: 0; opacity: 0; pointer-events: none; }
+.fbus .react-flow__handle-right { left: 9px; }
+.fbus .react-flow__handle-bottom { left: 5px; }
+.fbar form { display: flex; gap: 6px; }
+.fbar .sel { width: 170px; }
+.fbar .err { margin: 0; }
+.crumb { border: 0; padding: 0; background: none; color: light-dark(#1d4ed8, #93c5fd); font: inherit; text-decoration: underline; cursor: pointer; }
+.fmap { flex: 1; min-height: 0; }
+.even { --fill: light-dark(#0d9488, #2dd4bf); --fillink: light-dark(#fff, #0f172a); }
+.dark { --fill: light-dark(#475569, #64748b); --fillink: #fff; }
+.idle { --fill: var(--wire); }
+.fbus { position: relative; height: 100%; padding-left: 16px; font-size: 11.5px; line-height: 15px; white-space: nowrap; cursor: pointer; }
+.fbus > i { position: absolute; left: 0; top: 0; bottom: 0; width: 10px; border-radius: 2px; background: var(--fill); outline: 1px solid var(--canvas); }
+.fbus .id { display: block; max-width: 78px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.fbus em { color: var(--sub); }
+.fbus .pu { position: absolute; left: 16px; top: 25px; font-variant-numeric: tabular-nums; }
+.fbus .pu strong { background: var(--fill); color: var(--fillink); border-radius: 99px; padding: 0 6px; }
+.fbus .hang { position: absolute; left: 16px; top: 40px; display: flex; gap: 8px; color: var(--sub); }
+.fbus svg, .fkey svg { width: 11px; height: 11px; vertical-align: -1px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.fbus.picked::before { content: ""; position: absolute; inset: -4px auto -4px -4px; width: 12px; border: 3px solid #2563eb; border-radius: 5px; }
+.cut { font-size: 11px; white-space: normal; line-height: 13px; padding: 3px 8px; }
+.wire { fill: none; stroke: var(--wire); }
+.grab { fill: none; stroke: transparent; stroke-width: 18; }
+.flink { cursor: pointer; }
+.flink.open .wire { stroke-dasharray: 5 5; opacity: 0.7; }
+.flink.picked .wire { stroke: #2563eb; }
+.flink text { fill: var(--sub); font-size: 10.5px; paint-order: stroke; stroke: var(--canvas); stroke-width: 3px; }
+.flink .state { fill: var(--alarm); font-weight: 700; }
+.sign { fill: var(--canvas); stroke: var(--ink); stroke-width: 1.8; }
+.sign.full { fill: var(--ink); }
+.sign.clear { fill: none; }
+path.sign { fill: none; }
+.react-flow__edge.cutline .react-flow__edge-path { stroke-dasharray: 2 4; }
+.react-flow__minimap-node:is(.cool0, .cool1, .cool4, .warm0, .warm1, .warm4, .even, .dark, .idle) { fill: var(--fill); }
+/* from far the words cannot be read: only the colours stay, on wider bars and lines */
+.far .fbus > i { width: 44px; border-radius: 6px; }
+.far .fbus.picked::before { inset: -18px auto -18px -18px; width: 56px; border-width: 12px; border-radius: 14px; }
+/* without the words, the shape says what the colour says: up is high, down is low, hollow is dark */
+.far .fbus > i { outline: 0; }
+.far .warm4 > i, .fkey .warm4 { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.far .cool4 > i, .fkey .cool4 { clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.far .dark > i { background: var(--canvas); border: 9px solid var(--fill); }
+.fkey .dark { background: none; border: 3px solid var(--fill); }
+.far .fbus > :not(i), .far .flink text { visibility: hidden; }
+.far .wire { stroke-width: 9px; }
+.far .sign { stroke-width: 5px; transform: scale(2); }
+.fkey svg { width: 30px; height: 18px; vertical-align: middle; }
+.fkey svg[viewBox="0 0 12 12"] { width: 12px; height: 12px; }
+.partcard { margin-left: 52px; width: 230px; max-height: 80%; overflow-y: auto; background: var(--panel); border: 1px solid var(--border2); border-radius: 6px; padding: 8px 12px; font-size: 12px; }
+.partcard h2 { margin: 4px 20px 2px 0; font-size: 13px; }
+.partcard .x { float: right; background: none; border: 0; color: var(--sub); font-size: 18px; line-height: 1; cursor: pointer; }
+.partcard table { width: 100%; }
+.partcard td:last-child { text-align: right; }
+
 /* Range view */
 .hnode { min-width: 150px; max-width: 250px; padding: 6px 12px; background: var(--node); border: 1px solid var(--border2); border-radius: 6px; box-shadow: 0 1.5px 3px #0000002e; }
 .hnode[data-role="opc-gateway"] { border-left: 3px solid light-dark(#0d9488, #2dd4bf); }

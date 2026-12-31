@@ -79,6 +79,7 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
         .route("/api/diagrams", get(list).post(create))
         .route("/api/diagrams/{name}", get(read).put(put).delete(remove))
         .route("/api/diagrams/{name}/tags", get(tags))
+        .route("/api/diagrams/{name}/feeder", get(feeder_inside))
         .route("/api/diagrams/{name}/programs/{program}", get(program_json))
         .route(
             "/api/diagrams/{name}/programs/{program}/tc6",
@@ -575,6 +576,16 @@ async fn tc6_export(
         tc6::export(&program, &p),
     )
         .into_response())
+}
+
+/// What is inside the feeder of a diagram or a run-only model. It comes from the feeder file, so it needs no run.
+async fn feeder_inside(State(st): State<AppState>, Path(name): Path<String>) -> Res {
+    let (src, _) = st.ws.lock().unwrap().source(&name)?;
+    let got = blocking(move || actions::feeder_picture(&src, &st.cfg.dir)).await?;
+    match got.map_err(|m| refuse(StatusCode::UNPROCESSABLE_ENTITY, &m))? {
+        Some(p) => ok(json!(p)),
+        None => Err(refuse(StatusCode::NOT_FOUND, "this model has no feeder")),
+    }
 }
 
 async fn tags(State(st): State<AppState>, Path(name): Path<String>) -> Res {

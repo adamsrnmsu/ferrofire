@@ -43,6 +43,8 @@ interface Props {
   onEditParameters(id: string): void;
   /** open the ladder of this plc */
   onLadder(id: string): void;
+  /** show what is inside this feeder */
+  onInside(id: string): void;
   /** draw a labelled box round each subsystem (a view; nothing is stored) */
   subsystems: boolean;
 }
@@ -60,7 +62,7 @@ const MAP_FROM = 20;
 /** a duplicate sits this far right and down: about a block, so the copy does not hide the original */
 const DUP = 160;
 
-function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, onLadder, subsystems }: Props) {
+function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, onLadder, onInside, subsystems }: Props) {
   const { state, edit, dispatch } = useStore();
   const rf = useReactFlow();
   const [nodes, setNodes] = useState<BlockNodeT[]>(() => toFlow(open.diagram, open.ports, open.issues, selected, state.registry, state.marks).nodes);
@@ -218,7 +220,10 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
     return [...by].map(([group, r]) => ({ group, x: r[0] - PAD, y: r[1] - PAD, w: r[2] - r[0] + 2 * PAD, h: r[3] - r[1] + 2 * PAD }));
   }, [subsystems, nodes, open.diagram, state.registry]);
 
-  const types = menu?.ids.map((id) => open.diagram.blocks.find((b) => b.id === id)?.type ?? "") ?? [];
+  const typeOf = (id: string) => open.diagram.blocks.find((b) => b.id === id)?.type ?? "";
+  // double-click or Enter: into a block that has an inside, else to its parameters
+  const enter = (id: string) => (typeOf(id) === "feeder" ? onInside(id) : onEditParameters(id));
+  const types = menu?.ids.map(typeOf) ?? [];
   return (
     <>
     <ReactFlow
@@ -232,11 +237,14 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
       deleteKeyCode={DELETE}
       multiSelectionKeyCode={MULTI}
       zoomOnDoubleClick={false}
-      onNodeDoubleClick={(_, n) => onEditParameters(n.id)}
+      onNodeDoubleClick={(_, n) => enter(n.id)}
       onKeyDown={(e) => {
         // Enter on the focused node itself (not on a field inside it)
         const el = (e.target as HTMLElement).closest<HTMLElement>(".react-flow__node");
-        if (e.key === "Enter" && el && el === e.target) onEditParameters(el.dataset.id!);
+        if (e.key === "Enter" && el && el === e.target) {
+          e.preventDefault(); // or the same key press also presses the button that gets the focus
+          enter(el.dataset.id!);
+        }
         if (el && el === e.target && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) {
           e.preventDefault();
           const r = el.getBoundingClientRect();
@@ -335,6 +343,7 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
         onClose={closeMenu}
         onEdit={() => onEditParameters(menu.ids[0]!)}
         onLadder={() => onLadder(menu.ids[0]!)}
+        onInside={() => onInside(menu.ids[0]!)}
         onDuplicate={() => duplicate(menu.ids)}
         onDelete={() => remove(menu.ids)}
         onRename={() => setRenaming(menu.ids[0])}
