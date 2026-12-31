@@ -992,6 +992,24 @@ fn the_words_after_a_send_say_what_the_tag_did() {
     assert_eq!(said(never), (false, words.into()));
 }
 
+/// `e2e-dead` serves no point for `start`, but `e2e-fd` of the same provider has a coil for it: the tag takes 0 and 1 from both.
+#[test]
+fn a_limit_of_a_tag_holds_for_every_device_of_its_provider() {
+    let (h, f) = hub();
+    h.connect(|| None);
+    let r = load(Path::new("tests/fixtures/range/e2e"));
+    let d = std::env::temp_dir().join(format!("ff-send-{}-limit", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let gate = ArmGate::new(d.join("a.jsonl"));
+    for x in [5.0, -3.5] {
+        match send(&h, &gate, &r, ("e2e-dead", "start"), Some(x)) {
+            Outcome::Refused(why) => assert!(why.contains("0/1"), "{why}"),
+            o => panic!("{x}: {o:?}"),
+        }
+    }
+    assert_eq!(f.opens(), 0, "refused before a socket opens");
+}
+
 // ---- the config push (spec 2026-12-24) -------------------------------------------------------------------------
 
 const FILE: &str = "injects/override/rtu-1_config.xml";

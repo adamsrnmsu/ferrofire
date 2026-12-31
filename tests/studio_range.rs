@@ -1013,13 +1013,12 @@ async fn get_range_shows_the_opc_ua_gateway_and_its_rtu_edge() {
 async fn get_range_says_which_tags_take_a_value_and_where_a_gateway_write_ends() {
     let (app, _) = web::app(Some(E2E), None);
     let v = web::call(&app, "GET", "/api/range", None, &[]).await.1;
-    // the coil of the device takes 0 or 1, and the provider takes what its devices write; the gateway has no provider
+    // the coil of `e2e-fd` takes 0 or 1, and so does the provider and `e2e-dead`, which writes the same tag and serves no point; the
+    // gateway has no provider
     let start = json!({ "start": { "yes_no": true, "min": 0.0, "max": 1.0, "from": "device" } });
-    // `e2e-dead` serves no point, so nothing here says what its output takes
-    let any = json!({ "start": { "yes_no": false, "min": null, "max": null, "from": "" } });
     assert_eq!(
         v["writable"],
-        json!({ "e2e-provider": start, "e2e-fd": start, "e2e-dead": any, "opc": {} })
+        json!({ "e2e-provider": start, "e2e-fd": start, "e2e-dead": start, "opc": {} })
     );
     let to = json!([{ "gateway": "opc", "tag": "e2e-fd.start", "host": "e2e-fd", "to": "start" }]);
     assert_eq!(v["routes"], to);

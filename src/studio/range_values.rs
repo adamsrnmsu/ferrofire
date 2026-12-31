@@ -28,23 +28,29 @@ pub type Takes = (WriteSpec, &'static str);
 /// The provider tags that Studio can send a value to from the node `n`: the outputs of a device, and for a provider those of all
 /// its devices. A tag that the model takes no write to is left out. A gateway has none: its tags are not on the provider.
 pub fn sendable(r: &World, n: &RNode) -> BTreeMap<String, Takes> {
-    let devices = r.nodes.iter().filter(|d| {
-        let mine = n.role == "provider" || d.host == n.host;
-        mine && d.role != "opc-gateway" && d.endpoints.rep == n.endpoints.rep
-    });
-    let mut out = BTreeMap::new();
-    for c in devices.filter_map(|d| d.config.as_ref()) {
-        let any = WriteSpec {
-            kind: Kind::Analog,
-            min: f64::NEG_INFINITY,
-            max: f64::INFINITY,
-            modes: false,
-        };
-        for t in &c.outputs {
-            out.entry(t.clone()).or_insert((any, ""));
+    let any = WriteSpec {
+        kind: Kind::Analog,
+        min: f64::NEG_INFINITY,
+        max: f64::INFINITY,
+        modes: false,
+    };
+    let devices = (r.nodes.iter())
+        .filter(|d| d.role != "opc-gateway" && d.endpoints.rep == n.endpoints.rep)
+        .filter_map(|d| Some((&d.host, d.config.as_ref()?)));
+    let (mut out, mut mine) = (BTreeMap::new(), BTreeSet::new());
+    for (host, c) in devices {
+        let mut one: BTreeMap<_, _> = c.outputs.iter().map(|t| (t.clone(), (any, ""))).collect();
+        points_take(c, &mut one);
+        if n.role == "provider" || *host == n.host {
+            mine.extend(one.keys().cloned());
         }
-        points_take(c, &mut out);
+        for (t, takes) in one {
+            let had = out.entry(t).or_insert(takes);
+            *had = both(*had, takes);
+        }
     }
+    // the tag is one tag on the provider, so what a device knows of it holds for a value from any other device
+    out.retain(|t, _| mine.contains(t));
     let of_provider = |s: &&Shown| {
         let mut nodes = r.nodes.iter();
         nodes.any(|p| p.host == s.provider && p.endpoints.rep == n.endpoints.rep)
@@ -62,6 +68,19 @@ pub fn sendable(r: &World, n: &RNode) -> BTreeMap<String, Takes> {
         });
     }
     out
+}
+
+/// What two devices that write one tag both let through: 0 or 1 when one of them has an on/off point, else what is in both ranges.
+fn both(a: Takes, b: Takes) -> Takes {
+    let (a, b) = match b.0.kind == Kind::Binary || a.1.is_empty() {
+        true => (b, a),
+        false => (a, b),
+    };
+    if a.0.kind == Kind::Binary {
+        return a;
+    }
+    let (min, max) = (a.0.min.max(b.0.min), a.0.max.min(b.0.max));
+    (WriteSpec { min, max, ..a.0 }, a.1)
 }
 
 /// What the write points of a device let through: 0 or 1 for an on/off point, else the widest range of its registers.

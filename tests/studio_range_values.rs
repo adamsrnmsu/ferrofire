@@ -555,6 +555,34 @@ fn a_tag_takes_what_the_model_says_and_without_it_what_the_points_carry() {
         "<modbus-server>",
         "<modbus-server><holding-register><address>9</address><max-value>-5</max-value><min-value>2000</min-value><tag>var_rtu-1_O40000</tag></holding-register><coil><address>7</address><tag>var_rtu-1_O40001</tag></coil>",
     );
+    // of two devices that write one tag, only what both let through may go, from both and from the provider
+    let both = (
+        "rtu-2/config.xml",
+        "<output>",
+        "<output><analog><id>x</id><name>lowergate.open</name></analog>",
+    );
+    let narrow = (
+        "rtu-2/config.xml",
+        "<modbus-server>",
+        "<modbus-server><holding-register><address>9</address><max-value>5</max-value><min-value>-7</min-value><tag>var_x</tag></holding-register>",
+    );
+    let named = (
+        "rtu-2/config.xml",
+        "<tags>",
+        "<tags><external-tag><name>var_x</name><io>x</io><type>analog</type></external-tag>",
+    );
+    for host in ["rtu-1", "rtu-2", "waterway-provider"] {
+        let got = takes("limits-both", &[no_model, both, named, narrow], host);
+        assert!(
+            got.contains(&gate(Kind::Analog, 5.0, "device")),
+            "{host}: {got:?}"
+        );
+        let loose = takes("limits-loose", &[no_model, both], host);
+        assert!(
+            loose.contains(&gate(Kind::Analog, 1000.0, "device")),
+            "{host}: {loose:?}"
+        );
+    }
     let more = takes("limits-more", &[no_model, register], "rtu-1");
     assert_eq!((more[0].2, more[0].3), (-5.0, 2000.0), "{more:?}");
     assert_eq!(more[1].1, Kind::Binary, "{more:?}");

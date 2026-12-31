@@ -1478,7 +1478,8 @@ with `ferrofire opc write`.
 - A field device lists the tags of its `<output>`. The provider lists the tags that all its devices write. A gateway sends
   nothing: it lists each tag that an operator can write, and the RTU that the write ends in, with a button that opens it.
 - The limits come from the model that `model:` names in the scenario (see "Reading a write"). With no model they come from the
-  `min-value` and `max-value` of the register or the point in `config.xml`. When the files give no limit, the line says so and
+  `min-value` and `max-value` of the register or the point in `config.xml`. When more than one field device writes the tag, a
+  value has to be inside the limits of all of them. When the files give no limit, the line says so and
   Studio takes any number. The server checks the limits too, and refuses a value outside them.
 - Studio reads the tag after the write, for about two seconds, until it shows the new value. On a device with control logic it
   looks longer: the logic can put its own value back. Then the answer says so, for example
