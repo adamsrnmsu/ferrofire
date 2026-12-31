@@ -642,6 +642,18 @@ impl RangeHub {
         std::thread::spawn(move || drop(kept));
     }
 
+    /// Disconnect, and drop all that was read from the range so far: another one takes its place. The event numbers go on.
+    /// The tags written a moment ago stay: the same range can come back within `WINDOW_MS`, and its write test must still wait.
+    pub fn forget(&self) {
+        self.disconnect();
+        let mut l = self.st.lock().unwrap();
+        *l = Live {
+            n: l.n,
+            last_write: std::mem::take(&mut l.last_write),
+            ..Default::default()
+        };
+    }
+
     /// The current health of each host. A host that never answered is `unreachable`, a host that Studio never asks (no
     /// control endpoint, not the provider) is `not_polled`.
     pub fn healths(&self, r: &Range) -> BTreeMap<String, Health> {
@@ -1207,6 +1219,22 @@ mod tests {
             ),
             "{got:?}"
         );
+    }
+
+    #[test]
+    fn another_range_drops_the_feed_and_keeps_the_tags_written_a_moment_ago() {
+        let hub = RangeHub::default();
+        {
+            let mut l = hub.st.lock().unwrap();
+            l.n = 7;
+            l.saw_write("start".into(), 5_000, false);
+            l.gone.insert("old".into());
+        }
+        hub.forget();
+        assert!(hub.written_recently("start", 5_000 + WINDOW_MS - 1));
+        assert!(!hub.written_recently("start", 5_000 + WINDOW_MS));
+        let l = hub.st.lock().unwrap();
+        assert_eq!((l.n, l.gone.len()), (7, 0));
     }
 
     #[test]

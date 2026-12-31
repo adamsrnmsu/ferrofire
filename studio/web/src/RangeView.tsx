@@ -1,10 +1,12 @@
 import "@xyflow/react/dist/style.css";
 import { Controls, Panel, ReactFlow, useReactFlow, useStore, type Edge, type Node } from "@xyflow/react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { errText } from "./api";
 import { HostNode, healthLabel, type HostData } from "./HostNode";
 import { plural } from "./rangeHelp";
 import { rangeLayout } from "./rangeLayout";
 import { RangeArmBar } from "./RangeArmDialog";
+import { rangeApi, type FoundRanges } from "./rangeApi";
 import { useWriting, type ArmCtl, type RangeState } from "./rangeStore";
 import type { Theme } from "./theme";
 
@@ -20,6 +22,49 @@ interface Props {
   /** sync items for each host, from the Sync tab */
   drift?: Record<string, number>;
   arm?: ArmCtl;
+  /** show the range in this folder and connect it */
+  onOpen?(dir: string): Promise<void>;
+}
+
+/** The list of the ranges that Studio can open. With a range on screen it shows only when there is another one to choose. */
+function RangePick({ shown, onOpen }: { shown: boolean; onOpen(dir: string): Promise<void> }) {
+  const [found, setFound] = useState<FoundRanges>();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const load = () => rangeApi.found().then(setFound, (e: unknown) => setErr(errText(e)));
+  useEffect(() => void load(), []);
+  const pick = async (dir: string) => {
+    setBusy(true);
+    setErr(undefined);
+    await onOpen(dir).then(load, (e: unknown) => setErr(errText(e)));
+    setBusy(false);
+  };
+  const all = found?.ranges ?? [];
+  return (
+    <>
+      {all.length > (shown ? 1 : 0) && (
+        <select className="sel" aria-label="Range to show" disabled={busy} value={all.find((r) => r.open)?.dir ?? ""} onChange={(e) => void pick(e.target.value)}>
+          <option value="" disabled>
+            Choose a range
+          </option>
+          {all.map((r) => (
+            <option key={r.dir} value={r.dir} title={r.dir}>
+              {r.name} ({plural(r.hosts, "host")})
+            </option>
+          ))}
+        </select>
+      )}
+      {!shown && found && all.length === 0 && (
+        <p className="sub">
+          Studio found no range in <code>{found.in}</code>. Put the folder of a range there, or start Studio with <code>ferrofire studio --range &lt;dir&gt;</code>.{" "}
+          <button className="btn" onClick={() => void load()}>
+            Look again
+          </button>
+        </p>
+      )}
+      {err && <p role="alert" className="err">{err}</p>}
+    </>
+  );
 }
 
 /** What the person must know before they trust the picture: the stream dropped, or a load failed. */
@@ -47,7 +92,7 @@ function Refit() {
   return null;
 }
 
-export function RangeView({ state, theme, selected, onSelect, onConnect, drift, arm }: Props) {
+export function RangeView({ state, theme, selected, onSelect, onConnect, drift, arm, onOpen }: Props) {
   const { range, health, connected } = state;
   const writing = useWriting(state.writes);
   // A new node object has no size, so React Flow hides it until a resize that may not come: hand each one its last measured size.
@@ -72,9 +117,10 @@ export function RangeView({ state, theme, selected, onSelect, onConnect, drift, 
     return (
       <>
         <Notice state={state} />
-        <p className="sub empty">
-          No range is loaded. Start Studio with <code>ferrofire studio --range &lt;dir&gt;</code>.
-        </p>
+        <div className="empty">
+          <p className="sub">No range is loaded.</p>
+          {onOpen && <RangePick shown={false} onOpen={onOpen} />}
+        </div>
       </>
     );
   }
@@ -101,7 +147,8 @@ export function RangeView({ state, theme, selected, onSelect, onConnect, drift, 
       <Panel position="top-left">
         <button className="btn" onClick={() => onConnect(!connected)}>
           {connected ? "Disconnect" : "Connect"}
-        </button>
+        </button>{" "}
+        {onOpen && <RangePick shown onOpen={onOpen} />}
       </Panel>
       {range.hidden > 0 && (
         <Panel position="bottom-left" style={{ pointerEvents: "none" }}>

@@ -5,7 +5,7 @@ import soap from "./fixtures/soapRange.json";
 import { HostNode, healthLabel, roleName } from "./HostNode";
 import { RangePanel } from "./RangePanel";
 import { RangeView } from "./RangeView";
-import type { Range } from "./rangeApi";
+import { rangeApi, type Range } from "./rangeApi";
 import { rangeInitial, rangeReducer, type RangeState } from "./rangeStore";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -39,10 +39,47 @@ beforeEach(() => {
 afterEach(async () => act(() => root.unmount()));
 
 describe("RangeView", () => {
-  it("without a range says so in one sentence and gives the start command", async () => {
-    await draw(createElement(RangeView, { state: { ...rangeInitial, range: null }, theme: "light", selected: undefined, onSelect: () => {}, onConnect: () => {} }));
+  const view = (o: object) => draw(createElement(RangeView, { theme: "light", selected: undefined, onSelect: () => {}, onConnect: () => {}, ...o } as never));
+  const none = { ...rangeInitial, range: null };
+  const row = (name: string, open = false) => ({ dir: `/r/${name}`, name, hosts: 9, open });
+  const choose = (v: string) =>
+    act(async () => {
+      const s = host.querySelector("select")!;
+      s.value = v;
+      s.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  it("without a range lists the ranges in the folder, and a choice opens that one", async () => {
+    vi.spyOn(rangeApi, "found").mockResolvedValue({ ranges: [row("soap"), row("waterway")], in: "/r" });
+    const onOpen = vi.fn().mockResolvedValue(undefined);
+    await view({ state: none, onOpen });
+    expect([...host.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Choose a range", "soap (9 hosts)", "waterway (9 hosts)"]);
+    await choose("/r/waterway");
+    expect(onOpen).toHaveBeenCalledWith("/r/waterway");
+  });
+  it("without a range and with none to open says where to put one, and Look again asks again", async () => {
+    const found = vi.spyOn(rangeApi, "found").mockResolvedValueOnce({ ranges: [], in: "/r" }).mockResolvedValue({ ranges: [row("soap")], in: "/r" });
+    await view({ state: none, onOpen: vi.fn() });
+    expect(host.textContent).toContain("Studio found no range in /r");
     expect(host.textContent).toContain("ferrofire studio --range");
-    expect(host.querySelectorAll("p")).toHaveLength(1);
+    await act(async () => host.querySelector("button")!.click());
+    expect(found).toHaveBeenCalledTimes(2);
+    expect(host.querySelector("select")).not.toBeNull();
+  });
+  it("shows why a range did not open", async () => {
+    vi.spyOn(rangeApi, "found").mockResolvedValue({ ranges: [row("soap")], in: "/r" });
+    await view({ state: none, onOpen: vi.fn().mockRejectedValue(new Error("no range in this folder")) });
+    await choose("/r/soap");
+    expect(host.querySelector("[role=alert]")!.textContent).toBe("no range in this folder");
+    expect(host.querySelector("select")!.disabled).toBe(false);
+  });
+  it("with a range shown, the list is there only when there is another one", async () => {
+    vi.spyOn(rangeApi, "found").mockResolvedValue({ ranges: [row("soap", true)], in: "/r" });
+    await view({ state: loaded, onOpen: vi.fn() });
+    expect(host.querySelector("select")).toBeNull();
+    await act(async () => root.render(null));
+    vi.spyOn(rangeApi, "found").mockResolvedValue({ ranges: [row("soap", true), row("b")], in: "/r" });
+    await view({ state: loaded, onOpen: vi.fn() });
+    expect(host.querySelector("select")!.value).toBe("/r/soap");
   });
 
   it("draws every host of the soap range, with its edges", async () => {

@@ -41,11 +41,11 @@ interface Props {
   check?(hosts: string[], push: string[]): Promise<string[] | void>;
 }
 
-/** Arm range writes (same-value test, config push): warning, scope, a read-only check, and the name of the range typed by the person. */
+/** Arm range writes (same-value test, config push): warning, scope, a read-only check, and a button that names the range and the time. */
 export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, push = [], check = checkHosts }: Props) {
   const [scope, setScope] = useState(initial);
   const [minutes, setMinutes] = useState("5");
-  const [name, setName] = useState("");
+  const [round, setRound] = useState(0);
   const [checked, setChecked] = useState<string>();
   const [failure, setFailure] = useState<string>();
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -60,15 +60,20 @@ export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, push = 
   });
   const key = scope.join(",");
   const m = Number(minutes);
-  const ready = checked === key && scope.length > 0 && name === range && minutes !== "" && Number.isInteger(m) && m >= 1 && m <= 15;
-  const run = () => {
+  const ready = checked === key && scope.length > 0 && minutes !== "" && Number.isInteger(m) && m >= 1 && m <= 15;
+  // the check only reads, so it runs by itself: at the start, for each new choice of hosts, and on Check again
+  useEffect(() => {
+    setChecked(undefined);
     setFailure(undefined);
     setWarnings([]);
+    if (!scope.length) return;
+    let live = true;
     check(scope, push).then(
-      (w) => (setWarnings(w ?? []), setChecked(key)),
-      (e) => (setChecked(undefined), setFailure(say(e))),
+      (w) => live && (setWarnings(w ?? []), setChecked(key)),
+      (e) => live && setFailure(say(e)),
     );
-  };
+    return () => void (live = false);
+  }, [key, round]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Modal label="Arm range writes" onClose={onCancel} outside={false}>
       <div ref={box} tabIndex={-1} onKeyDown={trap}>
@@ -96,11 +101,8 @@ export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, push = 
           Minutes (1 to 15){" "}
           <input aria-label="Minutes" type="number" min={1} max={15} value={minutes} onChange={(e) => setMinutes(e.target.value)} />
         </label>
-        <p>
-          <button className="btn" disabled={scope.length === 0} onClick={run}>
-            Check
-          </button>{" "}
-          {checked === key && <span className="pill ok">check passed</span>}
+        <p role="status">
+          {!scope.length ? "Choose a host first." : checked === key ? <span className="pill ok">check passed</span> : !failure && `Checking ${scope.join(", ")}. This only reads.`}
         </p>
         {checked === key && warnings.length > 0 && (
           <div role="alert">
@@ -112,17 +114,21 @@ export function RangeArmDialog({ range, hosts, initial, onArm, onCancel, push = 
             </ul>
           </div>
         )}
-        {failure && <p className="err">Check failed: {failure}</p>}
-        <label>
-          Type the range name, {range}, to confirm <input aria-label="Type the range name" value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
+        {failure && (
+          <p className="err">
+            Check failed: {failure}{" "}
+            <button className="btn" onClick={() => setRound(round + 1)}>
+              Check again
+            </button>
+          </p>
+        )}
         {err && <p className="err">{err}</p>}
         <div className="acts">
           <button className="btn" onClick={onCancel}>
             Cancel
           </button>
-          <button className="btn red" disabled={!ready} onClick={() => onArm(m, scope, name).catch((e) => setErr(say(e)))}>
-            Arm
+          <button className="btn red" disabled={!ready} onClick={() => onArm(m, scope, range).catch((e) => setErr(say(e)))}>
+            Arm {range} for {minutes || "?"} min
           </button>
         </div>
       </div>

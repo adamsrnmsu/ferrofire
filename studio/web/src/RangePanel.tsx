@@ -165,13 +165,15 @@ function ArmTab({ n, state, arm }: { n: RNode; state: RangeState; arm: ArmCtl | 
       </ul>
       {asking && arm && state.range && (
         <RangeArmDialog
+          // another range is another dialog: its hosts and its check start again
+          key={state.range.id}
           range={state.range.name}
           hosts={state.range.nodes.map((x) => x.host)}
           initial={[n.host]}
           push={state.range.push_hosts}
           onCancel={() => setAsking(false)}
           onArm={async (m, h, ack) => {
-            await arm.arm(m, h, ack);
+            await arm.arm(m, h, ack, state.range!.id);
             setAsking(false);
           }}
         />

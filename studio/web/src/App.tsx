@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Issue } from "./api";
+import { api, linked, type Issue } from "./api";
 import { ArrangeMenu, GeographicDialog, keepInView } from "./ArrangeMenu";
 import { inField, LadderContext, plcWithProgram } from "./BlockMenu";
 import { Ladder } from "./LadderDialog";
@@ -64,8 +64,17 @@ export function App() {
   const [rangeMode, setRangeMode] = useState(false);
   const [rangeHost, setRangeHost] = useState<string>();
   const [focusedWrite, setFocusedWrite] = useState<WriteRow>();
-  const { state: range, setConnected } = useRange();
+  const { state: range, setConnected, openRange } = useRange();
   const arm = useArm();
+  // the server ends the arm with the range it was for
+  const pickRange = (dir: string) => openRange(dir).then(() => (arm.lost(), setRangeHost(undefined), setFocusedWrite(undefined)));
+  // a link can name what to show: ?diagram=<name>, or ?range=<name> (?range= alone is the Range view as it is)
+  useEffect(() => {
+    const { diagram, range } = linked();
+    if (diagram) void open(diagram);
+    // a link shows the view only: opening and connecting a range is for a person to press
+    if (range) setRangeMode(true);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const sync = useSync(range.range, range.connected);
   const drift = useMemo(() => driftCounts(sync.report), [sync.report]);
   // a block id means nothing in another diagram, and the simulate drawer belongs to one
@@ -370,7 +379,7 @@ export function App() {
         <div className="center">
           <div className="canvas" aria-label={rangeMode ? "Range" : undefined}>
             {rangeMode ? (
-              <RangeView state={range} theme={state.theme} selected={rangeHost} onSelect={setRangeHost} onConnect={(on) => void setConnected(on).catch((e) => toast(say(e)))} drift={drift} arm={arm} />
+              <RangeView state={range} theme={state.theme} selected={rangeHost} onSelect={setRangeHost} onConnect={(on) => void setConnected(on).catch((e) => toast(say(e)))} drift={drift} arm={arm} onOpen={pickRange} />
             ) : state.open?.model !== undefined ? (
               <pre className="sub" aria-label="Model text">
                 {state.open.model}

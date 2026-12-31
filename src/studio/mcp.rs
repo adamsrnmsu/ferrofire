@@ -582,8 +582,7 @@ impl StudioMcp {
         description = "The SCEPTRE range Studio holds: hosts with roles, interfaces and endpoints, edges, ingest issues and the health of each host. Read-only. An error means no range was loaded (start studio with --range <dir>)."
     )]
     async fn range_get(&self) -> Out {
-        let r = self.state.range.get().ok_or(NO_RANGE)?;
-        text(super::range_http::view(&r, &self.state.range.hub))
+        text(self.state.range.shown().ok_or(NO_RANGE)?)
     }
 
     #[tool(

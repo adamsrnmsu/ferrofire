@@ -25,6 +25,8 @@ export interface RNode {
 export interface REdge { from: string; to: string; kind: "provider" | "connected" }
 /** `GET /api/range`: the graph, its issues, and the health of each host. */
 export interface Range {
+  /** new each time Studio loads a range: arming names it */
+  id: number;
   name: string;
   nodes: RNode[];
   edges: REdge[];
@@ -37,6 +39,8 @@ export interface Range {
   /** hosts `range.yaml` names a push path for */
   push_hosts: string[];
 }
+/** `GET /api/range/found`: the ranges Studio can open. `in` is the folder it looked in. */
+export interface FoundRanges { ranges: { dir: string; name: string; hosts: number; open: boolean }[]; in: string }
 /** One item of the sync diff. */
 export interface SyncItem { kind: string; severity: "error" | "warn" | "info"; host: string; tag: string; expected: string; actual: string }
 /** Whether a field device runs the config file Studio has for it; `why` says why it is `unknown`. */
@@ -106,12 +110,15 @@ export const rangeApi = {
       if (e instanceof ApiError && e.status === 404) return null;
       throw e;
     }),
+  found: () => api<FoundRanges>("GET", "/api/range/found"),
+  /** show the range in `dir` (one that `found` lists); it is not connected yet */
+  open: (dir: string) => api<Range>("POST", "/api/range/open", { dir }),
   connect: () => api<{ connected: boolean }>("POST", "/api/range/connect"),
   disconnect: () => api<{ connected: boolean }>("POST", "/api/range/disconnect"),
   events: (since: number) => api<Replay>("GET", `/api/range/events?since=${since}`),
   history: () => api<History>("GET", "/api/range/history"),
   sync: () => api<SyncReport>("GET", "/api/range/sync"),
-  arm: (minutes: number, ack: string, hosts: string[]) => api<{ armed: boolean; hosts: string[]; until_ms: number }>("POST", "/api/range/arm", { minutes, ack, hosts }),
+  arm: (minutes: number, ack: string, hosts: string[], range_id: number) => api<{ armed: boolean; hosts: string[]; until_ms: number }>("POST", "/api/range/arm", { minutes, ack, hosts, range_id }),
   /** the arm record and the server clock; `expires_ms` and `now_ms` are on that clock */
   armStatus: () => api<{ armed: boolean; hosts: string[]; expires_ms: number; now_ms: number }>("GET", "/api/range/arm"),
   disarm: () => api<{ armed: boolean }>("DELETE", "/api/range/arm"),

@@ -4,7 +4,7 @@
 
 use super::http::{blocking, body, refuse, ApiErr, AppState, Res};
 use super::range::{self, Issue, Item, NodeConfig, Query, RNode, Range, Reach};
-use super::range_arm::{round_trip, same, ArmGate, Claim, Outcome};
+use super::range_arm::{round_trip, same, ArmGate, Armed, Claim, Outcome};
 use super::range_live::{provider_of, RangeHub, IN_FLIGHT};
 use super::range_push::{self, Target, Undos};
 use super::range_test::{ladder, Poll};
@@ -19,14 +19,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 
 /// The range Studio holds, and the directory it came from (so `reload` can read it again).
 #[derive(Default)]
 pub struct RangeState {
-    dir: Option<PathBuf>,
-    cur: Mutex<Option<Arc<Range>>>,
+    /// The directory of `--range`: it stays in the list of ranges after another one is opened.
+    start: Option<PathBuf>,
+    dir: Mutex<Option<PathBuf>>,
+    /// The range, and its id: a new one each time a range is loaded, so an arm request names the range that was checked.
+    cur: Mutex<Option<(u64, Arc<Range>)>>,
     pub hub: Arc<RangeHub>,
     pub arm: Arc<ArmGate>,
     /// What this Studio run pushed and can undo, by host.
@@ -44,8 +47,9 @@ impl RangeState {
             return Err(format!("--range {}: {why}", dir.display()));
         }
         Ok(RangeState {
-            dir: Some(dir.to_path_buf()),
-            cur: Mutex::new(Some(Arc::new(r))),
+            start: Some(dir.to_path_buf()),
+            dir: Mutex::new(Some(dir.to_path_buf())),
+            cur: Mutex::new(Some((new_id(), Arc::new(r)))),
             ..Default::default()
         })
     }
@@ -81,16 +85,61 @@ impl RangeState {
     }
 
     pub fn get(&self) -> Option<Arc<Range>> {
-        self.cur.lock().unwrap().clone()
+        self.cur.lock().unwrap().as_ref().map(|(_, r)| r.clone())
     }
 
-    fn set(&self, r: Range) -> Arc<Range> {
-        // an arm record is for the range it was made on
-        self.arm.disarm("the range was replaced");
-        let r = Arc::new(r);
-        *self.cur.lock().unwrap() = Some(r.clone());
-        r
+    /// What the browser and the MCP tool get: `view`, with the id of the range.
+    pub fn shown(&self) -> Option<Value> {
+        let (id, r) = self.cur.lock().unwrap().clone()?;
+        let mut v = view(&r, &self.hub);
+        v["id"] = json!(id);
+        Some(v)
     }
+
+    /// The directories that hold a range with hosts: each folder in `base`, and the one of `--range`.
+    fn found(&self, base: &Path) -> Vec<(String, Range)> {
+        let entries = std::fs::read_dir(base).into_iter().flatten().flatten();
+        let mut dirs: Vec<PathBuf> = entries.map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        dirs.extend(self.start.clone());
+        dirs.sort();
+        dirs.dedup();
+        let all = dirs
+            .into_iter()
+            .map(|d| (d.display().to_string(), range::load(&d)));
+        all.filter(|(_, r)| !r.nodes.is_empty()).collect()
+    }
+
+    fn set(&self, r: Range) {
+        // an arm record is for the range it was made on; `arm_as` holds the same lock, so none slips in between
+        let mut cur = self.cur.lock().unwrap();
+        self.arm.disarm("the range was replaced");
+        *cur = Some((new_id(), Arc::new(r)));
+    }
+
+    /// Arm the range with this id. It must still be the one that Studio holds: the check of the page was for that one.
+    fn arm_as(&self, a: &ArmReq) -> Result<Armed, ApiErr> {
+        let cur = self.cur.lock().unwrap();
+        let (id, r) = cur.as_ref().ok_or_else(no_range)?;
+        if a.range_id != *id {
+            let why = "the range was replaced since the check: load it again, then arm";
+            let _ = self
+                .arm
+                .audit("studio", &r.name, &a.hosts, &format!("arm refused: {why}"));
+            return Err(refuse(StatusCode::CONFLICT, why));
+        }
+        (self
+            .arm
+            .arm(self.hub.now_ms(), r, a.minutes, &a.ack, &a.hosts))
+        .map_err(|e| refuse(StatusCode::UNPROCESSABLE_ENTITY, &e))
+    }
+}
+
+/// Starts at the clock, so an id of an earlier Studio process does not come back.
+fn new_id() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::UNIX_EPOCH.elapsed().map_or(1, |d| d.as_millis()) as u64;
+    LAST.fetch_max(now, SeqCst);
+    LAST.fetch_add(1, SeqCst)
 }
 
 /// The hosts Studio is expected to reach: a provider, the field devices and the OPC UA gateways. Other hosts only get counted.
@@ -103,7 +152,7 @@ fn reachable(n: &range::RNode) -> bool {
 
 /// The range for the browser: the graph of the providers and field devices, and the health of each (`unreachable` until
 /// Connect). `hidden` counts the other hosts of the topology.
-pub fn view(r: &Range, hub: &RangeHub) -> Value {
+fn view(r: &Range, hub: &RangeHub) -> Value {
     let (shown, other): (Vec<_>, Vec<_>) = r.nodes.iter().partition(|n| reachable(n));
     let has = |h: &str| shown.iter().any(|n| n.host == h);
     let mut v = json!(r);
@@ -210,6 +259,8 @@ pub fn check_dir(
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/range", get(get_range).post(post_range))
+        .route("/api/range/found", get(found))
+        .route("/api/range/open", post(open))
         .route("/api/range/reload", post(reload))
         .route("/api/range/connect", post(connect))
         .route("/api/range/disconnect", post(disconnect))
@@ -227,7 +278,7 @@ pub fn routes() -> Router<AppState> {
 fn no_range() -> ApiErr {
     refuse(
         StatusCode::NOT_FOUND,
-        "no range: start studio with --range <dir>, or POST /api/range",
+        "no range: open one in the Range view, or start studio with --range <dir>",
     )
 }
 
@@ -270,11 +321,11 @@ async fn history(State(st): State<AppState>) -> Res {
 }
 
 async fn get_range(State(st): State<AppState>) -> Res {
-    match st.range.get() {
-        Some(r) => Ok(Json(view(&r, &st.range.hub))),
+    match st.range.shown() {
+        Some(v) => Ok(Json(v)),
         None => Err(refuse(
             StatusCode::NOT_FOUND,
-            "no range: start studio with --range <dir>, or POST /api/range",
+            "no range: open one in the Range view, or start studio with --range <dir>",
         )),
     }
 }
@@ -297,7 +348,8 @@ fn keep(st: &AppState, r: Range) -> Res {
             json!({ "error": "the range has no hosts", "issues": r.issues }),
         ));
     }
-    Ok(Json(view(&st.range.set(r), &st.range.hub)))
+    st.range.set(r);
+    st.range.shown().map(Json).ok_or_else(no_range)
 }
 
 async fn post_range(State(st): State<AppState>, b: Bytes) -> Res {
@@ -310,13 +362,47 @@ async fn post_range(State(st): State<AppState>, b: Bytes) -> Res {
 }
 
 async fn reload(State(st): State<AppState>) -> Res {
-    let Some(dir) = st.range.dir.clone() else {
+    let Some(dir) = st.range.dir.lock().unwrap().clone() else {
         return Err(refuse(
             StatusCode::NOT_FOUND,
-            "no range directory: studio was not started with --range <dir>",
+            "no range directory: open a range first, or start studio with --range <dir>",
         ));
     };
     let r = blocking(move || range::load(&dir)).await?;
+    keep(&st, r)
+}
+
+/// The ranges a person can open, for the list in the Range view.
+async fn found(State(st): State<AppState>) -> Res {
+    let (range, base) = (st.range.clone(), st.cfg.dir.clone());
+    let cur = st.range.dir.lock().unwrap().clone();
+    let cur = cur.map(|d| d.display().to_string());
+    let all = blocking(move || range.found(&base)).await?;
+    let row = |(d, r): (String, Range)| json!({ "open": Some(&d) == cur.as_ref(), "dir": d, "name": r.name, "hosts": r.nodes.len() });
+    Ok(Json(json!({
+        "ranges": all.into_iter().map(row).collect::<Vec<_>>(),
+        "in": st.cfg.dir.display().to_string(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct OpenReq {
+    /// `dir` of an entry of `/api/range/found`
+    #[serde(default)]
+    dir: String,
+}
+
+/// Show another range. Only a directory that `/api/range/found` lists: a request cannot make Studio read any other path.
+/// Polling ends, and nothing of the old range stays in the feed.
+async fn open(State(st): State<AppState>, b: Bytes) -> Res {
+    let o: OpenReq = body(&b)?;
+    let (range, base) = (st.range.clone(), st.cfg.dir.clone());
+    let all = blocking(move || range.found(&base)).await?;
+    let Some((d, r)) = all.into_iter().find(|(d, _)| *d == o.dir) else {
+        return Err(refuse(StatusCode::NOT_FOUND, "no range in this folder"));
+    };
+    st.range.hub.forget();
+    *st.range.dir.lock().unwrap() = Some(d.into());
     keep(&st, r)
 }
 
@@ -487,20 +573,20 @@ async fn test_node(
 struct ArmReq {
     #[serde(default)]
     minutes: u64,
-    /// The name of the range, typed by the person.
+    /// The `id` of the range that the page checked.
+    #[serde(default)]
+    range_id: u64,
+    /// The name of the range, as the button that the person pressed shows it.
     #[serde(default)]
     ack: String,
     #[serde(default)]
     hosts: Vec<String>,
 }
 
-/// Arm the same-value test for at most 15 minutes, for the named hosts. 422 says why not.
+/// Arm the same-value test for at most 15 minutes, for the named hosts. 422 says why not, 409 that another range is open now.
 async fn arm(State(st): State<AppState>, b: Bytes) -> Res {
-    let r = st.range.get().ok_or_else(no_range)?;
     let a: ArmReq = body(&b)?;
-    let now = st.range.hub.now_ms();
-    let armed = (st.range.arm.arm(now, &r, a.minutes, &a.ack, &a.hosts))
-        .map_err(|e| refuse(StatusCode::UNPROCESSABLE_ENTITY, &e))?;
+    let armed = st.range.arm_as(&a)?;
     Ok(Json(
         json!({ "armed": true, "hosts": armed.hosts, "until_ms": armed.until_ms, "minutes": a.minutes }),
     ))

@@ -155,6 +155,19 @@ export function token(): string | null {
   return sessionStorage.getItem(KEY);
 }
 
+/** What the link asks to show, read once and removed from the address bar: a reload keeps no old choice. */
+export function linked(): { diagram?: string; range: boolean } {
+  const url = new URL(window.location.href);
+  const take = (k: string) => {
+    const v = url.searchParams.get(k) ?? undefined;
+    url.searchParams.delete(k);
+    return v;
+  };
+  const out = { diagram: take("diagram"), range: take("range") !== undefined };
+  window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  return out;
+}
+
 const authHeaders = (): Record<string, string> => {
   const t = token();
   return t === null ? {} : { Authorization: `Bearer ${t}` };
