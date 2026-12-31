@@ -51,7 +51,7 @@ test("a non-number in a number field is refused: nothing is saved, the field goe
   await expect(insp.getByRole("alert")).toHaveText('"lots" is not a number. pmax did not change.');
   await expect(field).toHaveValue("250");
   await expect(field).toHaveAttribute("aria-invalid", "true");
-  await expect(field).toHaveAccessibleDescription('"lots" is not a number. pmax did not change.');
+  await expect(field).toHaveAccessibleDescription('"lots" is not a number. pmax did not change. The most it can make, in MW.');
   await expect(page.locator(".pill.ok")).toBeVisible();
   expect((await stored(request)).rev).toBe(before.rev);
   await field.fill("260");
@@ -69,4 +69,12 @@ test("selecting another block shows that block's parameters", async ({ page }) =
   await expect(page.locator(".insp h2")).toHaveText("gen_2");
   await expect(page.locator(".insp").getByLabel("h_s", { exact: true })).toHaveValue("6.4");
   await expect(page.locator(".insp").getByLabel("pmax", { exact: true })).not.toHaveValue("250");
+});
+
+test("a click on a block tells what it is, what it connects to and what each parameter changes", async ({ page }) => {
+  await pickNode(page, "gen_1");
+  const insp = page.locator(".insp");
+  await expect(insp).toContainText("A power plant.");
+  await expect(insp).toContainText("Plugs into one bus.");
+  await expect(insp.getByLabel("pmax", { exact: true })).toHaveAccessibleDescription("The most it can make, in MW.");
 });

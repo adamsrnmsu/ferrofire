@@ -9,8 +9,8 @@ use super::workspace::{
 };
 use crate::bundle::Arch;
 use crate::model::diagram::ladder::Program;
+use crate::model::diagram::{help, Diagram};
 use crate::model::diagram::{layout, tc6};
-use crate::model::diagram::{registry, Diagram};
 use crate::model::{Model, Value as MValue};
 use crate::power::analyze;
 use crate::power::feeder;
@@ -75,7 +75,7 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
     let api = api
         .route("/", get(root))
         .route("/assets/{file}", get(asset))
-        .route("/api/blocks", get(|| async { Json(registry()) }))
+        .route("/api/blocks", get(|| async { Json(help::catalog()) }))
         .route("/api/diagrams", get(list).post(create))
         .route("/api/diagrams/{name}", get(read).put(put).delete(remove))
         .route("/api/diagrams/{name}/tags", get(tags))

@@ -31,6 +31,7 @@ function ParamRow({ spec, value, commit, o, block, hidden }: { spec: ParamSpec; 
   }, [spec.kind, spec.name, o.name, o.rev, block]);
   const [refused, setRefused] = useState<string>();
   const why = useId();
+  const what = useId();
   const done = () => {
     const t = text.trim();
     if (t === shown(value)) return; // no edit: a refusal stays on screen
@@ -41,7 +42,8 @@ function ParamRow({ spec, value, commit, o, block, hidden }: { spec: ParamSpec; 
     else commit(text);
   };
   return (
-    <tr hidden={hidden}>
+    <>
+    <tr hidden={hidden} className={spec.help ? "helped" : undefined}>
       <td>
         {spec.name}
         {spec.required && <span className="sub"> *</span>}
@@ -59,7 +61,7 @@ function ParamRow({ spec, value, commit, o, block, hidden }: { spec: ParamSpec; 
           onBlur={done}
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
           aria-invalid={refused !== undefined || undefined}
-          aria-describedby={refused === undefined ? undefined : why}
+          aria-describedby={[refused !== undefined && why, spec.help && what].filter(Boolean).join(" ") || undefined}
         />
         {refused !== undefined && (
           <p id={why} className="err" role="alert">
@@ -75,6 +77,12 @@ function ParamRow({ spec, value, commit, o, block, hidden }: { spec: ParamSpec; 
         )}
       </td>
     </tr>
+    {spec.help && (
+      <tr hidden={hidden} className="help">
+        <td colSpan={2} id={what}>{spec.help}</td>
+      </tr>
+    )}
+    </>
   );
 }
 
@@ -152,7 +160,13 @@ function BlockInfo({ o, block, request, seen }: { o: Open; block: Block; request
         {block.type}
         {spec ? ` · ${spec.group}` : ""}
       </div>
-      {spec && <p className="sub">{spec.doc}</p>}
+      {spec && <p className="about">{spec.about ?? spec.doc}</p>}
+      {spec?.connects && (
+        <>
+          <h3>Connects to</h3>
+          <p className="about">{spec.connects}</p>
+        </>
+      )}
       {block.type === "feeder" && <button className="btn" onClick={() => openInside(block.id)}>Look inside</button>}
       <h3>Parameters</h3>
       {(spec?.params.length ?? 0) >= FILTER_FROM && (

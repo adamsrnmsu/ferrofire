@@ -176,6 +176,10 @@ aside.insp h3 { margin: 16px 0 6px; font-size: 11px; text-transform: uppercase; 
 aside.insp table { width: 100%; border-collapse: collapse; }
 aside.insp td { padding: 4px 0; border-bottom: 1px solid var(--border); }
 aside.insp td:last-child { text-align: right; }
+aside.insp .about { margin: 8px 0 0; font-size: 13px; line-height: 1.45; }
+aside.insp h3 + .about { margin-top: 0; }
+aside.insp tr.helped td { border-bottom: 0; padding-bottom: 0; }
+aside.insp tr.help td { padding: 2px 0 8px; text-align: left; color: var(--sub); font-size: 12px; line-height: 1.4; }
 .in, .val { border: 1px solid var(--border2); background: var(--canvas); color: var(--ink); border-radius: 4px; padding: 2px 6px; width: 120px; text-align: right; font: 12px ui-monospace, Menlo, monospace; }
 .val { display: inline-block; border: 0; width: auto; }
 .tag { font: 11.5px ui-monospace, Menlo, monospace; background: var(--tag); border-radius: 3px; padding: 1px 4px; display: inline-block; margin: 2px 0; }

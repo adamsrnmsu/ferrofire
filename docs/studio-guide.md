@@ -46,7 +46,7 @@ On/off tags, such as breakers, are drawn in lanes, one under the other. The ones
 
 **Normalize**, next to **Tags**, puts the analog lines on one scale. **Percent of rating** shows each tag as a percent of the rating of its block (`mva_max`, or `mw_max` for a generator). A tag with no rating is not shown, and a note under the plot names it. **Change from start of plot** starts every line at 0. **Scale 0 to 1** stretches each line between its own lowest and highest value. **Absolute value** removes the sign, so a line flow that grows in either direction goes up. The on/off lanes do not change.
 
-Double-click a block to go straight to its parameters: the inspector opens on that block with the first field ready to type in. A block with a long list (a sensor has 11) has a **Filter parameters** box above the table. While a model is running, parameters cannot be edited: stop the run first. Right-click a block for a menu of Edit parameters, Duplicate, Copy id and Delete (and Edit ladder on a `plc`). A `feeder` block is different: a double-click goes inside it.
+Click a block to read what it is, what it connects to, and what each of its parameters changes, in plain words. Double-click a block to go straight to its parameters: the inspector opens on that block with the first field ready to type in. A block with a long list (a sensor has 11) has a **Filter parameters** box above the table. While a model is running, parameters cannot be edited: stop the run first. Right-click a block for a menu of Edit parameters, Duplicate, Copy id and Delete (and Edit ladder on a `plc`). A `feeder` block is different: a double-click goes inside it.
 
 ### Look inside a feeder
 

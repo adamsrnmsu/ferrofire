@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 pub mod devices;
 mod fluid;
 mod freq;
+pub mod help;
 mod hw;
 mod ibr;
 pub mod import;

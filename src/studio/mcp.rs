@@ -7,7 +7,7 @@ use super::run::{publish_interval, RunError};
 use super::workspace::{edit_shared, name_ok, Op, Workspace, WsError};
 use crate::bundle::Arch;
 use crate::model::diagram::layout::{self, ArrangeRequest};
-use crate::model::diagram::{registry, Diagram};
+use crate::model::diagram::{help, Diagram};
 use crate::templates;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
@@ -265,10 +265,10 @@ impl StudioMcp {
 #[tool_router]
 impl StudioMcp {
     #[tool(
-        description = "List every block type with its ports (name, direction, kind) and params. Port and param names for edit_diagram come from here."
+        description = "List every block type with what it is (about), what it may be wired to (connects), its ports (name, direction, kind) and its params (each with help). Port and param names for edit_diagram come from here."
     )]
     async fn list_block_types(&self) -> Out {
-        text(json!(registry()))
+        text(json!(help::catalog()))
     }
 
     #[tool(
