@@ -3,7 +3,7 @@ use ferrofire::pull::tags_from_file;
 use ferrofire::studio::range::{
     diff, health, load, load_posted, load_text, Health, Query, RNode, Range, Reach, Route, Tag,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
@@ -1099,11 +1099,81 @@ async fn reload_reads_files_again() {
     std::fs::remove_dir_all(&d).ok();
 }
 
+/// A studio started without `--range` can list the ranges in its folder and open one; no other path can be opened.
+#[tokio::test]
+async fn a_range_in_the_studio_folder_is_found_and_opened() {
+    let (app, d) = web::app_with(None, Some("t"), false);
+    let key = [("authorization", "Bearer t")];
+    let post = |u: &'static str, b: Value| web::call(&app, "POST", u, Some(b), &key);
+    let (_, v) = web::call(&app, "GET", "/api/range/found", None, &key).await;
+    assert_eq!(v, json!({ "ranges": [], "in": d.to_str().unwrap() }));
+    for dir in ["a", "b"] {
+        std::fs::create_dir_all(d.join(dir)).unwrap();
+        std::fs::write(d.join(dir).join("s.yaml"), SC).unwrap();
+        std::fs::write(d.join(dir).join("t.yaml"), TP).unwrap();
+    }
+    std::fs::create_dir_all(d.join("not-a-range")).unwrap();
+    let (_, v) = web::call(&app, "GET", "/api/range/found", None, &key).await;
+    let dirs: Vec<_> = (v["ranges"].as_array().unwrap().iter())
+        .map(|r| (r["dir"].as_str().unwrap().to_string(), r["open"] == true))
+        .collect();
+    let at = |x: &str| d.join(x).display().to_string();
+    assert_eq!(dirs, [(at("a"), false), (at("b"), false)]);
+
+    // a folder outside the list, also a real range, is refused and nothing is loaded
+    for bad in [SOAP, "", "..", "a"] {
+        let (s, _) = post("/api/range/open", json!({ "dir": bad })).await;
+        assert_eq!(s, 404, "{bad}");
+    }
+    let (s, _) = web::call(&app, "GET", "/api/range", None, &key).await;
+    assert_eq!(s, 404);
+
+    let (s, v) = post("/api/range/open", json!({ "dir": at("b") })).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["connected"], false);
+    let (_, v) = web::call(&app, "GET", "/api/range/found", None, &key).await;
+    assert_eq!(v["ranges"][0]["open"], false);
+    assert_eq!(v["ranges"][1]["open"], true);
+    // reload reads the folder that is open now
+    let (s, _) = post("/api/range/reload", json!({})).await;
+    assert_eq!(s, 200);
+
+    // another range ends the polling of this one
+    let (s, _) = post("/api/range/connect", json!({})).await;
+    assert_eq!(s, 200);
+    let (_, v) = post("/api/range/open", json!({ "dir": at("a") })).await;
+    assert_eq!(v["connected"], false);
+}
+
+/// The range of `--range` stays in the list, so a person can go back to it.
+#[tokio::test]
+async fn the_start_range_stays_in_the_list_when_another_one_is_open() {
+    let (app, d) = web::app_with(Some(SOAP), None, false);
+    std::fs::create_dir_all(d.join("a")).unwrap();
+    std::fs::write(d.join("a/s.yaml"), SC).unwrap();
+    std::fs::write(d.join("a/t.yaml"), TP).unwrap();
+    for dir in [d.join("a").display().to_string(), SOAP.to_string()] {
+        let b = json!({ "dir": dir });
+        let (s, _) = web::call(&app, "POST", "/api/range/open", Some(b), &[]).await;
+        assert_eq!(s, 200, "{dir}");
+        let (_, v) = web::call(&app, "GET", "/api/range/found", None, &[]).await;
+        let all = v["ranges"].as_array().unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all
+            .iter()
+            .all(|r| (r["open"] == true) == (r["dir"] == json!(dir))));
+    }
+}
+
 #[tokio::test]
 async fn routes_need_the_guard() {
     let (app, _) = web::app(Some(SOAP), Some("sekret"));
     let bearer = [("authorization", "Bearer sekret")];
-    for (m, u) in [("GET", "/api/range"), ("POST", "/api/range/reload")] {
+    for (m, u) in [
+        ("GET", "/api/range"),
+        ("GET", "/api/range/found"),
+        ("POST", "/api/range/reload"),
+    ] {
         assert_eq!(web::call(&app, m, u, None, &[]).await.0, 401, "{m} {u}");
         let evil = [
             ("authorization", "Bearer sekret"),

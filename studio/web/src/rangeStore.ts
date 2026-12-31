@@ -149,7 +149,13 @@ export function useRange() {
     await (on ? rangeApi.connect() : rangeApi.disconnect());
     dispatch({ type: "connected", on });
   }, []);
-  return { state, dispatch, reload, setConnected };
+  /** show the range in `dir` and connect it */
+  const openRange = useCallback(async (dir: string) => {
+    await rangeApi.open(dir);
+    await rangeApi.connect();
+    await reload();
+  }, [reload]);
+  return { state, dispatch, reload, setConnected, openRange };
 }
 
 /** How many sync items name each host (the range-wide ones, with no host, belong to none). */
@@ -204,7 +210,7 @@ export interface Armed { hosts: string[]; endsAt: number }
 export interface ArmCtl {
   armed: Armed | undefined;
   /** rejects with the refusal of the server */
-  arm(minutes: number, hosts: string[], ack: string): Promise<void>;
+  arm(minutes: number, hosts: string[], ack: string, id: number): Promise<void>;
   disarm(): void;
   /** the server says it is not armed (it ran out): clear the bar without a request */
   lost(): void;
@@ -231,8 +237,8 @@ export function useArm(): ArmCtl {
     window.addEventListener("focus", ask);
     return () => (listeners.delete(on), window.removeEventListener("focus", ask));
   }, []);
-  const arm = useCallback(async (minutes: number, hosts: string[], ack: string) => {
-    await rangeApi.arm(minutes, ack, hosts);
+  const arm = useCallback(async (minutes: number, hosts: string[], ack: string, id: number) => {
+    await rangeApi.arm(minutes, ack, hosts, id);
     set({ hosts, endsAt: Date.now() + minutes * 60_000 });
   }, [set]);
   // the bar goes at once; a failed DELETE leaves the server record, which ends by itself in 15 min at most

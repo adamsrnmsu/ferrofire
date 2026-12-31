@@ -259,11 +259,8 @@ test("arm, same-value test, then a device write shows in the feed with a moved t
   await expect(page.getByRole("button", { name: "Same-value test" })).toBeDisabled();
   await page.getByRole("button", { name: "Arm range writes" }).click();
   const dlg = page.getByRole("dialog", { name: "Arm range writes" });
-  await expect(dlg.getByRole("button", { name: "Arm", exact: true })).toBeDisabled();
-  await dlg.getByRole("button", { name: "Check" }).click();
   await expect(dlg.getByText("check passed")).toBeVisible();
-  await dlg.getByLabel("Type the range name").fill("e2e");
-  await dlg.getByRole("button", { name: "Arm", exact: true }).click();
+  await dlg.getByRole("button", { name: "Arm e2e for 5 min" }).click();
   await expect(page.getByRole("status", { name: "Range writes armed" })).toBeVisible();
   await page.getByLabel("Tag to test").selectOption("start");
   await page.getByRole("button", { name: "Same-value test" }).click();
@@ -323,7 +320,8 @@ test("the impact plot toggles between since page open and server history, and ke
 });
 
 test("a reload shows the bar when the server is armed, and no bar when it ran out", async ({ page, request }) => {
-  const arm = await request.post("/api/range/arm", { headers: json, data: { minutes: 5, ack: "e2e", hosts: ["e2e-fd"] } });
+  const { id } = await (await request.get("/api/range", { headers: auth })).json();
+  const arm = await request.post("/api/range/arm", { headers: json, data: { minutes: 5, ack: "e2e", hosts: ["e2e-fd"], range_id: id } });
   expect(arm.ok()).toBeTruthy();
   await openRange(page);
   const bar = page.getByRole("status", { name: "Range writes armed" });
@@ -422,10 +420,8 @@ test("armed push of the config of e2e-fd: the device reports the new hash, and u
   await page.getByRole("tab", { name: "Arm" }).click();
   await page.getByRole("button", { name: "Arm range writes" }).click();
   const dlg = page.getByRole("dialog", { name: "Arm range writes" });
-  await dlg.getByRole("button", { name: "Check" }).click();
   await expect(dlg.getByText("check passed")).toBeVisible();
-  await dlg.getByLabel("Type the range name").fill("e2e");
-  await dlg.getByRole("button", { name: "Arm", exact: true }).click();
+  await dlg.getByRole("button", { name: "Arm e2e for 5 min" }).click();
   await expect(page.getByRole("status", { name: "Range writes armed" })).toBeVisible();
   await page.getByRole("tab", { name: "Sync" }).click();
   const card = page.getByRole("region", { name: "Running config" });

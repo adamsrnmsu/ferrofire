@@ -1271,7 +1271,13 @@ the range. Studio refuses an interface address that is not an IP address, and a 
 `<ip>:<port>`: each is an error in the issues list. The Sync tab checks the devices of the first provider. Press the `Range` button in the
 header to open the view.
 
-Without `--range` the range routes answer 404, and the Range view is empty.
+Without `--range` the Range view has a list of the ranges in the folder of `--dir`: each subfolder that holds a scenario and
+a topology. Choose one and Studio shows it and connects. With two or more ranges, the list also stands beside the Connect
+button, so you can go from one range to another. That ends an arm, and the feed starts empty. Before you choose, the other
+range routes answer 404.
+
+A link can name what to show: `/?range` opens the Range view, and `/?diagram=NAME` opens a diagram. A link never opens or
+connects a range: a person does that with the list or the Connect button.
 
 `--range-connect` connects at start, as the Connect button does. Studio still polls only while a browser page listens to
 `/api/events`. A host that does not answer does not delay the start. With `--mcp-stdio` there is no page, so Studio polls
@@ -1576,7 +1582,7 @@ Know these limits:
    test of the same tag runs. The provider `QUERY` gives names only, so Studio cannot check limits or writability before
    it sends. The provider refuses a bad write, and Studio shows that refusal.
 5. No MCP tool arms or writes. The MCP range tools are read-only.
-6. Arming needs the typed range name, the host list and a read-only check that passes. For a host with a push path, a
+6. Arming needs the host list and a read-only check that passes. The dialog runs the check by itself, and the red button names the range and the time. The arm route also needs the range name (`ack`). For a host with a push path, a
    failed `reach` or `control` step shows as a warning and does not stop the arm: a bad config takes a device down, and
    the fix needs an arm. A failed query or tag read still stops it. Each step goes into
    `DIR/range-audit.jsonl` (`DIR` is the `--dir` of Studio). Without that file nothing can arm.
@@ -1592,12 +1598,14 @@ All routes use the same guard as the other routes (token, Origin check, JSON con
 |---|---|
 | `GET /api/range` | the graph of the providers and field devices, the issues and the last health. `hidden` counts the other hosts of the topology, which are not listed. 404 without a range |
 | `POST /api/range` | load `{scenario, topology, configs?: {host: xml}, reach?}` as text. 422 with the issues when there are no hosts |
-| `POST /api/range/reload` | read the files of `--range` again |
+| `GET /api/range/found` | `{ranges: [{dir, name, hosts, open}], in}`: the ranges Studio can open. `in` is the folder it looked in |
+| `POST /api/range/open` | show the range in `{dir}`, one that `found` lists (404 for any other path). It ends the polling and the arm, and drops the old feed |
+| `POST /api/range/reload` | read the files of the open range again |
 | `POST /api/range/connect`, `POST /api/range/disconnect` | start and stop polling |
 | `GET /api/range/sync` | the drift items, grouped by severity. With Connect it asks the provider. Without it, `live` is false and only the endpoints are checked. `configs` compares the running config of each field device (see "Running config") |
 | `POST /api/range/{host}/test` | the read-only ladder for one host: `{host, ok, steps}`. With `?poll=true` it adds a `poll` step for each DNP3 and BACnet port, and with `&iec104=true` also for each IEC 104 port (see "The master poll"). `reach` does not connect to IEC 104 or BACnet ports. Every step that has its inputs runs. A step has `status` (`pass`, `fail` or `not_run`), `title`, `endpoint`, `ms`, `summary`, `kind` (why it failed), `items` (`{tag, error}` of the failing tags) and `endpoints` (`{endpoint, status, ms, error}`, for `reach`). `ok` and `detail` stay as before. 409 before Connect |
 | `GET /api/range/arm` | `{armed, hosts, expires_ms, now_ms}`: the arm record and the Studio clock (`expires_ms` and `now_ms` are on the same clock, `expires_ms` is `null` when not armed) |
-| `POST /api/range/arm`, `DELETE /api/range/arm` | arm `{minutes: 1..15, ack: "<range name>", hosts: [..]}`, and disarm |
+| `POST /api/range/arm`, `DELETE /api/range/arm` | arm `{minutes: 1..15, ack: "<range name>", hosts: [..], range_id}`, and disarm. `range_id` is the `id` in the answer of `GET /api/range`: it is new each time Studio loads a range, and an old one gives 409 |
 | `POST /api/range/{host}/test/write` | armed only: the same-value test for `{tag}` |
 | `POST /api/range/{host}/push` | armed only: write the config file of the host to its push path. Body `{sha256}` of the file you saw. Answers `{host, sha256}` (see "Push a config") |
 | `POST /api/range/{host}/push/undo` | armed only: put back the file that the last push replaced. Body `{}`. Answers `{host, sha256}` |

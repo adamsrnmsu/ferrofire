@@ -67,8 +67,10 @@ fn real_provider(f: &Fake) -> Prov {
     Prov { sh, writes, tag }
 }
 
-fn arm(minutes: u64, ack: &str, hosts: &[&str]) -> String {
-    json!({"minutes": minutes, "ack": ack, "hosts": hosts}).to_string()
+/// The body of an arm request, for the range that Studio holds now.
+async fn arm(app: &axum::Router, minutes: u64, ack: &str, hosts: &[&str]) -> String {
+    let id = go(app, "GET", "/api/range").await.1["id"].clone();
+    json!({"minutes": minutes, "ack": ack, "hosts": hosts, "range_id": id}).to_string()
 }
 
 async fn armed_app(
@@ -84,7 +86,13 @@ async fn armed_app(
     let p = real_provider(&f);
     let (app, st, d) = app(&f, name);
     assert_eq!(go(&app, "POST", "/api/range/connect").await.0, 200);
-    let (s, v) = gob(&app, "POST", "/api/range/arm", &arm(5, "soap", &["rtu-1"])).await;
+    let (s, v) = gob(
+        &app,
+        "POST",
+        "/api/range/arm",
+        &arm(&app, 5, "soap", &["rtu-1"]).await,
+    )
+    .await;
     assert_eq!(s, 200, "{v}");
     (app, st, d, f, p)
 }
@@ -121,7 +129,13 @@ async fn arm_status_follows_the_server_clock() {
         v["now_ms"].is_u64() && v["hosts"] == json!([]) && v["expires_ms"].is_null(),
         "{v}"
     );
-    gob(&app, "POST", "/api/range/arm", &arm(5, "soap", &["rtu-1"])).await;
+    gob(
+        &app,
+        "POST",
+        "/api/range/arm",
+        &arm(&app, 5, "soap", &["rtu-1"]).await,
+    )
+    .await;
     let (_, v) = go(&app, "GET", "/api/range/arm").await;
     assert_eq!(
         (&v["armed"], &v["hosts"]),
@@ -146,7 +160,13 @@ async fn arm_needs_range_name_ack() {
     let (app, _st, _d) = app(&f, "ack");
     go(&app, "POST", "/api/range/connect").await;
     for bad in ["", "Soap", "soap ", "other"] {
-        let (s, _) = gob(&app, "POST", "/api/range/arm", &arm(5, bad, &["rtu-1"])).await;
+        let (s, _) = gob(
+            &app,
+            "POST",
+            "/api/range/arm",
+            &arm(&app, 5, bad, &["rtu-1"]).await,
+        )
+        .await;
         assert_eq!(s, 422, "{bad:?}");
     }
     assert_eq!(
@@ -157,24 +177,62 @@ async fn arm_needs_range_name_ack() {
     );
     // no host, or a host the range lacks
     assert_eq!(
-        gob(&app, "POST", "/api/range/arm", &arm(5, "soap", &[]))
-            .await
-            .0,
+        gob(
+            &app,
+            "POST",
+            "/api/range/arm",
+            &arm(&app, 5, "soap", &[]).await
+        )
+        .await
+        .0,
         422
     );
     assert_eq!(
-        gob(&app, "POST", "/api/range/arm", &arm(5, "soap", &["evil"]))
-            .await
-            .0,
+        gob(
+            &app,
+            "POST",
+            "/api/range/arm",
+            &arm(&app, 5, "soap", &["evil"]).await
+        )
+        .await
+        .0,
         422
     );
     assert_eq!(
-        gob(&app, "POST", "/api/range/arm", &arm(5, "soap", &["rtu-1"]))
-            .await
-            .0,
+        gob(
+            &app,
+            "POST",
+            "/api/range/arm",
+            &arm(&app, 5, "soap", &["rtu-1"]).await
+        )
+        .await
+        .0,
         200
     );
     go(&app, "POST", "/api/range/disconnect").await;
+}
+
+/// A page that checked one range cannot arm the next one, also when both have the same name and the same hosts.
+#[tokio::test]
+async fn arm_is_for_the_range_that_was_checked() {
+    let f = Arc::new(Fake::default());
+    let (app, _st, d) = app(&f, "armid");
+    let old = arm(&app, 5, "soap", &["rtu-1"]).await;
+    let b = json!({ "dir": SOAP }).to_string();
+    assert_eq!(gob(&app, "POST", "/api/range/open", &b).await.0, 200);
+    let no_id = json!({"minutes": 5, "ack": "soap", "hosts": ["rtu-1"]}).to_string();
+    for bad in [old, no_id] {
+        let (s, v) = gob(&app, "POST", "/api/range/arm", &bad).await;
+        assert_eq!(s, 409, "{v}");
+        assert_eq!(go(&app, "GET", "/api/range/arm").await.1["armed"], false);
+    }
+    let text = std::fs::read_to_string(d.join("range-audit.jsonl")).unwrap();
+    assert!(
+        text.contains("arm refused: the range was replaced"),
+        "{text}"
+    );
+    let now = arm(&app, 5, "soap", &["rtu-1"]).await;
+    assert_eq!(gob(&app, "POST", "/api/range/arm", &now).await.0, 200);
 }
 
 #[tokio::test]
@@ -184,20 +242,36 @@ async fn arm_over_15_minutes_refused() {
     assert_eq!(MAX_MINUTES, 15);
     for m in [0, 16, 60] {
         assert_eq!(
-            gob(&app, "POST", "/api/range/arm", &arm(m, "soap", &["rtu-1"]))
-                .await
-                .0,
+            gob(
+                &app,
+                "POST",
+                "/api/range/arm",
+                &arm(&app, m, "soap", &["rtu-1"]).await
+            )
+            .await
+            .0,
             422,
             "{m}"
         );
     }
-    let (s, v) = gob(&app, "POST", "/api/range/arm", &arm(15, "soap", &["rtu-1"])).await;
+    let (s, v) = gob(
+        &app,
+        "POST",
+        "/api/range/arm",
+        &arm(&app, 15, "soap", &["rtu-1"]).await,
+    )
+    .await;
     assert_eq!(s, 200);
     assert_eq!(v["hosts"], json!(["rtu-1"]));
     assert_eq!(
-        gob(&app, "POST", "/api/range/arm", &arm(1, "soap", &["rtu-1"]))
-            .await
-            .0,
+        gob(
+            &app,
+            "POST",
+            "/api/range/arm",
+            &arm(&app, 1, "soap", &["rtu-1"]).await
+        )
+        .await
+        .0,
         200
     );
 }
@@ -243,9 +317,14 @@ async fn disarm_on_sigterm_path() {
     // an explicit disarm
     go(&app, "POST", "/api/range/connect").await;
     assert_eq!(
-        gob(&app, "POST", "/api/range/arm", &arm(5, "soap", &["rtu-1"]))
-            .await
-            .0,
+        gob(
+            &app,
+            "POST",
+            "/api/range/arm",
+            &arm(&app, 5, "soap", &["rtu-1"]).await
+        )
+        .await
+        .0,
         200
     );
     assert_eq!(
@@ -307,9 +386,14 @@ async fn ssrf_refused() {
     assert_eq!(v["reach"]["reach"], json!({}), "{v}");
     go(&app, "POST", "/api/range/connect").await;
     assert_eq!(
-        gob(&app, "POST", "/api/range/arm", &arm(5, "soap", &["rtu-1"]))
-            .await
-            .0,
+        gob(
+            &app,
+            "POST",
+            "/api/range/arm",
+            &arm(&app, 5, "soap", &["rtu-1"]).await
+        )
+        .await
+        .0,
         200
     );
     let (s, v) = gob(&app, "POST", "/api/range/rtu-1/test/write", &wbody(&p.tag)).await;
@@ -417,7 +501,13 @@ async fn arm_expires_through_the_route() {
     assert_eq!(s, 403, "{v}");
     assert!(v["error"].as_str().unwrap().starts_with("not_armed"), "{v}");
     // and the status route reads the same clock: arm again, let it run out, and ask it first
-    gob(&app, "POST", "/api/range/arm", &arm(1, "soap", &["rtu-1"])).await;
+    gob(
+        &app,
+        "POST",
+        "/api/range/arm",
+        &arm(&app, 1, "soap", &["rtu-1"]).await,
+    )
+    .await;
     st.range.hub.advance(61_000);
     let (_, v) = go(&app, "GET", "/api/range/arm").await;
     assert_eq!(
@@ -579,8 +669,20 @@ async fn audit_line_for_arm_disarm_refusal_write() {
     let p = real_provider(&f);
     let (app, _st, d) = app(&f, "audit");
     go(&app, "POST", "/api/range/connect").await;
-    gob(&app, "POST", "/api/range/arm", &arm(5, "nope", &["rtu-1"])).await; // refused
-    gob(&app, "POST", "/api/range/arm", &arm(5, "soap", &["rtu-1"])).await; // armed
+    gob(
+        &app,
+        "POST",
+        "/api/range/arm",
+        &arm(&app, 5, "nope", &["rtu-1"]).await,
+    )
+    .await; // refused
+    gob(
+        &app,
+        "POST",
+        "/api/range/arm",
+        &arm(&app, 5, "soap", &["rtu-1"]).await,
+    )
+    .await; // armed
     gob(
         &app,
         "POST",
@@ -637,9 +739,14 @@ async fn write_before_connect_is_409() {
     let p = real_provider(&f);
     let (app, _st, _d) = app(&f, "noconnect");
     assert_eq!(
-        gob(&app, "POST", "/api/range/arm", &arm(5, "soap", &["rtu-1"]))
-            .await
-            .0,
+        gob(
+            &app,
+            "POST",
+            "/api/range/arm",
+            &arm(&app, 5, "soap", &["rtu-1"]).await
+        )
+        .await
+        .0,
         200
     );
     let (s, _) = gob(&app, "POST", "/api/range/rtu-1/test/write", &wbody(&p.tag)).await;
@@ -730,7 +837,7 @@ async fn ready(name: &str, dir: &Path) -> (axum::Router, std::path::PathBuf) {
 }
 
 async fn rearm(app: &axum::Router) {
-    let body = arm(5, "soap", &["rtu-1", "rtu-2"]);
+    let body = arm(app, 5, "soap", &["rtu-1", "rtu-2"]).await;
     let (s, v) = gob(app, "POST", "/api/range/arm", &body).await;
     assert_eq!(s, 200, "{v}");
 }

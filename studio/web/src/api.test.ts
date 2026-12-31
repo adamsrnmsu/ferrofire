@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, eventsUrl, token } from "./api";
+import { api, ApiError, eventsUrl, linked, token } from "./api";
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -23,6 +23,15 @@ describe("token", () => {
   it("is null when there is none", () => {
     expect(token()).toBeNull();
     expect(eventsUrl()).toBe("/api/events");
+  });
+});
+
+describe("linked", () => {
+  it("reads what the link names once and leaves the rest of the address", () => {
+    window.history.replaceState(null, "", "/?diagram=net1&range=&x=1");
+    expect(linked()).toEqual({ diagram: "net1", range: true });
+    expect(window.location.search).toBe("?x=1");
+    expect(linked()).toEqual({ diagram: undefined, range: false });
   });
 });
 

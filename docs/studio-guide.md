@@ -142,7 +142,7 @@ docker compose -f infra/deploy/range-demo/docker-compose.yml up -d
 
    Select a tag, press `w`, type a value and press `y`. Studio shows the write in the feed in about one second. It then lists the tags that moved.
 
-To try the same-value test, open the Arm tab and press `Arm range writes`. Pick the hosts, press `Check`, type the range name and press `Arm`.
+To try the same-value test, open the Arm tab and press `Arm range writes`. Pick the hosts. Studio checks them by itself. When it says `check passed`, press the red `Arm` button.
 A red bar counts down the arming time. The test reads one tag and writes the same value back. The test never sets a new value.
 Arming ends at once with `Disarm`, or after 15 minutes at most. Stop the demo with `docker compose -f infra/deploy/range-demo/docker-compose.yml down`.
 
