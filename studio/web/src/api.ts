@@ -165,7 +165,7 @@ export function token(): string | null {
   return sessionStorage.getItem(KEY);
 }
 
-/** What the link asks to show, read once and removed from the address bar: a reload keeps no old choice. After a `#`, so that a
+/** What the link asks to show, read once and removed from the address bar: a reload shows what was open last, not this. After a `#`, so that a
  *  link can change what an open page shows and not load it again, or after a `?`. */
 export function linked(): { diagram?: string; range: boolean } {
   const url = new URL(window.location.href);

@@ -30,6 +30,8 @@ import { say, snapshot, useStore, type Step } from "./store";
 import { Toasts } from "./Toasts";
 
 const NEW = "\u0000new";
+/** The open diagram of this browser tab, in sessionStorage. */
+const OPEN = "ferrofire-open";
 const canvasOf = (o: { model?: string } | undefined) => o !== undefined && o.model === undefined;
 
 /** Undo or redo for a key press: Cmd or Ctrl with Z, with Shift+Z or with Y. None in a text field, which has its own, or in a dialog. */
@@ -71,10 +73,12 @@ export function App() {
   const arm = useArm();
   // the server ends the arm with the range it was for
   const pickRange = (dir: string) => openRange(dir).then(() => (arm.lost(), setRangeHost(undefined), setFocusedWrite(undefined)));
-  // a link can name what to show: a diagram, or the Range view as it is
+  // a link can name what to show: a diagram, or the Range view as it is. A reload shows the diagram that was open, whose run went on
+  const [last] = useState(() => sessionStorage.getItem(OPEN) ?? undefined);
+  useEffect(() => (state.open ? sessionStorage.setItem(OPEN, state.open.name) : sessionStorage.removeItem(OPEN)), [state.open?.name]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const follow = () => {
-      const { diagram, range } = linked();
+    const follow = (e?: Event) => {
+      const { diagram = e ? undefined : last, range } = linked();
       if (diagram) void open(diagram);
       // a link shows the view only: opening and connecting a range is for a person to press
       if (diagram || range) setRangeMode(range);
@@ -82,7 +86,7 @@ export function App() {
     follow();
     window.addEventListener("hashchange", follow);
     return () => window.removeEventListener("hashchange", follow);
-  }, [open]);
+  }, [open, last]);
   const sync = useSync(range.range, range.connected);
   const drift = useMemo(() => driftCounts(sync.report), [sync.report]);
   const alerts = useMemo(() => decoyAlerts(range), [range.range, range.contacts, range.writes]); // eslint-disable-line react-hooks/exhaustive-deps

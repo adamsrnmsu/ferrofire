@@ -77,6 +77,25 @@ it("after the run ends the plots stay as the last run until they are closed", as
   expect(host.querySelector(".drawer")).toBeNull();
 });
 
+it("an on/off tag that flipped and is not in the plot is offered, and goes in with one press", async () => {
+  const quiet = h.api.getMockImplementation()!;
+  const sw = (tag: string) => ({ tag, kind: "binary", writable: false, min: null, max: null, refused: null });
+  h.api.mockImplementation(async (m: string, p: string) => (p.endsWith("/tags") ? { tags: [sw("a.on"), sw("b.on"), sw("c.on")] } : quiet(m, p)));
+  const at = (t: number, values: Record<string, number>) =>
+    act(async () => store.dispatch({ type: "run", run: { name: "a", rev: 3, t, step_ms: 1, overruns: 0, values, ports: {}, hardware: "off", stopped: null } }));
+  const offer = () => [...host.querySelectorAll("button")].find((b) => b.textContent!.includes("flipped"));
+  await render();
+  await act(async () => store.dispatch({ type: "plotTags", tags: ["a.on"] }));
+  await at(2, { "a.on": 1, "b.on": 1, "c.on": 1 });
+  expect(offer()).toBeUndefined();
+  await at(3, { "a.on": 0, "b.on": 0, "c.on": 1 });
+  // a.on is in the plot already and c.on did nothing
+  expect(offer()!.textContent).toBe("1 on/off tag flipped: show it");
+  await act(async () => offer()!.click());
+  expect(store.state.plot.picked).toEqual(["a.on", "b.on"]);
+  expect(offer()).toBeUndefined();
+});
+
 it("the picked tags outlive a reload of the page", async () => {
   await render();
   expect(host.querySelector(".picker summary")!.textContent).toBe("Tags (1)"); // the default pick

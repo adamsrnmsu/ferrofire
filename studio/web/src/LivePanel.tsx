@@ -5,7 +5,7 @@ import { forcedTags } from "./ladder";
 import { Ladder } from "./LadderDialog";
 import { normalize, NORMALIZE_UNIT, ratingTag, type Normalize } from "./normalize";
 import { spans } from "./plot";
-import { defaultTags, Lanes, NormalizeSelect, Plot, PlotTagPicker } from "./PlotChart";
+import { defaultTags, Lanes, MAX_LANES, NormalizeSelect, Plot, PlotTagPicker } from "./PlotChart";
 import { PlotWindow } from "./PlotWindow";
 import { tagGroups } from "./tagGroups";
 
@@ -217,6 +217,8 @@ export function LivePlots() {
     if (picked) savePicks(o.name, picked);
   }, [o.name, picked]);
   const chosen = picked ?? saved?.filter((n) => n in values) ?? defaultTags(live);
+  // one that flipped is what a person looks for, so it is not left out in silence
+  const missed = flipped.filter((n) => !chosen.includes(n));
   const [norm, setNorm] = useState<Normalize>("none");
   const kinds = useMemo(() => new Map(tags.map((x) => [x.tag, x.kind])), [tags]);
   const of = (kind: "analog" | "binary") => chosen.filter((n) => (kinds.get(n) ?? "analog") === kind);
@@ -238,6 +240,11 @@ export function LivePlots() {
           onChange={(tags) => dispatch({ type: "plotTags", tags })}
         />
         <NormalizeSelect value={norm} onChange={setNorm} />
+        {missed.length > 0 && (
+          <button className="btn" title={missed.slice(0, 20).join("\n")} onClick={() => dispatch({ type: "plotTags", tags: [...chosen, ...missed.slice(0, MAX_LANES)] })}>
+            {missed.length} on/off {missed.length === 1 ? "tag" : "tags"} flipped: show {missed.length === 1 ? "it" : "them"}
+          </button>
+        )}
         {view !== "window" && (
           <>
             <button className="btn" onClick={() => setView(view === "full" ? "drawer" : "full")}>

@@ -37,6 +37,7 @@ const change = (el: Element, value: string, proto: unknown) =>
   });
 
 beforeEach(async () => {
+  sessionStorage.clear();
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   list = [{ name: "a", rev: 1, blocks: 1, kind: "diagram" }, { name: "m", rev: 2, blocks: 0, kind: "model" }];
   h.api.mockReset();
@@ -113,6 +114,23 @@ describe("App", () => {
     await change(host.querySelector("select")!, "a", HTMLSelectElement.prototype);
     expect(host.textContent).toContain("a: 1 blocks");
     expect(host.textContent).toContain("rev 1");
+  });
+
+  it("a reload shows the diagram that was open, and a link that names one comes first", async () => {
+    const reload = async (hash = "") => {
+      await act(async () => root.unmount());
+      window.history.replaceState(null, "", "/" + hash);
+      root = createRoot(host);
+      await act(async () => root.render(createElement(StoreProvider, null, createElement(App))));
+    };
+    expect(host.textContent).toContain("Choose or create a diagram.");
+    await change(host.querySelector("select")!, "a", HTMLSelectElement.prototype);
+    await reload();
+    expect(host.textContent).toContain("a: 1 blocks");
+    await reload("#diagram=m");
+    expect(host.querySelector("[aria-label='Model text']")).not.toBeNull();
+    await reload();
+    expect(host.querySelector("[aria-label='Model text']")).not.toBeNull();
   });
 
   it("a link to a diagram or the range shows it in the open page, with no reload", async () => {

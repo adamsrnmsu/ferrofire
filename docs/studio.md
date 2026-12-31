@@ -305,7 +305,7 @@ It has one screen, in two states:
 - **Live run.** Run live starts a run (see "Live run"). The inspector becomes a list of switches and number inputs, one
   per writable tag, plus an event log of writes and refusals. A switch is blue when on and gray when off, with its state in
   words (`closed` or `open` for a `.closed` tag); red is for faults and errors. Blocks show their output values, and rolling plots fill
-  the drawer. After Stop the plots stay as **Last run** until you close them, open Simulate, start a run or open another diagram. Reloading the page, or opening it from another browser, finds the run still going, with Stop.
+  the drawer. After Stop the plots stay as **Last run** until you close them, open Simulate, start a run or open another diagram. Reloading the page, or opening it from another browser, finds the run still going, with Stop. A reload opens the diagram that the tab had open (`ferrofire-open` in `sessionStorage`), unless the link names one.
 
   **Copy** (or Cmd or Ctrl+C) keeps the picked blocks, where they sit, the wires between them, their `disabled` flag and
   the ladder program of a `plc`. **Paste** (Cmd or Ctrl+V, or right-click the empty canvas) adds them with fresh ids at

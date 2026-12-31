@@ -204,7 +204,9 @@ describe("plots", () => {
   it("a plot says why a line has a gap", () => {
     const line = { name: "flow", y: [1, NaN, NaN, 2] };
     const t = [0, 1, 2, 3];
-    expect(draw(createElement(Plot, { title: "p", t, lines: [{ ...line, gap: "no reading" }] })).querySelector(".gap text")!.textContent).toBe("flow: no reading");
+    const label = draw(createElement(Plot, { title: "p", t, lines: [{ ...line, gap: "no reading" }] })).querySelector(".gap text")!;
+    expect(label.textContent).toBe("flow: no reading");
+    expect(label.childNodes).toHaveLength(1); // the outline of a second piece would cover the end of the first
     expect(draw(createElement(Plot, { title: "p", t, lines: [line] })).querySelector(".gap")).toBeNull();
   });
   it("a plot draws a limit with its name, also when no line comes near it", () => {

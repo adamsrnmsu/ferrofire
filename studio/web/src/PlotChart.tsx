@@ -81,7 +81,7 @@ export function Plot({ title, unit = "", t, lines, range, height = 190, fill = f
                 <g key={`${l.name} ${a}`} className="gap">
                   <rect x={s.x(a)} y={MARGIN.t} width={Math.max(1, s.x(b) - s.x(a))} height={h - MARGIN.t - MARGIN.b} />
                   <text x={Math.min(Math.max((s.x(a) + s.x(b)) / 2, MARGIN.l + 60), w - MARGIN.r - 60)} y={MARGIN.t + 14 + i * 13} textAnchor="middle">
-                    {l.name}: {l.gap}
+                    {`${l.name}: ${l.gap}`}
                   </text>
                 </g>
               )),
