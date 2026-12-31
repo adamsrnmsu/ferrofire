@@ -3,6 +3,8 @@
 //! until it is stopped, its diagram is deleted, or it fails.
 
 use super::actions::{self, Issue, SimRequest, Source, TagInfo, TimedWrite};
+use super::history::History;
+use super::ripple::{Reach, Ripple, Wave};
 use super::workspace::{Event, EventKind};
 use crate::hw::{self, Dir as HwDir};
 use crate::model::diagram::{ladder, Diagram, Dir, Param};
@@ -42,6 +44,9 @@ pub struct RunEvent {
     /// What the plc blocks show live (variables, timer and counter members, power per element); absent without one.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub ladder: BTreeMap<String, f64>,
+    /// What the last write switched and reached, for some seconds after it; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ripple: Option<Ripple>,
     /// Set once, on the final event: `stopped`, `deleted` or `error: ...`.
     pub stopped: Option<String>,
 }
@@ -143,6 +148,7 @@ struct Run {
     reason: Mutex<String>,
     writes: Mutex<Vec<(String, Value)>>,
     latest: Mutex<Option<RunEvent>>,
+    history: Mutex<History>,
     /// The tags of the model that steps now; `apply` changes them.
     tags: Mutex<Vec<TagInfo>>,
     /// What the run was started from and the revision it steps, held through a whole `apply`, so two take turns. An
@@ -217,6 +223,9 @@ struct Probe {
     ports: Vec<(String, String)>,
     /// (`ladder` key, the model symbol that holds its value)
     ladder: Vec<(String, String)>,
+    /// How the diagram hangs together; none for a run-only model.
+    reach: Option<Reach>,
+    wave: Option<Wave>,
 }
 
 impl Probe {
@@ -228,6 +237,11 @@ impl Probe {
             tags: tags.iter().map(|t| t.tag.clone()).collect(),
             ports: out_ports(src),
             ladder: live_ladder(src),
+            reach: match src {
+                Source::Diagram(d) => Some(Reach::new(d)),
+                Source::Model { .. } => None,
+            },
+            wave: None,
         }
     }
 
@@ -250,8 +264,33 @@ impl Probe {
             ladder: ladder
                 .filter_map(|(key, sym)| Some((key.clone(), value(sym)?)))
                 .collect(),
+            ripple: None,
             stopped: None,
         }
+    }
+
+    /// Put the queued writes in and step once. A write that changed a value starts a ripple.
+    fn step(&mut self, m: &mut Model, queued: &[(String, Value)]) {
+        let before = (!queued.is_empty()).then(|| self.event(m, 0, 0.0, 0, HW_OFF));
+        m.apply_writes(queued);
+        m.step(self.dt);
+        let Some(before) = before else { return };
+        let mut tags: Vec<String> = (queued.iter().map(|w| w.0.clone()))
+            .filter(|t| m.peek(t) != before.values.get(t).copied())
+            .collect();
+        tags.sort();
+        tags.dedup();
+        if let (false, Some(reach)) = (tags.is_empty(), &self.reach) {
+            self.wave = Some(reach.wave(tags, before.ports));
+        }
+    }
+
+    /// Tell everybody: the page that asks for the latest event, the one that opens later, and every listener.
+    fn tell(&mut self, run: &Run, mut ev: RunEvent, tx: &broadcast::Sender<RunEvent>) {
+        ev.ripple = self.wave.as_mut().and_then(|w| w.tell(&ev.ports));
+        run.history.lock().unwrap().push(ev.t, &ev.values);
+        *run.latest.lock().unwrap() = Some(ev.clone());
+        let _ = tx.send(ev);
     }
 }
 
@@ -416,6 +455,7 @@ impl Runs {
             reason: Mutex::new("stopped".into()),
             writes: Mutex::default(),
             latest: Mutex::new(Some(first.clone())),
+            history: Mutex::default(),
             tags: Mutex::new(tags.clone()),
             src: Mutex::new((src, rev)),
             handle: Mutex::default(),
@@ -606,6 +646,13 @@ impl Runs {
         latest
     }
 
+    /// The recent values of a running diagram, for a page that opens on it.
+    pub fn history(&self, name: &str) -> Result<History, RunError> {
+        let run = self.get(name)?;
+        let h = run.history.lock().unwrap().clone();
+        Ok(h)
+    }
+
     /// The names of the running diagrams, sorted.
     pub fn list(&self) -> Vec<String> {
         let mut v: Vec<String> = self.table.lock().unwrap().keys().cloned().collect();
@@ -728,8 +775,7 @@ fn drive(
         let now_state = hw_next(&mut m, s);
         if now_state != s {
             let ev = p.event(&m, k, worst, overruns, now_state);
-            *run.latest.lock().unwrap() = Some(ev.clone());
-            let _ = tx.send(ev);
+            p.tell(run, ev, tx);
             run.hw.store(now_state, Ordering::Release);
         }
         let now = Instant::now();
@@ -738,8 +784,7 @@ fn drive(
             continue;
         }
         let queued = std::mem::take(&mut *run.writes.lock().unwrap());
-        m.apply_writes(&queued);
-        m.step(p.dt);
+        p.step(&mut m, &queued);
         k += 1;
         let done = Instant::now();
         worst = worst.max((done - now).as_secs_f64() * 1e3);
@@ -751,8 +796,7 @@ fn drive(
             {
                 return format!("error: `{n}` is not finite at t={}", ev.t);
             }
-            *run.latest.lock().unwrap() = Some(ev.clone());
-            let _ = tx.send(ev);
+            p.tell(run, ev, tx);
         }
     }
 }

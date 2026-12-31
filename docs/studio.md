@@ -72,6 +72,7 @@ DELETE need `Content-Type: application/json`.
 | `GET /api/bundles/{file}` | | the executable |
 | `POST /api/diagrams/{name}/run` | `{publish_ms?, hardware?}` | `{tags}`: starts a live run (see below; `hardware: true` drives the diagram's hardware blocks, see "Hardware mode"); 409 if it already runs or four are going, 422 `{error, issues}` if it does not load |
 | `POST /api/diagrams/{name}/run/writes` | `{writes: [{tag, value}]}` | `{refused: [{tag, reason}]}`; 404 if not running; a run's tag list also holds `<plc>.force.<var>` and `<plc>.forceval.<var>` for every variable of a plc block, declared only when compiled for a run (not by `tags`, `check`, `bundle` or `simulate`), see [Ladder logic](ladder.md) |
+| `GET /api/diagrams/{name}/run/history` | | `{tags, t, rows}`: the last 120 simulated seconds of the run, one row per time in `t` and one value per tag in each row (`null` where a tag had none), so a page that opens on a run draws its plot from before; a run with many tags keeps fewer samples over the same time (at most 500,000 values); 404 if not running |
 | `POST /api/diagrams/{name}/run/apply` | | `{rev}`: puts the saved ladder programs into the live run and keeps its state, see [Online edit](ladder.md#online-edit); 404 if not running; 422 while hardware is armed, when more than programs and block positions changed, or when the diagram does not load (with `issues`) |
 | `POST /api/diagrams/{name}/run/disarm` | | `{}`: writes every hardware output its `safe` value and stops writing, the run goes on; 404 if not running |
 | `POST /api/diagrams/{name}/analyze/power` | `{n1?, budget_s?}` | the power report of the live run, plus `n1` when asked, see [Analyze: Power](#analyze-power) |
@@ -176,9 +177,19 @@ rounded to a whole number of steps). The data is a `RunEvent`: `name`, `rev` (th
 (simulated seconds), `step_ms` (the longest step since the last event), `overruns` (steps so far that finished after
 their deadline plus `dt`), `values` (every listed tag, binary as 0 or 1), `ports` (every block output port keyed
 `block.port`; an `input` block's port holds its tag's value), `hardware` (`off`, `armed` or `disarmed`, see "Hardware mode"), `ladder` (what each `plc` block shows live, see
-[Ladder logic](ladder.md#editor-and-live-view); the key is absent when no block is a `plc`), and `stopped`. The final event of a run has `stopped` set
+[Ladder logic](ladder.md#editor-and-live-view); the key is absent when no block is a `plc`), `ripple` (see below) and `stopped`. The final event of a run has `stopped` set
 to `stopped`, `deleted` or `error: ...` (a panic, or a value that is not finite). `resync` is sent to a reader that
 fell behind, as for diagram events.
+
+For 8 seconds of wall time after a write that changed a value, the event also holds `ripple`: `{tags, cause, effect}`.
+`tags` are the tags the write changed. `cause` are their blocks: the block a tag names, the block behind a power device
+(`branch-1_7-8.active`), or an `input` block and the device it drives. `effect` are the blocks downstream whose own
+outputs moved since the write. Downstream means along signal wires, both ways along electrical wires and pipes, between a
+block and the block a parameter names (a breaker and its line), and between the system frequency and each generator. Moved
+means by more than 1% for a voltage or a frequency and more than 5% for anything else; angles, synchronism checks and
+ages do not count, because they move all the time. A load also counts when its bus goes dark or comes back. A block that
+moved stays in `effect` until the 8 seconds are over, and a new write starts over. It compares values from before and
+after the write, so on a plant that moves by itself a block can be listed that would have moved anyway.
 
 Writes are checked one by one, by the tag's kind, writability and limits (`tags` lists them, and `start` returns the
 same list). An accepted write is applied before the next step. A refused one comes back in `refused` with its reason;
@@ -239,7 +250,7 @@ It has one screen, in two states:
   diagram changed since it was arranged" if anything was edited meanwhile. A `bus` is drawn as a bar, and Show
   subsystems draws one labelled box per block group from the current positions (a view; nothing is stored). Validate shows the issues
   as a pill and a red outline on the block. Simulate opens a drawer: seconds, timed writes and tags in, plots out, with
-  any refused writes listed. The Tags picker (here and in the live panel) has a filter box: type words (all must appear, any case, plain text) to narrow the list, **Select shown** plots the matches (at most 24 tags plotted in total, counting those already picked), **Clear** unchecks all, **Picked only** lists the checked ones (the list draws the first 200 matches), and Escape clears the filter then closes the picker. The Normalize select (also in both drawers) shows the analog plot as None, Percent of rating (the absolute value over the `mva_max` tag of the same block, else its `mw_max`, and a tag with neither is left out and named under the plot), Change from start of plot, Scale 0 to 1 (each line on its own range) or Absolute value. The axis title names the unit. Bundle builds the executable for an architecture and downloads it; Import reads a Python or
+  any refused writes listed. The Tags picker (here and in the live panel) has a filter box: type words (all must appear, any case) to narrow the list, and use `*` for any text and `?` for one character to match a whole tag (`*.active`, `bus-?.voltage`). **Select shown** plots the matches. One plot holds 24 number tags and 200 on/off tags, counting those already picked; with more than that shown the button is off, and a note says how many there are and offers a filter that fits. The group select starts with the on/off tags that flipped in the plot and all on/off tags. **Clear** unchecks all, **Picked only** lists the checked ones (the list draws the first 200 matches), and Escape clears the filter then closes the picker. The picked tags of the live plot are kept for the browser tab, over a reload. On/off tags are drawn as lanes, one under the other: a band while on, a thin line while off, the state now in words, and the ones that flipped first. The Normalize select (also in both drawers) shows the analog plot as None, Percent of rating (the absolute value over the `mva_max` tag of the same block, else its `mw_max`, and a tag with neither is left out and named under the plot), Change from start of plot, Scale 0 to 1 (each line on its own range) or Absolute value. The axis title names the unit. Bundle builds the executable for an architecture and downloads it; Import reads a Python or
   MATLAB case. A selected `plc` block has an Edit ladder button: a wide dialog that draws the block's program as a
   textbook ladder in SVG. Both power rails, rungs numbered `Rung 001...`, contacts as `-| |-` (a slash for normally
   closed), coils as `-( )-` with `S` or `R` inside, right-aligned to the right rail, parallel branches stacked and joined
@@ -1052,13 +1063,20 @@ uniform numbers minus 6) of a standard normal number, **bounded at 6 sigma** and
 platforms; the stream is chosen by `seed`. The sample index `k` counts the file's `dt` ticks (as `zoh` does), so a run
 at a different `--dt` still samples at the file's ticks. `amplitude` with `noise: none` is refused, not ignored.
 
-**Faults.** A sensor's tag `sensor1.fault` is an analog input with modes `ok stuck fail_high fail_low drift`; its value
-on the wire is the **index** of the mode (`ok` 0 to `drift` 4) and the tag's range `0..4` is enforced by the usual write
-check, so a write of 5 is refused. A fractional write acts as the nearest mode (2.4 is `fail_high`) and reads back as
+**Faults.** A sensor's tag `sensor1.fault` is an analog input with modes `ok stuck fail_high fail_low drift no_reading`; its value
+on the wire is the **index** of the mode (`ok` 0 to `no_reading` 5) and the tag's range `0..5` is enforced by the usual write
+check, so a write of 6 is refused. A fractional write acts as the nearest mode (2.4 is `fail_high`) and reads back as
 written. `stuck` holds the last reading (a sensor set to `stuck` before its first step has none yet, so it holds `init`, or `min` without one), `fail_high` gives `max`, `fail_low` gives `min`, `drift` moves the reading away
 at `drift_rate` up to the span and snaps back to 0 when the mode returns to `ok`. `GET /api/diagrams/{name}/tags` lists
 the tag writable, with `min`, `max` and `modes`; the tag exists in every compile mode (`tags`, `check`, `bundle`,
 `simulate` and a run). An `input` block with the same tag is refused with both names.
+
+`no_reading` is a sensor that is switched off or taken out for repair. A published value has to be a number, so the
+reading is `min` (as a dead 4-20 mA loop reads), `ok` is 0, and the fault tag tells it apart from a real `min`: read
+`sensor1.fault` with the reading. Studio's plots leave a gap with the words "no reading" in it. A drift ends with it, so
+`drift`, `no_reading`, `ok` is a repair as in a plant: a reading that moves away, no reading, a good reading. A control loop
+does not know: it sees `min` and acts on it. In `docs/examples/industrial-line.yaml` the belt then runs at full speed.
+Plants put the loop in manual before the sensor comes out; to model that, switch the controller's input or output on `ok`.
 
 In Studio the tag has a mode name, not a number. The inspector of a device block lists its fault tag and the modes in
 order ("Fault tag sensor1.fault: 0 ok, 1 stuck, ..."); the live controls show it as a select of mode names that writes

@@ -211,9 +211,21 @@ header .btn[aria-pressed="true"] { border-color: #93c5fd; }
 .plots.fill .plotrow { flex: 1; min-height: 0; }
 .plot.fill { display: flex; flex-direction: column; }
 .plot.fill .pbox { flex: 1; min-height: 0; overflow: hidden; }
+/* a plot that is not measured again yet must not run over the one beside it */
+.pbox { overflow: hidden; }
 .pbox svg { display: block; }
 .plot .pt { font-weight: 700; margin-bottom: 2px; }
 .legend span { margin-right: 10px; }
+.gap rect { fill: light-dark(#64748b1f, #94a3b826); }
+.gap text { fill: var(--ink); font-size: 11px; font-weight: 600; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; }
+.lanes .pbox, .lanes.fill .pbox { overflow-y: auto; }
+.lanes .when { position: sticky; top: 0; background: var(--panel); }
+.lane text { fill: var(--sub); font: 11px ui-monospace, Menlo, monospace; }
+.lane line { stroke: var(--dead); }
+.lane rect { fill: light-dark(#94a3b8, #64748b); }
+.lane.flipped text { fill: var(--ink); }
+.lane.flipped rect { fill: var(--s1); }
+.lane text.on { font-weight: 700; }
 .bar { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
 .bar .x, .wr .x { margin-left: auto; background: none; border: 0; color: var(--sub); font-size: 18px; cursor: pointer; }
 .wr .x { margin-left: 0; }
@@ -227,6 +239,8 @@ header .btn[aria-pressed="true"] { border-color: #93c5fd; }
 .picker .chips { max-height: 200px; overflow-y: auto; margin-top: 4px; }
 .picker label { display: block; }
 .picker input[type=search] { width: 60%; text-align: left; }
+.picker .over { margin: 6px 0; padding: 4px 8px; background: var(--errbg); border: 1px solid var(--errbd); color: var(--errtx); border-radius: 6px; font-weight: 600; }
+.picker .over button { font: 12px ui-monospace, Menlo, monospace; }
 .refused { margin-top: 6px; color: var(--errtx); font: 11.5px ui-monospace, Menlo, monospace; }
 
 .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
@@ -333,10 +347,21 @@ aside.lessons .hint { background: var(--chip); border-radius: 6px; padding: 6px 
 .rungs .hit { fill: transparent; stroke: none; }
 .rungs .forcehit { cursor: pointer; }
 .rungs [role="button"]:focus-visible { outline: 2px solid light-dark(#2563eb, #60a5fa); outline-offset: -1px; }
+/* an outline is painted over what comes after it, the F badge too: this ring is the box's own line, which the badge covers */
+.rungs .forcehit:focus-visible { outline: none; stroke: light-dark(#2563eb, #60a5fa); stroke-width: 2; }
 .rungs .sym.forced { stroke: light-dark(#c2410c, #fb923c); stroke-width: 4.5; stroke-dasharray: 4 2; }
 .rungs .fmark { cursor: pointer; }
-.rungs .fmark text { fill: light-dark(#c2410c, #fb923c); font: bold 13px sans-serif; }
-.rungs .fbox { fill: none; stroke: light-dark(#c2410c, #fb923c); stroke-width: 1.5; pointer-events: all; }
+.rungs .fmark text { fill: light-dark(#fff, #1c0a02); font: bold 13px sans-serif; }
+.rungs .fbox { fill: light-dark(#c2410c, #fb923c); stroke: var(--panel); stroke-width: 1.5; }
+/* what a write switched (red) and what changed because of it (yellow), for some seconds; the word is there for who does not see the colour */
+.node { outline: 3px solid transparent; outline-offset: 2px; }
+.node.switched, .node.changed { outline-color: var(--hit); }
+.switched { --hit: light-dark(#dc2626, #f87171); --hitink: light-dark(#fff, #1c0606); }
+.changed { --hit: light-dark(#eab308, #facc15); --hitink: #1c1503; }
+@media (prefers-reduced-motion: no-preference) { .node:not(.switched, .changed) { transition: outline-color 1.5s ease-out; } }
+.hitword { position: absolute; top: -13px; left: 6px; background: var(--hit); color: var(--hitink); border-radius: 99px; padding: 0 7px; font-size: 10.5px; line-height: 16px; font-weight: 700; white-space: nowrap; z-index: 1; }
+.ripple { display: flex; flex-direction: row; gap: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.ripple span { background: var(--hit); color: var(--hitink); border-radius: 99px; padding: 2px 10px; }
 .node .fault { position: absolute; top: -9px; right: 4px; background: var(--errbg); border: 1px solid var(--errbd); color: var(--errtx); border-radius: 99px; padding: 0 7px; font-size: 10.5px; font-weight: 600; white-space: nowrap; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 aside.insp > input.in { text-align: left; width: 100%; box-sizing: border-box; margin-bottom: 6px; }

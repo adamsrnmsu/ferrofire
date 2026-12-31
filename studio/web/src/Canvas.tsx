@@ -6,6 +6,7 @@ import {
   ConnectionMode,
   Controls,
   MiniMap,
+  Panel,
   ReactFlow,
   ReactFlowProvider,
   useNodesInitialized,
@@ -21,9 +22,12 @@ import { BlockNode } from "./BlockNode";
 import { addOp, canConnect, connectOp, groupColor, moveOp, portName, removeOps, size, toFlow, type BlockNode as BlockNodeT } from "./graph";
 import type { Op } from "./api";
 import { DRAG_TYPE } from "./Palette";
-import { say, useStore, type Open } from "./store";
+import { rippleOf, say, useStore, type Open } from "./store";
 
+const changedBy = (n: number) => (n === 0 ? "nothing else changed" : `changed because of it: ${n} block${n === 1 ? "" : "s"}`);
 const nodeTypes = { block: BlockNode };
+/** The colours of a block on the map, as on the canvas. */
+const HIT = { switched: "light-dark(#dc2626, #f87171)", changed: "light-dark(#eab308, #facc15)", none: "var(--wire)" };
 const DELETE = ["Backspace", "Delete"];
 const MULTI = ["Shift", "Meta", "Control"];
 
@@ -62,6 +66,14 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
   useEffect(() => {
     if (measured) void rf.fitView({ ...FIT, minZoom: READABLE });
   }, [measured, rf]);
+  // the plots of a run take a part of the canvas: fit to what is left, unless the user has moved the view
+  const moved = useRef(false);
+  const live = state.run !== undefined;
+  useEffect(() => {
+    if (!live || moved.current) return;
+    const h = setTimeout(() => void rf.fitView({ ...FIT, minZoom: READABLE }), 50);
+    return () => clearTimeout(h);
+  }, [live, rf]);
   const sel = useRef(selected);
   sel.current = selected;
   // the diagram (or its issues) is the truth; selection alone must not reset a drag in progress
@@ -232,7 +244,10 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
       }}
       onMouseMove={(e) => (pointer.current = { x: e.clientX, y: e.clientY })}
       onMouseLeave={() => (pointer.current = undefined)}
-      onMoveStart={() => setMenu(undefined)}
+      onMoveStart={(e) => {
+        if (e) moved.current = true; // without an event it is a fit
+        setMenu(undefined);
+      }}
       onNodesChange={onNodesChange}
       onEdgesChange={onEdgesChange}
       onSelectionChange={onSelectionChange}
@@ -264,8 +279,14 @@ function Flow({ open, selected, onSelect, onDragFrom, onPick, onEditParameters, 
       proOptions={{ hideAttribution: true }}
     >
       <Background color="var(--dot)" gap={20} size={1} />
-      <Controls showInteractive={false} fitViewOptions={FIT} />
-      {nodes.length >= MAP_FROM && <MiniMap style={{ width: 150, height: 110 }} pannable zoomable nodeColor="var(--wire)" />}
+      <Controls showInteractive={false} fitViewOptions={FIT} onZoomIn={() => (moved.current = true)} onZoomOut={() => (moved.current = true)} />
+      {nodes.length >= MAP_FROM && <MiniMap style={{ width: 150, height: 110 }} pannable zoomable nodeColor={(n) => HIT[rippleOf(state, n.id) ?? "none"]} />}
+      {state.run?.ripple && (
+        <Panel position="top-center" className="ripple" role="status">
+          <span className="switched">switched: {state.run.ripple.tags.slice(0, 3).join(", ")}{state.run.ripple.tags.length > 3 && ` and ${state.run.ripple.tags.length - 3} more`}</span>
+          <span className="changed">{changedBy(state.run.ripple.effect.length)}</span>
+        </Panel>
+      )}
       {boxes.length > 0 && (
         <ViewportPortal>
           {boxes.map((b) => (

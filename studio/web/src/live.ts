@@ -1,6 +1,7 @@
 // The pure parts of the live run view, and the three calls the view makes.
 import { useEffect, useState } from "react";
-import { api, ApiError, type HwCheck, type Issue, type RunEvent, type TagInfo } from "./api";
+import { api, ApiError, type Diagram, type HwCheck, type Issue, type RunEvent, type RunHistory, type TagInfo } from "./api";
+import type { Line } from "./PlotChart";
 
 export type Control =
   | { tag: string; kind: "switch" }
@@ -53,6 +54,35 @@ export function push(h: Sample[], e: RunEvent): Sample[] {
   if (last && e.t === last.t) return h;
   const base = last && e.t < last.t ? [] : h;
   return window([...base, { t: e.t, v: e.values }], e.t);
+}
+
+/** The server's record of the run, then what this page has seen after it: a page that opens on a run in progress goes on with its plot. */
+export function resume(h: RunHistory, seen: Sample[]): Sample[] {
+  const end = h.t[h.t.length - 1];
+  if (end === undefined) return seen;
+  const old = h.t.map((t, i) => ({ t, v: Object.fromEntries(h.tags.map((tag, k) => [tag, h.rows[i]![k] ?? NaN])) }));
+  return [...old, ...seen.filter((s) => s.t > end)];
+}
+
+/** The state of a switch in words: a `.closed` or `.close` tag is a breaker, which is closed or open. */
+export const switchWord = (tag: string, on: boolean): string => (/\.closed?$/.test(tag) ? (on ? "closed" : "open") : on ? "on" : "off");
+
+/** The mode of a sensor that is off or taken out: what its input reads then is no reading. */
+const NO_READING = "no_reading";
+/** The fault tag of the sensor whose reading an output block publishes as `tag`. */
+export function sensorFault(d: Pick<Diagram, "blocks" | "wires">, tag: string): string | undefined {
+  const o = d.blocks.find((b) => b.type === "output" && b.params?.tag === tag);
+  const from = o && d.wires.find((w) => w.to === `${o.id}.in`)?.from;
+  const id = from?.endsWith(".out") ? from.slice(0, -4) : undefined;
+  return d.blocks.some((b) => b.id === id && b.type === "sensor") ? `${id}.fault` : undefined;
+}
+/** The plot line of `tag`, with a gap while its sensor gives no reading. `series` gives the samples of another tag, if there are any. */
+export function readings(d: Pick<Diagram, "blocks" | "wires">, tags: TagInfo[], tag: string, y: number[], series: (tag: string) => number[] | undefined): Line {
+  const f = sensorFault(d, tag);
+  const info = tags.find((t) => t.tag === f);
+  const mode = f && series(f);
+  if (!info || !mode) return { name: tag, y };
+  return { name: tag, y: y.map((v, i) => (modeName(info, mode[i]!) === NO_READING ? NaN : v)), gap: "no reading" };
 }
 
 const inflight = new Map<string, Promise<{ tags: TagInfo[] }>>();

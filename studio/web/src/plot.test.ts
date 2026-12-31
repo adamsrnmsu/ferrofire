@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MARGIN, path, scale } from "./plot";
+import { gaps, MARGIN, path, scale, spans } from "./plot";
 
 describe("scale", () => {
   it("scale pads the range", () => {
@@ -57,5 +57,23 @@ describe("path", () => {
   it("an empty or all-gap series is an empty path", () => {
     expect(path([], [], id, id)).toBe("");
     expect(path([0, 1], [NaN, NaN], id, id)).toBe("");
+  });
+});
+
+describe("spans", () => {
+  it("gives the time a switch was on, and counts its flips", () => {
+    expect(spans([0, 1, 2, 3, 4], [1, 1, 0, 0, 1])).toEqual({ on: [[0, 2], [4, 4]], flips: 2 });
+    expect(spans([0, 1], [0, 0])).toEqual({ on: [], flips: 0 });
+  });
+  it("a hole in the data ends a stretch and is no flip", () => {
+    expect(spans([0, 1, 2, 3], [1, NaN, 1, 1])).toEqual({ on: [[0, 1], [2, 3]], flips: 0 });
+  });
+});
+
+describe("gaps", () => {
+  it("runs from the last value to the next one", () => {
+    expect(gaps([0, 1, 2, 3, 4, 5], [1, NaN, NaN, 4, NaN, 6])).toEqual([[0, 3], [3, 5]]);
+    expect(gaps([0, 1, 2], [NaN, 1, NaN])).toEqual([[0, 1], [1, 2]]);
+    expect(gaps([0, 1], [1, 2])).toEqual([]);
   });
 });

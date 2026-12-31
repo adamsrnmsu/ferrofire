@@ -1,7 +1,7 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useReducer, useRef, type Dispatch, type ReactNode } from "react";
-import { api, ApiError, type ArrangeReq, type BlockType, type Diagram, type Issue, type Kind, type Moved, type Op, type Ports, type Program, type RunEvent, type Summary, type WsEvent } from "./api";
+import { api, ApiError, type ArrangeReq, type BlockType, type Diagram, type Issue, type Kind, type Moved, type Op, type Ports, type Program, type RunEvent, type RunHistory, type Summary, type WsEvent } from "./api";
 import { connect } from "./events";
-import { push, type Sample } from "./live";
+import { push, resume, type Sample } from "./live";
 import { undoOps } from "./graph";
 import { emitRange } from "./rangeStore";
 import { lessonDiagram, pushUndo } from "./lessons";
@@ -35,6 +35,8 @@ export type Action =
   | { type: "loaded"; registry?: BlockType[]; diagrams?: Summary[]; open?: Open | null }
   | { type: "event"; event: WsEvent }
   | { type: "run"; run: RunEvent | undefined }
+  /** what the server kept of the live run of `name` */
+  | { type: "history"; name: string; history: RunHistory }
   | { type: "plotTags"; tags: string[] | undefined }
   /** close the plots of a run that ended; the picked tags stay */
   | { type: "plotClear" }
@@ -135,6 +137,8 @@ function apply(s: State, a: Action): State {
       const base = a.run && s.plot.name !== a.run.name ? { name: a.run.name, hist: [] } : s.plot;
       return { ...s, run: a.run, plot: a.run ? { ...base, hist: push(base.hist, a.run) } : s.plot };
     }
+    case "history":
+      return s.run?.name === a.name && s.plot.name === a.name ? { ...s, plot: { ...s.plot, hist: resume(a.history, s.plot.hist) } } : s;
     case "plotTags":
       return { ...s, plot: { ...s.plot, picked: a.tags } };
     case "plotClear":
@@ -156,6 +160,10 @@ function apply(s: State, a: Action): State {
       return { ...s, theme: a.theme };
   }
 }
+
+/** What the last write did to a block of the canvas: it was switched, or it changed because of that. */
+export const rippleOf = (s: State, id: string): "switched" | "changed" | undefined =>
+  s.run?.ripple?.cause.includes(id) ? "switched" : s.run?.ripple?.effect.includes(id) ? "changed" : undefined;
 
 const isLesson = (name: string) => name.startsWith(lessonDiagram(""));
 
@@ -235,7 +243,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (mine !== seq.current) return;
       if (running.includes(name)) {
         const run = await api<RunEvent>("GET", `/api/diagrams/${enc(name)}/run`);
-        if (mine === seq.current) dispatch({ type: "run", run });
+        if (mine !== seq.current) return;
+        dispatch({ type: "run", run });
+        const history = await api<RunHistory>("GET", `/api/diagrams/${enc(name)}/run/history`);
+        if (mine === seq.current) dispatch({ type: "history", name, history });
       } else if (latest.current.run?.name === name) dispatch({ type: "run", run: undefined });
     } catch {
       // not running any more, or the server is away; the next event or reload says

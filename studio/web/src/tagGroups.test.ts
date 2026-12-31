@@ -23,6 +23,10 @@ describe("tagGroups", () => {
       { label: "other", tags: ["9x.y"] },
     ]);
   });
+  it("puts the on/off tags first, in a group of their own", () => {
+    const g = tagGroups([tg("br1.p"), { ...tg("br1.closed"), kind: "binary" }], blocks, reg);
+    expect(g).toEqual([{ label: "on/off", tags: ["br1.closed"] }, { label: "breaker", tags: ["br1.p", "br1.closed"] }]);
+  });
   it("gives no family group for a family with one type", () => {
     expect(tagGroups([tg("t1.level")], blocks, reg).map((x) => x.label)).toEqual(["tank"]);
   });

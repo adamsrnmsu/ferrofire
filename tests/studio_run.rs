@@ -817,3 +817,61 @@ fn a_refused_apply_leaves_the_old_logic_running() {
     assert_eq!((now.rev, now.ladder["plc1.motor"]), (1, 1.0));
     r.stop("t", "stopped").unwrap();
 }
+
+/// Wait until `f` holds for the latest event of run `name`.
+fn until(r: &Runs, name: &str, f: impl Fn(&RunEvent) -> bool) -> RunEvent {
+    let t0 = Instant::now();
+    loop {
+        let e = r.status(name).expect("running");
+        if f(&e) {
+            return e;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10), "never: {e:?}");
+        nap(0.05);
+    }
+}
+
+#[test]
+fn a_write_tells_what_was_switched_and_what_it_reached() {
+    let (d, m) = ieee9();
+    let (r, _rx) = runs();
+    r.start("g", &d, 1, &m, pub100(), false, || true).unwrap();
+    let quiet = until(&r, "g", |e| e.t > 0.2);
+    assert_eq!(quiet.ripple, None);
+    assert!(!serde_json::to_string(&quiet).unwrap().contains("ripple"));
+    // the value it has already: nothing was switched
+    let w = |on: bool| [("branch-1_3-6.active".to_string(), json!(on))];
+    r.write("g", &w(true)).unwrap();
+    let t = r.status("g").unwrap().t;
+    assert_eq!(until(&r, "g", |e| e.t > t + 0.3).ripple, None);
+    r.write("g", &w(false)).unwrap();
+    let e = until(&r, "g", |e| {
+        e.ripple.as_ref().is_some_and(|x| !x.effect.is_empty())
+    });
+    let x = e.ripple.unwrap();
+    assert_eq!(x.tags, ["branch-1_3-6.active"]);
+    assert_eq!(x.cause.len(), 1, "{:?}", x.cause);
+    let id = x.cause.first().unwrap();
+    let ty = &d.blocks.iter().find(|b| b.id == *id).unwrap().ty;
+    assert!(matches!(ty.as_str(), "line" | "transformer"), "{ty}");
+    assert!(x.effect.len() > 3 && !x.effect.contains(id), "{x:?}");
+    r.stop("g", "stopped").unwrap();
+}
+
+#[test]
+fn a_run_keeps_its_recent_values() {
+    let (r, _rx) = runs();
+    assert_eq!(r.history("a").unwrap_err(), RunError::NotRunning);
+    r.start("a", &dg(INV), 1, &dot(), pub100(), false, || true)
+        .unwrap();
+    until(&r, "a", |e| e.t > 0.4);
+    r.write("a", &[("i".to_string(), json!(4))]).unwrap();
+    let e = until(&r, "a", |e| e.values["o"] == 4.0);
+    let h = r.history("a").unwrap();
+    assert_eq!(h.tags, ["i", "o"]);
+    assert!(h.t.len() >= 5 && h.t.len() == h.rows.len(), "{h:?}");
+    assert!(*h.t.back().unwrap() >= e.t);
+    assert_eq!(h.rows.front(), Some(&vec![1.0, 1.0]));
+    assert_eq!(h.rows.back(), Some(&vec![4.0, 4.0]));
+    r.stop("a", "stopped").unwrap();
+}

@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import type { TagInfo } from "./api";
-import { sig } from "./live";
-import { MARGIN, path, scale } from "./plot";
+import { sig, switchWord } from "./live";
+import { gaps, MARGIN, path, scale, spans } from "./plot";
 import { NORMALIZE, NORMALIZE_LABEL, type Normalize } from "./normalize";
 import type { TagGroup } from "./tagGroups";
 
-export interface Line { name: string; y: number[] }
+/** `gap` says what a stretch without values means, for a line where that is not just the edge of the data. */
+export interface Line { name: string; y: number[]; gap?: string }
 /** One colour per series, from the theme variables --s0 .. --s5. */
 export const seriesColor = (i: number) => `var(--s${i % 6})`;
 
-/** A responsive SVG line plot of `lines` against `t`. `range` fixes the time axis. With `fill`, the plot is as tall as its box
- * (never under `height`), for the expanded drawer and the plot window. */
-export function Plot({ title, unit = "", t, lines, range, height = 190, fill = false, xLabel = "time (s)" }: { title: string; unit?: string; xLabel?: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean }) {
+/** The size of the box a plot draws in, kept up to date. */
+function useBox() {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 480, h: 0 });
   useEffect(() => {
@@ -23,6 +23,13 @@ export function Plot({ title, unit = "", t, lines, range, height = 190, fill = f
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  return [ref, size] as const;
+}
+
+/** A responsive SVG line plot of `lines` against `t`. `range` fixes the time axis. With `fill`, the plot is as tall as its box
+ * (never under `height`), for the expanded drawer and the plot window. */
+export function Plot({ title, unit = "", t, lines, range, height = 190, fill = false, xLabel = "time (s)" }: { title: string; unit?: string; xLabel?: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean }) {
+  const [ref, size] = useBox();
   const w = size.w;
   const h = fill ? Math.max(height, size.h) : height;
   const s = scale(t, lines.map((l) => l.y), w, h, range);
@@ -56,7 +63,83 @@ export function Plot({ title, unit = "", t, lines, range, height = 190, fill = f
         {lines.map((l, i) => (
           <path key={l.name} d={path(t, l.y, s.x, s.y)} fill="none" stroke={seriesColor(i)} strokeWidth={2} />
         ))}
+        {lines.flatMap((l, i) =>
+          l.gap === undefined
+            ? []
+            : gaps(t, l.y).map(([a, b]) => (
+                <g key={`${l.name} ${a}`} className="gap">
+                  <rect x={s.x(a)} y={MARGIN.t} width={Math.max(1, s.x(b) - s.x(a))} height={h - MARGIN.t - MARGIN.b} />
+                  <text x={Math.min(Math.max((s.x(a) + s.x(b)) / 2, MARGIN.l + 60), w - MARGIN.r - 60)} y={MARGIN.t + 14 + i * 13} textAnchor="middle">
+                    {l.name}: {l.gap}
+                  </text>
+                </g>
+              )),
+        )}
       </svg>
+      </div>
+    </div>
+  );
+}
+
+const LANE = 17;
+/** On/off tags as lanes, one under the other: a band while on, a thin line while off, the state now in words. Tags that flipped
+ * come first, so a breaker that opened is not lost between the ones that did nothing. */
+export function Lanes({ title, t, lines, range, height = 190, fill = false }: { title: string; t: number[]; lines: Line[]; range?: [number, number]; height?: number; fill?: boolean }) {
+  const [ref, { w }] = useBox();
+  const s = scale(t, [], w, 0, range);
+  // the names take what the longest needs, up to 40 % of the width
+  const name = Math.min(w * 0.4, 12 + 6.7 * Math.max(...lines.map((l) => l.name.length)));
+  const x = (v: number) => name + ((s.x(v) - MARGIN.l) / (w - MARGIN.l - MARGIN.r)) * (w - name - 58);
+  const lanes = lines.map((l) => ({ ...l, ...spans(t, l.y), now: l.y.filter(Number.isFinite).pop() }));
+  const flipped = lanes.filter((l) => l.flips);
+  const still = lanes.filter((l) => !l.flips);
+  const row = (l: (typeof lanes)[number], i: number) => {
+    const y = i * LANE;
+    const on = l.now !== undefined && l.now >= 0.5;
+    const fits = Math.max(4, Math.floor((name - 12) / 6.7));
+    return (
+      <g key={l.name} className={l.flips ? "lane flipped" : "lane"} data-tag={l.name}>
+        <text x={name - 8} y={y + 12.5} textAnchor="end">
+          <title>{l.name}</title>
+          {l.name.length > fits ? `…${l.name.slice(1 - fits)}` : l.name}
+        </text>
+        <line x1={x(s.span[0])} x2={x(s.span[1])} y1={y + 13} y2={y + 13} />
+        {l.on.map(([a, b]) => {
+          const [xa, xb] = [Math.max(name, x(a)), x(b)];
+          return xb < name ? null : <rect key={a} x={xa} y={y + 3} width={Math.max(1.5, xb - xa)} height={10} />;
+        })}
+        {l.now !== undefined && (
+          <text x={w - 52} y={y + 12.5} className={on ? "on" : ""}>
+            {switchWord(l.name, on)}
+          </text>
+        )}
+      </g>
+    );
+  };
+  const part = (label: string, rows: typeof lanes) =>
+    rows.length > 0 && (
+      <>
+        <div className="sub">{label}</div>
+        <svg width={w} height={rows.length * LANE} role="img" aria-label={`${title}: ${label}`}>
+          {rows.map(row)}
+        </svg>
+      </>
+    );
+  return (
+    <div className={fill ? "plot lanes fill" : "plot lanes"}>
+      <div className="pt">
+        {title} <span className="sub">vs time (s)</span>
+      </div>
+      <div className="pbox" ref={ref} style={fill ? undefined : { maxHeight: height + 16 }}>
+        <svg className="when" width={w} height={16} aria-hidden="true">
+          {s.ticks.t.map((v) => (
+            <text key={v} x={x(v)} y={11} textAnchor="middle" className="axis">
+              {v}
+            </text>
+          ))}
+        </svg>
+        {part(`${flipped.length} flipped in this plot`, flipped)}
+        {part(`${still.length} did not change`, still)}
       </div>
     </div>
   );
@@ -81,14 +164,46 @@ export function NormalizeSelect({ value, onChange }: { value: Normalize; onChang
 /** The first two analog tags, which is what a plot shows until the person picks. */
 export const defaultTags = (tags: TagInfo[]): string[] => tags.filter((t) => t.kind === "analog").slice(0, 2).map((t) => t.tag);
 
-/** True when every space-separated word of `query` occurs in `tag`, ignoring case. Plain text, never a regex. */
-export function matches(tag: string, query: string): boolean {
-  const t = tag.toLowerCase();
-  return query.toLowerCase().split(/\s+/).every((w) => t.includes(w));
+/** Whether a tag fits every space-separated word of `query`, ignoring case: a word with `*` (any text) or `?` (one character)
+ * fits the whole tag, as in `*.active`; a plain word need only occur in it. */
+export function tagFilter(query: string): (tag: string) => boolean {
+  const words = query.toLowerCase().split(/\s+/);
+  const plain = words.filter((w) => !/[*?]/.test(w));
+  const wild = words
+    .filter((w) => /[*?]/.test(w))
+    .map((w) => new RegExp(`^${w.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*+/g, ".*").replace(/\?/g, ".")}$`));
+  return (tag) => {
+    const t = tag.toLowerCase();
+    return plain.every((w) => t.includes(w)) && wild.every((r) => r.test(t));
+  };
+}
+export const matches = (tag: string, query: string): boolean => tagFilter(query)(tag);
+
+/** What Select shown puts in one plot at most, so it stays readable: number tags share one chart, on/off tags get a lane each. */
+export const MAX_SELECT_SHOWN = 24;
+export const MAX_LANES = 200;
+const isBinary = (t: TagInfo) => t.kind === "binary";
+const KINDS = [
+  { word: "number", cap: MAX_SELECT_SHOWN, of: (t: TagInfo) => !isBinary(t) },
+  { word: "on/off", cap: MAX_LANES, of: isBinary },
+];
+
+/** The filter that keeps the last part of a tag name, for the biggest set of `tags` that fits in a plot; on/off tags first. */
+export function narrower(tags: TagInfo[]): string | undefined {
+  const by = new Map<string, TagInfo[]>();
+  for (const t of tags) {
+    const dot = t.tag.lastIndexOf(".");
+    if (dot <= 0) continue;
+    const pattern = `*${t.tag.slice(dot)}`;
+    const same = by.get(pattern);
+    if (same) same.push(t);
+    else by.set(pattern, [t]);
+  }
+  const fit = [...by].filter(([, ts]) => ts.length < tags.length && KINDS.every((k) => ts.filter(k.of).length <= k.cap));
+  const rank = (ts: TagInfo[]) => ts.length + (ts.every(isBinary) ? tags.length : 0);
+  return fit.sort(([, a], [, b]) => rank(b) - rank(a))[0]?.[0];
 }
 
-/** Select shown checks at most this many tags, so one chart stays readable. */
-export const MAX_SELECT_SHOWN = 24;
 /** Rows drawn at once; a model of thousands of tags stays quick to type into. */
 export const MAX_ROWS = 200;
 
@@ -96,23 +211,21 @@ export const MAX_ROWS = 200;
 export function PlotTagPicker({ tags, picked, groups, onChange }: { tags: TagInfo[]; picked: string[]; groups?: TagGroup[]; onChange(next: string[]): void }) {
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState(false);
-  const [note, setNote] = useState("");
   const [chosen, setGroup] = useState("");
   const group = groups?.some((g) => g.label === chosen) ? chosen : ""; // a group that left groups[] means all tags
   const inGroup = new Set(groups?.find((g) => g.label === group)?.tags);
   const box = useRef<HTMLDetailsElement>(null);
-  const shown = tags.filter((t) => (!group || inGroup.has(t.tag)) && matches(t.tag, query) && (!only || picked.includes(t.tag)));
+  const fits = tagFilter(query);
+  const has = new Set(picked);
+  const shown = tags.filter((t) => (!group || inGroup.has(t.tag)) && fits(t.tag) && (!only || has.has(t.tag)));
   const rows = shown.slice(0, MAX_ROWS);
-  const selectShown = () => {
-    const add = shown.map((t) => t.tag).filter((x) => !picked.includes(x));
-    const room = Math.max(0, MAX_SELECT_SHOWN - picked.length);
-    onChange([...picked, ...add.slice(0, room)]);
-    setNote(add.length > room ? `Plotting is capped at ${MAX_SELECT_SHOWN} tags; ${add.length - room} shown tags were not added.` : "");
-  };
-  const clear = () => {
-    onChange([]);
-    setNote("");
-  };
+  const add = shown.filter((t) => !has.has(t.tag));
+  // a slice of the list would look like all of it, so too many tags are not plotted at all
+  const over = KINDS.flatMap((k) => {
+    const [n, have] = [add.filter(k.of).length, tags.filter((t) => k.of(t) && has.has(t.tag)).length];
+    return n > 0 && n + have > k.cap ? [`${n} ${k.word} tags shown${have ? ` and ${have} picked` : ""}, a plot holds ${k.cap}`] : [];
+  });
+  const hint = over.length > 0 ? narrower(shown) : undefined;
   return (
     <details
       className="picker"
@@ -127,9 +240,9 @@ export function PlotTagPicker({ tags, picked, groups, onChange }: { tags: TagInf
       }}
     >
       <summary>Tags ({picked.length})</summary>
-      <input type="search" className="in" aria-label="Filter plot tags" placeholder="Filter tags..." value={query} onChange={(e) => { setQuery(e.target.value); setNote(""); }} />{" "}
+      <input type="search" className="in" aria-label="Filter plot tags" placeholder="Filter, for example *.active" value={query} onChange={(e) => setQuery(e.target.value)} />{" "}
       {groups && groups.length > 0 && (
-        <select aria-label="Tag group" value={group} onChange={(e) => { setGroup(e.target.value); setNote(""); }}>
+        <select aria-label="Tag group" value={group} onChange={(e) => setGroup(e.target.value)}>
           <option value="">All tags</option>
           {groups.map((g) => <option key={g.label} value={g.label}>{g.label} ({g.tags.length})</option>)}
         </select>
@@ -138,19 +251,33 @@ export function PlotTagPicker({ tags, picked, groups, onChange }: { tags: TagInf
         {shown.length} of {tags.length}
       </span>
       <div className="wr">
-        <button type="button" onClick={selectShown}>Select shown</button>
-        <button type="button" onClick={clear}>Clear</button>
+        <button type="button" disabled={over.length > 0} onClick={() => onChange([...picked, ...add.map((t) => t.tag)])}>Select shown</button>
+        <button type="button" onClick={() => onChange([])}>Clear</button>
         <label>
-          <input type="checkbox" checked={only} onChange={(e) => { setOnly(e.target.checked); setNote(""); }} /> Picked only
+          <input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /> Picked only
         </label>
       </div>
-      {note && <div className="sub">{note}</div>}
+      {over.length > 0 && (
+        <div className="over" role="status">
+          {over.join("; ")}. Narrow the list
+          {hint ? (
+            <>
+              , for example{" "}
+              <button type="button" onClick={() => setQuery(hint)}>
+                {hint}
+              </button>
+            </>
+          ) : (
+            " with the filter."
+          )}
+        </div>
+      )}
       <div className="chips">
         {rows.map((t) => (
           <label key={t.tag} className="tag">
             <input
               type="checkbox"
-              checked={picked.includes(t.tag)}
+              checked={has.has(t.tag)}
               onChange={(e) => onChange(e.target.checked ? [...picked, t.tag] : picked.filter((x) => x !== t.tag))}
             />{" "}
             {t.tag}

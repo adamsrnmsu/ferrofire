@@ -5,6 +5,8 @@ export const MARGIN = { l: 50, r: 14, t: 8, b: 24 };
 export interface Scale {
   x(t: number): number;
   y(v: number): number;
+  /** the time range drawn */
+  span: [number, number];
   ticks: { t: number[]; y: number[] };
 }
 
@@ -37,6 +39,7 @@ export function scale(t: number[], ys: number[][], w: number, h: number, range?:
   return {
     x: (v) => MARGIN.l + ((v - t0) / (t1 - t0)) * wd,
     y: (v) => h - MARGIN.b - ((v - lo) / (hi - lo)) * ht,
+    span: [t0, t1],
     ticks: { t: ticksT, y: [0, 1, 2, 3, 4].map((i) => lo + ((hi - lo) * i) / 4) },
   };
 }
@@ -81,4 +84,36 @@ export function path(t: number[], y: number[], sx: (t: number) => number, sy: (v
   }
   flush();
   return out.join("");
+}
+
+/** The stretches of time in which `y` is 1, and how often it flipped. A sample that is not finite ends a stretch. */
+export function spans(t: number[], y: number[]): { on: [number, number][]; flips: number } {
+  const on: [number, number][] = [];
+  let flips = 0;
+  let from: number | undefined;
+  let last: boolean | undefined;
+  for (let i = 0; i < t.length; i++) {
+    const v = Number.isFinite(y[i]) ? y[i]! >= 0.5 : undefined;
+    if (v !== undefined && last !== undefined && v !== last) flips++;
+    if (v !== undefined) last = v;
+    if (v && from === undefined) from = t[i]!;
+    if (!v && from !== undefined) {
+      on.push([from, t[i]!]);
+      from = undefined;
+    }
+  }
+  if (from !== undefined) on.push([from, t[t.length - 1]!]);
+  return { on, flips };
+}
+
+/** The stretches of time in which `y` has no value, from the last good sample to the next one. */
+export function gaps(t: number[], y: number[]): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < t.length; i++) {
+    if (Number.isFinite(y[i])) continue;
+    const from = Math.max(0, i - 1);
+    while (i + 1 < t.length && !Number.isFinite(y[i + 1])) i++;
+    out.push([t[from]!, t[Math.min(t.length - 1, i + 1)]!]);
+  }
+  return out;
 }

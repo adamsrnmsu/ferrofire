@@ -19,6 +19,7 @@ const Probe = () => ((store = useStore()), store.state.open && store.state.plot.
 
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  sessionStorage.clear();
   h.api.mockReset();
   h.api.mockImplementation(async (m: string, p: string) => {
     if (p === "/api/blocks" || p === "/api/runs") return [];
@@ -74,4 +75,15 @@ it("after the run ends the plots stay as the last run until they are closed", as
   expect(host.textContent).toContain("Tags (1)");
   await act(async () => close()!.click());
   expect(host.querySelector(".drawer")).toBeNull();
+});
+
+it("the picked tags outlive a reload of the page", async () => {
+  await render();
+  expect(host.querySelector(".picker summary")!.textContent).toBe("Tags (1)"); // the default pick
+  await act(async () => store.dispatch({ type: "plotTags", tags: [] }));
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await render();
+  expect(store.state.plot.picked).toBeUndefined();
+  expect(host.querySelector(".picker summary")!.textContent).toBe("Tags (0)");
 });

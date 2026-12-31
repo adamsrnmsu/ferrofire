@@ -1254,23 +1254,30 @@ async fn tags_api_lists_fault_writable_with_modes() {
     let f = t.iter().find(|t| t["tag"] == "s.fault").expect("fault tag");
     assert_eq!(
         (f["writable"].clone(), f["min"].clone(), f["max"].clone()),
-        (json!(true), json!(0.0), json!(4.0))
+        (json!(true), json!(0.0), json!(5.0))
     );
     assert_eq!(
         f["modes"],
-        json!(["ok", "stuck", "fail_high", "fail_low", "drift"])
+        json!([
+            "ok",
+            "stuck",
+            "fail_high",
+            "fail_low",
+            "drift",
+            "no_reading"
+        ])
     );
     let o = t.iter().find(|t| t["tag"] == "o").unwrap();
     assert_eq!(o["writable"], false);
     // a run accepts a write of a mode index and refuses an out-of-range one
     let (s, v) = call(&app, "POST", "/api/diagrams/a/run", Some(json!({}))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    let w = json!({"writes": [{"tag": "s.fault", "value": 2}, {"tag": "s.fault", "value": 5}]});
+    let w = json!({"writes": [{"tag": "s.fault", "value": 2}, {"tag": "s.fault", "value": 6}]});
     let (s, v) = call(&app, "POST", "/api/diagrams/a/run/writes", Some(w)).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let r = v["refused"].as_array().unwrap();
     assert_eq!(r.len(), 1, "{v}");
-    assert!(r[0]["reason"].as_str().unwrap().contains("above its max 4"));
+    assert!(r[0]["reason"].as_str().unwrap().contains("above its max 5"));
     call(&app, "DELETE", "/api/diagrams/a/run", None).await;
 }
 
@@ -1292,6 +1299,7 @@ async fn run_routes_round_trip() {
     let mut stream = resp.into_body().into_data_stream();
     for (m, u) in [
         ("GET", "/api/diagrams/a/run"),
+        ("GET", "/api/diagrams/a/run/history"),
         ("DELETE", "/api/diagrams/a/run"),
     ] {
         let (s, v) = call(&app, m, u, None).await;
@@ -1356,6 +1364,15 @@ async fn run_routes_round_trip() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["values"]["o"], 6.0);
     assert_eq!(v["ports"]["i.out"], 6.0);
+    // what the write switched, and the run so far
+    assert_eq!(v["ripple"]["tags"], json!(["i"]));
+    assert_eq!(v["ripple"]["cause"], json!(["i"]));
+    let (s, h) = call(&app, "GET", "/api/diagrams/a/run/history", None).await;
+    assert_eq!(s, StatusCode::OK, "{h}");
+    let o = (h["tags"].as_array().unwrap().iter()).position(|t| t == "o");
+    let (t, rows) = (h["t"].as_array().unwrap(), h["rows"].as_array().unwrap());
+    assert_eq!(t.len(), rows.len());
+    assert_eq!(rows.last().unwrap()[o.unwrap()], 6.0);
     let (s, v) = call(&app, "DELETE", "/api/diagrams/a/run", None).await;
     assert_eq!((s, v), (StatusCode::OK, json!({})));
     let mut last = None;

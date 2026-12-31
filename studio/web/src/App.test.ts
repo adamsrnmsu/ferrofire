@@ -175,6 +175,7 @@ describe("App", () => {
     h.api.mockImplementation(async (m: string, p: string, b?: unknown) => {
       if (p === "/api/runs") return ["a"];
       if (p === "/api/diagrams/a/run") return run;
+      if (p === "/api/diagrams/a/run/history") return { tags: [], t: [], rows: [] };
       if (p.endsWith("/tags")) return { tags: [] };
       if (p.endsWith("/run/writes")) return { refused: [{ tag: "p.force.x", reason: "not writable" }] };
       if (p === "/api/lessons") return [];

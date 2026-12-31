@@ -163,6 +163,11 @@ test("force an input mid-run: F shows and the coil lights; clear it", async ({ p
   await start.focus();
   await page.keyboard.press("Enter");
   await expect(svg.locator("g.fmark")).toHaveCount(1);
+  // the box is selected: its ring is drawn under the F badge, which is filled
+  const css = (sel: string, prop: string) => svg.locator(sel).first().evaluate((e, p) => getComputedStyle(e).getPropertyValue(p), prop);
+  expect(await css(".forcehit:focus-visible", "outline-style")).toBe("none");
+  expect(await css(".forcehit:focus-visible", "stroke")).not.toBe("none");
+  expect(await css(".fbox", "fill")).not.toBe("none");
   await page.keyboard.press("Tab");
   await expect(svg.getByRole("button", { name: "Release force on start" })).toBeFocused();
   expect((await new AxeBuilder({ page }).include("dialog").analyze()).violations).toEqual([]);

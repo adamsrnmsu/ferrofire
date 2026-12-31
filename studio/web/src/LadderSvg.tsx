@@ -160,8 +160,8 @@ function ForceMark({ c, force, keeps }: { c: Cell; force: Force; keeps: boolean 
       {f?.on && (
         <g className="fmark" role="button" tabIndex={0} aria-label={`Release force on ${tag}`} onClick={(e) => (e.stopPropagation(), force.onClear(tag))} onKeyDown={press((el) => ((el.previousElementSibling as SVGElement).focus(), force.onClear(tag)))}>
           <title>{keeps ? "Release the force. A set or reset bit, or a bit that no rung writes, keeps this value." : "Release the force"}</title>
-          <rect x={c.x + c.w / 2 + 10} y={cy - 24} width={14} height={16} rx={2} className="fbox" />
-          <text x={c.x + c.w / 2 + 17} y={cy - 12} textAnchor="middle">
+          <rect x={c.x + c.w / 2 + 10} y={cy - 26} width={16} height={18} rx={3} className="fbox" />
+          <text x={c.x + c.w / 2 + 18} y={cy - 12.5} textAnchor="middle">
             F
           </text>
         </g>

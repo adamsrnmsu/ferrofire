@@ -209,6 +209,13 @@ describe("lesson undo", () => {
       const s = [r(1), r(2)].reduce((acc, run) => reducer(acc, { type: "run", run }), st());
       expect(times(s)).toEqual([1, 2]);
     });
+    it("the server's record of the run goes before what the page saw, for this run only", () => {
+      const s = reducer(st(), { type: "run", run: r(9) });
+      const history = { tags: ["x"], t: [7, 8, 9], rows: [[7], [8], [9]] };
+      expect(times(reducer(s, { type: "history", name: "a", history }))).toEqual([7, 8, 9]);
+      expect(times(reducer(s, { type: "history", name: "z", history }))).toEqual([9]);
+      expect(times(reducer(reducer(s, { type: "run", run: undefined }), { type: "history", name: "a", history }))).toEqual([9]);
+    });
     it("a run that starts over starts the history over", () => {
       const s = [r(5), r(1)].reduce((acc, run) => reducer(acc, { type: "run", run }), st());
       expect(times(s)).toEqual([1]);

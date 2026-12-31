@@ -32,11 +32,17 @@ says which. `ieee9` and `lock-and-dam` are diagrams; `waterway` is run-only.
 
 Press **▶ Run live**. The model starts stepping in real time on the server. The right-hand panel turns into live controls, a switch or a
 number box for every writable tag, and plots fill in below. Closing the browser does not stop the run; **■ Stop** does. The plots of the
-last run stay below until you close them.
+last run stay below until you close them. A page that you reload, or open later, shows the last 2 minutes of the run from before.
 
-On a model with many tags, open **Tags** under a plot and type in the filter: `bus 7 v` finds `bus7.v_pu`. **Select shown** plots the matches (at most 24 per chart), **Clear** unchecks everything and **Picked only** lists just what you ticked.
+When something is switched, on this page or from outside, its block gets a red ring and the word "switched" for 8 seconds. Every
+block downstream that changed because of it gets a yellow ring and the word "changed", also on the small map of a large diagram. The bar over the canvas names
+what was switched. Try it on a grid: open a breaker, and see what goes dark.
 
-**Normalize**, next to **Tags**, puts the analog lines on one scale. **Percent of rating** shows each tag as a percent of the rating of its block (`mva_max`, or `mw_max` for a generator). A tag with no rating is not shown, and a note under the plot names it. **Change from start of plot** starts every line at 0. **Scale 0 to 1** stretches each line between its own lowest and highest value. **Absolute value** removes the sign, so a line flow that grows in either direction goes up. The binary plot does not change.
+On a model with many tags, open **Tags** under a plot and type in the filter: `bus 7 v` finds `bus7.v_pu`, and `*.active` finds every tag that ends in `.active` (`*` is any text, `?` is one character). **Select shown** plots the matches, **Clear** unchecks everything and **Picked only** lists just what you ticked. A plot holds 24 number tags and 200 on/off tags. With more than that shown, a note says so and offers a filter that fits.
+
+On/off tags, such as breakers, are drawn in lanes, one under the other. The ones that flipped are at the top. To find them, pick **flipped in this plot** or **on/off** in the group list next to the filter.
+
+**Normalize**, next to **Tags**, puts the analog lines on one scale. **Percent of rating** shows each tag as a percent of the rating of its block (`mva_max`, or `mw_max` for a generator). A tag with no rating is not shown, and a note under the plot names it. **Change from start of plot** starts every line at 0. **Scale 0 to 1** stretches each line between its own lowest and highest value. **Absolute value** removes the sign, so a line flow that grows in either direction goes up. The on/off lanes do not change.
 
 Double-click a block to go straight to its parameters: the inspector opens on that block with the first field ready to type in. A block with a long list (a sensor has 11) has a **Filter parameters** box above the table. While a model is running, parameters cannot be edited: stop the run first. Right-click a block for a menu of Edit parameters, Duplicate, Copy id and Delete (and Edit ladder on a `plc`).
 
@@ -114,12 +120,16 @@ machines, set **Listen**, **Address a FEP uses** and the two provider addresses.
 ## Field devices and faults
 
 The **industrial** palette group has a `sensor`, an `actuator` and a `belt`. Each publishes a writable fault tag
-`<id>.fault` whose value is the index of a named mode (`ok` is 0): a sensor can be `stuck`, `fail_high`, `fail_low` or
-`drift`, an actuator `stuck`, `fail_min` or `fail_max`, a belt `jam`, `slip` or `overload`. Write the tag from the live
+`<id>.fault` whose value is the index of a named mode (`ok` is 0): a sensor can be `stuck`, `fail_high`, `fail_low`,
+`drift` or `no_reading`, an actuator `stuck`, `fail_min` or `fail_max`, a belt `jam`, `slip` or `overload`. Write the tag from the live
 panel, a PLC or a probe to see how a controller copes. `docs/examples/industrial-line.yaml` is a setpoint, PID,
 actuator, belt and sensor loop with a photo-eye and item counters; try `--write belt1.fault=jam@40` to jam the belt. The
 belt carries items one at a time, and an item can leave up to one step late. `exit` and `blocked` last one step, so a
 `plc` that counts items must scan every step (`scan` 1), or count with `count_out`, which never misses one.
+
+To repair a sensor as in a plant, set `sens.fault` to `drift`, then `no_reading` (it is switched off or taken out), then `ok`.
+The plot shows the reading move away, a gap, and a good reading again. In the gap the controller sees the lowest value and
+pushes the belt to full speed: in a plant, you put the loop in manual first.
 
 ## Range
 

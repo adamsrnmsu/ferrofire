@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { pendingPrograms, say, useStore } from "./store";
-import { blockLabel, controls, faultBadge, sig, useTags, writeTags, type Control } from "./live";
+import { blockLabel, controls, faultBadge, readings, sig, switchWord, useTags, writeTags, type Control } from "./live";
 import { forcedTags } from "./ladder";
 import { Ladder } from "./LadderDialog";
 import { normalize, NORMALIZE_UNIT, ratingTag, type Normalize } from "./normalize";
-import { defaultTags, NormalizeSelect, Plot, PlotTagPicker } from "./PlotChart";
+import { spans } from "./plot";
+import { defaultTags, Lanes, NormalizeSelect, Plot, PlotTagPicker } from "./PlotChart";
 import { PlotWindow } from "./PlotWindow";
 import { tagGroups } from "./tagGroups";
 
@@ -47,9 +48,6 @@ function Num({ c, value, write }: { c: Extract<Control, { kind: "number" }>; val
     />
   );
 }
-
-/** The state of a switch in words: a `.closed` tag is a breaker, which is closed or open. */
-export const switchWord = (tag: string, on: boolean): string => (tag.endsWith(".closed") ? (on ? "closed" : "open") : on ? "on" : "off");
 
 /** How many forces are on and the button that clears them; nothing with none. Without a `log`, a refusal is a toast. */
 export function Forces({ log }: { log?(line: string): void }) {
@@ -166,6 +164,24 @@ export function LivePanel() {
   );
 }
 
+/** The picked tags of a diagram outlive a reload of the page, as the run does. */
+const picksKey = (name: string) => `ferrofire-plot:${name}`;
+export function savedPicks(name: string): string[] | undefined {
+  try {
+    const p: unknown = JSON.parse(sessionStorage.getItem(picksKey(name)) ?? "null");
+    return Array.isArray(p) ? p.filter((x) => typeof x === "string") : undefined;
+  } catch {
+    return undefined; // no storage, or not ours
+  }
+}
+function savePicks(name: string, tags: string[]) {
+  try {
+    sessionStorage.setItem(picksKey(name), JSON.stringify(tags));
+  } catch {
+    // no storage: the picks last as long as the page
+  }
+}
+
 /** The bottom drawer: rolling plots of the picked tags while a run goes, and the last run's until they are closed. */
 export function LivePlots() {
   const { state, dispatch } = useStore();
@@ -180,26 +196,36 @@ export function LivePlots() {
   const now = run?.t ?? end?.t ?? 0;
   const live = useMemo(() => tags.filter((x) => x.tag in values), [tags, values]); // eslint-disable-line react-hooks/exhaustive-deps
   const groups = useMemo(() => tagGroups(live, o.diagram.blocks, state.registry), [live, o.diagram.blocks, state.registry]);
-  const chosen = picked ?? defaultTags(live);
-  const range: [number, number] = [Math.max(0, now - 120), Math.max(0, now - 120) + 120];
   const t = hist.map((s) => s.t);
+  const series = (n: string) => hist.map((s) => s.v[n] ?? NaN);
+  // the breakers and switches that did something, for the tag list; once a second is enough
+  const flipped = useMemo(() => tags.filter((x) => x.kind === "binary" && spans(t, series(x.tag)).flips > 0).map((x) => x.tag), [tags, Math.floor(now)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const saved = useMemo(() => savedPicks(o.name), [o.name]);
+  useEffect(() => {
+    if (picked) savePicks(o.name, picked);
+  }, [o.name, picked]);
+  const chosen = picked ?? saved?.filter((n) => n in values) ?? defaultTags(live);
+  const range: [number, number] = [Math.max(0, now - 120), Math.max(0, now - 120) + 120];
   const [norm, setNorm] = useState<Normalize>("none");
-  const lines = (kind: "analog" | "binary") =>
-    chosen.filter((n) => (tags.find((x) => x.tag === n)?.kind ?? "analog") === kind).map((n) => ({ name: n, y: hist.map((s) => s.v[n] ?? NaN) }));
+  const kinds = useMemo(() => new Map(tags.map((x) => [x.tag, x.kind])), [tags]);
+  const of = (kind: "analog" | "binary") => chosen.filter((n) => (kinds.get(n) ?? "analog") === kind);
   const rating = (n: string) => {
     const r = ratingTag(n, (x) => x in values);
-    return r ? hist.map((s) => s.v[r] ?? NaN) : undefined;
+    return r ? series(r) : undefined;
   };
-  const analog = normalize(lines("analog"), norm, rating);
-  const plots = [
-    { kind: "analog", lines: analog.lines },
-    { kind: "binary", lines: lines("binary") },
-  ].filter((p) => p.lines.length);
+  const analog = normalize(of("analog").map((n) => readings(o.diagram, tags, n, series(n), series)), norm, rating);
+  const binary = of("binary").map((n) => ({ name: n, y: series(n) }));
+  const fill = view !== "drawer";
   const content = (
     <div className={view === "drawer" ? "plots" : "plots fill"}>
       <div className="bar">
         <b>{run ? "Live" : "Last run"}</b>
-        <PlotTagPicker tags={live} picked={chosen} groups={groups} onChange={(tags) => dispatch({ type: "plotTags", tags })} />
+        <PlotTagPicker
+          tags={live}
+          picked={chosen}
+          groups={flipped.length ? [{ label: "flipped in this plot", tags: flipped }, ...groups] : groups}
+          onChange={(tags) => dispatch({ type: "plotTags", tags })}
+        />
         <NormalizeSelect value={norm} onChange={setNorm} />
         {view !== "window" && (
           <>
@@ -218,18 +244,9 @@ export function LivePlots() {
         )}
       </div>
       <div className="plotrow">
-        {plots.length === 0 && <p className="sub">Pick a tag to plot.</p>}
-        {plots.map((p) => (
-          <Plot
-            key={p.kind}
-            title={p.kind === "analog" ? "Analog tags" : "Binary tags"}
-            unit={p.kind === "analog" ? NORMALIZE_UNIT[norm] : ""}
-            t={t}
-            lines={p.lines}
-            range={range}
-            fill={view !== "drawer"}
-          />
-        ))}
+        {analog.lines.length + binary.length === 0 && <p className="sub">Pick a tag to plot.</p>}
+        {analog.lines.length > 0 && <Plot title="Analog tags" unit={NORMALIZE_UNIT[norm]} t={t} lines={analog.lines} range={range} fill={fill} />}
+        {binary.length > 0 && <Lanes title="On/off tags" t={t} lines={binary} range={range} fill={fill} />}
       </div>
       {analog.skipped.length > 0 && <p className="sub">No rating, so not shown: {analog.skipped.join(", ")}</p>}
     </div>

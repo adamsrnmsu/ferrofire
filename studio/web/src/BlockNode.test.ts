@@ -8,19 +8,22 @@ import type { BlockNode as BlockNodeT } from "./graph";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-vi.mock("./store", () => ({ useStore: () => ({ state: { registry: [], run: undefined, open: undefined } }) }));
+const h = vi.hoisted(() => ({ run: undefined as unknown, measure: vi.fn() }));
+vi.mock("@xyflow/react", async (orig) => ({ ...(await orig<typeof import("@xyflow/react")>()), useUpdateNodeInternals: () => h.measure }));
+vi.mock("./store", async (orig) => ({ ...(await orig<typeof import("./store")>()), useStore: () => ({ state: { registry: [], run: h.run, open: undefined } }) }));
 
 let root: ReturnType<typeof createRoot> | undefined;
+let host: HTMLElement;
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
+  h.run = undefined;
 });
 
 // the node needs React Flow's provider, which only the canvas supplies, so a unit test supplies its own
-async function draw(type: string, open: (id: string) => void) {
-  const host = document.createElement("div");
-  root = createRoot(host);
-  const props = { id: "plc1", data: { type, ports: [], messages: [], badPorts: [] }, selected: false } as unknown as NodeProps<BlockNodeT>;
+async function draw(type: string, open: (id: string) => void, ports: unknown[] = []) {
+  if (!root) root = createRoot((host = document.createElement("div")));
+  const props = { id: "plc1", data: { type, ports, messages: [], badPorts: [] }, selected: false } as unknown as NodeProps<BlockNodeT>;
   await act(async () => root!.render(createElement(ReactFlowProvider, null, createElement(LadderContext.Provider, { value: open }, createElement(BlockNode, props)))));
   return host;
 }
@@ -38,4 +41,31 @@ describe("BlockNode ladder button", () => {
     const host = await draw("gain", vi.fn());
     expect(host.querySelector("button")).toBeNull();
   });
+});
+
+describe("what a write did, on the canvas", () => {
+  const after = async (cause: string[], effect: string[], type = "gain") => {
+    h.run = { values: {}, ports: {}, ripple: { tags: ["x.close"], cause, effect } };
+    const n = (await draw(type, vi.fn())).querySelector(".node")!;
+    return [n.classList.contains("switched"), n.classList.contains("changed"), n.querySelector(".hitword")?.textContent];
+  };
+  it("marks the switched block and a block that changed because of it, each with its word", async () => {
+    expect(await after(["plc1"], ["b"])).toEqual([true, false, "switched"]);
+    expect(await after(["a"], ["plc1"])).toEqual([false, true, "changed"]);
+    expect(await after(["a"], ["b"])).toEqual([false, false, undefined]);
+  });
+  it("has no mark without a write", async () => {
+    h.run = { values: {}, ports: {} };
+    expect((await draw("gain", vi.fn())).querySelector(".hitword")).toBeNull();
+  });
+});
+
+it("a block is measured again when it gains a port, and not when it is drawn first: on a large diagram that froze the page for seconds", async () => {
+  h.measure.mockClear();
+  const port = (name: string) => ({ name, dir: "In", kind: "Signal", optional: false });
+  await draw("sum", vi.fn(), [port("in1")]);
+  await draw("sum", vi.fn(), [port("in1")]);
+  expect(h.measure).not.toHaveBeenCalled();
+  await draw("sum", vi.fn(), [port("in1"), port("in2")]);
+  expect(h.measure).toHaveBeenCalledExactlyOnceWith("plc1");
 });

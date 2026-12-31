@@ -96,6 +96,7 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
             get(run_status).post(run_start).delete(run_stop),
         )
         .route("/api/diagrams/{name}/run/writes", post(run_writes))
+        .route("/api/diagrams/{name}/run/history", get(run_history))
         .route("/api/diagrams/{name}/run/apply", post(run_apply))
         .route("/api/diagrams/{name}/run/disarm", post(run_disarm))
         .route("/api/diagrams/{name}/analyze/power", post(analyze_power))
@@ -1149,6 +1150,10 @@ async fn hardware_check(State(st): State<AppState>, Path(name): Path<String>) ->
 async fn run_status(State(st): State<AppState>, Path(name): Path<String>) -> Res {
     let e: RunEvent = st.runs.status(&name).ok_or(RunError::NotRunning)?;
     ok(json!(e))
+}
+
+async fn run_history(State(st): State<AppState>, Path(name): Path<String>) -> Res {
+    ok(json!(st.runs.history(&name)?))
 }
 
 async fn run_list(State(st): State<AppState>) -> Res {

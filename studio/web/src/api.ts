@@ -110,8 +110,13 @@ export interface RunEvent {
   hardware: "off" | "armed" | "disarming" | "disarmed";
   /** per plc block: variables, timer/counter members and `P.pw.<path>` power (docs/ladder.md); absent without a plc */
   ladder?: Record<string, number>;
+  /** for some seconds after a write: the tags it changed, their blocks, and the blocks downstream that changed since */
+  ripple?: Ripple;
   stopped: string | null;
 }
+export interface Ripple { tags: string[]; cause: string[]; effect: string[] }
+/** The recent values of a run (`GET /api/diagrams/{name}/run/history`): one row per time, one value per tag. */
+export interface RunHistory { tags: string[]; t: number[]; rows: (number | null)[][] }
 /** One hardware block as the read-only check found it (`POST /api/diagrams/{name}/hardware/check`). */
 export interface HwDevice {
   block: string;
