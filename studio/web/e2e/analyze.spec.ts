@@ -384,6 +384,18 @@ test("the OPF answers first, colours the diagram, and a result marks its block",
   await expect(page.locator(".node.paint")).toHaveCount(0);
 });
 
+test("a result that colours only the lines still shows the buses, clear of the key", async ({ page }) => {
+  await analyze(page);
+  await page.getByRole("tab", { name: "N-1" }).click();
+  await page.getByRole("button", { name: "Run N-1" }).click();
+  await expect(page.getByLabel("Colours of the result")).toContainText("Fullest line when this part goes out");
+  const clear = async (id: string) => {
+    const [n, k] = [(await node(page, id).boundingBox())!, (await page.getByLabel("Colours of the result").boundingBox())!];
+    return n.y > k.y + k.height;
+  };
+  for (const id of ["bus_5", "bus_6", "bus_3"]) await expect.poll(() => clear(id)).toBe(true);
+});
+
 test("Safety needs no run: it compares two rules and finds the time to act", async ({ page }) => {
   await openEditor(page);
   await pick(page, "tank-start-stop");

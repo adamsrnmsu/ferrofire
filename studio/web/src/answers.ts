@@ -125,7 +125,7 @@ function binds(o: OpfResult): string {
   const by = new Map<string, string[]>();
   for (const b of o.binding) by.set(AT[b.limit], [...new Set([...(by.get(AT[b.limit]) ?? []), b.name])]);
   if (by.size === 0) return `No limit is in the way: every line${isAc(o) ? ", voltage" : ""} and generator has room.`;
-  return `Without these limits it could be cheaper: ${[...by].map(([w, at]) => `${names(at)} ${at.length === 1 ? "is" : "are"} ${w}`).join("; ")}.`;
+  return `Without these limits it could be cheaper: ${[...by].map(([w, at]) => at.length === 1 ? `${at[0]} is ${w}` : `${names(at)} are ${w.replace(/\bits\b/, "their")}`).join("; ")}.`;
 }
 function prices(o: OpfResult): string[] {
   const [lo, hi] = [top(o.buses, (b) => -b.lmp), top(o.buses, (b) => b.lmp)];

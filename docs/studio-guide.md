@@ -32,15 +32,17 @@ says which. `ieee9` and `lock-and-dam` are diagrams; `waterway` is run-only.
 
 Press **▶ Run live**. The model starts stepping in real time on the server. The right-hand panel turns into live controls, a switch or a
 number box for every writable tag, and plots fill in below. Closing the browser does not stop the run; **■ Stop** does. The plots of the
-last run stay below until you close them. A page that you reload, or open later, shows the run from before, up to 10 minutes back.
+last run stay below until you close them. A page that you reload opens the same diagram again. The run from before
+is in the plots, up to 10 minutes back, also when you open the page later.
 
 When something is switched, on this page or from outside, its block gets a red ring and the word "switched" for 8 seconds. Every
 block downstream that changed because of it gets a yellow ring and the word "changed", also on the small map of a large diagram. The bar over the canvas names
-what was switched. Try it on a grid: open a breaker, and see what goes dark.
+what was switched. If that block is outside the view, the view moves to it, unless you moved the view yourself. **Show** in the bar goes to it at any time.
+Try it on a grid: open a breaker, and see what goes dark.
 
 On a model with many tags, open **Tags** under a plot and type in the filter: `bus 7 v` finds `bus7.v_pu`, and `*.active` finds every tag that ends in `.active` (`*` is any text, `?` is one character). **Select shown** plots the matches, **Clear** unchecks everything and **Picked only** lists just what you ticked. A plot holds 24 number tags and 200 on/off tags. With more than that shown, a note says so and offers a filter that fits.
 
-On/off tags, such as breakers, are drawn in lanes, one under the other. The ones that flipped are at the top. To find them, pick **flipped in this plot** or **on/off** in the group list next to the filter.
+On/off tags, such as breakers, are drawn in lanes, one under the other. The ones that flipped are at the top. When some that are not in the plot flip, a button over the plots says how many, for example **6 on/off tags flipped: show them**, and adds them. You can also pick **flipped in this plot** or **on/off** in the group list next to the filter.
 
 **Normalize**, next to **Tags**, puts the analog lines on one scale. **Percent of rating** shows each tag as a percent of the rating of its block (`mva_max`, or `mw_max` for a generator). A tag with no rating is not shown, and a note under the plot names it. **Change from start of plot** starts every line at 0. **Scale 0 to 1** stretches each line between its own lowest and highest value. **Absolute value** removes the sign, so a line flow that grows in either direction goes up. The on/off lanes do not change.
 

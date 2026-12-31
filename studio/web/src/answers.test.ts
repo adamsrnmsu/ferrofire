@@ -96,6 +96,13 @@ describe("the answer of the OPF", () => {
     ]);
   });
 
+  it("more than one part at a limit is at their limit", () => {
+    const at = (name: string, limit: "vmax" | "pmax") => ({ name, limit, mu: 1 });
+    expect(opfAnswer(opf({ now: null, binding: [at("bus-1", "vmax"), at("bus-6", "vmax"), at("g1", "pmax"), at("g2", "pmax")] })).more![0]).toBe(
+      "Without these limits it could be cheaper: bus-1 and bus-6 are at their highest voltage; g1 and g2 are at full power.",
+    );
+  });
+
   it("DC: no saving, because DC leaves out the losses", () => {
     const dc = opf({ now: { cost: 5400, gens: [] }, buses: [{ name: "bus-1", va_deg: 0, lmp: 24.04 }, { name: "bus-2", va_deg: 0, lmp: 24.0401 }] });
     expect(opfAnswer(dc).more).toEqual(["The grid costs 5400.00 $/h now. DC leaves out the losses, so run AC to see the true saving.", "No limit is in the way: every line and generator has room.", "One more MW costs 24.04 $/MWh at every bus."]);

@@ -92,13 +92,13 @@ test("a sensor taken out leaves a gap in a plot that goes on over a reload, and 
     await expect(node(page, "s1").locator(".node.switched .hitword")).toHaveText("switched");
     await expect(node(page, "o").locator(".node.changed .hitword")).toHaveText("changed");
     await expect(node(page, "c").locator(".hitword")).toHaveCount(0);
-    await expect(page.locator(".ripple")).toHaveText("switched: s1.faultchanged because of it: 1 block");
+    await expect(page.locator(".ripple")).toHaveText("switched: s1.faultchanged because of it: 1 blockShow");
     await expect(page.locator(".gap text")).toHaveText("meas: no reading");
     await page.waitForTimeout(500); // the gap has to be wider than one sample
     await fault("ok");
     const before = (await line())!.split("L").length;
     await page.reload();
-    await pick(page, SENSOR);
+    await expect(page.getByLabel("Diagram", { exact: true })).toHaveValue(SENSOR);
     // the samples of before the reload, the gap and the good reading after it, in one plot
     await expect.poll(async () => (await line())?.split("L").length ?? 0).toBeGreaterThan(before);
     await expect.poll(async () => (await line())?.match(/M/g)?.length).toBe(2);
@@ -126,6 +126,16 @@ test("a page that opens on a run shows the whole diagram above the plots, until 
     await openEditor(page);
     await pick(page, SENSOR);
     await expect.poll(above).toBe(true);
+    // a panel that takes a part of the canvas: the diagram goes to the middle of what is left
+    const off = async () => {
+      const [a, b, c] = [(await node(page, "c0").boundingBox())!, (await node(page, "o").boundingBox())!, (await page.locator(".react-flow").first().boundingBox())!];
+      return Math.abs((a.x + b.x + b.width) / 2 - (c.x + c.width / 2));
+    };
+    const wide = (await page.locator(".react-flow").first().boundingBox())!.width;
+    await page.getByRole("button", { name: "Analyze", exact: true }).click();
+    await expect.poll(async () => (await page.locator(".react-flow").first().boundingBox())!.width).toBeLessThan(wide - 50);
+    await expect.poll(off).toBeLessThan(5);
+    await page.getByRole("button", { name: "Close", exact: true }).click();
     // a view the user chose stays when a run starts
     await page.getByRole("button", { name: "■ Stop" }).click();
     await page.getByRole("button", { name: "Close plots" }).click();
@@ -138,6 +148,49 @@ test("a page that opens on a run shows the whole diagram above the plots, until 
     await expect(page.locator(".drawer")).toBeVisible();
     await page.waitForTimeout(300);
     expect(await width()).toBe(w);
+  } finally {
+    await stopRun(request, SENSOR);
+    await removeDiagram(request, SENSOR);
+  }
+});
+
+test("a block that was switched out of sight comes into view, and Show brings it back", async ({ page, request }) => {
+  await removeDiagram(request, SENSOR);
+  const input = (id: string, x: number) => [{ id, type: "input", params: { tag: `${id}.cmd`, kind: "analog", default: 0 }, at: [x, 0] }, { id: `o${id}`, type: "output", params: { tag: `${id}.out` }, at: [x + 220, 0] }];
+  const wide = { version: 2, dt: 0.1, blocks: [...input("a", 0), ...input("m", 2500), ...input("b", 5000)], wires: ["a", "m", "b"].map((id) => ({ from: `${id}.out`, to: `o${id}.in` })) };
+  expect((await request.post("/api/diagrams", { headers: json, data: { name: SENSOR, diagram: wide } })).ok()).toBeTruthy();
+  const url = `/api/diagrams/${SENSOR}/run`;
+  const set = async (value: number, ...tags: string[]) => expect((await request.post(`${url}/writes`, { headers: json, data: { writes: tags.map((tag) => ({ tag, value })) } })).ok()).toBeTruthy();
+  const inside = async (id: string) => {
+    const [n, c] = [await node(page, id).boundingBox(), await page.locator(".react-flow").first().boundingBox()];
+    return !!n && !!c && n.x >= c.x && n.x + n.width <= c.x + c.width;
+  };
+  try {
+    expect((await request.post(url, { headers: json, data: {} })).ok()).toBeTruthy();
+    await openEditor(page);
+    await pick(page, SENSOR);
+    await expect(page.locator(".drawer")).toBeVisible();
+    await expect.poll(async () => [await inside("a"), await inside("b")]).toEqual([false, false]);
+    await set(1, "a.cmd");
+    await expect.poll(() => inside("a")).toBe(true);
+    // a view the user chose stays, and the button goes to the switched block
+    await page.locator(".react-flow__pane").first().hover({ position: { x: 300, y: 200 } });
+    await page.mouse.down();
+    await page.mouse.move(700, 300, { steps: 5 });
+    await page.mouse.up();
+    await set(1, "b.cmd");
+    await expect(page.locator(".ripple .switched")).toHaveText("switched: b.cmd");
+    await page.waitForTimeout(500);
+    expect(await inside("b")).toBe(false);
+    await page.locator(".ripple").getByRole("button", { name: "Show" }).click();
+    await expect.poll(() => inside("b")).toBe(true);
+    await expect(node(page, "b").locator(".hitword")).toHaveText("switched");
+    // two that are far apart: both in view, and the words on them still large enough to read
+    await set(2, "a.cmd", "m.cmd", "b.cmd");
+    await expect(page.locator(".ripple .switched")).toHaveText("switched: a.cmd, b.cmd, m.cmd");
+    await page.locator(".ripple").getByRole("button", { name: "Show" }).click();
+    await expect.poll(async () => [await inside("a"), await inside("b")]).toEqual([true, true]);
+    await expect.poll(async () => (await node(page, "a").locator(".hitword").boundingBox())!.height).toBeGreaterThan(11);
   } finally {
     await stopRun(request, SENSOR);
     await removeDiagram(request, SENSOR);
