@@ -409,8 +409,10 @@ pub fn blame(
     })?;
 
     let start = ticks.start as f64 * m.dt; // the provider ran this long before the recording
+                                           // the recording has the time of the wall clock: a row that came late, or a slow provider, makes its cycle not quite `every * dt`
+    let pace = every as f64 * m.dt / trace.period();
     let timed: Vec<Timed> = (writes.iter())
-        .map(|w| (w.t + start, w.tag.clone(), w.value))
+        .map(|w| (w.t * pace + start, w.tag.clone(), w.value))
         .collect();
     let all = series(model, &timed, ticks.clone(), &tags)?;
     let at = |row: usize| trace.rows[row].0 as usize * every - ticks.start;

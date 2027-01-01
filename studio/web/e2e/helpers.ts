@@ -77,6 +77,22 @@ export async function settled(page: Page, sel = ".react-flow__node") {
     .toBe(true);
 }
 
+/** Start a live run and wait until its plots are open: they make the canvas smaller, and a double-click in that moment misses its block. */
+export async function runLive(page: Page) {
+  await page.getByRole("button", { name: "▶ Run live" }).click();
+  await expect(page.locator(".pill.live")).toBeVisible();
+  await expect(page.getByRole("img", { name: "Analog tags" })).toBeVisible();
+  let last = "";
+  await expect
+    .poll(async () => {
+      const now = JSON.stringify(await rects(page));
+      const same = now === last;
+      last = now;
+      return same;
+    })
+    .toBe(true);
+}
+
 /** A fresh diagram with one plc block `plc1` running an empty program `main`; returns once the studio has it. */
 export async function plcDiagram(request: APIRequestContext, name: string) {
   await request.delete(`/api/diagrams/${name}`, { headers: json });

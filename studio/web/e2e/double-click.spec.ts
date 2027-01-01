@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { json, node, openEditor, pick, removeDiagram, stopRun } from "./helpers";
+import { json, node, openEditor, pick, removeDiagram, runLive, stopRun } from "./helpers";
 
 const NAME = "dblclick";
 const diagram = {
@@ -61,13 +61,9 @@ test("with Lessons open a double-click shows the inspector", async ({ page }) =>
 });
 
 test("during a live run it selects and says to stop the run", async ({ page }) => {
-  await page.getByRole("button", { name: "▶ Run live" }).click();
-  await expect(page.locator(".pill.live")).toBeVisible();
-  // the canvas gets smaller when the plots open, and a double-click in that moment misses the block
-  await expect(async () => {
-    await node(page, "s1").dblclick();
-    await expect(page.getByText("Stop the run to edit parameters.")).toBeVisible({ timeout: 500 });
-  }).toPass({ timeout: 5000 });
+  await runLive(page);
+  await node(page, "s1").dblclick();
+  await expect(page.getByText("Stop the run to edit parameters.")).toBeVisible();
 });
 
 test("Enter on a focused node goes to its parameters", async ({ page }) => {
