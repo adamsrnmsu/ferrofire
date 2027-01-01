@@ -241,8 +241,11 @@ fn run_survives_without_subscribers() {
     drop(rx);
     nap(0.2);
     let t = r.status("a").unwrap().t;
-    nap(0.5);
-    assert!(r.status("a").unwrap().t > t + 0.3);
+    let end = Instant::now() + Duration::from_secs(5);
+    while r.status("a").unwrap().t <= t + 0.3 {
+        assert!(Instant::now() < end, "the run stands still");
+        nap(0.05);
+    }
     r.stop("a", "stopped").unwrap();
 }
 

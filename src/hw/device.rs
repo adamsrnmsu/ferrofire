@@ -1400,10 +1400,10 @@ mod tests {
         let at = stub.arrivals(&[5, 6, 16], 5);
         let polls = stub.requests().iter().filter(|r| r[7] == 3).count();
         drop(d);
-        // a slow machine only stretches the gaps: the shortest one shows the 200 ms rewrite, and the span shows that the
-        // rewrites are not a busy loop
+        // a slow machine only stretches the gaps, by 100 ms and more: the shortest one shows a rewrite well before the period,
+        // and the span shows that the rewrites are not a busy loop. The next watchdog test has the 200 ms itself
         let gap = at.windows(2).map(|w| w[1] - w[0]).min().unwrap();
-        assert!(gap < MS(300), "{gap:?} between writes at period 600");
+        assert!(gap < MS(450), "{gap:?} between writes at period 600");
         assert!(at[4] - at[0] > MS(600), "{:?} for 5 writes", at[4] - at[0]);
         assert_eq!(polls, 0, "no inputs, no polls");
     }

@@ -234,6 +234,39 @@ fn a_recording_that_began_later_is_placed_by_its_cycle_number() {
     close(d.verdict("max(tank.level)").1[0].1, 3.0);
 }
 
+/// The first row of the recording came 0.09 s late, so its clock says 0.0987 s for a cycle of 0.1 s. `collect` puts a write half a
+/// cycle before the row that shows it, by that clock. Forty cycles on, the two clocks are half a cycle apart.
+#[test]
+fn a_recording_whose_first_row_came_late_still_fits() {
+    let d = Dir::new("jitter", TANK);
+    d.record(
+        &[(1.5, "valve.open", CLOSE), (4.5, "pump.run", STOP)],
+        (0.0, 7.0),
+        1,
+    );
+    let csv = std::fs::read_to_string(d.path("run.csv")).unwrap();
+    let late = |(n, line): (usize, &str)| {
+        let mut cells: Vec<String> = line.split(',').map(String::from).collect();
+        if n > 1 {
+            cells[1] = (cells[1].parse::<f64>().unwrap() - 0.09).to_string();
+        }
+        cells.join(",") + "\n"
+    };
+    d.put(
+        "run.csv",
+        &csv.lines().enumerate().map(late).collect::<String>(),
+    );
+    let at = |cycle: f64| (cycle - 0.5) * (7.0 - 0.09) / 70.0;
+    d.log(
+        &[
+            (at(15.0), "valve.open", CLOSE),
+            (at(45.0), "pump.run", STOP),
+        ],
+        0.0,
+    );
+    close(d.verdict("max(tank.level)").0, REST + 0.03);
+}
+
 #[test]
 fn a_model_or_a_log_that_does_not_fit_the_recording_is_refused() {
     let d = Dir::new("refuse", TANK);

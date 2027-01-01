@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { auth, handle, json, node, openEditor, pick, removeDiagram, stopRun } from "./helpers";
+import { auth, handle, json, node, openEditor, pick, removeDiagram, runLive, stopRun } from "./helpers";
 
 const NAME = "subsystem";
 const diagram = {
@@ -169,8 +169,7 @@ test("the issue pill goes to the block in its box, and Arrange works on the canv
 test("a run gives the same tags, and the values show inside the box", async ({ page, request }) => {
   await group(page);
   await menu(page, "head", "Delete");
-  await page.getByRole("button", { name: "▶ Run live" }).click();
-  await expect(page.locator(".pill.live")).toBeVisible();
+  await runLive(page);
   const run = (await (await request.get(`/api/diagrams/${NAME}/run`, { headers: auth })).json()) as { values: Record<string, number> };
   expect(run.values.flow).toBe(6);
   await node(page, "pump_house").locator(".id").dblclick();
