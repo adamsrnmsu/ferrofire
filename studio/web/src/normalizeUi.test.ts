@@ -31,6 +31,7 @@ const setSel = (el: HTMLSelectElement, v: string) =>
   });
 const click = (text: string) => act(async () => void [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!.click());
 const legend = (title: string) => [...(q(`[aria-label="${title}"]`)?.closest(".plot")?.querySelectorAll(".legend > span") ?? [])].map((s) => s.textContent!.replace("━", "").trim());
+const lanes = () => [...host.querySelectorAll(".lane")].map((e) => (e as SVGElement).dataset.tag);
 const unit = (title: string) => q(`[aria-label="${title}"]`)?.closest(".plot")?.querySelector(".pt .sub")?.textContent;
 const ticks = (title: string) => [...(q(`[aria-label="${title}"]`)?.querySelectorAll('text.axis[text-anchor="end"]') ?? [])].map((t) => Number(t.textContent));
 const norm = () => q<HTMLSelectElement>('[aria-label="Normalize"]')!;
@@ -75,7 +76,7 @@ describe("Normalize in Simulate", () => {
     expect(legend("Analog tags")).toEqual(["l.source_mw", "bus.v"]);
     expect(unit("Analog tags")).toBe("vs time (s)");
     expect(q('[aria-label="Analog tags"]')!.closest(".plot")!.className).toBe("plot"); // Simulate plots never fill their box
-    expect(q('[aria-label="Binary tags"]')).toBeNull();
+    expect(lanes()).toEqual([]);
     expect(host.textContent).not.toContain("No rating");
 
     await setSel(norm(), "rating");
@@ -115,17 +116,16 @@ describe("Normalize in the live drawer", () => {
     await act(async () => store.dispatch({ type: "plotTags", tags: ["l.source_mw", "bus.v", "k.on"] }));
     for (const [t, f] of [[0, -100], [1, -100], [2, -50]] as const) await act(async () => store.dispatch({ type: "run", run: ev(t, f) as never }));
     expect(Math.min(...ticks("Analog tags"))).toBeLessThan(-50);
-    expect(legend("Binary tags")).toEqual(["k.on"]);
+    expect(lanes()).toEqual(["k.on"]);
 
     await setSel(norm(), "abs");
     expect(unit("Analog tags")).toBe("absolute vs time (s)");
     expect(Math.min(...ticks("Analog tags"))).toBeGreaterThan(-10); // the axis pads 5 % below the lowest value, 1
-    expect(unit("Binary tags")).toBe("vs time (s)");
 
     await setSel(norm(), "rating");
     expect(legend("Analog tags")).toEqual(["l.source_mw"]);
     expect(host.textContent).toContain("No rating, so not shown: bus.v");
     expect(Math.max(...ticks("Analog tags"))).toBeLessThan(55); // 100 MW of 200 is 50 %
-    expect(legend("Binary tags")).toEqual(["k.on"]);
+    expect(lanes()).toEqual(["k.on"]);
   });
 });

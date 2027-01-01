@@ -14,7 +14,7 @@ use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use std::collections::HashMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 mod deps;
 pub mod diagram;
@@ -1086,7 +1086,7 @@ fn power_islands(pd: &PowerDef) -> Result<Islands, String> {
 
 fn power_case(pd: &PowerDef, dir: Option<&Path>) -> Result<case::Case, String> {
     match (&pd.case, &pd.inline) {
-        (Some(f), None) => case::load_file(&dir.map(|d| d.join(f)).unwrap_or_else(|| f.into())),
+        (Some(f), None) => case::load_file(&beside(f, dir)),
         (None, Some(i)) => i.to_case().map_err(|e| format!("power.inline: {e}")),
         _ => Err("power: exactly one of case, inline or feeder is required".into()),
     }
@@ -1123,13 +1123,31 @@ fn feeder_limits(pd: &PowerDef) -> Result<(f64, f64), String> {
     }
 }
 
+/// The file `f` of a model whose folder is `dir`.
+fn beside(f: &str, dir: Option<&Path>) -> PathBuf {
+    dir.map(|d| d.join(f)).unwrap_or_else(|| f.into())
+}
+
+/// What is inside the feeder that a model names, `None` when it has no feeder. Only the feeder file is read.
+pub fn feeder_picture(yaml: &str, dir: Option<&Path>) -> Result<Option<feeder::Picture>, String> {
+    let Some(pd) = parse_doc(yaml)?.power else {
+        return Ok(None);
+    };
+    let Some(f) = &pd.feeder else {
+        return Ok(None);
+    };
+    let limits = feeder_limits(&pd)?;
+    let file = feeder::read(&beside(f, dir))?;
+    Ok(Some(feeder::picture(&file, limits)))
+}
+
 /// The feeder named by `power.feeder`, read and assembled.
 fn power_feeder(pd: &PowerDef, f: &str, dir: Option<&Path>) -> Result<Box<dyn Grid>, String> {
     if pd.case.is_some() || pd.inline.is_some() {
         return Err("power: exactly one of case, inline or feeder is required".into());
     }
     feeder_refuses(pd)?;
-    let path = dir.map(|d| d.join(f)).unwrap_or_else(|| f.into());
+    let path = beside(f, dir);
     let file = feeder::read(&path)?;
     let mut fd = feeder::Feeder::new(file).map_err(|e| format!("{}: {e}", path.display()))?;
     fd.vlim = feeder_limits(pd)?;
@@ -1954,6 +1972,20 @@ impl Model {
     /// The model's input tags (what a write can set besides writable power tags).
     pub fn input_tags(&self) -> impl Iterator<Item = &str> {
         self.inputs.keys().map(String::as_str)
+    }
+
+    /// Publish the inputs too, by name after the other tags. A provider takes a write only to a published tag, so a range
+    /// whose RTU writes an input has it published.
+    pub fn publish_inputs(&mut self) {
+        let hidden = |t: &&String| !self.by_name.contains_key(*t);
+        let mut tags: Vec<String> = self.inputs.keys().filter(hidden).cloned().collect();
+        tags.sort();
+        for tag in tags {
+            let i = &self.inputs[&tag];
+            let kind = [Kind::Analog, Kind::Binary][usize::from(i.is_bool)];
+            self.by_name.insert(tag.clone(), self.published.len());
+            self.published.push((tag, kind, i.slot));
+        }
     }
 
     /// True when a write to `tag` would be accepted (a model input, or a writable power tag).

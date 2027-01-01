@@ -3,12 +3,15 @@
 //! until it is stopped, its diagram is deleted, or it fails.
 
 use super::actions::{self, Issue, SimRequest, Source, TagInfo, TimedWrite};
+use super::history::History;
+use super::pace::{Clock, Pace};
+use super::ripple::{Reach, Ripple, Wave};
 use super::workspace::{Event, EventKind};
 use crate::hw::{self, Dir as HwDir};
 use crate::model::diagram::{ladder, Diagram, Dir, Param};
 use crate::model::{Kind, Model, Value, WriteSpec};
 use crate::power::Snap;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -42,6 +45,11 @@ pub struct RunEvent {
     /// What the plc blocks show live (variables, timer and counter members, power per element); absent without one.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub ladder: BTreeMap<String, f64>,
+    /// What the last write switched and reached, for some seconds after it; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ripple: Option<Ripple>,
+    /// How fast the run goes, and how far back it can be looked at.
+    pub clock: Clock,
     /// Set once, on the final event: `stopped`, `deleted` or `error: ...`.
     pub stopped: Option<String>,
 }
@@ -116,6 +124,11 @@ const HW_DISARMING: u8 = 4;
 const SNAP_WAIT: Duration = Duration::from_secs(1);
 /// The longest `disarm` waits for the safe values to be written.
 const DISARM_WAIT: Duration = Duration::from_secs(30);
+/// About the most bytes the past of one run takes. A model too big for `model::BACK` seconds in it keeps fewer.
+const PAST_BYTES: usize = 64 << 20;
+/// Why the clock of a run that drives hardware, or did, cannot be changed.
+const REAL_TIME: &str =
+    "This run is connected to hardware, so it stays at real time and cannot be paused or taken back.";
 
 fn hw_name(s: u8) -> &'static str {
     match s {
@@ -143,6 +156,7 @@ struct Run {
     reason: Mutex<String>,
     writes: Mutex<Vec<(String, Value)>>,
     latest: Mutex<Option<RunEvent>>,
+    history: Mutex<History>,
     /// The tags of the model that steps now; `apply` changes them.
     tags: Mutex<Vec<TagInfo>>,
     /// What the run was started from and the revision it steps, held through a whole `apply`, so two take turns. An
@@ -154,8 +168,8 @@ struct Run {
 }
 
 type SnapReply = Result<Snap, &'static str>;
-/// A read of the live model, called by the run thread between two steps.
-type Job = Box<dyn FnOnce(&mut Model, &mut Probe) + Send>;
+/// What another thread wants of the live run, called by the run thread between two steps.
+type Job = Box<dyn FnOnce(&mut Live) + Send>;
 
 impl Run {
     /// Have the run thread call `job` between two steps. A run that ends drops the job, which ends its caller's wait.
@@ -165,6 +179,10 @@ impl Run {
             jobs.push(job);
         }
         drop(jobs);
+        self.wake();
+    }
+
+    fn wake(&self) {
         if let Some(h) = self.handle.lock().unwrap().as_ref() {
             h.thread().unpark();
         }
@@ -180,9 +198,7 @@ impl Run {
             .compare_exchange(HW_ARMED, HW_DISARM, Ordering::AcqRel, Ordering::Acquire)
             .is_ok();
         if armed {
-            if let Some(h) = self.handle.lock().unwrap().as_ref() {
-                h.thread().unpark();
-            }
+            self.wake();
         }
     }
 }
@@ -211,12 +227,16 @@ impl Drop for N1Slot {
 struct Probe {
     name: String,
     rev: u64,
-    dt: f64,
     tags: Vec<String>,
     /// (`block.port`, the model symbol that holds its value)
     ports: Vec<(String, String)>,
     /// (`ladder` key, the model symbol that holds its value)
     ladder: Vec<(String, String)>,
+    /// How the diagram hangs together; none for a run-only model.
+    reach: Option<Reach>,
+    wave: Option<Wave>,
+    /// Why the model cannot go back, when it cannot.
+    no_back: Option<String>,
 }
 
 impl Probe {
@@ -224,22 +244,28 @@ impl Probe {
         Probe {
             name: name.to_string(),
             rev,
-            dt: m.dt,
             tags: tags.iter().map(|t| t.tag.clone()).collect(),
             ports: out_ports(src),
             ladder: live_ladder(src),
+            reach: match src {
+                Source::Diagram(d) => Some(Reach::new(d)),
+                Source::Model { .. } => None,
+            },
+            wave: None,
+            no_back: m.goes_back().err(),
         }
     }
 
-    fn event(&self, m: &Model, k: u64, step_ms: f64, overruns: u64, hw: u8) -> RunEvent {
+    /// The event of the model as it is, at the time of `pace`.
+    fn event(&self, m: &Model, pace: &Pace, hw: u8) -> RunEvent {
         let value = |sym: &str| m.peek(sym);
         let (ports, ladder) = (self.ports.iter(), self.ladder.iter());
         RunEvent {
             name: self.name.clone(),
             rev: self.rev,
-            t: k as f64 * self.dt,
-            step_ms,
-            overruns,
+            t: pace.t(),
+            step_ms: pace.worst,
+            overruns: pace.overruns,
             values: (self.tags.iter())
                 .filter_map(|t| Some((t.clone(), value(t)?)))
                 .collect(),
@@ -250,8 +276,112 @@ impl Probe {
             ladder: ladder
                 .filter_map(|(key, sym)| Some((key.clone(), value(sym)?)))
                 .collect(),
+            ripple: None,
+            clock: self.clock(m, pace, hw),
             stopped: None,
         }
+    }
+
+    fn clock(&self, m: &Model, pace: &Pace, hw: u8) -> Clock {
+        Clock {
+            from: m.past_from(),
+            no_back: self.no_back.clone(),
+            locked: (hw != HW_OFF).then_some(REAL_TIME),
+            ..pace.clock()
+        }
+    }
+}
+
+/// A run as its thread has it.
+struct Live {
+    m: Model,
+    p: Probe,
+    pace: Pace,
+    run: Arc<Run>,
+    tx: broadcast::Sender<RunEvent>,
+}
+
+impl Live {
+    /// Put the queued writes in, and step once unless the run stands `still`. A write that changed a value starts a ripple.
+    fn step(&mut self, queued: &[(String, Value)], still: bool) {
+        let before = (!queued.is_empty()).then(|| self.event(HW_OFF));
+        let m = &mut self.m;
+        m.apply_writes(queued);
+        if !still {
+            m.step(self.pace.dt);
+        }
+        let Some(before) = before else { return };
+        let mut tags: Vec<String> = (queued.iter().map(|w| w.0.clone()))
+            .filter(|t| m.peek(t) != before.values.get(t).copied())
+            .collect();
+        tags.sort();
+        tags.dedup();
+        if let (false, Some(reach)) = (tags.is_empty(), &self.p.reach) {
+            self.p.wave = Some(reach.wave(tags, before.ports));
+        }
+    }
+
+    fn event(&self, hw: u8) -> RunEvent {
+        self.p.event(&self.m, &self.pace, hw)
+    }
+
+    /// Tell everybody how it is now: the page that asks for the latest event, the one that opens later, and every listener.
+    /// The error is why the run has to end: a value that is not finite.
+    fn tell(&mut self, hw: u8) -> Result<(), String> {
+        let mut ev = self.event(hw);
+        self.pace.worst = 0.0;
+        if let Some((n, _)) = (ev.values.iter().chain(&ev.ports)).find(|(_, x)| !x.is_finite()) {
+            return Err(format!("error: `{n}` is not finite at t={}", ev.t));
+        }
+        ev.ripple = self.p.wave.as_mut().and_then(|w| w.tell(&ev.ports));
+        self.run.history.lock().unwrap().push(ev.t, &ev.values);
+        *self.run.latest.lock().unwrap() = Some(ev.clone());
+        let _ = self.tx.send(ev);
+        Ok(())
+    }
+
+    /// Writes to a run that stands still go in at once, so the page shows them.
+    fn write_still(&mut self) -> Result<(), String> {
+        let queued = std::mem::take(&mut *self.run.writes.lock().unwrap());
+        if queued.is_empty() {
+            return Ok(());
+        }
+        self.step(&queued, true);
+        self.tell(HW_OFF)
+    }
+
+    /// Do what a disarm asked for. The new state is told before anybody can read it.
+    fn disarm(&mut self) -> Result<(), String> {
+        let s = self.run.hw.load(Ordering::Acquire);
+        let now = hw_next(&mut self.m, s);
+        if now != s {
+            self.tell(now)?;
+            self.run.hw.store(now, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    /// The newest kept moment that is not after `t`.
+    fn look(&mut self, t: f64) -> Result<RunEvent, String> {
+        let (p, pace) = (&self.p, &self.pace);
+        let seen = self.m.at(t, |m| p.event(m, pace, HW_OFF))?;
+        Ok(RunEvent {
+            t: pace.steps(seen.0) as f64 * pace.dt,
+            clock: p.clock(&self.m, pace, HW_OFF),
+            ..seen.1
+        })
+    }
+
+    /// Go on from the newest kept moment that is not after `t`, as if what came after it had not been.
+    fn back(&mut self, t: f64) -> Result<(), String> {
+        let (at, ()) = self.m.at(t, |_| ())?;
+        self.m.back_to(at)?;
+        self.p.wave = None;
+        self.run.writes.lock().unwrap().clear();
+        let speed = self.pace.clock().speed;
+        (self.pace).go(self.pace.steps(at), speed, false, Instant::now());
+        self.run.history.lock().unwrap().cut(self.pace.t());
+        Ok(())
     }
 }
 
@@ -399,7 +529,7 @@ impl Runs {
         exists: impl FnOnce() -> bool,
     ) -> Result<Vec<TagInfo>, RunError> {
         let src = src.into();
-        let m = actions::load_source_for_run(&src, dir).map_err(RunError::Load)?;
+        let mut m = actions::load_source_for_run(&src, dir).map_err(RunError::Load)?;
         check_tag_count(m.tags().count() + m.input_tags().count())?;
         let tags = actions::tags_of(&m);
         let hw = if hardware && m.hardware_count() > 0 {
@@ -407,15 +537,19 @@ impl Runs {
         } else {
             HW_OFF
         };
-        let probe = Probe::new(name, rev, &m, &tags, &src);
-        let every = ((publish.as_secs_f64() / m.dt).round() as u64).max(1);
-        let first = probe.event(&m, 0, 0.0, 0, hw);
+        if hw == HW_OFF {
+            m.keep_past_in(PAST_BYTES);
+        }
+        let p = Probe::new(name, rev, &m, &tags, &src);
+        let pace = Pace::new(m.dt, publish);
+        let first = p.event(&m, &pace, hw);
         let run = Arc::new(Run {
             stop: AtomicBool::new(false),
             hw: AtomicU8::new(hw),
             reason: Mutex::new("stopped".into()),
             writes: Mutex::default(),
             latest: Mutex::new(Some(first.clone())),
+            history: Mutex::default(),
             tags: Mutex::new(tags.clone()),
             src: Mutex::new((src, rev)),
             handle: Mutex::default(),
@@ -430,7 +564,13 @@ impl Runs {
             return Err(RunError::TooMany);
         }
         let _ = self.tx.send(first);
-        let handle = self.spawn(run.clone(), m, probe, every);
+        let handle = self.spawn(Live {
+            m,
+            p,
+            pace,
+            run: run.clone(),
+            tx: self.tx.clone(),
+        });
         *run.handle.lock().unwrap() = Some(handle);
         table.insert(name.to_string(), run);
         drop(table);
@@ -441,19 +581,12 @@ impl Runs {
         Ok(tags)
     }
 
-    /// The thread that steps `m`; when it ends it leaves the table and sends the final event.
-    fn spawn(
-        &self,
-        r: Arc<Run>,
-        m: Model,
-        probe: Probe,
-        every: u64,
-    ) -> std::thread::JoinHandle<()> {
-        let (tx, t) = (self.tx.clone(), self.table.clone());
+    /// The thread that steps `live`; when it ends it leaves the table and sends the final event.
+    fn spawn(&self, live: Live) -> std::thread::JoinHandle<()> {
+        let (r, tx, t) = (live.run.clone(), self.tx.clone(), self.table.clone());
         std::thread::spawn(move || {
-            let name = probe.name.clone();
-            let reason = guarded(|| drive(m, &r, probe, every, &tx))
-                .unwrap_or_else(|e| format!("error: {e}"));
+            let name = live.p.name.clone();
+            let reason = guarded(|| drive(live)).unwrap_or_else(|e| format!("error: {e}"));
             // nothing answers a job from here on; `stop` is set under the lock so `send` cannot queue one after
             let mut jobs = r.jobs.lock().unwrap();
             r.stop.store(true, Ordering::Release);
@@ -506,7 +639,61 @@ impl Runs {
         }
         self.note(name, accepted.iter().cloned());
         run.writes.lock().unwrap().extend(accepted);
+        run.wake(); // one that stands still takes them now
         Ok(refused)
+    }
+
+    /// Have the run thread change the run, and return what it said. Refused for a run with hardware: that one is a real plant.
+    fn turn<T: Send + 'static>(
+        &self,
+        name: &str,
+        f: impl FnOnce(&mut Live) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, RunError> {
+        let run = self.get(name)?;
+        if run.hw.load(Ordering::Acquire) != HW_OFF {
+            return Err(RunError::Refused(REAL_TIME.into()));
+        }
+        let (tx, rx) = channel();
+        run.send(Box::new(move |l| drop(tx.send(f(l)))));
+        // a long wait, as for `apply`: what then happens all the same would be reported as a failure
+        let said = rx.recv_timeout(DISARM_WAIT);
+        said.map_err(|_| RunError::NotRunning)?
+            .map_err(RunError::Refused)
+    }
+
+    /// Set the speed (1 is real time), stand still or go on, or stand still and take one step. The steps are the same ones at any
+    /// speed.
+    pub fn set_clock(&self, name: &str, c: SetClock) -> Result<RunEvent, RunError> {
+        self.turn(name, move |l| {
+            l.pace.set(c.speed, c.paused.or(c.step.then_some(true)))?;
+            if c.step {
+                l.step(&[], false);
+                l.pace.k += 1;
+            }
+            l.tell(HW_OFF)?;
+            Ok(l.event(HW_OFF))
+        })
+    }
+
+    /// The run as it was at the newest kept moment that is not after `t`. The run stands still from here on, so what is looked at
+    /// stays.
+    pub fn look(&self, name: &str, t: f64) -> Result<RunEvent, RunError> {
+        self.turn(name, move |l| {
+            if !l.pace.paused() {
+                l.pace.set(None, Some(true))?;
+                l.tell(HW_OFF)?;
+            }
+            l.look(t)
+        })
+    }
+
+    /// Go on from that moment: the model is put back to it, and what came after is forgotten.
+    pub fn back(&self, name: &str, t: f64) -> Result<RunEvent, RunError> {
+        self.turn(name, move |l| {
+            l.back(t)?;
+            l.tell(HW_OFF)?;
+            Ok(l.event(HW_OFF))
+        })
     }
 
     /// Put the ladder programs of `src` (the diagram at `rev`) into the live run, between two steps; plant, timer,
@@ -530,12 +717,13 @@ impl Runs {
         let tags = actions::tags_of(&new);
         let probe = Probe::new(name, rev, &new, &tags, &src);
         let (tx, rx) = channel();
-        let r = run.clone();
-        run.send(Box::new(move |m, p| {
+        run.send(Box::new(move |l| {
             // the tags change with the model, also when the caller has stopped waiting
-            let adopted = new.adopt(m).map(|()| {
-                (*m, *p) = (new, probe);
-                *r.tags.lock().unwrap() = tags;
+            let adopted = new.adopt(&mut l.m).map(|()| {
+                // the past of the old logic does not fit the new model
+                new.keep_past_in(PAST_BYTES);
+                (l.m, l.p) = (new, probe);
+                *l.run.tags.lock().unwrap() = tags;
             });
             drop(tx.send(adopted));
         }));
@@ -594,7 +782,7 @@ impl Runs {
     ) -> Result<T, RunError> {
         let run = self.get(name)?;
         let (tx, rx) = channel();
-        run.send(Box::new(move |m, _| drop(tx.send(f(m)))));
+        run.send(Box::new(move |l| drop(tx.send(f(&l.m)))));
         // a run that ends first drops the job, and the wait with it
         rx.recv_timeout(SNAP_WAIT).map_err(|_| RunError::NotRunning)
     }
@@ -606,12 +794,30 @@ impl Runs {
         latest
     }
 
+    /// The recent values of a running diagram, for a page that opens on it.
+    pub fn history(&self, name: &str) -> Result<History, RunError> {
+        let run = self.get(name)?;
+        let h = run.history.lock().unwrap().clone();
+        Ok(h)
+    }
+
     /// The names of the running diagrams, sorted.
     pub fn list(&self) -> Vec<String> {
         let mut v: Vec<String> = self.table.lock().unwrap().keys().cloned().collect();
         v.sort_unstable();
         v
     }
+}
+
+/// What to change about the clock of a run; what is absent stays.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SetClock {
+    /// Seconds of the run per second: 1 is real time.
+    pub speed: Option<f64>,
+    pub paused: Option<bool>,
+    /// Stand still and take one step.
+    pub step: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -700,60 +906,39 @@ fn only_programs(old: &Source, new: &Source) -> Result<(), RunError> {
     }
 }
 
-/// Step until stopped or until a published value is not finite; the reason the run ended. The deadline for step k
-/// is `t0 + k*dt`, as in `bennu::engine`.
-fn drive(
-    mut m: Model,
-    run: &Run,
-    mut p: Probe,
-    every: u64,
-    tx: &broadcast::Sender<RunEvent>,
-) -> String {
+/// Step until stopped or until a published value is not finite; the reason the run ended. `Pace` says when a step is due.
+fn drive(mut l: Live) -> String {
+    let run = l.run.clone();
     if run.hw.load(Ordering::Acquire) != HW_OFF {
-        m.enable_hardware();
+        l.m.enable_hardware();
     }
-    // an `apply` keeps `dt`
-    let (t0, dt) = (Instant::now(), p.dt);
-    let at = |k: u64| t0 + Duration::from_secs_f64(k as f64 * dt);
-    let (mut k, mut worst, mut overruns) = (0u64, 0.0f64, 0u64);
-    loop {
-        if run.stop.load(Ordering::Acquire) {
-            return run.reason.lock().unwrap().clone();
+    while !run.stop.load(Ordering::Acquire) {
+        if let Err(e) = turn(&mut l, &run) {
+            return e;
         }
-        let waiting = std::mem::take(&mut *run.jobs.lock().unwrap());
-        for job in waiting {
-            job(&mut m, &mut p);
-        }
-        let s = run.hw.load(Ordering::Acquire);
-        let now_state = hw_next(&mut m, s);
-        if now_state != s {
-            let ev = p.event(&m, k, worst, overruns, now_state);
-            *run.latest.lock().unwrap() = Some(ev.clone());
-            let _ = tx.send(ev);
-            run.hw.store(now_state, Ordering::Release);
-        }
-        let now = Instant::now();
-        if now < at(k) {
-            std::thread::park_timeout(at(k) - now);
-            continue;
-        }
-        let queued = std::mem::take(&mut *run.writes.lock().unwrap());
-        m.apply_writes(&queued);
-        m.step(p.dt);
-        k += 1;
-        let done = Instant::now();
-        worst = worst.max((done - now).as_secs_f64() * 1e3);
-        overruns += u64::from(done > at(k));
-        if k % every == 0 {
-            let ev = p.event(&m, k, worst, overruns, run.hw.load(Ordering::Acquire));
-            worst = 0.0;
-            if let Some((n, _)) = (ev.values.iter().chain(&ev.ports)).find(|(_, x)| !x.is_finite())
-            {
-                return format!("error: `{n}` is not finite at t={}", ev.t);
-            }
-            *run.latest.lock().unwrap() = Some(ev.clone());
-            let _ = tx.send(ev);
-        }
+    }
+    let reason = run.reason.lock().unwrap().clone();
+    reason
+}
+
+/// One turn of the run thread: the waiting jobs, then a step when one is due, else a sleep.
+fn turn(l: &mut Live, run: &Run) -> Result<(), String> {
+    let waiting = std::mem::take(&mut *run.jobs.lock().unwrap());
+    waiting.into_iter().for_each(|job| job(l));
+    l.disarm()?;
+    if l.pace.paused() {
+        l.write_still()?;
+    }
+    let now = Instant::now();
+    if let Some(d) = l.pace.wait(now) {
+        std::thread::park_timeout(d);
+        return Ok(());
+    }
+    let queued = std::mem::take(&mut *run.writes.lock().unwrap());
+    l.step(&queued, false);
+    match l.pace.stepped(now, Instant::now()) {
+        true => l.tell(run.hw.load(Ordering::Acquire)),
+        false => Ok(()),
     }
 }
 

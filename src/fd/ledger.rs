@@ -1,9 +1,11 @@
-//! The write ledger: the last 256 operator writes (control port, Modbus, DNP3) and where each one stands. It is for display
-//! only (spec 9.1): nothing gates a write on it, and it is lost when the device restarts.
+//! The write ledger: the last 256 operator writes (control port, Modbus, DNP3) and where each one stands, and the hosts that
+//! contacted the device. Both are for display only (spec 9.1): nothing gates a write on them, and they are lost when the device
+//! restarts.
 
 use super::store::same;
 use crate::model::Value;
 use std::collections::VecDeque;
+use std::net::IpAddr;
 
 /// The reason of a write that took effect here and never went to the provider.
 pub const LOCAL: &str = "local";
@@ -33,7 +35,7 @@ pub struct Entry {
     pub seq: u64,
     /// Unix milliseconds when the write arrived.
     pub t_ms: u64,
-    /// A label only, not authentication.
+    /// A label only, not authentication. A Modbus or DNP3 write has the address of the host that sent it.
     pub by: String,
     /// `tui`, `modbus` or `dnp3`.
     pub via: &'static str,
@@ -131,9 +133,74 @@ impl Ledger {
     }
 }
 
+/// The most hosts that `Contacts` holds.
+pub const CONTACTS: usize = 64;
+
+/// A host that opened a connection to a protocol server of the device, or sent it a datagram.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct Contact {
+    pub from: IpAddr,
+    /// `modbus`, `dnp3` or `iec104`.
+    pub via: &'static str,
+    /// Unix milliseconds of the first and of the last time.
+    pub first_ms: u64,
+    pub t_ms: u64,
+    pub count: u64,
+}
+
+/// The hosts that came last, oldest first: one entry for each host and protocol.
+#[derive(Default)]
+pub struct Contacts(Vec<Contact>);
+
+impl Contacts {
+    pub fn met(&mut self, via: &'static str, from: IpAddr) {
+        let at = self.0.iter().position(|c| (c.from, c.via) == (from, via));
+        let old = at.map(|i| self.0.remove(i));
+        if self.0.len() == CONTACTS {
+            self.0.remove(0);
+        }
+        let t_ms = crate::clock::now().as_millis() as u64;
+        self.0.push(Contact {
+            from,
+            via,
+            first_ms: old.map_or(t_ms, |c| c.first_ms),
+            t_ms,
+            count: old.map_or(0, |c| c.count) + 1,
+        });
+    }
+
+    pub fn all(&self) -> &[Contact] {
+        &self.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_that_comes_again_is_one_contact_and_the_oldest_goes_first() {
+        let mut c = Contacts::default();
+        let ip = |n: u8| IpAddr::from([10, 0, 0, n]);
+        c.met("modbus", ip(1));
+        let first = c.all()[0];
+        assert_eq!((first.count, first.first_ms), (1, first.t_ms));
+        c.0[0].first_ms = 5;
+        c.met("dnp3", ip(1));
+        c.met("modbus", ip(1));
+        let got: Vec<_> = c.all().iter().map(|c| (c.via, c.count)).collect();
+        assert_eq!(got, [("dnp3", 1), ("modbus", 2)], "the last one is last");
+        assert_eq!(c.all()[1].first_ms, 5, "the first time stays");
+        assert!(c.all()[1].t_ms >= first.t_ms);
+        for n in 2..=CONTACTS as u8 {
+            c.met("modbus", ip(n));
+        }
+        assert_eq!(c.all().len(), CONTACTS);
+        assert_eq!(c.all()[0].via, "modbus", "the dnp3 one went");
+        c.met("modbus", ip(1));
+        assert_eq!(c.all().len(), CONTACTS, "a known host makes no room");
+        assert_eq!(c.all()[0].from, ip(2));
+    }
 
     fn add(l: &mut Ledger, tag: &str) -> u64 {
         l.add("me", "tui", tag, Value::Analog(1.0))

@@ -17,7 +17,10 @@ export interface WriteRow {
   t_ms: number;
   by: string;
   via: string;
+  /** as the provider names it */
   tag: string;
+  /** as the device names it, when that is another name */
+  own?: string;
   value: unknown;
   state: string;
   source: Source;
@@ -29,6 +32,8 @@ export interface WriteRow {
   /** the number of the event that set this row */
   n: number;
 }
+/** A host that has no business with the decoy `host` and contacted it. */
+export interface Contact { host: string; from: string; via: string; first_ms: number; t_ms: number; count: number; n: number }
 export interface RangeState {
   /** undefined before the first load, null when Studio has no range */
   range: Range | null | undefined;
@@ -42,6 +47,8 @@ export interface RangeState {
   writes: WriteRow[];
   /** by host: how many writes left its ledger before Studio read them */
   missed: Record<string, number>;
+  /** newest first, one for each decoy, address and protocol */
+  contacts: Contact[];
   /** the number of the last event seen */
   last: number;
   /** the stream dropped: health and values may be old until it reopens */
@@ -56,7 +63,7 @@ export type RangeAction =
   | { type: "connected"; on: boolean }
   | { type: "failed"; error: string };
 
-export const rangeInitial: RangeState = { range: undefined, connected: false, health: {}, detail: {}, values: {}, trace: {}, writes: [], missed: {}, last: 0, stale: false };
+export const rangeInitial: RangeState = { range: undefined, connected: false, health: {}, detail: {}, values: {}, trace: {}, writes: [], missed: {}, contacts: [], last: 0, stale: false };
 const KEEP = 200;
 
 /** Repeats keep a quarter of the rows at most, so a client that repeats many tags in a loop leaves the real writes. */
@@ -84,7 +91,7 @@ export function rangeReducer(s: RangeState, a: RangeAction): RangeState {
         if (ev.kind === "write" && t.writes.some((x) => same(x, ev.host, ev.seq) && x.n >= ev.n)) return { ...t, last: Math.max(t.last, ev.n) };
         if (ev.kind === "moved" && t.writes.some((x) => same(x, ev.host, ev.write_seq) && x.moved.some((m) => m.tag === ev.tag && m.dt_ms === ev.dt_ms))) return t;
         // status and values are state: the `n <= last` guard keeps a newer live one
-        if (ev.kind !== "write" && ev.kind !== "moved") return rangeReducer(t, { type: "event", ev });
+        if (ev.kind !== "write" && ev.kind !== "moved" && ev.kind !== "contact") return rangeReducer(t, { type: "event", ev });
         const r = rangeReducer({ ...t, last: 0 }, { type: "event", ev });
         return { ...r, last: Math.max(t.last, ev.n) };
       }, start);
@@ -103,14 +110,21 @@ export function rangeReducer(s: RangeState, a: RangeAction): RangeState {
           return { ...t, values: { ...t.values, ...e.values }, trace: pushTrace(t.trace, e.values, Date.now()) };
         case "missed":
           return { ...t, missed: { ...t.missed, [e.host]: (t.missed[e.host] ?? 0) + e.count } };
+        case "contact": {
+          const { kind: _k, ...c } = e;
+          const is = (x: Contact) => x.host === c.host && x.from === c.from && x.via === c.via;
+          if (t.contacts.some((x) => is(x) && x.n > c.n)) return t;
+          return { ...t, contacts: [c, ...t.contacts.filter((x) => !is(x))] };
+        }
         case "write": {
-          const { kind: _k, ...w } = e;
-          const run = (x: WriteRow) => e.first !== undefined && x.first === e.first && x.host === e.host && x.tag === e.tag && x.seq !== e.seq;
+          const { kind: _k, point, ...w } = e;
+          const names = point === undefined ? { tag: e.tag } : { tag: point, own: e.tag };
+          const run = (x: WriteRow) => e.first !== undefined && x.first === e.first && x.host === e.host && x.tag === names.tag && x.seq !== e.seq;
           // a replay can hold an older one of the run than the live stream brought
           if (t.writes.some((x) => run(x) && x.n > e.n)) return t;
           const writes = t.writes.filter((x) => !run(x));
           const old = writes.find((x) => same(x, e.host, e.seq));
-          const row: WriteRow = { ...w, moved: old?.moved ?? [] };
+          const row: WriteRow = { ...w, ...names, moved: old?.moved ?? [] };
           return { ...t, writes: old ? writes.map((x) => (x === old ? row : x)) : room([row, ...writes]).slice(0, KEEP) };
         }
         case "moved": {
@@ -120,6 +134,35 @@ export function rangeReducer(s: RangeState, a: RangeAction): RangeState {
       }
     }
   }
+}
+
+/** What one address did on one decoy: how often it came, and what it wrote. */
+export interface DecoyAlert { host: string; from: string; /** the host of the range that has this address */ name?: string; /** the last time */ t_ms: number; via: string[]; count: number; writes: WriteRow[] }
+
+/** The contacts and the writes on the decoys, one entry for each decoy and address, newest first. */
+export function decoyAlerts({ range, contacts, writes }: RangeState): DecoyAlert[] {
+  const decoys = new Set(range?.nodes.filter((n) => n.decoy).map((n) => n.host));
+  const all = new Map<string, DecoyAlert>();
+  const at = (host: string, from: string, t_ms: number) => {
+    const name = range?.nodes.find((n) => n.ifaces.some((i) => i.address === from))?.host;
+    const a = all.get(`${host}/${from}`) ?? { host, from, name, t_ms, via: [], count: 0, writes: [] };
+    all.set(`${host}/${from}`, a);
+    a.t_ms = Math.max(a.t_ms, t_ms);
+    return a;
+  };
+  for (const c of contacts.filter((c) => decoys.has(c.host))) {
+    const a = at(c.host, c.from, c.t_ms);
+    a.via.push(c.via);
+    a.count += c.count;
+  }
+  for (const w of writes.filter((w) => decoys.has(w.host) && w.source !== "studio")) at(w.host, w.by, w.t_ms).writes.push(w);
+  return [...all.values()].sort((a, b) => b.t_ms - a.t_ms);
+}
+
+/** Where "Send a value" leads: the host on screen when it has a tag that takes a value, else a device, else the provider. */
+export function sendHost(range: Range, current?: string): string | undefined {
+  const can = range.nodes.filter((n) => Object.keys(range.writable[n.host] ?? {}).length > 0);
+  return (can.find((n) => n.host === current) ?? can.find((n) => n.role !== "provider" && !n.decoy) ?? can[0])?.host;
 }
 
 type Listener = (e: Stamped) => void;

@@ -187,6 +187,23 @@ export const views = [
     ],
   },
   {
+    id: "lock-and-dam-past",
+    name: "lock-and-dam past",
+    async open(page) {
+      await api(page, "DELETE", "/api/diagrams/lock-and-dam/run");
+      await pick(page, "lock-and-dam");
+      await page.getByRole("button", { name: "▶ Run live" }).click();
+      await page.getByLabel("Speed").fill("8");
+      await expect(page.locator(".lockview")).toContainText("waits at the lower gate");
+      await page.getByLabel("Moment of the run").fill("20");
+      await expect(page.locator(".timebar")).toContainText("You are looking at the past.");
+    },
+    crops: [
+      { name: "lock", locator: (page) => page.locator(".lockview") },
+      { name: "time", locator: (page) => page.locator(".timebar") },
+    ],
+  },
+  {
     id: "hardware-dialog",
     name: "hardware dialog",
     async open(page) {
@@ -220,6 +237,22 @@ export const views = [
     crops: [{ name: "dialog", locator: (page) => page.getByRole("dialog", { name: "Hardware mode" }) }],
   },
   {
+    id: "feeder-inside",
+    name: "inside a feeder",
+    async open(page) {
+      await page.reload();
+      await expect(diagramSelect(page).locator("option", { hasText: "ieee13" })).toHaveCount(1);
+      await diagramSelect(page).selectOption("ieee13");
+      await page.getByRole("button", { name: "Look inside the feeder" }).click();
+      await page.getByRole("button", { name: "▶ Run live" }).click();
+      await expect(page.locator(".fbus .pu").first()).toHaveText(/^\d/);
+      await page.getByLabel("Find a bus").fill("675");
+      await page.getByRole("button", { name: "Find", exact: true }).click();
+      await expect(page.getByLabel("The picked part")).toContainText("Bus 675");
+    },
+    crops: [{ name: "canvas", locator: canvas }],
+  },
+  {
     id: "range",
     name: "range network",
     async open(page) {
@@ -248,7 +281,7 @@ export async function openRange(page) {
   await page.reload();
   await expect(diagramSelect(page)).toBeVisible();
   await page.getByRole("button", { name: "Range", exact: true }).click();
-  await page.getByRole("button", { name: "Connect" }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).first().click();
   const fd = page.locator('.react-flow__node[data-id="e2e-fd"]');
   await expect(fd).toContainText("ok");
   await fd.click();
@@ -258,6 +291,7 @@ export async function openRange(page) {
 export async function cleanup(page) {
   await api(page, "DELETE", "/api/diagrams/lock-and-dam/run");
   await api(page, "DELETE", "/api/diagrams/ieee9/run");
+  await api(page, "DELETE", "/api/diagrams/ieee13/run");
   await api(page, "DELETE", `/api/diagrams/${FAULT}/run`);
   await api(page, "DELETE", `/api/diagrams/${FAULT}`);
   await api(page, "DELETE", `/api/diagrams/${HW}/run`);

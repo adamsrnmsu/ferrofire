@@ -172,10 +172,12 @@ It lists every tag of the device. A `WRITE=` goes into the write queue like a wr
 next scan cycle. Seven more verbs exist:
 
 - `STATUS` replies `ACK=` and a JSON object: `name`, `cycle` (scan cycles done), `provider_ok`, `queued` (writes that wait for the
-  provider), `tags`, `uptime_ms`, `rewind` and `config_sha256`. `config_sha256` is the SHA-256 (64 hex digits) of the bytes of the config
+  provider), `tags`, `uptime_ms`, `rewind`, `contacts` and `config_sha256`. `config_sha256` is the SHA-256 (64 hex digits) of the bytes of the config
   file that the device read at start. A later edit of the file does not change it. It is `null` for a config that did not come
   from a file, as in `ferrofire opc`. The ladder file is not part of it. `provider_ok` is false when the last request to the
   provider got no reply. A device that has nothing to send does not test the provider.
+  `contacts` lists the hosts that connected to a Modbus, DNP3 or IEC 104 server of the device: `from` (address), `via`, `first_ms`,
+  `t_ms` (the last time) and `count`. It keeps the last 64, and forgets them when the device restarts.
 - `LOG=<seq>` replies `ACK=` and a JSON array of the writes with a number above `seq`. Use `LOG=0` for all of them. The device keeps
   the last 256 writes and forgets them when it restarts.
   A write to a device-local tag that already holds the value is a repeat. Repeats of the same tag, value, `by` and `via` in a
@@ -194,7 +196,8 @@ next scan cycle. Seven more verbs exist:
 - `ferrofire top --write` and the field device must be the same version. An older device does not know `VIA=` and `BY=`, and it answers `Unknown command type` to the write.
 
 Each entry of the log has `seq`, `t_ms` (Unix time in milliseconds), `by`, `via`, `tag`, `value`, `state` and `reason`. The `via`
-is `tui` or `control` for the control port, `modbus`, `dnp3` or `opcua` for a write from a control system. The `state` is one of these:
+is `tui` or `control` for the control port, `modbus`, `dnp3` or `opcua` for a write from a control system. A Modbus or DNP3 write over
+the network has no name, so `by` is the address of its sender. The `state` is one of these:
 
 | State | Meaning |
 |---|---|

@@ -1,7 +1,8 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useReducer, useRef, type Dispatch, type ReactNode } from "react";
-import { api, ApiError, type ArrangeReq, type BlockType, type Diagram, type Issue, type Kind, type Moved, type Op, type Ports, type Program, type RunEvent, type Summary, type WsEvent } from "./api";
+import { api, ApiError, type ArrangeReq, type BlockType, type Diagram, type Issue, type Kind, type Moved, type Op, type Ports, type Program, type RunEvent, type RunHistory, type Summary, type WsEvent } from "./api";
 import { connect } from "./events";
-import { push, type Sample } from "./live";
+import { push, resume, type Sample } from "./live";
+import type { Paint } from "./paint";
 import { undoOps } from "./graph";
 import { emitRange } from "./rangeStore";
 import { lessonDiagram, pushUndo } from "./lessons";
@@ -16,7 +17,9 @@ export interface State {
   registry: BlockType[];
   diagrams: Summary[];
   open?: Open;
+  /** what is on show: the newest event, or an earlier moment of the run while `live` holds the newest one */
   run?: RunEvent;
+  live?: RunEvent;
   /** the programs the live run steps, taken when its revision was the one open (a start or an apply); undefined when not known */
   runPrograms?: Record<string, Program>;
   toasts: Toast[];
@@ -29,15 +32,23 @@ export interface State {
   fit: number;
   /** the live plot's history and picked tags; `picked` undefined means the default pick */
   plot: { name: string; hist: Sample[]; picked?: string[] };
+  /** the result of an analysis, drawn on the blocks */
+  paint?: Paint;
 }
 export type Step = "undo" | "redo";
 export type Action =
   | { type: "loaded"; registry?: BlockType[]; diagrams?: Summary[]; open?: Open | null }
   | { type: "event"; event: WsEvent }
   | { type: "run"; run: RunEvent | undefined }
+  /** show an earlier moment of the run, or with none the newest one again */
+  | { type: "look"; run: RunEvent | undefined }
+  /** what the server kept of the live run of `name` */
+  | { type: "history"; name: string; history: RunHistory }
   | { type: "plotTags"; tags: string[] | undefined }
   /** close the plots of a run that ended; the picked tags stay */
   | { type: "plotClear" }
+  /** draw a result on the blocks, or with none take it off */
+  | { type: "paint"; paint: Paint | undefined }
   | { type: "issues"; name: string; issues: Issue[] }
   | { type: "conflictReloaded"; open: Open }
   | { type: "toast"; text: string }
@@ -86,11 +97,14 @@ function onEvent(s: State, e: WsEvent): State {
 }
 
 export function reducer(s: State, a: Action): State {
-  const n = apply(s, a);
+  const n = settle(apply(s, a));
   if (n.run === undefined) return n.runPrograms === undefined ? n : { ...n, runPrograms: undefined };
   if (n.runPrograms !== undefined && n.run.rev === s.run?.rev) return n;
   return { ...n, runPrograms: n.run.rev === n.open?.rev ? (n.open.diagram.programs ?? {}) : undefined };
 }
+
+/** No run, no earlier moment of it. */
+const settle = (s: State): State => (s.run === undefined && s.live !== undefined ? { ...s, live: undefined } : s);
 
 /** A run is live and the saved ladder programs are not, or are not known to be, the ones it steps. */
 export const pendingPrograms = (s: State): boolean =>
@@ -132,13 +146,24 @@ function apply(s: State, a: Action): State {
       if (a.run !== undefined && a.run.name !== s.open?.name) return s;
       // the last event of a run ends the live view, and says why
       if (a.run?.stopped) return withToast({ ...s, run: undefined }, `Run stopped: ${a.run.stopped}`);
-      const base = a.run && s.plot.name !== a.run.name ? { name: a.run.name, hist: [] } : s.plot;
-      return { ...s, run: a.run, plot: a.run ? { ...base, hist: push(base.hist, a.run) } : s.plot };
+      if (!a.run) return { ...s, run: undefined };
+      // a new run starts its plots over; the ones of the last run are shown until then
+      const hist = s.run === undefined || s.plot.name !== a.run.name ? [] : s.plot.hist;
+      const plot = { ...(s.plot.name === a.run.name ? s.plot : { name: a.run.name }), hist: push(hist, a.run) };
+      // an earlier moment stays on show, until the run goes on from it
+      return s.live && a.run.t >= s.live.t ? { ...s, live: a.run, plot } : { ...s, run: a.run, live: undefined, plot };
     }
+    case "look":
+      if (!a.run) return { ...s, run: s.live ?? s.run, live: undefined };
+      return s.run?.name === a.run.name ? { ...s, run: a.run, live: s.live ?? s.run } : s;
+    case "history":
+      return s.run?.name === a.name && s.plot.name === a.name ? { ...s, plot: { ...s.plot, hist: resume(a.history, s.plot.hist) } } : s;
     case "plotTags":
       return { ...s, plot: { ...s.plot, picked: a.tags } };
     case "plotClear":
       return { ...s, plot: { ...s.plot, hist: [] } };
+    case "paint":
+      return { ...s, paint: a.paint };
     case "issues":
       // a validation of a diagram that is no longer the open one is dropped
       return s.open?.name === a.name ? { ...s, open: { ...s.open, issues: a.issues } } : s;
@@ -156,6 +181,10 @@ function apply(s: State, a: Action): State {
       return { ...s, theme: a.theme };
   }
 }
+
+/** What the last write did to a block of the canvas: it was switched, or it changed because of that. */
+export const rippleOf = (s: State, id: string): "switched" | "changed" | undefined =>
+  s.run?.ripple?.cause.includes(id) ? "switched" : s.run?.ripple?.effect.includes(id) ? "changed" : undefined;
 
 const isLesson = (name: string) => name.startsWith(lessonDiagram(""));
 
@@ -235,7 +264,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (mine !== seq.current) return;
       if (running.includes(name)) {
         const run = await api<RunEvent>("GET", `/api/diagrams/${enc(name)}/run`);
-        if (mine === seq.current) dispatch({ type: "run", run });
+        if (mine !== seq.current) return;
+        dispatch({ type: "run", run });
+        const history = await api<RunHistory>("GET", `/api/diagrams/${enc(name)}/run/history`);
+        if (mine === seq.current) dispatch({ type: "history", name, history });
       } else if (latest.current.run?.name === name) dispatch({ type: "run", run: undefined });
     } catch {
       // not running any more, or the server is away; the next event or reload says

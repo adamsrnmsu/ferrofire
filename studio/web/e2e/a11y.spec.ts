@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { cleanup, views } from "./views.mjs";
-import { json, openEditor, pick, plcDiagram, removeDiagram, stopRun } from "./helpers";
+import { json, openEditor, pick, plcDiagram, removeDiagram, stopRun, unfold } from "./helpers";
 
 const HW = "a11y-hw";
 
@@ -56,6 +56,7 @@ test("axe on Analyze Scenarios", async ({ page, request }) => {
     await page.getByLabel("Element").selectOption("branch-1_4-5");
     await page.getByRole("button", { name: "Add edit" }).click();
     await page.getByRole("button", { name: "Run scenario" }).click();
+    await unfold(page);
     await expect(page.getByRole("table", { name: "Bus changes" })).toBeVisible();
     const results = await new AxeBuilder({ page }).analyze();
     expect(results.violations.map((v) => ({ id: v.id, impact: v.impact, targets: v.nodes.map((n) => n.target.join(" ")) }))).toEqual([]);
@@ -64,6 +65,38 @@ test("axe on Analyze Scenarios", async ({ page, request }) => {
     await stopRun(request, "ieee9");
   }
 });
+
+// the pictures of an analysis: an OPF on the diagram, and the two answers of Safety
+for (const theme of ["dark", "light"] as const) {
+  test(`axe on the OPF and Safety pictures (${theme})`, async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const clean = async () => expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target.join(" ")) }))).toEqual([]);
+    try {
+      await openEditor(page);
+      if ((await page.evaluate(() => document.documentElement.dataset.theme)) !== theme) await page.getByLabel("Toggle theme").click();
+      await pick(page, "ieee9");
+      await page.getByRole("button", { name: "▶ Run live" }).click();
+      await page.getByRole("button", { name: "Analyze", exact: true }).click();
+      await page.getByRole("tab", { name: "OPF" }).click();
+      await page.getByRole("radio", { name: "AC" }).check();
+      await page.getByRole("button", { name: "Run OPF" }).click();
+      await unfold(page);
+      await page.getByRole("region", { name: "What one more MW costs at each bus" }).getByRole("button", { name: /^bus-1/ }).click();
+      await clean();
+      await stopRun(request, "ieee9");
+      await pick(page, "tank-start-stop");
+      await page.getByRole("button", { name: "Analyze", exact: true }).click();
+      await page.getByRole("button", { name: "Find the weak moments" }).click();
+      await expect(page.locator(".strips")).toBeVisible();
+      await page.getByRole("button", { name: "Find the time left" }).click();
+      await expect(page.locator(".lefts")).toBeVisible();
+      await unfold(page);
+      await clean();
+    } finally {
+      await stopRun(request, "ieee9");
+    }
+  });
+}
 
 // Tab from the page start reaches each main control within a bound. Observed worst case 14 presses (Toggle theme, after the Range button was added), plus 4.
 const MAX = 18;

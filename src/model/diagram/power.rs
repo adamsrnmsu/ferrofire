@@ -665,18 +665,34 @@ fn tag_names(inline: &Inline, drive: &[(String, Src)]) -> Result<Vec<String>, St
     Ok((0..p.n_tags()).map(|i| p.tag_name(i).to_string()).collect())
 }
 
-/// Bennu device name of every generator block, by block id.
-pub(super) fn gen_devices(d: &Diagram) -> Result<HashMap<String, (i64, String)>, String> {
+/// The device names of a diagram's case; none without a power block.
+fn devices(d: &Diagram) -> Result<Devices, String> {
     if !d.blocks.iter().any(|b| is_power(&b.ty)) {
-        return Ok(HashMap::new());
+        return Ok(Devices::default());
     }
     let net = Net {
         d,
         at: attachments(d)?,
         numbers: numbers(d)?,
     };
-    let (_, dev) = case_of(&net)?;
-    Ok(dev.gen)
+    Ok(case_of(&net)?.1)
+}
+
+/// Bennu device name of every generator block, by block id.
+pub(super) fn gen_devices(d: &Diagram) -> Result<HashMap<String, (i64, String)>, String> {
+    Ok(devices(d)?.gen)
+}
+
+/// The block of every bennu device name.
+pub(super) fn device_blocks(d: &Diagram) -> Result<HashMap<String, String>, String> {
+    let dev = devices(d)?;
+    let buses = numbers(d)?.into_iter();
+    let buses = buses.map(|(id, n)| (format!("bus-{n}"), id.to_string()));
+    let branches = dev.branch.into_iter().map(|(id, (_, _, name))| (name, id));
+    let gens = dev.gen.into_iter().map(|(id, (_, name))| (name, id));
+    let loads = dev.load.into_iter();
+    let loads = loads.map(|(n, id)| (format!("load-1_bus-{n}"), id));
+    Ok(buses.chain(branches).chain(gens).chain(loads).collect())
 }
 
 /// A feeder diagram holds one feeder block and no block of another power network. The file is read when the model
@@ -756,6 +772,48 @@ fn lower_case(d: &Diagram, drv: &Drivers, doc: &mut Doc) -> Result<Vec<String>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_device_name_leads_to_its_block() {
+        let d = super::super::parse(
+            "version: 2
+dt: 0.1
+blocks:
+  - {id: west, type: bus, params: {number: 4, type: slack}}
+  - {id: east, type: bus, params: {number: 9, type: pq}}
+  - {id: l1, type: line, params: {r: 0.01, x: 0.1}}
+  - {id: l2, type: line, params: {r: 0.01, x: 0.1}}
+  - {id: g1, type: generator, params: {pg: 4, pmax: 100}}
+  - {id: town, type: load, params: {p_mw: 4}}
+wires:
+  - {from: west.t, to: g1.t}
+  - {from: west.t, to: l1.a}
+  - {from: l1.b, to: east.t}
+  - {from: west.t, to: l2.a}
+  - {from: l2.b, to: east.t}
+  - {from: east.t, to: town.t}
+",
+        )
+        .unwrap();
+        let of = device_blocks(&d).unwrap();
+        let mut of: Vec<(&str, &str)> = of.iter().map(|(k, v)| (&**k, &**v)).collect();
+        of.sort_unstable();
+        assert_eq!(
+            of,
+            [
+                ("branch-1_4-9", "l1"),
+                ("branch-2_4-9", "l2"),
+                ("bus-4", "west"),
+                ("bus-9", "east"),
+                ("generator-1_bus-4", "g1"),
+                ("load-1_bus-9", "town"),
+            ]
+        );
+        let none = super::super::parse(
+            "version: 2\ndt: 0.1\nblocks: [{id: c, type: constant, params: {value: 1}}]\n",
+        );
+        assert_eq!(device_blocks(&none.unwrap()), Ok(HashMap::new()));
+    }
 
     #[test]
     fn a_forming_inverter_row_is_rated_both_ways() {

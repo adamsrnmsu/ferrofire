@@ -491,9 +491,9 @@ fn sensor_fault_tag_lists_writable_with_modes() {
     let y = "version: 2\ndt: 0.1\nblocks:\n  - {id: i, type: input, params: {tag: i}}\n  - {id: s, type: sensor, params: {min: 0, max: 10}}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: i.out, to: s.in}\n  - {from: s.out, to: o.in}\n";
     let t = tags(&dg(y), Path::new(".")).unwrap();
     let f = t.iter().find(|x| x.tag == "s.fault").unwrap();
-    assert_eq!((f.writable, f.min, f.max), (true, Some(0.0), Some(4.0)));
-    assert_eq!(f.modes.as_ref().unwrap().len(), 5);
-    assert_eq!(f.modes.as_ref().unwrap()[4], "drift");
+    assert_eq!((f.writable, f.min, f.max), (true, Some(0.0), Some(5.0)));
+    assert_eq!(f.modes.as_ref().unwrap().len(), 6);
+    assert_eq!(f.modes.as_ref().unwrap()[4..], ["drift", "no_reading"]);
     // the output tag is read-only and has no modes
     let o = t.iter().find(|x| x.tag == "o").unwrap();
     assert_eq!((o.writable, o.modes.clone()), (false, None));

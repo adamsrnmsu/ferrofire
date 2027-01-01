@@ -472,6 +472,7 @@ pub fn solo_model(p: &Program, dt: f64) -> Result<crate::model::Model, String> {
         version: 2,
         dt,
         substeps: None,
+        time_scale: None,
         params: vec![],
         blocks: vec![blk(
             "plc",

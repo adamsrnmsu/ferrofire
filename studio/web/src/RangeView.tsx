@@ -7,7 +7,7 @@ import { plural } from "./rangeHelp";
 import { rangeLayout } from "./rangeLayout";
 import { RangeArmBar } from "./RangeArmDialog";
 import { rangeApi, type FoundRanges } from "./rangeApi";
-import { useWriting, type ArmCtl, type RangeState } from "./rangeStore";
+import { useWriting, type ArmCtl, type DecoyAlert, type RangeState } from "./rangeStore";
 import type { Theme } from "./theme";
 
 const nodeTypes = { host: HostNode };
@@ -22,6 +22,8 @@ interface Props {
   /** sync items for each host, from the Sync tab */
   drift?: Record<string, number>;
   arm?: ArmCtl;
+  /** what happened on the decoys */
+  alerts?: DecoyAlert[];
   /** show the range in this folder and connect it */
   onOpen?(dir: string): Promise<void>;
 }
@@ -80,6 +82,15 @@ function Notice({ state }: { state: RangeState }) {
 // room for the Connect button and the arm bar at the top, the hidden-hosts note at the bottom and the zoom buttons at the right, so no node is under them
 const FIT = { padding: { top: "64px", bottom: "40px", left: "24px", right: "48px" } } as const;
 
+/** Who contacted the decoy `host`, short enough for its node. */
+function alertText(alerts: DecoyAlert[], host: string): string | undefined {
+  const mine = alerts.filter((a) => a.host === host);
+  if (mine.length > 1) return `contacted by ${mine.length} sources`;
+  return mine[0] && `contacted by ${mine[0].name ?? mine[0].from}`;
+}
+
+const NONE: DecoyAlert[] = [];
+
 /** Fit the graph again when its box changes size (the side panel was resized, expanded or collapsed). */
 function Refit() {
   const { fitView } = useReactFlow();
@@ -92,7 +103,7 @@ function Refit() {
   return null;
 }
 
-export function RangeView({ state, theme, selected, onSelect, onConnect, drift, arm, onOpen }: Props) {
+export function RangeView({ state, theme, selected, onSelect, onConnect, drift, arm, onOpen, alerts = NONE }: Props) {
   const { range, health, connected } = state;
   const writing = useWriting(state.writes);
   // A new node object has no size, so React Flow hides it until a resize that may not come: hand each one its last measured size.
@@ -102,7 +113,7 @@ export function RangeView({ state, theme, selected, onSelect, onConnect, drift, 
     const at = rangeLayout(range.nodes);
     const nodes: Node[] = range.nodes.map((n) => {
       const h = health[n.host] ?? "unreachable";
-      const data: HostData = { host: n.host, role: n.role, ip: n.ifaces[0]?.address ?? "", health: h, label: healthLabel(h, connected), drift: drift?.[n.host] ?? 0, writing: writing.has(n.host) };
+      const data: HostData = { host: n.host, role: n.role, ip: n.ifaces[0]?.address ?? "", health: h, label: healthLabel(h, connected), drift: drift?.[n.host] ?? 0, writing: writing.has(n.host), decoy: n.decoy, alert: alertText(alerts, n.host) };
       return { id: n.host, type: "host", position: at[n.host]!, data: { ...data, onSelect }, selected: n.host === selected, measured: size.current.get(n.host) };
     });
     // an edge leaves the column on the left, so none loops back
@@ -112,7 +123,7 @@ export function RangeView({ state, theme, selected, onSelect, onConnect, drift, 
       return { id: `${e.from}>${e.to}`, source, target, className: hot ? `${e.kind} writing` : e.kind };
     });
     return { nodes, edges };
-  }, [range, health, connected, selected, drift, writing, onSelect]);
+  }, [range, health, connected, selected, drift, writing, onSelect, alerts]);
   if (!range) {
     return (
       <>

@@ -218,6 +218,24 @@ async fn a_run_without_the_flag_opens_nothing() {
     assert_eq!((fake.accepts(), fake.writes()), (0, 0));
 }
 
+/// The clock of a run on hardware cannot be changed: not its speed, no pause, no step, no way back.
+async fn real_time_only(app: &Router, st: &AppState) {
+    for (path, b) in [
+        ("clock", json!({"speed": 2})),
+        ("clock", json!({"paused": true})),
+        ("clock", json!({"step": true})),
+        ("look", json!({"t": 0})),
+        ("back", json!({"t": 0})),
+    ] {
+        let u = format!("/api/diagrams/a/run/{path}");
+        let (s, v) = call(app, "POST", &u, b).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+        assert!(v["error"].as_str().unwrap().contains("real time"), "{v}");
+    }
+    let c = st.runs.status("a").unwrap().clock;
+    assert!((c.speed, c.paused, c.from) == (1.0, false, None) && c.locked.is_some());
+}
+
 #[tokio::test]
 async fn disarm_sets_safe_values() {
     let fake = FakeT4::start();
@@ -233,10 +251,12 @@ async fn disarm_sets_safe_values() {
     assert_eq!(s, StatusCode::OK);
     wait("DAC0 at 2.5", || fake.dac(0) == 2.5);
     assert_eq!(hw_state(&st).as_deref(), Some("armed"));
+    real_time_only(&app, &st).await;
     let (s, v) = call(&app, "POST", "/api/diagrams/a/run/disarm", json!({})).await;
     assert_eq!((s, &v), (StatusCode::OK, &json!({})));
     assert_eq!(fake.dac(0), 0.0, "safe, by the time Disarm answered");
     assert_eq!(hw_state(&st).as_deref(), Some("disarmed"));
+    real_time_only(&app, &st).await;
     let writes = fake.writes();
     tokio::time::sleep(MS(600)).await;
     assert_eq!(fake.writes(), writes, "no further writes");

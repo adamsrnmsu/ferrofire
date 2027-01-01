@@ -62,11 +62,11 @@ describe("WriteFeed", () => {
     expect(host.querySelector("[aria-live=polite]")).not.toBeNull();
   });
   it("says in words where each write came from, and only no source is red", async () => {
-    const all: [Source, string][] = [["hmi", "from the HMI"], ["control", "control port"], ["unknown", "source unknown"], ["changed", "changed on the way"], ["no_source", "no source"]];
+    const all: [Source, string][] = [["studio", "sent by Studio"], ["hmi", "from the HMI"], ["control", "control port"], ["unknown", "source unknown"], ["changed", "changed on the way"], ["no_source", "no source"]];
     await draw(createElement(WriteFeed, { writes: all.map(([source], i) => row({ seq: 9 - i, source })), onFocus: () => {} }));
     const src = [...host.querySelectorAll(".src")];
     expect(src.map((e) => e.textContent)).toEqual(all.map(([, words]) => words));
-    expect(src.map((e) => e.classList.contains("no_source"))).toEqual([false, false, false, false, true]);
+    expect(src.map((e) => e.classList.contains("no_source"))).toEqual([false, false, false, false, false, true]);
   });
   it("updates the source of a row when the server learns more, and keeps its moved tags", async () => {
     const moved = { kind: "moved" as const, n: 2, write_seq: 1, host: "rtu-1", tag: "q", before: 1, after: 2, dt_ms: 900, rel: 0.5 };
@@ -81,6 +81,43 @@ describe("WriteFeed", () => {
     for (const [n, count] of [[1, 40], [2, 7], [2, 7]] as const) s = rangeReducer(s, { type: "event", ev: { kind: "missed", n, host: "rtu-1", count } });
     await draw(createElement(WriteFeed, { writes: s.writes, missed: s.missed, onFocus: () => {} }));
     expect(host.querySelector(".warn")!.textContent).toBe("rtu-1: 47 writes came too fast for Studio and are not in this list.");
+  });
+  it("says who wrote when it is not the way, and for a write of Studio what the tag read", async () => {
+    const said = { source: "studio" as Source, via: "provider", by: "studio", state: "acked", reason: "was 0, reads 1 now" };
+    await draw(createElement(WriteFeed, { writes: [row({ seq: 3, ...said, own: "var_pump" }), row({ seq: 2, via: "modbus", by: "10.0.0.9" }), row({ via: "dnp3", by: "dnp3" })], onFocus: () => {} }));
+    const text = [...host.querySelectorAll("li")].map((l) => l.textContent);
+    expect(text[0]).toContain("was 0, reads 1 now");
+    expect(text[0]).not.toContain("by studio");
+    expect(text[1]).toContain("by 10.0.0.9");
+    expect(text[2]).not.toContain(" by ");
+    expect(host.querySelector(".tag")!.getAttribute("title")).toBe("rtu-1 calls it var_pump");
+  });
+  it("with no write yet says what makes one, with a button for the next step", async () => {
+    const [onSend, onConnect] = [vi.fn(), vi.fn()];
+    const show = (o: object) => draw(createElement(WriteFeed, { writes: [], onSend, onConnect, onFocus: () => {}, ...o }));
+    const names = () => [...host.querySelectorAll("button")].map((b) => b.textContent);
+    await show({ connected: false });
+    expect(host.textContent).toContain("when you send a value from the Node tab, when an operator writes on the HMI, or when somebody writes to an RTU");
+    expect(names()).toEqual(["Connect"]);
+    await act(async () => host.querySelector("button")!.click());
+    await show({ connected: true, blind: ["rtu-9"] });
+    expect(names()).toEqual(["Send a value"]);
+    expect(host.textContent).toContain("No control port, so no writes from: rtu-9.");
+    await act(async () => host.querySelector("button")!.click());
+    expect([onConnect.mock.calls.length, onSend.mock.calls.length]).toEqual([1, 1]);
+    await show({ writes: [row()] });
+    expect(host.textContent).not.toContain("No writes seen yet");
+  });
+  it("shows each contact of a decoy as an alert: who, how, how often and what it wrote", async () => {
+    const onPick = vi.fn();
+    const tried = [1, 2, 3, 4].map((v) => row({ host: "rtu-3", tag: "valve", value: v }));
+    const alert = (o: object) => ({ host: "rtu-3", from: "10.0.0.9", t_ms: 1, via: ["modbus", "dnp3"], count: 2, writes: tried, ...o });
+    await draw(createElement(WriteFeed, { writes: [], alerts: [alert({}), alert({ from: "10.0.0.8", name: "hmi", via: ["modbus"], count: 1, writes: [] })], onPick, onFocus: () => {} }));
+    const lines = [...host.querySelectorAll("[role=alert] li")].map((l) => l.textContent);
+    expect(lines[0]).toContain("10.0.0.9 contacted the decoy rtu-3 by modbus and dnp3, 2 times. It wrote valve = 1, valve = 2, valve = 3 and 1 more.");
+    expect(lines[1]).toContain("10.0.0.8 (hmi) contacted the decoy rtu-3 by modbus, once. It wrote nothing.");
+    await act(async () => host.querySelector<HTMLElement>("[role=alert] button")!.click());
+    expect(onPick).toHaveBeenCalledWith("rtu-3");
   });
   it("shows a badge for each state, and the reason of a rejection", async () => {
     await draw(createElement(WriteFeed, { writes: [row({ seq: 4, state: "no_reply" }), row({ seq: 3, state: "rejected", reason: "read only" }), row({ seq: 2, state: "acked" }), row({ seq: 1 })], onFocus: () => {} }));

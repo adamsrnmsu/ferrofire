@@ -27,6 +27,9 @@ use std::time::{Duration, Instant};
 /// More runs than this are refused.
 const MAX_RUNS: usize = 20_000;
 
+/// Why a search with a time limit ended without an answer.
+const SLOW: &str = "This search took too long and was stopped. Ask about a shorter time.";
+
 const NOTE: &str =
     "Each run has one write, through an RTU. Two writes together are not tried, and no write straight to the provider (its port has no password).
 All RTUs scan at the same moment here. In a running range they do not, so a time can be off by one scan. Time on the network is not in it.";
@@ -67,7 +70,21 @@ pub fn main(cli: Cli) {
 
 fn run(a: &Cli) -> Result<(), String> {
     let gateway = a.opc.as_deref().map(gateway_of).transpose()?;
-    let r = Search::new(a)?.report(gateway)?;
+    let rtus: Vec<Rtu> = (a.fds.iter().map(|f| Rtu::read(f))).collect::<Result<_, _>>()?;
+    let ask = Ask {
+        model: &a.model,
+        inputs: false,
+        rtus: &rtus,
+        never: &a.never,
+        length: a.length,
+        every: a.every,
+        moments: None,
+        limit: Limit {
+            threads: std::thread::available_parallelism().map_or(1, usize::from),
+            until: None,
+        },
+    };
+    let r = Search::new(ask)?.report(gateway)?;
     match a.json {
         true => println!("{}", r.json()),
         false => print!("{}", r.text()),
@@ -79,18 +96,121 @@ fn gateway_of(path: &str) -> Result<Gateway, String> {
     Gateway::parse(&read(path)?).map_err(|e| format!("{path}: {}", e.0))
 }
 
+// ---- the question ------------------------------------------------------------------------------------------------
+
+/// Can one write through one of `rtus` make `never` true within `length` seconds of plant time?
+#[derive(Clone, Copy)]
+pub struct Ask<'a> {
+    /// The path of the model file.
+    pub model: &'a str,
+    /// The model publishes its inputs too (`Model::publish_inputs`).
+    pub inputs: bool,
+    pub rtus: &'a [Rtu],
+    pub never: &'a str,
+    pub length: f64,
+    /// Seconds between two moments at which a write is tried; `None`: the shortest scan cycle of the field devices.
+    pub every: Option<f64>,
+    /// The most moments to try: the time between two of them gets longer to keep to it, and to stay under the most runs. `None`:
+    /// too many runs are refused.
+    pub moments: Option<usize>,
+    pub limit: Limit,
+}
+
+/// What a question may cost.
+#[derive(Clone, Copy)]
+pub struct Limit {
+    pub threads: usize,
+    pub until: Option<Instant>,
+}
+
+impl Ask<'_> {
+    fn chain(&self) -> Result<Chain, String> {
+        let mut m = load_model(Some(self.model))?;
+        if self.inputs {
+            m.publish_inputs();
+        }
+        Chain::of(m, Path::new(self.model).parent(), self.rtus)
+    }
+}
+
+impl Limit {
+    /// `Err` when the time is up.
+    pub fn check(&self) -> Result<(), String> {
+        match self.until.is_some_and(|t| Instant::now() >= t) {
+            true => Err(SLOW.into()),
+            false => Ok(()),
+        }
+    }
+}
+
+/// The answer as `prove --json` prints it.
+pub fn answer(ask: Ask) -> Result<Json, String> {
+    Ok(Search::new(ask)?.report(None)?.json())
+}
+
+/// The number tags that `rules` name, over a run with no write: `{t, lines: [{tag, v}]}`, or null when they name none.
+pub fn quiet_run(ask: Ask, rules: &[String]) -> Result<Json, String> {
+    let mut chain = ask.chain()?;
+    let mut tags: Vec<String> = vec![];
+    for tag in rules.iter().flat_map(|r| numbers_in(&chain.model, r)) {
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+    if tags.is_empty() {
+        return Ok(Json::Null);
+    }
+    let (steps, dt) = (tick_of(ask.length, chain.model.dt) + 1, chain.model.dt);
+    let each = steps.div_ceil(POINTS);
+    let (mut t, mut lines) = (vec![], vec![vec![]; tags.len()]);
+    let mut late = Ok(());
+    chain.run(steps, None, |k, m| {
+        if k.is_multiple_of(each) {
+            t.push(secs(k, dt));
+            for (line, tag) in lines.iter_mut().zip(&tags) {
+                line.push(m.get(tag).map(number));
+            }
+        }
+        late = ask.limit.check();
+        late.is_ok()
+    });
+    late?;
+    let lines = tags.iter().zip(lines);
+    let lines: Vec<Json> = lines.map(|(tag, v)| json!({"tag": tag, "v": v})).collect();
+    Ok(json!({"t": t, "lines": lines}))
+}
+
+/// The most points of a line for a picture.
+pub const POINTS: usize = 400;
+
+/// The published number tags that an expression names, in its order. A tag that is only ever 0 or 1 is a switch, not a number.
+pub fn numbers_in(m: &Model, rule: &str) -> Vec<String> {
+    let words = rule.split(|c: char| !(c.is_ascii_alphanumeric() || "_.-".contains(c)));
+    let number = |t: &&str| {
+        let switch = (m.write_spec(t)).is_some_and(|s| s.kind == Kind::Binary);
+        matches!(m.get(t), Some(Value::Analog(_))) && !switch
+    };
+    words.filter(number).map(String::from).collect()
+}
+
 // ---- the range in one process ------------------------------------------------------------------------------------
 
 /// The config.xml of a field device.
+#[derive(Clone)]
 pub struct Rtu {
-    path: String,
-    xml: String,
+    pub path: String,
+    pub xml: String,
 }
 
 impl Rtu {
     /// Read `path`. A device that talks to other devices is refused: what it would hear from them is not in the run.
     pub fn read(path: &str) -> Result<Rtu, String> {
-        let xml = crate::fd::config::normalise(&read(path)?);
+        Rtu::of(path, &read(path)?)
+    }
+
+    /// The same for the text of a file; `path` names it, and its directory has the ladder program.
+    pub fn of(path: &str, xml: &str) -> Result<Rtu, String> {
+        let xml = crate::fd::config::normalise(xml);
         let doc = roxmltree::Document::parse(&xml).map_err(|e| format!("{path}: {e}"))?;
         let alone = |n: &roxmltree::Node| n.tag_name().name().ends_with("-server");
         let comms = doc.descendants().filter(|n| n.has_tag_name("comms"));
@@ -160,8 +280,11 @@ pub struct Chain {
 
 impl Chain {
     pub fn load(model: &str, rtus: &[Rtu]) -> Result<Chain, String> {
-        let base = Path::new(model).parent();
-        let model = load_model(Some(model))?;
+        Chain::of(load_model(Some(model))?, Path::new(model).parent(), rtus)
+    }
+
+    /// The same for a loaded model whose file is in `base`.
+    fn of(model: Model, base: Option<&Path>, rtus: &[Rtu]) -> Result<Chain, String> {
         let provider = Provider::of(&model);
         let device = |r: &Rtu| {
             let path = PathBuf::from(&r.path);
@@ -184,12 +307,13 @@ impl Chain {
 
     /// Run `steps` ticks in the order of a running range. The provider takes the writes that came since its last tick; `each`
     /// sees the plant; the devices hear what the publish has for them; `write` gets into the datastore of its device as a protocol
-    /// puts it there; the devices whose scan is due run their logic and send what is queued; the model steps.
+    /// puts it there; the devices whose scan is due run their logic and send what is queued; the model steps. The run ends early
+    /// when `each` says `false`.
     pub fn run(
         &mut self,
         steps: usize,
         write: Option<&Write>,
-        mut each: impl FnMut(usize, &Model),
+        mut each: impl FnMut(usize, &Model) -> bool,
     ) {
         let m = &mut self.model;
         let start = Instant::now();
@@ -201,7 +325,9 @@ impl Chain {
             m.apply_writes(&self.provider.take());
             m.fill_values(&mut snap);
             m.held.apply(&mut snap, |_| {});
-            each(k, m);
+            if !each(k, m) {
+                return;
+            }
             let at = start + Duration::from_secs_f64(k as f64 * m.dt);
             if k.is_multiple_of(self.publish) {
                 let now = chunk(len, self.rounds, (k / self.publish) as u64);
@@ -400,8 +526,7 @@ struct Row {
 }
 
 struct Search<'a> {
-    cli: &'a Cli,
-    rtus: Vec<Rtu>,
+    ask: Ask<'a>,
     points: Vec<Point>,
     left: Vec<String>,
     dt: f64,
@@ -411,22 +536,25 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    fn new(cli: &Cli) -> Result<Search<'_>, String> {
-        let rtus: Vec<Rtu> = (cli.fds.iter().map(|f| Rtu::read(f))).collect::<Result<_, _>>()?;
-        let chain = Chain::load(&cli.model, &rtus)?;
-        chain.model.condition(&cli.never)?;
-        let (points, left) = points(&rtus, &chain)?;
+    fn new(ask: Ask) -> Result<Search, String> {
+        ask.limit.check()?; // before the model is read: one question can ask for many searches
+        let chain = ask.chain()?;
+        chain.model.condition(ask.never)?;
+        let (points, left) = points(ask.rtus, &chain)?;
         let dt = chain.model.dt;
         let scan = chain.devices.iter().map(|d| d.every).min().unwrap_or(1);
-        let s = Search {
-            every: (cli.every).map_or(scan, |s| ((s / dt).round() as usize).max(1)),
-            steps: tick_of(cli.length, dt) + 1,
-            cli,
-            rtus,
+        let mut s = Search {
+            every: (ask.every).map_or(scan, |s| ((s / dt).round() as usize).max(1)),
+            steps: tick_of(ask.length, dt) + 1,
+            ask,
             points,
             left,
             dt,
         };
+        if let Some(n) = ask.moments {
+            let most = n.min(MAX_RUNS.saturating_sub(1) / s.tries().max(1));
+            s.every = s.every.max((s.steps - 1).div_ceil(most.max(1)));
+        }
         let runs = s.runs();
         match runs > MAX_RUNS {
             true => Err(format!(
@@ -446,20 +574,29 @@ impl Search<'_> {
         (0..self.steps - 1).step_by(self.every).collect()
     }
 
+    fn tries(&self) -> usize {
+        self.points.iter().map(|p| p.tries.len()).sum()
+    }
+
     /// The runs of the whole search, the one without a write too.
     fn runs(&self) -> usize {
-        let tries: usize = self.points.iter().map(|p| p.tries.len()).sum();
-        tries * self.moments().len() + 1
+        self.tries() * self.moments().len() + 1
     }
 
     /// Run the range from its start with this write: when the rule was broken, if it was.
     // ponytail: every run starts at 0 s, so the time before the write is run again each time. Start from a saved state if that gets slow.
     fn broken(&self, write: Option<&Write>) -> Result<Option<Broken>, String> {
-        let mut chain = Chain::load(&self.cli.model, &self.rtus)?;
-        let rule = chain.model.condition(&self.cli.never)?;
+        let mut late = self.ask.limit.check();
+        late.clone()?;
+        let mut chain = self.ask.chain()?;
+        let rule = chain.model.condition(self.ask.never)?;
         let mut b = Broken::default();
-        chain.run(self.steps, write, |k, m| b.see(k, m.holds(&rule)));
-        Ok(Some(b).filter(|b| b.ticks > 0))
+        chain.run(self.steps, write, |k, m| {
+            b.see(k, m.holds(&rule));
+            late = self.ask.limit.check();
+            late.is_ok()
+        });
+        late.map(|()| Some(b).filter(|b| b.ticks > 0))
     }
 
     /// Every write at every moment. The rows are in the order in which the writes first break the rule.
@@ -470,7 +607,7 @@ impl Search<'_> {
         }
         let n = moments.len();
         let progress = Progress::new(jobs.len() * n);
-        let found = parallel(jobs.len() * n, |i| {
+        let found = parallel(self.ask.limit.threads, jobs.len() * n, |i| {
             let ((point, t), tick) = (jobs[i / n], moments[i % n]);
             let p = &self.points[point];
             let write = Write {
@@ -502,8 +639,8 @@ impl Search<'_> {
             None => Found::Rows(self.rows()?),
         };
         Ok(Report {
-            rule: self.cli.never.clone(),
-            length: self.cli.length,
+            rule: self.ask.never.into(),
+            length: self.ask.length,
             dt: self.dt,
             every: self.every,
             moments: self.moments(),
@@ -521,8 +658,8 @@ fn secs(ticks: usize, dt: f64) -> f64 {
     (ticks as f64 * dt * 1000.0).round() / 1000.0
 }
 
-/// `work` for each of `0..n`, on all the cores. The results are in order.
-fn parallel<T: Send>(n: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+/// `work` for each of `0..n`, on `threads` threads. The results are in order.
+fn parallel<T: Send>(threads: usize, n: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let one = || {
         let mine =
@@ -530,8 +667,7 @@ fn parallel<T: Send>(n: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
         mine.map(|i| (i, work(i))).collect::<Vec<_>>()
     };
     let mut all: Vec<(usize, T)> = std::thread::scope(|s| {
-        let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        let threads: Vec<_> = (0..cores).map(|_| s.spawn(one)).collect();
+        let threads: Vec<_> = (0..threads).map(|_| s.spawn(one)).collect();
         let done = threads.into_iter().map(|t| t.join());
         done.flat_map(|r| r.unwrap_or_else(|e| std::panic::resume_unwind(e)))
             .collect()
@@ -682,8 +818,15 @@ impl Report {
         (!line.contains(char::is_control)).then_some(line)
     }
 
+    /// The moments at which at least one of the writes breaks the rule.
+    fn weak(&self) -> usize {
+        let hits = self.rows().iter().flat_map(|r| &r.hits);
+        hits.map(|h| h.0).collect::<HashSet<_>>().len()
+    }
+
+    /// The answer in one sentence, then what it stands on.
     fn text(&self) -> String {
-        let rule = &self.rule;
+        let (rule, moments) = (&self.rule, self.moments.len());
         let mut out = match (&self.found, self.rows()) {
             (Found::Already(b), _) => {
                 return format!(
@@ -691,11 +834,15 @@ impl Report {
                     self.when(b)
                 )
             }
-            (_, []) => format!("none found: no single write that was tried makes `{rule}` true.\n"),
+            (_, []) => format!(
+                "No single write that was tried makes `{rule}` true, at any of {moments} moments.\n"
+            ),
             (_, [first, ..]) => {
                 let (tick, b) = &first.hits[0];
                 let mut s = format!(
-                    "`{rule}` becomes true with one write:\n  {} at {} s\n  true {}\n",
+                    "One write is enough to make `{rule}` true, at {} of {moments} moments. The more moments, the easier it is to attack.\n\n\
+                     The first one:\n  {} at {} s\n  true {}\n",
+                    self.weak(),
                     self.write(first),
                     self.secs(*tick),
                     self.when(b)
@@ -889,6 +1036,24 @@ fn frames(p: &Point, t: &Try) -> Option<Vec<Vec<u8>>> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_search_whose_time_is_up_does_not_read_the_model() {
+        let ask = Ask {
+            model: "no-such-model.yaml",
+            inputs: false,
+            rtus: &[],
+            never: "1",
+            length: 1.0,
+            every: None,
+            moments: None,
+            limit: Limit {
+                threads: 1,
+                until: Some(Instant::now()),
+            },
+        };
+        assert_eq!(answer(ask).unwrap_err(), SLOW);
+    }
+
     const THOUSAND: Range = Range {
         min: 0.0,
         max: 1000.0,
@@ -965,10 +1130,10 @@ mod tests {
     #[test]
     fn parallel_work_keeps_its_order() {
         assert_eq!(
-            parallel(1000, |i| i * 2),
+            parallel(4, 1000, |i| i * 2),
             (0..1000).map(|i| i * 2).collect::<Vec<_>>()
         );
-        assert!(parallel(0, |i| i).is_empty());
+        assert!(parallel(4, 0, |i| i).is_empty());
     }
 
     #[test]

@@ -389,13 +389,27 @@ fn check_range(r: &super::file::Regulator) -> Result<(), String> {
     }
 }
 
-fn tag_prefix(class: Class) -> Option<&'static str> {
+pub(super) fn tag_prefix(class: Class) -> Option<&'static str> {
     match class {
         Class::Line => Some("branch"),
         Class::Capacitor => Some("shunt"),
         Class::Transformer => Some("transformer"),
         Class::Reactor | Class::Vsource => None,
     }
+}
+
+/// What an element is; none for the source.
+pub(super) fn role(f: &FeederFile, el: &Element) -> Option<ElemRole> {
+    let regulator = f.regulators.iter().any(|r| r.transformer == el.name);
+    Some(match el.class {
+        Class::Line if el.switch => ElemRole::Switch,
+        Class::Line => ElemRole::Line,
+        Class::Transformer if regulator => ElemRole::Regulator,
+        Class::Transformer => ElemRole::Transformer,
+        Class::Capacitor => ElemRole::Capacitor,
+        Class::Reactor => ElemRole::Reactor,
+        Class::Vsource => return None,
+    })
 }
 
 impl Feeder {
@@ -539,14 +553,12 @@ impl Feeder {
     /// A line or a transformer as the report sees it. A switch and a regulator are not rated. A disabled element keeps its rating, and
     /// the report gives it no loading while it is off.
     fn elem_info(&self, f: &FeederFile, el: &Element, x: &ElemItem) -> Option<ElemInfo> {
-        let regulator = f.regulators.iter().any(|r| r.transformer == el.name);
-        let (role, q0) = match (el.class, el.switch, regulator) {
-            (Class::Line, true, _) => (ElemRole::Switch, LINE_Q),
-            (Class::Line, false, _) => (ElemRole::Line, LINE_Q),
-            (Class::Transformer, _, true) => (ElemRole::Regulator, XFMR_Q),
-            (Class::Transformer, _, false) => (ElemRole::Transformer, XFMR_Q),
+        let q0 = match el.class {
+            Class::Line => LINE_Q,
+            Class::Transformer => XFMR_Q,
             _ => return None,
         };
+        let role = role(f, el)?;
         let rated = matches!(role, ElemRole::Line | ElemRole::Transformer);
         let nc = x.nodes.len() / x.nterm;
         let amps = [1, 2, 3].map(|n| {

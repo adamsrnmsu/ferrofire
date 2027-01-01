@@ -99,6 +99,42 @@ describe("Opf", () => {
   });
 });
 
+describe("Opf pictures", () => {
+  const cls = (label: string) => [...host.querySelectorAll(`section[aria-label='${label}'] .rk:not(.ends)`)].map((r) => [r.querySelector(".rn")!.textContent, r.querySelector(".rt")!.textContent, r.classList.contains("bad")]);
+  const at = (sel: string) => (host.querySelector(sel) as HTMLElement).style;
+  it("the answer comes before every table, and the tables are folded", async () => {
+    await show(opf({ now: { cost: 5400, gens: [] } }));
+    expect(host.querySelector(".answer")!.textContent).toBe("The cheapest way to carry this load costs 5216.03 $/h.");
+    expect([...host.querySelectorAll("table")].every((t) => t.closest("details:not([open])"))).toBe(true);
+  });
+
+  it("each generator has its bar inside what it can do, and a tick at what it does now", async () => {
+    await show(opf({ now: { cost: 5400, gens: [{ name: "gen_1", pg_mw: 50 }, { name: "gen_2", pg_mw: 134.3 }] } }));
+    // gen_2 stands at Pmax and does not move
+    expect(cls("What each generator should do")).toEqual([["gen_2", "134.3 MWat full power", true], ["gen_1", "89.8 MW (+39.8)", false]]);
+    const row = "section[aria-label='What each generator should do'] .rowline:nth-of-type(3)";
+    expect([at(`${row} .band`).left, at(`${row} .band`).right, at(`${row} .was`).left]).toEqual(["4%", "calc(0%)", "20%"]);
+  });
+
+  it("the price has a picture only where it differs", async () => {
+    await show(opf());
+    expect(cls("What one more MW costs at each bus").map((r) => r[0])).toEqual(["bus-2", "bus-1"]);
+    await show(opf({ buses: [{ name: "bus-1", va_deg: 0, lmp: 24.0401 }, { name: "bus-2", va_deg: 0, lmp: 24.0399 }] }));
+    expect(cls("What one more MW costs at each bus")).toEqual([]);
+  });
+
+  it("DC and AC of the same load stand side by side; another load starts again", async () => {
+    const tiles = () => [...host.querySelectorAll(".tiles dd:not(.sub)")].map((d) => d.textContent);
+    const ac = { buses: [{ name: "bus-1", va_deg: 0, lmp: 17, vm_pu: 1, lmp_q: 0 }], gens: [], cost: 5296.69 };
+    await show(opf({ now: { cost: 5438.32, gens: [] } }));
+    expect(tiles()).toEqual(["5438.32 $/h", "5216.03 $/h", "not run yet"]);
+    await show(opf({ ...ac, now: { cost: 5438.35, gens: [] } })); // the governors move the cost a little
+    expect(tiles()).toEqual(["5438.35 $/h", "5216.03 $/h", "5296.69 $/h"]);
+    await show(opf({ ...ac, now: { cost: 7000, gens: [] } }));
+    expect(tiles()).toEqual(["7000.00 $/h", "not run yet", "5296.69 $/h"]);
+  });
+});
+
 const report = { kind: "balanced", converged: true, error: null, buses: [], branches: [], totals: { gen_mw: 1, load_mw: 1, loss_mw: 0, shunt_mw: 0 }, violations: [] };
 const panel = (name: string) => act(async () => root.render(createElement(StoreProvider, null, createElement(AnalyzePanel, { name, onClose() {} }))));
 const tab = () => act(async () => void (host.querySelector("#analyze-tab-OPF") as HTMLElement).click());

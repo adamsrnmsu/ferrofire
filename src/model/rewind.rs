@@ -1,6 +1,7 @@
-//! Going back in plant time: checkpoints of a plain model, and the ring that keeps one per plant second.
+//! Going back in plant time: checkpoints of a model, and the ring that keeps one per plant second.
 
-use super::{Held, Model};
+use super::{line::Line, Held, Model};
+use crate::power::Power;
 use std::collections::VecDeque;
 
 /// The most seconds a plant can go back.
@@ -15,16 +16,20 @@ fn ms(t: f64) -> f64 {
     (t * 1e3).round() / 1e3
 }
 
-/// The last plant seconds as `(plant time, what was true then)`, oldest first, one entry per second.
-pub struct Ring<T>(VecDeque<(f64, T)>);
+/// The last plant seconds as `(plant time, what was true then)`, oldest first, one entry per second, and the most it keeps.
+pub struct Ring<T>(VecDeque<(f64, T)>, usize);
 
 impl<T> Default for Ring<T> {
     fn default() -> Self {
-        Ring(VecDeque::with_capacity(KEEP)) // it never grows past what `keep_past` says
+        Ring::of(KEEP)
     }
 }
 
 impl<T> Ring<T> {
+    fn of(most: usize) -> Self {
+        Ring(VecDeque::with_capacity(most), most) // it never grows past what `keep_past` says
+    }
+
     /// Whether the plant second of `t` has no entry yet. A second before the newest entry's belongs to another run of the
     /// plant (a provider that restarted, or that went back alone): the entries of the old run go.
     pub fn due(&mut self, t: f64) -> bool {
@@ -36,7 +41,7 @@ impl<T> Ring<T> {
     }
 
     pub fn push(&mut self, t: f64, x: T) {
-        if self.0.len() == KEEP {
+        if self.0.len() >= self.1 {
             self.0.pop_front();
         }
         self.0.push_back((ms(t), x));
@@ -56,8 +61,12 @@ impl<T> Ring<T> {
 
     /// The time of the newest entry that is not after `t`.
     pub fn before(&self, t: f64) -> Result<f64, String> {
-        let at = self.0.iter().rev().map(|e| e.0).find(|at| *at <= ms(t));
-        at.ok_or_else(|| self.lacks(t))
+        self.find(t).map(|i| self.0[i].0)
+    }
+
+    fn find(&self, t: f64) -> Result<usize, String> {
+        let found = self.0.iter().rposition(|e| e.0 <= ms(t));
+        found.ok_or_else(|| self.lacks(t))
     }
 
     /// What was true at `t`, with the time it was kept at: the first entry from `t` on, because an entry is made before
@@ -83,11 +92,15 @@ impl<T> Ring<T> {
     }
 }
 
-/// A plain model at one moment. Every expression is a function of the values alone, so the values are all of its state.
+/// A model at one moment. Every expression is a function of the values alone, so beside them only the power solver and the
+/// transport lines have state.
 pub struct Checkpoint {
     time: f64,
     v: Vec<f64>,
     held: Held,
+    /// The power model, when it last solved, and whether it is to solve again; none for a model that is `stuck`.
+    power: Option<Box<(Power, f64, bool)>>,
+    lines: Vec<Line>,
 }
 
 impl Model {
@@ -96,6 +109,9 @@ impl Model {
             time: self.time,
             v: self.v.clone(),
             held: self.held.clone(),
+            power: (self.power.as_ref())
+                .and_then(|p| Some(Box::new((p.pw.balanced()?, p.last_solve, p.dirty)))),
+            lines: self.lines.iter().map(|l| l.line.clone()).collect(),
         }
     }
 
@@ -103,27 +119,50 @@ impl Model {
         self.time = c.time;
         self.v.clone_from(&c.v);
         self.held.clone_from(&c.held);
+        if let (Some(p), Some(was)) = (self.power.as_mut(), &c.power) {
+            p.pw = Box::new(was.0.clone());
+            (p.last_solve, p.dirty) = (was.1, was.2);
+        }
+        for (l, was) in self.lines.iter_mut().zip(&c.lines) {
+            l.line.clone_from(was);
+        }
     }
 
-    /// Keep a checkpoint per plant second from now on. Returns the most bytes they can take, or why this model cannot go
-    /// back: a part of its state is not in its values.
-    pub fn keep_past(&mut self) -> Result<usize, String> {
+    /// `Ok` when the model can go back; else the part of it that a checkpoint cannot hold.
+    pub fn goes_back(&self) -> Result<(), String> {
+        let feeder = (self.power.as_ref()).is_some_and(|p| p.pw.balanced().is_none());
         let more = [
-            (self.power.is_some(), "a power section"),
-            (self.water.is_some(), "a water network"),
-            (!self.lines.is_empty(), "transport lines"),
+            (feeder, "a distribution feeder"),
             (!self.hardware.is_empty(), "hardware devices"),
             (self.helics.is_some(), "a helics section"),
         ];
-        if let Some((_, what)) = more.iter().find(|m| m.0) {
-            return Err(format!(
-                "the model has {what}, and only a plain model can go back"
-            ));
+        match more.iter().find(|m| m.0) {
+            Some((_, what)) => Err(format!("the model has {what}, which cannot go back")),
+            None => Ok(()),
         }
+    }
+
+    /// Keep a checkpoint per plant second from now on. Returns about the most bytes they can take, or why this model cannot go
+    /// back.
+    pub fn keep_past(&mut self) -> Result<usize, String> {
+        self.goes_back()?;
         self.past = Some(Ring::default());
-        let held = self.published.len() * size_of::<(f64, bool)>();
-        let one = size_of::<(f64, Checkpoint)>() + size_of_val(&self.v[..]) + held;
-        Ok(KEEP * one)
+        Ok(KEEP * self.checkpoint_bytes())
+    }
+
+    /// `keep_past` in about `most` bytes, with fewer seconds when they are not enough. Also for a model that cannot go back: its
+    /// past can be looked at (`at`).
+    pub fn keep_past_in(&mut self, most: usize) {
+        self.past = Some(Ring::of(KEEP.min(most / self.checkpoint_bytes())));
+    }
+
+    fn checkpoint_bytes(&self) -> usize {
+        let power = self.power.as_ref().and_then(|p| p.pw.balanced());
+        size_of::<(f64, Checkpoint)>()
+            + size_of_val(&self.v[..])
+            + self.published.len() * size_of::<(f64, bool)>()
+            + power.map_or(0, |p| p.bytes())
+            + self.lines.iter().map(|l| l.line.bytes()).sum::<usize>()
     }
 
     pub fn keeps_past(&self) -> bool {
@@ -149,8 +188,29 @@ impl Model {
         Ok((now, past.before(now - f64::from(seconds))?))
     }
 
-    /// Put the model back to its checkpoint at `t` (a time from `look_back`). The next step is the one that was taken there.
+    /// The time of the oldest checkpoint.
+    pub fn past_from(&self) -> Option<f64> {
+        self.past.as_ref()?.oldest()
+    }
+
+    /// `f` of the model with the values of its newest checkpoint that is not after `t`, and the time of that one. The model is as
+    /// before afterwards.
+    pub fn at<T>(&mut self, t: f64, f: impl FnOnce(&Model) -> T) -> Result<(f64, T), String> {
+        let mut past = self.past.take().ok_or("the past is not kept")?;
+        let seen = past.find(t).map(|i| {
+            let (at, c) = &mut past.0[i];
+            std::mem::swap(&mut self.v, &mut c.v);
+            let seen = f(self);
+            std::mem::swap(&mut self.v, &mut c.v);
+            (*at, seen)
+        });
+        self.past = Some(past);
+        seen
+    }
+
+    /// Put the model back to its checkpoint at `t` (a time from `look_back` or `at`). The next step is the one that was taken there.
     pub fn back_to(&mut self, t: f64) -> Result<(), String> {
+        self.goes_back()?;
         let mut past = self.past.take().unwrap_or_default();
         let done = past.back_to(t).map(|(_, c)| self.restore(c));
         self.past = Some(past);
@@ -357,15 +417,17 @@ outputs:
         assert!(m.keeps_past());
     }
 
-    /// Every bundled model that can go back does so exactly: edge memories, timers and program state are values too.
+    /// Every bundled model that can go back does so exactly: edge memories, timers and program state are values too, and the power
+    /// solver starts from the same point.
     #[test]
-    fn the_bundled_plain_models_go_back_exactly() {
+    fn the_bundled_models_go_back_exactly() {
         let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/data/models"));
-        let mut plain = vec![];
-        for f in std::fs::read_dir(dir).unwrap() {
-            let f = f.unwrap().path();
+        let mut went = vec![];
+        let net1 = dir.join("../templates/net1/net1.yaml");
+        let models = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path());
+        for f in models.chain([net1]) {
             let text = std::fs::read_to_string(&f).unwrap();
-            // the feeder of ieee8500 is made by a tool and not in the repo; a power model cannot go back anyway
+            // the feeder of ieee8500 is made by a tool and not in the repo; a feeder cannot go back anyway
             if text.contains("/target/") {
                 continue;
             }
@@ -391,37 +453,114 @@ outputs:
             for (i, want) in first.iter().enumerate().skip(from) {
                 assert_eq!(&go(&mut m), want, "{}: tick {i}", f.display());
             }
-            plain.push(f.file_stem().unwrap().to_string_lossy().into_owned());
+            went.push(f.file_stem().unwrap().to_string_lossy().into_owned());
         }
-        for want in ["waterway", "tank-start-stop"] {
-            assert!(plain.iter().any(|p| p == want), "{plain:?}");
+        for want in [
+            "waterway",
+            "tank-start-stop",
+            "lock-and-dam",
+            "pump-station",
+            "ieee9",
+            "net1",
+        ] {
+            assert!(went.iter().any(|p| p == want), "{went:?}");
         }
     }
 
+    /// A breaker that opened after the moment is closed again, a generator on its ramp is where it was, and the items on a line
+    /// are too.
     #[test]
-    fn a_model_with_more_state_than_its_values_is_refused_by_name() {
-        let refused = |yaml: &str, dir: Option<&str>| {
+    fn power_and_transport_lines_go_back_too() {
+        let grid = "version: 1
+dt: 0.1
+power:
+  ramp: {rate: 5}
+  inline:
+    buses: [{id: 1, type: slack, base_kv: 13.8}, {id: 2, type: pv, pd: 40, qd: 10, base_kv: 13.8}, {id: 3, type: pq, pd: 9, qd: 3, base_kv: 13.8}]
+    branches: [{from: 1, to: 2, r: 0.01, x: 0.05}, {from: 2, to: 3, r: 0.02, x: 0.08}, {from: 1, to: 3, r: 0.02, x: 0.08}]
+    gens: [{bus: 1, pg: 0, vg: 1.0, qmax: 90, qmin: -90, pmax: 90}, {bus: 2, pg: 10, vg: 1.0, qmax: 90, qmin: -90, pmax: 90}]
+states:
+  d: {ode: '1', init: 0}
+lines:
+  belt: {coord: d, length: 4, put: 'sin(6 * d) > 0'}
+outputs:
+  on: {type: analog, expr: belt.on}
+  out: {type: analog, expr: belt.out}
+";
+        let mut m = Model::load(grid).unwrap();
+        let bytes = m.keep_past().unwrap() / KEEP;
+        let plain = size_of::<(f64, Checkpoint)>() + 8 * m.v.len() + 16 * m.published.len();
+        let case = size_of::<Power>() + 8 * (3 * 13 + 2 * 21 + 3 * 17);
+        assert_eq!(bytes, plain + case + size_of::<Line>() + 8 * 64);
+        let writes = [
+            (2.0, "generator-1_bus-2.mw", Value::Analog(35.0)),
+            (6.1, "branch-1_2-3.active", Value::Binary(false)),
+        ];
+        let first: Vec<_> = (0..100).map(|_| tick(&mut m, &writes)).collect();
+        let to = m.look_back(6).unwrap().1;
+        m.back_to(to).unwrap();
+        assert_eq!(to, 3.0);
+        for (i, want) in first.iter().enumerate().skip(30) {
+            assert_eq!(&tick(&mut m, &writes), want, "tick {i}");
+        }
+        assert!(first[30] != first[60] && first[60] != first[99]);
+    }
+
+    #[test]
+    fn the_past_can_be_looked_at_without_going_there() {
+        let mut m = Model::load(PLANT).unwrap();
+        assert!(m.at(1.0, |_| ()).unwrap_err().contains("not kept"));
+        assert_eq!(m.past_from(), None);
+        m.keep_past_in(1 << 20);
+        let seen: Vec<_> = (0..=100).map(|_| tick(&mut m, &[])[2].1).collect();
+        let now = m.get("level");
+        let (at, then) = m.at(4.6, |m| m.get("level")).unwrap();
+        assert_eq!((at, then), (4.0, Some(seen[40])));
+        assert_eq!(m.get("level"), now, "the model is where it was");
+        assert!(m.at(-1.0, |_| ()).unwrap_err().contains("no checkpoint"));
+        assert_eq!(m.past_from(), Some(0.0));
+        assert_eq!(m.at(5.0, |m| m.get("level")).unwrap().1, Some(seen[50]));
+    }
+
+    #[test]
+    fn the_past_fits_in_the_bytes_it_may_take() {
+        let mut m = Model::load(PLANT).unwrap();
+        let one = m.keep_past().unwrap() / KEEP;
+        let plain = size_of::<(f64, Checkpoint)>() + 8 * m.v.len() + 16 * m.published.len();
+        assert_eq!(one, plain, "no grid and no lines in it");
+        m.keep_past_in(20 * one + 1);
+        (0..=300).for_each(|_| m.step(0.1));
+        assert_eq!(m.past_from(), Some(11.0), "20 of the seconds 0 to 30");
+        // a checkpoint that is bigger than all of it: the newest one stays
+        m.keep_past_in(1);
+        (0..=30).for_each(|_| m.step(0.1));
+        assert_eq!(m.past.as_ref().unwrap().0.len(), 1);
+        m.keep_past_in(usize::MAX);
+        assert_eq!(m.past.as_ref().unwrap().1, KEEP);
+    }
+
+    #[test]
+    fn a_model_whose_state_no_checkpoint_holds_is_refused_by_name() {
+        let refused = |yaml: &str, dir: Option<&str>, what: &str| {
             let mut m = Model::load_in(yaml, dir.map(std::path::Path::new)).unwrap();
             let e = m.keep_past().unwrap_err();
-            assert!(!m.keeps_past());
-            e
+            assert!(!m.keeps_past() && e.contains(what), "{e}");
+            // it can be looked at all the same, and does not go there
+            m.keep_past_in(1 << 26);
+            (0..15).for_each(|_| m.step(0.1));
+            assert_eq!(m.at(0.5, |_| ()).unwrap().0, 0.0);
+            let e = m.back_to(0.0).unwrap_err();
+            assert!(e.contains(what), "{e}");
         };
-        let e = refused(
-            include_str!("../../data/models/pump-station.yaml"),
-            Some("data/models"),
+        let feeder = include_str!("../../tests/fixtures/feeder/ieee13.e2e.yaml");
+        refused(
+            feeder,
+            Some("tests/fixtures/feeder"),
+            "a distribution feeder",
         );
-        assert!(e.contains("a power section"), "{e}");
-        let line = "version: 1\ndt: 0.1\nstates:\n  d: {ode: '1', init: 0}\nlines:\n  belt: {coord: d, length: 2, put: '1'}\n";
-        assert!(refused(line, None).contains("transport lines"));
         let hw = "version: 1\ndt: 0.1\nhardware:\n- {name: b, endpoint: 'tcp://127.0.0.1:1', points: {x: {address: 1}}}\n";
-        assert!(refused(hw, None).contains("hardware devices"));
-        let pipes = "version: 2\ndt: 1\nblocks:\n- {id: up, type: reservoir, params: {head: 50}}\n- {id: dn, type: reservoir, params: {head: 20}}\n- {id: p, type: pipe, params: {length: 100, diameter: 0.3, c: 120}}\nwires:\n- {from: p.a, to: up.w}\n- {from: p.b, to: dn.w}\n";
-        assert!(refused(pipes, None).contains("a water network"));
+        refused(hw, None, "hardware devices");
         let helics = "version: 1\ndt: 0.1\nstates:\n  x: {ode: '1', init: 0}\noutputs:\n  x: {type: analog}\nhelics:\n  publish: [{tag: x, key: k}]\n";
-        assert!(refused(helics, None).contains("a helics section"));
-        assert!(Model::load(crate::WATERWAY_YAML)
-            .unwrap()
-            .keep_past()
-            .is_ok());
+        refused(helics, None, "a helics section");
     }
 }

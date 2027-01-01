@@ -235,11 +235,12 @@ impl Module for Server {
             }
         };
         let on_conn = |stream: TcpStream| {
+            let store = store.met_tcp("modbus", &stream);
             tokio::spawn(serve(
                 net::Conn::Tcp(stream),
                 line,
                 dev.clone(),
-                store.clone(),
+                store,
                 log.clone(),
                 stop.clone(),
             ));

@@ -8,6 +8,8 @@ export interface Diagram {
   version: number;
   dt: number;
   substeps?: number;
+  /** seconds on the model's own clock per second of the run, for a model built to run faster than the real plant */
+  time_scale?: number;
   params?: Record<string, number>;
   blocks: Block[];
   wires: Wire[];
@@ -46,8 +48,8 @@ export interface Program { vars: LadderVar[]; rungs: Node[][]; st?: string }
 export interface PortInfo { name: string; dir: "In" | "Out" | "Terminal"; kind: "Signal" | "Electrical" | "Fluid"; optional: boolean }
 export type Ports = Record<string, PortInfo[]>;
 export interface Issue { block: string | null; port: string | null; message: string; severity?: string }
-export interface ParamSpec { name: string; required: boolean; kind: "Num" | "Const" | "Text" | "Expr" | "List" | "Points" | "Channels" }
-export interface BlockType { name: string; group: string; doc: string; ports: PortInfo[]; params: ParamSpec[]; /** a drawing hint: `bar` for a bus */ shape?: "bar" }
+export interface ParamSpec { name: string; required: boolean; kind: "Num" | "Const" | "Text" | "Expr" | "List" | "Points" | "Channels"; /** the title of the group it is shown in */ section?: string; label?: string; unit?: string; /** what an empty field means */ empty?: string; /** the only words it takes */ choices?: string[]; /** what it changes, in plain words */ help?: string }
+export interface BlockType { name: string; group: string; doc: string; /** what it is, in plain words */ about?: string; /** what it may be wired to */ connects?: string; ports: PortInfo[]; params: ParamSpec[]; /** a drawing hint: `bar` for a bus */ shape?: "bar" }
 export type Layout = "one_line" | "layered" | "flow" | "geographic" | "subsystem" | "force";
 export interface ArrangeReq { layout: Layout; ids?: string[]; direction?: "lr" | "tb"; coords?: Record<string, [number, number]> }
 /** A block an arrange moved; `from` is null when it had no stored position. */
@@ -110,8 +112,16 @@ export interface RunEvent {
   hardware: "off" | "armed" | "disarming" | "disarmed";
   /** per plc block: variables, timer/counter members and `P.pw.<path>` power (docs/ladder.md); absent without a plc */
   ladder?: Record<string, number>;
+  /** for some seconds after a write: the tags it changed, their blocks, and the blocks downstream that changed since */
+  ripple?: Ripple;
+  clock?: Clock;
   stopped: string | null;
 }
+/** How fast a run goes: `speed` as asked for (1 is real time), `reached` as measured. `from` is the oldest moment kept; `no_back` and `locked` say why the run cannot go back, or has to stay at real time. */
+export interface Clock { speed: number; reached: number; paused: boolean; from: number | null; no_back: string | null; locked: string | null }
+export interface Ripple { tags: string[]; cause: string[]; effect: string[] }
+/** The recent values of a run (`GET /api/diagrams/{name}/run/history`): one row per time, one value per tag. */
+export interface RunHistory { tags: string[]; t: number[]; rows: (number | null)[][] }
 /** One hardware block as the read-only check found it (`POST /api/diagrams/{name}/hardware/check`). */
 export interface HwDevice {
   block: string;
@@ -155,12 +165,15 @@ export function token(): string | null {
   return sessionStorage.getItem(KEY);
 }
 
-/** What the link asks to show, read once and removed from the address bar: a reload keeps no old choice. */
+/** What the link asks to show, read once and removed from the address bar: a reload shows what was open last, not this. After a `#`, so that a
+ *  link can change what an open page shows and not load it again, or after a `?`. */
 export function linked(): { diagram?: string; range: boolean } {
   const url = new URL(window.location.href);
+  const hash = new URLSearchParams(url.hash.slice(1));
   const take = (k: string) => {
-    const v = url.searchParams.get(k) ?? undefined;
+    const v = url.searchParams.get(k) ?? hash.get(k) ?? undefined;
     url.searchParams.delete(k);
+    if (hash.has(k)) url.hash = "";
     return v;
   };
   const out = { diagram: take("diagram"), range: take("range") !== undefined };
@@ -266,6 +279,8 @@ export interface NMinus1 { rows: OutageRow[]; not_run: number; skipped: string[]
 export interface PowerReport {
   kind: "balanced"; converged: boolean; error: string | null; buses: BusRes[]; branches: BranchRes[];
   totals: PowerTotals; violations: Violation[]; n1?: NMinus1;
+  /** the block that makes each device; empty for a model with no blocks */
+  blocks?: Record<string, string>;
 }
 // feeder report: names mirror src/power/feeder/report.rs
 export type ElemRole = "line" | "switch" | "transformer" | "regulator";
@@ -357,7 +372,33 @@ export interface OpfBus { name: string; va_deg: number; lmp: number; vm_pu?: num
 export interface OpfGen { name: string; bus: string; pg_mw: number; pmin_mw: number; pmax_mw: number; mu_pmin: number; mu_pmax: number; qg_mvar?: number; qmin_mvar?: number | null; qmax_mvar?: number | null; mu_qmin?: number; mu_qmax?: number }
 export interface OpfBranch { name: string; pf_mw: number; rate_a_mw: number | null; mu_sf: number; mu_st: number; mu_angmin: number; mu_angmax: number; qf_mvar?: number; pt_mw?: number; qt_mvar?: number }
 export interface Binding { name: string; limit: "pmin" | "pmax" | "qmin" | "qmax" | "vmin" | "vmax" | "flow_from" | "flow_to" | "ang_min" | "ang_max"; mu: number }
-export interface OpfResult { converged: boolean; iterations: number; cost: number; buses: OpfBus[]; gens: OpfGen[]; branches: OpfBranch[]; binding: Binding[]; unreached: string[] }
+/** What the live run does now, with the same cost curves. `null` when a generator has no cost. */
+export interface Present { cost: number; gens: { name: string; pg_mw: number }[] }
+export interface OpfResult { converged: boolean; iterations: number; cost: number; buses: OpfBus[]; gens: OpfGen[]; branches: OpfBranch[]; binding: Binding[]; unreached: string[]; now?: Present | null }
 /** The cheapest dispatch that meets the load inside every limit. Takes the N-1 slot: a 409 means another long run holds it. */
 export const analyzeOpf = (name: string, mode: OpfMode): Promise<OpfResult> =>
   api("POST", `/api/diagrams/${encodeURIComponent(name)}/analyze/opf`, { mode });
+
+// ---- safety (`.../safety`); names mirror src/studio/safety.rs, src/prove.rs and src/margin.rs ----
+/** The RTUs a write goes through: the devices of the diagram, config files beside the model, or one made up. `left`: what was left out, and why. */
+export interface SafetyRtus { from: "devices" | "files" | "made"; names: string[]; left: string[] }
+export interface Safety { tags: TagInfo[]; rtus: SafetyRtus; blocks: Record<string, string> }
+/** One write that makes the rule true. `moments` are spans of the times it works at, first to last. */
+export interface Finding { provider_tag: string; value: number; hits: number; moments: [number, number][]; rtu_point: string; sent_at: number }
+export interface Proof { never: string; result: "found" | "none found" | "true without a write"; findings: Finding[]; searched: { every: number; for: number; moments: number; runs: number; points: unknown[] }; without_a_write: { from: number } | null; not_searched: string[]; note: string }
+export type ProofReply = Proof | { never: string; error: string };
+export interface Proofs { results: ProofReply[]; quiet: { t: number[]; lines: { tag: string; v: number[] }[] } | null; rtus: SafetyRtus }
+export interface MarginLayer { layer: "HMI person" | "OPC script" | "RTU logic"; verdict: "in time" | "too late" | "not judged"; left: number | null; delay: number | null; parts: Record<string, number | null> }
+export interface Margin {
+  event: string; limit: string; action: string; horizon: number; result: "limit holds" | "action never helps" | "action helps only later" | "last moment";
+  breaks: number | null; last: number | null; layers: MarginLayer[]; note: string;
+  /** the first line is with no action; the second one with the action at `act` */
+  curve: { tag: string; t: number[]; lines: { act: number | null; v: number[] }[] } | null; rtus: SafetyRtus;
+}
+export interface MarginAsk { event: string; limit: string; action: string; hmi_poll?: number }
+const safety = (name: string) => `/api/diagrams/${encodeURIComponent(name)}/safety`;
+export const loadSafety = (name: string): Promise<Safety> => api("GET", safety(name));
+/** For each rule, every moment at which one write through an RTU makes it true. It runs the saved model, not the live run. */
+export const proveRules = (name: string, rules: string[], seconds: number): Promise<Proofs> => api("POST", `${safety(name)}/prove`, { rules, seconds });
+/** How long there is to act after an event before a limit breaks. */
+export const findMargin = (name: string, ask: MarginAsk): Promise<Margin> => api("POST", `${safety(name)}/margin`, ask);

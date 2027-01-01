@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BlockType, Diagram, PortInfo, Ports } from "./api";
-import { canConnect, connectOp, fitFirst, fits, groupColor, nextId, paramOp, removeOps, size, toFlow, undoOps } from "./graph";
+import { canConnect, connectOp, fitFirst, fits, groupColor, nextId, paramOp, removeOps, size, toFlow, undoOps, withBars } from "./graph";
 
 const d: Diagram = {
   version: 2,
@@ -170,6 +170,13 @@ describe("arrange drawing", () => {
     const into = toFlow({ ...at(300), wires: [{ from: "gen.t", to: "bus.t" }] }, ports, [], undefined, registry).edges[0]!;
     expect([into.sourceHandle, into.targetHandle]).toEqual(["t", "t#b"]);
     expect(toFlow(at(300), ports, [], undefined, registry).nodes[0]!.data.bar).toBe(160);
+  });
+
+  it("a coloured line or generator is shown with the bus it hangs on, and not with its controls", () => {
+    const f = toFlow({ ...d, blocks: [...d.blocks, { id: "gen", type: "generator" }], wires: [{ from: "bus.t", to: "gen.t" }, { from: "a.out", to: "gen.p" }] }, ports, [], undefined, registry);
+    expect(withBars(["gen"], f.nodes, f.edges)).toEqual(["gen", "bus"]);
+    expect(withBars(["a"], f.nodes, f.edges)).toEqual(["a"]);
+    expect(withBars([], f.nodes, f.edges)).toEqual([]);
   });
 
   it("undoOps puts a moved block back, and one that had no position on its drawn spot", () => {

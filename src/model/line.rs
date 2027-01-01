@@ -6,6 +6,7 @@
 /// Slot count of a line: `in out on eye exit blocked rejected`.
 pub const FIELDS: [&str; 7] = ["in", "out", "on", "eye", "exit", "blocked", "rejected"];
 
+#[derive(Clone)]
 pub struct Line {
     ring: Vec<f64>,
     head: usize,
@@ -47,6 +48,11 @@ impl Line {
             blocked: false,
             eye: false,
         }
+    }
+
+    /// What a copy takes.
+    pub fn bytes(&self) -> usize {
+        size_of::<Line>() + size_of_val(&self.ring[..])
     }
 
     /// Instant-t reads, before the state advance: the put level and the coordinate.

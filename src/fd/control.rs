@@ -226,7 +226,7 @@ impl Device {
         json!({
             "name": self.name, "cycle": h.cycles, "provider_ok": h.provider_ok, "queued": h.queued,
             "tags": h.tags, "uptime_ms": self.started.elapsed().as_millis() as u64,
-            "config_sha256": self.config_sha256, "rewind": span,
+            "config_sha256": self.config_sha256, "rewind": span, "contacts": self.store.contacts(),
         })
     }
 }
@@ -339,6 +339,14 @@ mod tests {
         );
         assert!(s["uptime_ms"].is_u64());
         assert_eq!(json_of(&say(&d, "STATUS=").await)["name"], "rtu");
+        assert_eq!(s["contacts"], json!([]));
+        d.store.met("modbus", "::ffff:10.0.0.9".parse().unwrap());
+        let c = json_of(&say(&d, "STATUS").await)["contacts"][0].clone();
+        assert_eq!(
+            (&c["from"], &c["via"], &c["count"]),
+            (&json!("10.0.0.9"), &json!("modbus"), &json!(1))
+        );
+        assert_eq!(c["first_ms"], c["t_ms"]);
         say(&d, "WRITE=ta:1").await;
         say(&d, "WRITE=tb:true").await;
         d.store.cycle_done(true);

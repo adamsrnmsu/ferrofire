@@ -1,10 +1,9 @@
-import { switchWord } from "./LivePanel";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunEvent, TagInfo } from "./api";
 import type { StudioEvent } from "./events";
-import { blockLabel, controls, faultBadge, modeName, push, window as within } from "./live";
+import { blockLabel, controls, faultBadge, modeName, push, readings, resume, sensorFault, switchWord, window as within, type Sample } from "./live";
 import { LivePanel } from "./LivePanel";
 import { StoreProvider, useStore, type State } from "./store";
 
@@ -40,7 +39,46 @@ describe("controls", () => {
 describe("switchWord", () => {
   it("names a breaker closed or open, and anything else on or off", () => {
     expect([true, false].map((on) => switchWord("br23.closed", on))).toEqual(["closed", "open"]);
+    expect([true, false].map((on) => switchWord("cb_100.close", on))).toEqual(["closed", "open"]);
     expect([true, false].map((on) => switchWord("bus-1.active", on))).toEqual(["on", "off"]);
+  });
+});
+
+describe("the plot of a run in progress", () => {
+  const h = { tags: ["x", "y"], t: [1, 2, 3], rows: [[10, null], [20, 5], [30, 6]] };
+  it("goes on from what the server kept", () => {
+    const s = resume(h, [{ t: 3, v: { x: 30 } }, { t: 4, v: { x: 40, y: 7 } }]);
+    expect(s.map((p) => p.t)).toEqual([1, 2, 3, 4]);
+    expect(s.map((p) => p.v.x)).toEqual([10, 20, 30, 40]);
+    expect(s[0]!.v.y).toBeNaN();
+  });
+  it("is what the page saw when the server kept nothing", () => {
+    const seen = [{ t: 4, v: { x: 40 } }];
+    expect(resume({ tags: [], t: [], rows: [] }, seen)).toBe(seen);
+  });
+});
+
+describe("a sensor that gives no reading", () => {
+  const d = {
+    blocks: [
+      { id: "sens", type: "sensor" },
+      { id: "g", type: "gain" },
+      { id: "o_flow", type: "output", params: { tag: "flow" } },
+      { id: "o_g", type: "output", params: { tag: "g" } },
+    ],
+    wires: [{ from: "sens.out", to: "o_flow.in" }, { from: "g.out", to: "o_g.in" }],
+  } as never;
+  const f = tag({ tag: "sens.fault", min: 0, max: 5, modes: ["ok", "stuck", "fail_high", "fail_low", "drift", "no_reading"] });
+  it("is found from the tag that publishes it", () => {
+    expect(sensorFault(d, "flow")).toBe("sens.fault");
+    expect(sensorFault(d, "g")).toBeUndefined();
+    expect(sensorFault(d, "other")).toBeUndefined();
+  });
+  it("leaves a gap in the plot only while it is out", () => {
+    const line = readings(d, [f], "flow", [1, 2, 0, 0, 5], (t) => (t === "sens.fault" ? [0, 4, 5, 5, 0] : undefined));
+    expect(line).toEqual({ name: "flow", y: [1, 2, NaN, NaN, 5], gap: "no reading" });
+    expect(readings(d, [f], "g", [1, 2], () => [5, 5])).toEqual({ name: "g", y: [1, 2] });
+    expect(readings(d, [f], "flow", [1, 2], () => undefined)).toEqual({ name: "flow", y: [1, 2] });
   });
 });
 
@@ -98,13 +136,24 @@ describe("window", () => {
     expect(within(h, 300, 10)).toHaveLength(11);
   });
 
-  it("push appends, trims, and starts over when the run restarts", () => {
+  it("push appends, trims to 10 minutes, and drops what came after when the run goes back", () => {
     let hist = push([], ev({ t: 1, values: { f: 60 } }));
     hist = push(hist, ev({ t: 2 }));
     hist = push(hist, ev({ t: 2 })); // a repeat of the same instant adds nothing
     expect(hist.map((s) => s.t)).toEqual([1, 2]);
     expect(push(hist, ev({ t: 0.1 })).map((s) => s.t)).toEqual([0.1]);
-    expect(push(hist, ev({ t: 200 })).map((s) => s.t)).toEqual([200]);
+    expect(push(hist, ev({ t: 1.5 })).map((s) => s.t)).toEqual([1, 1.5]);
+    expect(push(hist, ev({ t: 600 })).map((s) => s.t)).toEqual([1, 2, 600]);
+    expect(push(hist, ev({ t: 800 })).map((s) => s.t)).toEqual([800]);
+  });
+
+  it("push keeps the newest samples and one a second of those before", () => {
+    let hist: Sample[] = [];
+    for (let k = 0; k <= 5000; k++) hist = push(hist, ev({ t: k / 10 }));
+    expect(hist).toHaveLength(380 + 1201);
+    expect(hist.slice(0, 3).map((s) => s.t)).toEqual([0, 1, 2]);
+    expect(hist.at(-1)!.t).toBe(500);
+    expect(hist.at(-1201)!.t).toBe(380);
   });
 });
 
@@ -134,6 +183,7 @@ beforeEach(async () => {
     if (p.endsWith("/validate")) return { issues: [] };
     if (p.endsWith("/tags")) return { tags: [tag({ tag: "brk", kind: "binary" })] };
     if (p.endsWith("/run") && m === "GET") return ev({ rev: 3, t: 5, values: { brk: 1 } });
+    if (p.endsWith("/run/history")) return { tags: ["brk"], t: [3, 4], rows: [[1], [0]] };
     if (m === "GET") return { diagram: dg, rev: diagramRev, ports: {} };
     throw new Error("missing " + p);
   });
@@ -195,6 +245,8 @@ describe("live view", () => {
     await act(() => store.open("a"));
     expect(state().run?.name).toBe("a");
     expect(state().run?.t).toBe(5);
+    // the plot goes on from before the page was opened
+    expect(state().plot.hist.map((h) => [h.t, h.v.brk])).toEqual([[3, 1], [4, 0], [5, 1]]);
   });
 
   it("does not attach when the diagram is not running, and drops a run that ended while away", async () => {

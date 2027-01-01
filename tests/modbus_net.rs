@@ -64,6 +64,10 @@ async fn writes_from_clients_go_to_the_store_queue_and_not_into_the_store() {
         Some(false),
         "a write waits for the provider"
     );
+    // Modbus carries no name: the ledger has the address of the client, and the device knows who came
+    let by: Vec<_> = d.store.log_since(0).into_iter().map(|e| e.by).collect();
+    assert_eq!(by, ["127.0.0.1", "127.0.0.1"]);
+    assert_eq!(common::met(&d.store), [("modbus", "127.0.0.1".into(), 1)]);
     d.stop.cancel();
 }
 

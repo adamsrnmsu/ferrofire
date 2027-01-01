@@ -11,6 +11,7 @@ use crate::transport::Requester;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -155,7 +156,8 @@ pub enum RangeEvent {
     },
     /// Only the tags that changed.
     Values { values: BTreeMap<String, f64> },
-    /// A write in the ledger of a field device. It comes again, with the same `seq`, when its state or its source changes.
+    /// A write in the ledger of a field device, or one that Studio sent to the provider for `host` (`source` is `studio`). It comes
+    /// again, with the same `seq`, when its state or its source changes.
     Write {
         seq: u64,
         t_ms: u64,
@@ -163,6 +165,9 @@ pub enum RangeEvent {
         by: String,
         via: String,
         tag: String,
+        /// The name that the provider has for `tag`, when it is another one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        point: Option<String>,
         value: Value,
         state: String,
         #[serde(skip_serializing_if = "String::is_empty")]
@@ -190,27 +195,42 @@ pub enum RangeEvent {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         by_time: bool,
     },
+    /// A host that has no business with the decoy `host` contacted it. It comes again, with the new count, when it does it again:
+    /// that event replaces the one of the same `host`, `from` and `via`.
+    Contact {
+        host: String,
+        from: String,
+        via: String,
+        first_ms: u64,
+        t_ms: u64,
+        count: u64,
+    },
     /// So many writes came to `host` between two polls that `count` of them left its ledger unread.
     Missed { host: String, count: u64 },
     /// A client fell behind: it must load the range again.
     Resync,
 }
 
+type Run<'a> = (&'a str, &'a str, &'a str, u64);
+
 impl RangeEvent {
-    /// What a repeated command shares with the event it replaces.
-    fn run(&self) -> Option<(&str, &str, u64)> {
+    /// What a repeated command, or a contact that came again, shares with the event it replaces.
+    fn run(&self) -> Option<Run<'_>> {
         match self {
             RangeEvent::Write {
                 host, tag, first, ..
-            } => Some((host, tag, (*first)?)),
+            } => Some((host, tag, "", (*first)?)),
+            RangeEvent::Contact {
+                host, from, via, ..
+            } => Some((host, from, via, 0)),
             _ => None,
         }
     }
 }
 
-/// Before a repeated command goes into the log: the event it replaces goes, and repeats fill at most a quarter of the log, so
-/// a client that repeats many tags in a loop leaves the other events in it.
-fn make_room(log: &mut VecDeque<Stamped>, run: Option<(&str, &str, u64)>) {
+/// Before a repeated command or a contact goes into the log: the event it replaces goes, and these fill at most a quarter of the
+/// log, so a client that repeats many tags in a loop leaves the other events in it.
+fn make_room(log: &mut VecDeque<Stamped>, run: Option<Run>) {
     if run.is_none() {
         return;
     }
@@ -502,6 +522,10 @@ struct Live {
     out: ValuesOut,
     /// When a ledger entry for each tag was last seen, on the clock of the poll.
     last_write: BTreeMap<String, u64>,
+    /// By decoy: who contacted it, by which protocol, and how often. Only what its last `STATUS` said, so it cannot grow for ever.
+    contacts: BTreeMap<String, BTreeMap<(String, String), u64>>,
+    /// The `seq` of the last write that Studio sent.
+    own: u64,
     /// The hosts that did not answer the last time. `retry` asks them, so that `tick` does not wait for their timeout.
     silent: BTreeSet<String>,
     /// Tags the provider said it does not have: they are not asked for again (that drift shows in Sync).
@@ -884,9 +908,10 @@ impl RangeHub {
     fn poll_fd(&self, r: &Range, n: &RNode, now_ms: u64) {
         let ep = n.endpoints.control.as_deref().unwrap_or_default();
         let st = status_of(self.polled(r, ep));
-        let res = (st.as_ref()).map(|s| provider_ok(s).map_or_else(|e| e, |_| "ok".into()));
+        let res = (st.as_ref()).map(|s| device_detail(n, s));
         self.report(&n.host, self.stamp(now_ms), res.map_err(|e| e.clone()));
         if let Ok(s) = &st {
+            self.contacts_seen(r, n, s);
             self.poll_log(r, n, ep, s["uptime_ms"].as_u64(), now_ms);
             if n.role == "opc-gateway" {
                 self.read_gateway(r, n, ep);
@@ -898,6 +923,44 @@ impl RangeHub {
             Ok(_) => l.silent.remove(&n.host),
             Err(_) => l.silent.insert(n.host.clone()),
         };
+    }
+
+    /// A `contact` event for each host that contacted a decoy, new or again. Not for the hosts that the range links to it, and not for
+    /// this Studio, whose Test connects to it.
+    fn contacts_seen(&self, r: &Range, n: &RNode, status: &Value) {
+        let Some(rows) = status["contacts"].as_array().filter(|_| n.decoy) else {
+            return;
+        };
+        let known = known_to(r, n);
+        let mut now = BTreeMap::new();
+        let mut l = self.st.lock().unwrap();
+        for c in rows {
+            let text = |k: &str| c[k].as_str().unwrap_or_default().chars().take(64).collect();
+            let (from, via, count): (String, String, _) = (text("from"), text("via"), &c["count"]);
+            let (Ok(ip), Some(count)) = (from.parse(), count.as_u64()) else {
+                continue;
+            };
+            if known.contains(&ip) || own_ip(r, n) == Some(ip) {
+                continue;
+            }
+            let key = (from.clone(), via.clone());
+            let old = l.contacts.get(&n.host).and_then(|c| c.get(&key)).copied();
+            now.insert(key, count);
+            if old == Some(count) {
+                continue;
+            }
+            let ms = |k: &str| c[k].as_u64().unwrap_or_default();
+            let ev = RangeEvent::Contact {
+                host: n.host.clone(),
+                from,
+                via,
+                first_ms: ms("first_ms"),
+                t_ms: ms("t_ms"),
+                count,
+            };
+            self.emit(&mut l, ev);
+        }
+        l.contacts.insert(n.host.clone(), now);
     }
 
     /// `READ=` of the tags of a gateway on its control port. The values are keyed `<host>:<tag>`: a provider tag never holds a
@@ -1012,7 +1075,10 @@ impl RangeHub {
                 .take(max)
                 .collect::<String>()
         };
-        l.saw_write(text("tag", 128), now_ms, history);
+        let tag = text("tag", 128);
+        let point = r.point_of(host, &tag).map(String::from);
+        let named = point.clone().unwrap_or_else(|| tag.clone());
+        l.saw_write(named.clone(), now_ms, history);
         let first = e["first"].as_u64();
         let id = first.unwrap_or(seq);
         let ev = RangeEvent::Write {
@@ -1021,7 +1087,8 @@ impl RangeHub {
             host: host.into(),
             by: text("by", 64),
             via: text("via", 16),
-            tag: text("tag", 128),
+            tag,
+            point,
             value: e["value"].clone(),
             state: state.into(),
             reason: text("reason", 256),
@@ -1034,10 +1101,60 @@ impl RangeHub {
         self.emit(l, ev);
         // an acked write with reason `local` took effect on the device only: the provider has nothing to move
         if state == "acked" && !(history && fresh) && text("reason", 256) != "local" {
-            let (t_ms, tag) = (e["t_ms"].as_u64(), text("tag", 128));
+            self.watch_write(l, r, (host, seq), e["t_ms"].as_u64(), now_ms, &named);
+        }
+    }
+
+    /// Look for the tags that move after the write of `tag` by `host`. Not for a host of another provider: the values that Studio
+    /// reads are not its values.
+    fn watch_write(
+        &self,
+        l: &mut Live,
+        r: &Range,
+        (host, seq): (&str, u64),
+        t_ms: Option<u64>,
+        now_ms: u64,
+        tag: &str,
+    ) {
+        let rep = provider_of(r).map(|p| p.1);
+        let mut nodes = r.nodes.iter();
+        if nodes.any(|n| n.host == host && n.endpoints.rep.as_deref() == rep) {
             self.start_watch(l, (host, seq), t_ms, now_ms, |before| {
-                (r.deps.as_ref()).is_some_and(|d| d.narrow(&tag, before))
+                (r.deps.as_ref()).is_some_and(|d| d.narrow(tag, before))
             });
+        }
+    }
+
+    /// Put a write that Studio sent to the provider in the feed: no ledger has it. `chosen`: it was not the value that the tag had,
+    /// so a same-value test of the tag has to wait. A same-value
+    /// test moves nothing, so what moves after it is not its work.
+    pub fn wrote(&self, r: &Range, w: Sent, chosen: bool) {
+        let (mut l, now) = (self.st.lock().unwrap(), self.now_ms());
+        if chosen {
+            l.saw_write(w.tag.into(), now, false);
+        }
+        let t_ms = self.wall0_ms + w.at_ms;
+        // above every number that a ledger gives, so no row of the host has it
+        l.own = t_ms.max(l.own + 1);
+        let seq = l.own;
+        let ev = RangeEvent::Write {
+            seq,
+            t_ms,
+            host: w.host.into(),
+            by: "studio".into(),
+            via: "provider".into(),
+            tag: w.tag.into(),
+            point: None,
+            value: serde_json::json!(w.value),
+            state: w.state.into(),
+            reason: w.reason,
+            first: None,
+            count: None,
+            source: Source::Studio,
+        };
+        self.emit(&mut l, ev);
+        if chosen && w.state == "acked" {
+            self.watch_write(&mut l, r, (w.host, seq), Some(t_ms), now, w.tag);
         }
     }
 
@@ -1144,6 +1261,58 @@ impl RangeHub {
             Err(e) => self.report(host, at, Err(e)),
         }
     }
+}
+
+/// A write that Studio sent to the provider.
+pub struct Sent<'a> {
+    pub host: &'a str,
+    pub tag: &'a str,
+    pub value: f64,
+    /// As a ledger says it: `acked`, `rejected` or `no_reply`.
+    pub state: &'static str,
+    pub reason: String,
+    /// When it was sent, on the clock of the hub.
+    pub at_ms: u64,
+}
+
+/// What a device that answers says: `ok`, or what is wrong. A decoy that cannot say who contacts it must not look quiet.
+fn device_detail(n: &RNode, status: &Value) -> String {
+    match provider_ok(status) {
+        Err(e) => e,
+        Ok(()) if n.decoy && !status["contacts"].is_array() => {
+            "this ferrofire is too old to say who contacts the decoy".into()
+        }
+        Ok(()) => "ok".into(),
+    }
+}
+
+/// The addresses of the hosts that the range links to `n`: its provider, a gateway that polls it, a SCADA host.
+fn known_to(r: &Range, n: &RNode) -> BTreeSet<IpAddr> {
+    let peers: BTreeSet<&str> = (r.edges.iter())
+        .filter_map(|e| match (e.from == n.host, e.to == n.host) {
+            (true, _) => Some(e.to.as_str()),
+            (_, true) => Some(e.from.as_str()),
+            _ => None,
+        })
+        .collect();
+    let linked = r.nodes.iter().filter(|p| peers.contains(p.host.as_str()));
+    let ifaces = linked.flat_map(|p| &p.ifaces);
+    ifaces.filter_map(|i| i.address.parse().ok()).collect()
+}
+
+/// The address that `n` sees when this Studio connects to its protocol ports, which the scenario names or its own config. Nothing
+/// is sent: the system only picks the route.
+fn own_ip(r: &Range, n: &RNode) -> Option<IpAddr> {
+    let own = n.config.iter().flat_map(|c| &c.comms);
+    let (_, port) = n.endpoints.protocols.iter().chain(own).next()?;
+    let to = tcp_ip(&r.dial(port)).ok()?;
+    let any: IpAddr = match to {
+        SocketAddr::V4(_) => std::net::Ipv4Addr::UNSPECIFIED.into(),
+        SocketAddr::V6(_) => std::net::Ipv6Addr::UNSPECIFIED.into(),
+    };
+    let s = std::net::UdpSocket::bind((any, 0)).ok()?;
+    s.connect(to).ok()?;
+    Some(s.local_addr().ok()?.ip())
 }
 
 /// The provider values and the gateway values, in one map.

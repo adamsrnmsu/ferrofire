@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, linked, type Issue } from "./api";
 import { ArrangeMenu, GeographicDialog, keepInView } from "./ArrangeMenu";
-import { inField, LadderContext, plcWithProgram } from "./BlockMenu";
+import { inField, OpenContext, plcWithProgram } from "./BlockMenu";
 import { Ladder } from "./LadderDialog";
+import { FeederView } from "./FeederView";
 import { DevicesDialog } from "./DevicesDialog";
 import { Bundle, useBundle } from "./Bundle";
 import { Canvas } from "./Canvas";
@@ -14,19 +15,23 @@ import { TutorPanel } from "./TutorPanel";
 import { AnalyzePanel } from "./AnalyzePanel";
 import { MoreMenu, useSmallScreen } from "./MoreMenu";
 import { Forces, LivePanel, LivePlots, LiveStatus } from "./LivePanel";
+import { LockView } from "./LockView";
 import { disarmRun, issuesOf, startRun, stopRun } from "./live";
 import { Palette } from "./Palette";
 import { RangePanel } from "./RangePanel";
 import { RangeView } from "./RangeView";
-import { driftCounts, useArm, useRange, useSync, type WriteRow } from "./rangeStore";
+import { decoyAlerts, driftCounts, sendHost, useArm, useRange, useSync, type WriteRow } from "./rangeStore";
 import { ImpactPlot } from "./ImpactPlot";
 import { WriteFeed } from "./WriteFeed";
+import { TimeBar } from "./TimeBar";
 import { TemplateDialog } from "./TemplateDialog";
 import { RunPanel } from "./RunPanel";
 import { say, snapshot, useStore, type Step } from "./store";
 import { Toasts } from "./Toasts";
 
 const NEW = "\u0000new";
+/** The open diagram of this browser tab, in sessionStorage. */
+const OPEN = "ferrofire-open";
 const canvasOf = (o: { model?: string } | undefined) => o !== undefined && o.model === undefined;
 
 /** Undo or redo for a key press: Cmd or Ctrl with Z, with Shift+Z or with Y. None in a text field, which has its own, or in a dialog. */
@@ -56,7 +61,7 @@ export function App() {
   const [lessons, setLessons] = useState(false);
   const [tutor, setTutor] = useState(false);
   const [analyze, setAnalyze] = useState(false);
-  // the panel belongs to one run: close it when the run ends
+  // with no run it has the Safety part only. The rest belongs to one run, so it closes when that run ends
   useEffect(() => { if (!state.run) setAnalyze(false); }, [state.run]);
   // a run takes the bottom drawer, and its plots stay there after Stop until Simulate or their own close
   useEffect(() => { if (state.run) setSim(false); }, [state.run === undefined]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -68,15 +73,23 @@ export function App() {
   const arm = useArm();
   // the server ends the arm with the range it was for
   const pickRange = (dir: string) => openRange(dir).then(() => (arm.lost(), setRangeHost(undefined), setFocusedWrite(undefined)));
-  // a link can name what to show: ?diagram=<name>, or ?range=<name> (?range= alone is the Range view as it is)
+  // a link can name what to show: a diagram, or the Range view as it is. A reload shows the diagram that was open, whose run went on
+  const [last] = useState(() => sessionStorage.getItem(OPEN) ?? undefined);
+  useEffect(() => (state.open ? sessionStorage.setItem(OPEN, state.open.name) : sessionStorage.removeItem(OPEN)), [state.open?.name]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const { diagram, range } = linked();
-    if (diagram) void open(diagram);
-    // a link shows the view only: opening and connecting a range is for a person to press
-    if (range) setRangeMode(true);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    const follow = (e?: Event) => {
+      const { diagram = e ? undefined : last, range } = linked();
+      if (diagram) void open(diagram);
+      // a link shows the view only: opening and connecting a range is for a person to press
+      if (diagram || range) setRangeMode(range);
+    };
+    follow();
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, [open, last]);
   const sync = useSync(range.range, range.connected);
   const drift = useMemo(() => driftCounts(sync.report), [sync.report]);
+  const alerts = useMemo(() => decoyAlerts(range), [range.range, range.contacts, range.writes]); // eslint-disable-line react-hooks/exhaustive-deps
   // a block id means nothing in another diagram, and the simulate drawer belongs to one
   useEffect(() => {
     setSelected(undefined);
@@ -84,13 +97,21 @@ export function App() {
     setSim(false);
   }, [state.open?.name]);
   const toast = (text: string) => dispatch({ type: "toast", text });
+  const connectRange = (on: boolean) => void setConnected(on).catch((e) => toast(say(e)));
+  // from the empty write feed to a tag that takes a value
+  const [sendAsk, setSendAsk] = useState(0);
+  const startSend = () => {
+    setRangeHost(range.range ? sendHost(range.range, rangeHost) : undefined);
+    setSendAsk((n) => n + 1);
+  };
   // double-click, Enter on a node: select just that block and land on its parameters
   const [editRequest, setEditRequest] = useState(0);
   const editSeen = useRef(0);
   const editParameters = (id: string) => {
     setSelected(id);
     if (state.run) return toast("Stop the run to edit parameters.");
-    // Tutor and Lessons sit over the inspector
+    // these panels sit over the inspector
+    setAnalyze(false);
     setTutor(false);
     setLessons(false);
     setEditRequest((n) => n + 1);
@@ -103,11 +124,17 @@ export function App() {
     if (typeof program === "string") setLadder({ block: id, program });
     else toast(`${id} has no ladder program.`);
   };
+  // what the canvas shows in place of the diagram: the inside of its feeder. A run-only model has no block to open, so its feeder has a plain name
+  const [entered, setEntered] = useState<string>();
+  useEffect(() => setEntered(undefined), [state.open?.name]);
+  const feederOf = (o: typeof state.open) => (o?.model !== undefined ? (/^[^#\n]*\bfeeder:/m.test(o.model) ? "feeder" : undefined) : o?.diagram.blocks.find((b) => b.type === "feeder")?.id);
+  const inside = !rangeMode && entered !== undefined && entered === feederOf(state.open) ? entered : undefined;
+  const openInside = (id: string) => (id === feederOf(state.open) ? setEntered(id) : openLadder(id));
   const plcs = !rangeMode && canvasOf(state.open) ? plcWithProgram(state.open!.diagram.blocks) : [];
   useEffect(() => setLadder(undefined), [state.open?.name]);
   const running = state.open?.name;
   // a run-only model has no canvas: it runs, but there is nothing to validate, simulate or arrange
-  const canvas = !rangeMode && state.open !== undefined && state.open.model === undefined;
+  const canvas = !rangeMode && !inside && state.open !== undefined && state.open.model === undefined;
   useEffect(() => {
     if (!canvas) return;
     const onKey = (e: KeyboardEvent) => {
@@ -263,7 +290,7 @@ export function App() {
           <button className="btn" aria-pressed={tutor} onClick={() => setTutor(!tutor)}>
             Tutor
           </button>
-          {state.run && (
+          {state.open && (
             <button className="btn" aria-pressed={analyze} onClick={() => setAnalyze(!analyze)}>
               Analyze
             </button>
@@ -281,7 +308,7 @@ export function App() {
     </button>
   );
   return (
-    <LadderContext.Provider value={openLadder}>
+    <OpenContext.Provider value={openInside}>
       <header>
         <h1 className="logo">
           <b>ferro</b>fire studio
@@ -375,31 +402,53 @@ export function App() {
         </div>
       )}
       <main>
-        {!rangeMode && <Palette selected={selected} from={dragFrom} />}
+        {!rangeMode && !inside && <Palette selected={selected} from={dragFrom} />}
         <div className="center">
           <div className="canvas" aria-label={rangeMode ? "Range" : undefined}>
             {rangeMode ? (
-              <RangeView state={range} theme={state.theme} selected={rangeHost} onSelect={setRangeHost} onConnect={(on) => void setConnected(on).catch((e) => toast(say(e)))} drift={drift} arm={arm} onOpen={pickRange} />
+              <RangeView state={range} theme={state.theme} selected={rangeHost} onSelect={setRangeHost} onConnect={connectRange} drift={drift} arm={arm} alerts={alerts} onOpen={pickRange} />
+            ) : inside ? (
+              <FeederView key={state.open!.name} block={inside} onBack={() => setEntered(undefined)} />
             ) : state.open?.model !== undefined ? (
-              <pre className="sub" aria-label="Model text">
-                {state.open.model}
-              </pre>
+              <>
+                {feederOf(state.open) && <button className="btn goinside" onClick={() => setEntered("feeder")}>Look inside the feeder</button>}
+                <pre className="sub" aria-label="Model text">
+                  {state.open.model}
+                </pre>
+              </>
             ) : state.open ? (
-              <Canvas open={state.open} selected={selected} onSelect={setSelected} onDragFrom={setDragFrom} onPick={setPicked} onEditParameters={editParameters} onLadder={openLadder} subsystems={subsystems} />
+              <Canvas open={state.open} selected={selected} onSelect={setSelected} onDragFrom={setDragFrom} onPick={setPicked} onEditParameters={editParameters} onLadder={openLadder} onInside={openInside} subsystems={subsystems} />
             ) : (
               <p className="sub empty">Choose or create a diagram.</p>
             )}
           </div>
           {rangeMode && range.range && (
             <>
-              <WriteFeed writes={range.writes} missed={range.missed} focused={focusedWrite} onFocus={(w) => (setFocusedWrite(w), setRangeHost(w.host))} />
+              <WriteFeed
+                writes={range.writes}
+                missed={range.missed}
+                alerts={alerts}
+                connected={range.connected}
+                blind={range.range.nodes.filter((n) => n.role.startsWith("fd-") && !n.endpoints.control).map((n) => n.host)}
+                onConnect={() => connectRange(true)}
+                onSend={sendHost(range.range) ? startSend : undefined}
+                onPick={setRangeHost}
+                focused={focusedWrite}
+                onFocus={(w) => (setFocusedWrite(w), setRangeHost(w.host))}
+              />
               <ImpactPlot writes={range.writes} trace={range.trace} row={focusedWrite && range.writes.find((w) => w.host === focusedWrite.host && w.seq === focusedWrite.seq)} />
+            </>
+          )}
+          {!rangeMode && state.run && (
+            <>
+              <LockView />
+              <TimeBar key={state.run.name} />
             </>
           )}
           {!rangeMode && state.open && (state.run || (!sim && state.plot.name === state.open.name && state.plot.hist.length > 0)) && <LivePlots key={state.open.name} />}
           {canvas && !state.run && sim && <RunPanel key={state.open!.name} onClose={() => setSim(false)} />}
         </div>
-        {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} /> : analyze && state.run ? <AnalyzePanel key={state.run.name} name={state.run.name} onClose={() => setAnalyze(false)} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : <aside />}
+        {rangeMode ? <RangePanel state={range} host={rangeHost} sync={sync} arm={arm} onConnect={connectRange} onSelect={setRangeHost} send={sendAsk} /> : analyze && state.open ? <AnalyzePanel key={state.open.name} name={state.open.name} live={state.run !== undefined} selected={selected} onMark={canvas ? setSelected : undefined} onClose={() => setAnalyze(false)} /> : tutor ? <TutorPanel onClose={() => setTutor(false)} /> : lessons ? <LessonsPanel onClose={() => setLessons(false)} /> : state.run ? <LivePanel /> : canvas ? <Inspector selected={selected} editRequest={editRequest} editSeen={editSeen} /> : inside ? null : <aside />}
       </main>
       {asking && hwShown && <HardwareAsk name={state.open!.name} onChange={setHardware} onClose={() => setAsking(false)} />}
       {coords && canvas && <GeographicDialog picked={picked} onClose={() => setCoords(false)} />}
@@ -408,7 +457,7 @@ export function App() {
       {templating && <TemplateDialog onClose={() => setTemplating(false)} />}
       {ladder && <Ladder key={ladder.block} name={ladder.program} block={ladder.block} onClose={() => setLadder(undefined)} />}
       <Toasts />
-    </LadderContext.Provider>
+    </OpenContext.Provider>
   );
 }
 

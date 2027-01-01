@@ -1010,6 +1010,37 @@ async fn get_range_shows_the_opc_ua_gateway_and_its_rtu_edge() {
 }
 
 #[tokio::test]
+async fn get_range_says_which_tags_take_a_value_and_where_a_gateway_write_ends() {
+    let (app, _) = web::app(Some(E2E), None);
+    let v = web::call(&app, "GET", "/api/range", None, &[]).await.1;
+    // the coil of `e2e-fd` takes 0 or 1, and so does the provider and `e2e-dead`, which writes the same tag and serves no point; the
+    // gateway has no provider
+    let start = json!({ "start": { "yes_no": true, "min": 0.0, "max": 1.0, "from": "device" } });
+    assert_eq!(
+        v["writable"],
+        json!({ "e2e-provider": start, "e2e-fd": start, "e2e-dead": start, "opc": {} })
+    );
+    let to = json!([{ "gateway": "opc", "tag": "e2e-fd.start", "host": "e2e-fd", "to": "start" }]);
+    assert_eq!(v["routes"], to);
+}
+
+#[test]
+fn a_decoy_is_marked_in_the_topology_or_in_the_scenario() {
+    let load = |label: &str, meta: &str| {
+        let general = "    - general:\n";
+        let topo = TOPO.replace(general, &format!("    - {label}\n      general:\n"));
+        assert_ne!(topo, TOPO);
+        let r = load_text(&scenario(meta), &topo, &none(), &Reach::default());
+        node(&r, "a").decoy
+    };
+    assert!(load("labels: {decoy: \"true\"}", ""));
+    assert!(load("labels: {decoy: true}", ""));
+    assert!(load("labels: null", "            decoy: true\n"));
+    assert!(!load("labels: {decoy: \"false\"}", ""));
+    assert!(!load("labels: {role: decoy}", ""));
+}
+
+#[tokio::test]
 async fn post_range_refuses_loopback_unless_studio_allows_it() {
     let (app, _) = web::app_with(None, None, false);
     let body = json!({

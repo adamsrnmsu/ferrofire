@@ -5,7 +5,7 @@ use super::range::{addr_of, item, serves, Issue, Item, NodeConfig, Polled, RNode
 use super::range_poll::{Addr, Server, MODBUS};
 use crate::bennu::parse_value;
 use crate::fd::offline::{Device, Provider};
-use crate::fd::proto::modbus::device::Range;
+use crate::fd::proto::modbus::device::{Range, DEFAULT_RANGE};
 use crate::fd::scan;
 use crate::model::{Kind, Model, Value, WriteSpec};
 use crate::opc::config::Point;
@@ -21,6 +21,89 @@ const STEPS: f64 = 100.0;
 /// Seconds of model time in a run, and the longest that Studio works on it.
 const LENGTH: f64 = 600.0;
 const WORK: Duration = Duration::from_secs(5);
+
+/// What a write to a tag may be, and who says so: the `model` of the provider, the points of the `device`, or nobody (empty).
+pub type Takes = (WriteSpec, &'static str);
+
+/// The provider tags that Studio can send a value to from the node `n`: the outputs of a device, and for a provider those of all
+/// its devices. A tag that the model takes no write to is left out. A gateway has none: its tags are not on the provider.
+pub fn sendable(r: &World, n: &RNode) -> BTreeMap<String, Takes> {
+    let any = WriteSpec {
+        kind: Kind::Analog,
+        min: f64::NEG_INFINITY,
+        max: f64::INFINITY,
+        modes: false,
+    };
+    let devices = (r.nodes.iter())
+        .filter(|d| d.role != "opc-gateway" && d.endpoints.rep == n.endpoints.rep)
+        .filter_map(|d| Some((&d.host, d.config.as_ref()?)));
+    let (mut out, mut mine) = (BTreeMap::new(), BTreeSet::new());
+    for (host, c) in devices {
+        let mut one: BTreeMap<_, _> = c.outputs.iter().map(|t| (t.clone(), (any, ""))).collect();
+        points_take(c, &mut one);
+        if n.role == "provider" || *host == n.host {
+            mine.extend(one.keys().cloned());
+        }
+        for (t, takes) in one {
+            let had = out.entry(t).or_insert(takes);
+            *had = both(*had, takes);
+        }
+    }
+    // the tag is one tag on the provider, so what a device knows of it holds for a value from any other device
+    out.retain(|t, _| mine.contains(t));
+    let of_provider = |s: &&Shown| {
+        let mut nodes = r.nodes.iter();
+        nodes.any(|p| p.host == s.provider && p.endpoints.rep == n.endpoints.rep)
+    };
+    if let Some(s) = r
+        .shown
+        .as_ref()
+        .and_then(|s| s.as_ref().ok())
+        .filter(of_provider)
+    {
+        out.retain(|t, takes| {
+            let spec = s.specs.get(t);
+            *takes = spec.map_or(*takes, |s| (*s, "model"));
+            spec.is_some()
+        });
+    }
+    out
+}
+
+/// What two devices that write one tag both let through: 0 or 1 when one of them has an on/off point, else what is in both ranges.
+fn both(a: Takes, b: Takes) -> Takes {
+    let (a, b) = match b.0.kind == Kind::Binary || a.1.is_empty() {
+        true => (b, a),
+        false => (a, b),
+    };
+    if a.0.kind == Kind::Binary {
+        return a;
+    }
+    let (min, max) = (a.0.min.max(b.0.min), a.0.max.min(b.0.max));
+    (WriteSpec { min, max, ..a.0 }, a.1)
+}
+
+/// What the write points of a device let through: 0 or 1 for an on/off point, else the widest range of its registers.
+fn points_take(c: &NodeConfig, out: &mut BTreeMap<String, Takes>) {
+    for s in &c.servers {
+        for (at, tag) in s.points.iter().filter(|p| p.0 .1) {
+            let Some((spec, from)) = c.names.get(tag).and_then(|p| out.get_mut(p)) else {
+                continue;
+            };
+            // the range of a register with none in the file says nothing about the tag
+            let given = |r: &&(f64, f64)| **r != (DEFAULT_RANGE.min, DEFAULT_RANGE.max);
+            match s.ranges.get(at).filter(given) {
+                _ if at.0 == Kind::Binary => (spec.kind, spec.min, spec.max) = (at.0, 0.0, 1.0),
+                Some(&(a, b)) if from.is_empty() => (spec.min, spec.max) = (a.min(b), a.max(b)),
+                Some(&(a, b)) => {
+                    (spec.min, spec.max) = (spec.min.min(a).min(b), spec.max.max(a).max(b))
+                }
+                None => continue,
+            }
+            *from = "device";
+        }
+    }
+}
 
 /// What a run of the provider model showed.
 #[derive(Debug, Clone, Default)]

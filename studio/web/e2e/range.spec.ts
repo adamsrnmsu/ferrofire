@@ -16,8 +16,8 @@ const ask = (line: string) => docker("perl", "/src/studio/web/e2e/fd-ask.pl", "1
 /** `ferrofire opc write` in the container: the OPC UA client of the gateway. It prints the status code. */
 const opcWrite = (tag: string, v: number) => docker("/src/target-linux/release/ferrofire", "opc", "write", "--url", "opc.tcp://127.0.0.5:4840", tag, String(v));
 /** Write coil 0 of e2e-fd (`var_start`) straight over Modbus (FC5), past the gateway. Prints the reply, an echo, as hex. */
-const coilWrite = (on: boolean) =>
-  docker("perl", "-MIO::Socket::INET", "-e", `$s = IO::Socket::INET->new("127.0.0.3:5020") or die; syswrite $s, pack("H*", "00010000000601050000${on ? "FF00" : "0000"}"); sysread $s, $r, 99; print unpack("H*", $r)`);
+const coilWrite = (on: boolean, from = "127.0.0.1") =>
+  docker("perl", "-MIO::Socket::INET", "-e", `$s = IO::Socket::INET->new(PeerAddr => "127.0.0.3:5020", LocalAddr => "${from}") or die; syswrite $s, pack("H*", "00010000000601050000${on ? "FF00" : "0000"}"); sysread $s, $r, 99; print unpack("H*", $r)`);
 const node = (page: Page, host: string) => page.locator(`.react-flow__node[data-id="${host}"]`);
 
 test.afterEach(async ({ request }) => {
@@ -45,6 +45,11 @@ async function openRange(page: Page) {
   await page.getByRole("button", { name: "Range", exact: true }).click();
   await expect(page.getByLabel("Range network")).toBeVisible();
 }
+
+/** The Connect button on the network: the empty write feed and the Node tab have one too. */
+const connect = (page: Page) => page.locator(".canvas").getByRole("button", { name: "Connect", exact: true }).click();
+/** The rows of the write feed for the start coil of e2e-fd, which calls it var_start. The feed shows the name of the provider. */
+const startRows = (page: Page) => page.getByRole("region", { name: "Write feed" }).getByRole("listitem").filter({ has: page.getByTitle("e2e-fd calls it var_start") });
 
 test("the hidden-hosts note is a plain line: no box, and a node is clickable at 390 px", async ({ page }) => {
   // ferrofire-02gf: the note sat in a Panel whose class "bottom" met the sheet rule `.bottom` (290 px, white)
@@ -139,8 +144,7 @@ test("ingest of the ffarm64 range shows its hosts", async ({ page, request }) =>
 
 test("connect shows green and red health, and the seeded drift", async ({ page }) => {
   await openRange(page);
-  await expect(page.getByRole("button", { name: "Connect" })).toBeVisible();
-  await page.getByRole("button", { name: "Connect" }).click();
+  await connect(page);
   await expect(node(page, "e2e-fd")).toContainText("ok");
   await expect(node(page, "e2e-provider")).toContainText("ok");
   await expect(node(page, "e2e-dead")).toContainText("unreachable from Studio");
@@ -190,7 +194,7 @@ test("on a phone the panel is a bottom sheet", async ({ page }) => {
 
 test("a passing test shows a summary and one card for each step", async ({ page }) => {
   await openRange(page);
-  await page.getByRole("button", { name: "Connect" }).click();
+  await connect(page);
   await expect(node(page, "e2e-fd")).toContainText("ok");
   await node(page, "e2e-fd").click();
   await page.getByRole("tab", { name: "Test" }).click();
@@ -206,7 +210,7 @@ test("a passing test shows a summary and one card for each step", async ({ page 
 
 test("a failing test keeps the later steps: not run steps say why, the missing tag has the help text", async ({ page }) => {
   await openRange(page);
-  await page.getByRole("button", { name: "Connect" }).click();
+  await connect(page);
   await expect(node(page, "e2e-fd")).toContainText("ok");
   await node(page, "e2e-dead").click();
   await page.getByRole("tab", { name: "Test" }).click();
@@ -230,7 +234,7 @@ test("failing tags are grouped by element, never broken inside a name, and Copy 
   const r = await request.post("/api/range", { headers: json, data: { scenario: read("scenario.yaml"), topology: read("topology.yaml"), configs: { "e2e-dead": dead, "e2e-fd": read("injects/override/e2e-fd_config.xml") } } });
   expect(r.ok()).toBeTruthy();
   await openRange(page);
-  await page.getByRole("button", { name: "Connect" }).click();
+  await connect(page);
   await expect(node(page, "e2e-fd")).toContainText("ok");
   await node(page, "e2e-dead").click();
   await page.getByRole("tab", { name: "Test" }).click();
@@ -249,38 +253,95 @@ test("failing tags are grouped by element, never broken inside a name, and Copy 
   expect(text).toContain("Not run: its endpoint did not accept a connection");
 });
 
-test("arm, same-value test, then a device write shows in the feed with a moved tag", async ({ page, request }) => {
+// Before each test that writes: the feed fills again from the ledger of e2e-fd at each Connect.
+test("send a value from the empty feed: it leads to the Node tab, Send arms in place, and the feed says sent by Studio", async ({ page, request }) => {
   motorOff();
   await openRange(page);
-  await page.getByRole("button", { name: "Connect" }).click();
+  const feed = page.getByRole("region", { name: "Write feed" });
+  await expect(feed).toContainText("No writes seen yet");
+  await feed.getByRole("button", { name: "Connect" }).click();
+  await expect(node(page, "e2e-fd")).toContainText("ok");
+  await feed.getByRole("button", { name: "Send a value" }).click();
+  const sends = page.getByRole("region", { name: "Tags you can write" });
+  await expect(sends).toContainText("start can write: 0 or 1");
+  await expect(sends.getByLabel("New value of start")).toBeFocused();
+  await sends.getByLabel("New value of start").selectOption("1");
+  await sends.getByRole("button", { name: "Send start" }).click();
+  const dlg = page.getByRole("dialog", { name: "Arm range writes" });
+  await expect(dlg).toContainText("To send start = 1, arm e2e-fd first");
+  await dlg.getByRole("button", { name: "Arm e2e for 5 min and send" }).click();
+  await expect(sends.getByRole("status")).toContainText("Sent start = 1: was 0, reads 1 now.");
+  expect(motorIs(true)).toBe("motor=true");
+  const row = feed.getByRole("listitem").filter({ hasText: "sent by Studio" });
+  await expect(row.first()).toContainText("applied", { timeout: 20_000 });
+  await expect(row.first()).toContainText("motor");
+  // armed now: the next one goes at once
+  await sends.getByLabel("New value of start").selectOption("0");
+  await sends.getByRole("button", { name: "Send start" }).click();
+  await expect(sends.getByRole("status")).toContainText("Sent start = 0: was 1, reads 0 now.");
+  const audit = JSON.stringify(await (await request.get("/api/range/audit", { headers: auth })).json());
+  expect(audit).toContain("result=ok: was 0, reads 1 now");
+});
+
+test("arm, test the path, then a device write shows in the feed with a moved tag", async ({ page, request }) => {
+  motorOff();
+  await openRange(page);
+  await connect(page);
   await expect(node(page, "e2e-fd")).toContainText("ok");
   await node(page, "e2e-fd").click();
   await page.getByRole("tab", { name: "Arm" }).click();
-  await expect(page.getByRole("button", { name: "Same-value test" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Test the path" })).toBeDisabled();
   await page.getByRole("button", { name: "Arm range writes" }).click();
   const dlg = page.getByRole("dialog", { name: "Arm range writes" });
   await expect(dlg.getByText("check passed")).toBeVisible();
   await dlg.getByRole("button", { name: "Arm e2e for 5 min" }).click();
   await expect(page.getByRole("status", { name: "Range writes armed" })).toBeVisible();
   await page.getByLabel("Tag to test").selectOption("start");
-  await page.getByRole("button", { name: "Same-value test" }).click();
-  await expect(page.getByText(/not proven applied. Value read back/)).toBeVisible();
+  // it waits 10 s after any other write of the tag, and the test before this one wrote it
+  await expect(async () => {
+    await page.getByRole("button", { name: "Test the path" }).click();
+    await expect(page.getByText(/The path works: the provider took the write\. The tag still reads/)).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
   const audit = await (await request.get("/api/range/audit", { headers: auth })).json();
   expect(JSON.stringify(audit)).toContain("e2e-fd");
   // a write from "the terminal UI": BY= names the person, the ledger says acked
   expect(ask("BY=ryan;WRITE=var_start:true")).toContain("ACK=");
   const feed = page.getByRole("region", { name: "Write feed" });
-  await expect(feed).toContainText("var_start", { timeout: 20_000 });
+  await expect(startRows(page).filter({ hasText: "by ryan" }).first()).toBeVisible({ timeout: 20_000 });
   await expect(feed).toContainText("applied", { timeout: 20_000 });
   await expect(feed).toContainText("Moved after the write");
   await expect(node(page, "e2e-fd")).toContainText("writing");
+});
+
+test("a stranger on a decoy shows on its node, in the feed and in the Node tab, also after a reload", async ({ page, request }) => {
+  const read = (f: string) => fs.readFileSync(`${FIX}/e2e/${f}`, "utf8");
+  const topology = read("topology.yaml").replace("    - general:\n        hostname: e2e-fd\n", '    - labels: { decoy: "true" }\n      general:\n        hostname: e2e-fd\n');
+  const r = await request.post("/api/range", { headers: json, data: { scenario: read("scenario.yaml"), topology, configs: { "e2e-fd": read("injects/override/e2e-fd_config.xml") } } });
+  expect(r.ok()).toBeTruthy();
+  await openRange(page);
+  await connect(page);
+  const decoy = node(page, "e2e-fd");
+  await expect(decoy).toContainText("ok");
+  await expect(decoy).toContainText("decoy");
+  coilWrite(false, "127.0.0.9");
+  await expect(decoy).toContainText("contacted by", { timeout: 20_000 });
+  const said = /127\.0\.0\.9 contacted the decoy e2e-fd by modbus, .*It wrote start = false/;
+  const alert = page.getByRole("region", { name: "Write feed" }).getByRole("alert");
+  await expect(alert).toContainText(said, { timeout: 20_000 });
+  await page.reload();
+  await openRange(page);
+  await expect(alert).toContainText(said);
+  // the gateway of this rig and Studio both come from 127.0.0.1: that is no stranger
+  await expect(alert).not.toContainText("127.0.0.1 ");
+  await alert.getByRole("listitem").filter({ hasText: said }).getByRole("button", { name: "e2e-fd" }).click();
+  await expect(page.getByRole("complementary", { name: "Range panel" }).getByRole("list", { name: "Decoy alerts" })).toContainText(said);
 });
 
 test("a fresh page shows an applied write as applied, and on a phone the graph keeps room beside the feed", async ({ page }) => {
   // ferrofire-y5iv: the replay kept the first state (queued). ferrofire-o3ad: at 390 px the graph was about 100 px high.
   motorOff();
   await openRange(page);
-  await page.getByRole("button", { name: "Connect" }).click();
+  await connect(page);
   await expect(node(page, "e2e-fd")).toContainText("ok");
   expect(ask("BY=ryan;WRITE=var_start:true")).toContain("ACK=");
   const feed = page.getByRole("region", { name: "Write feed" });
@@ -288,7 +349,7 @@ test("a fresh page shows an applied write as applied, and on a phone the graph k
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await openRange(page);
-  await expect(feed).toContainText("var_start");
+  await expect(startRows(page).first()).toBeVisible();
   await expect(feed).toContainText("applied");
   await expect(feed).not.toContainText("queued");
   const graph = (await page.getByLabel("Range network").boundingBox())!;
@@ -301,21 +362,21 @@ test("the impact plot toggles between since page open and server history, and ke
   // ferrofire-kxdw: the server keeps 120 s of each tag, so the plot is full on load
   motorOff();
   await openRange(page);
-  await page.getByRole("button", { name: "Connect" }).click();
+  await connect(page);
   await expect(node(page, "e2e-fd")).toContainText("ok");
   expect(ask("BY=ryan;WRITE=var_start:true")).toContain("ACK=");
   const feed = page.getByRole("region", { name: "Write feed" });
   await expect(feed).toContainText("applied", { timeout: 20_000 });
-  await feed.getByRole("listitem").filter({ hasText: "applied" }).getByRole("button", { name: "var_start" }).first().click();
+  await startRows(page).filter({ hasText: "applied" }).getByRole("button", { name: "start", exact: true }).first().click();
   const plot = page.getByRole("region", { name: "Impact of the write" });
   await expect(plot.getByRole("radio", { name: "Since page open" })).toBeChecked();
   await plot.getByRole("radio", { name: "Server history" }).check();
-  // var_start is a device tag the provider does not serve; the tags that moved are (motor, start, tank.level)
+  // the tags that moved: motor, start, tank.level
   await expect(plot.locator("path.trace").nth(1)).toHaveAttribute("d", /^M/, { timeout: 10_000 });
   expect((await request.get("/api/range/history", { headers: auth })).ok()).toBeTruthy();
   await page.reload();
   await openRange(page);
-  await feed.getByRole("listitem").filter({ hasText: "applied" }).getByRole("button", { name: "var_start" }).first().click();
+  await startRows(page).filter({ hasText: "applied" }).getByRole("button", { name: "start", exact: true }).first().click();
   await expect(plot.getByRole("radio", { name: "Server history" })).toBeChecked();
 });
 
@@ -363,14 +424,14 @@ test("a block never goes hidden when the range state changes", async ({ page }) 
     await node(page, "e2e-fd").click();
     await node(page, "e2e-dead").click();
   }
-  await page.getByRole("button", { name: "Connect" }).click();
+  await connect(page);
   await expect(node(page, "e2e-fd")).toContainText("ok");
   expect(await page.evaluate(() => (window as unknown as { hid: number }).hid)).toBe(0);
 });
 
 test("the arm dialog holds the focus, Escape closes it and the focus returns", async ({ page }) => {
   await openRange(page);
-  await page.getByRole("button", { name: "Connect" }).click();
+  await connect(page);
   await expect(node(page, "e2e-fd")).toContainText("ok");
   await page.getByRole("button", { name: "e2e-fd", exact: true }).click();
   await page.getByRole("tab", { name: "Arm" }).click();
@@ -414,7 +475,7 @@ test("a dropped event stream shows a banner, and it goes when the stream is back
 
 test("armed push of the config of e2e-fd: the device reports the new hash, and undo brings the old one back", async ({ page }) => {
   await openRange(page);
-  await page.getByRole("button", { name: "Connect" }).click();
+  await connect(page);
   await expect(node(page, "e2e-fd")).toContainText("ok");
   await node(page, "e2e-fd").click();
   await page.getByRole("tab", { name: "Arm" }).click();
@@ -446,13 +507,15 @@ test("the OPC UA gateway shows its tags, live values and RTU edge, syncs, and an
   await gw.click();
   const panel = page.getByRole("complementary", { name: "Range panel" });
   const points = panel.getByRole("table", { name: "Points", exact: true });
-  for (const t of ["e2e-fd.motor", "e2e-fd.level", "e2e-fd.start", "e2e-fd/status"]) await expect(points).toContainText(t);
+  for (const t of ["e2e-fd.motor", "e2e-fd.level", "e2e-fd/status"]) await expect(points).toContainText(t);
+  const operator = panel.getByRole("region", { name: "Tags an operator can write" });
+  await expect(operator).toContainText("e2e-fd.start ends in e2e-fd as start");
   await expect(panel.getByRole("table", { name: "Endpoints" })).toContainText("tcp://127.0.0.5:4840");
-  await page.getByRole("button", { name: "Connect" }).click();
+  await connect(page);
   const connected = Date.now();
   await expect(gw).toContainText("ok");
   // the values come from the gateway control port (READ), keyed by host, not from the provider
-  const value = (t: string) => points.getByRole("row").filter({ hasText: t }).first().getByRole("cell").nth(2);
+  const value = (t: string) => points.getByRole("row").filter({ hasText: t }).first().getByRole("cell").nth(1);
   await expect(value("e2e-fd/status")).toHaveText("1");
   await page.getByRole("tab", { name: "Arm" }).click();
   await expect(panel).toContainText("takes writes on its OPC UA port");
@@ -464,12 +527,12 @@ test("the OPC UA gateway shows its tags, live values and RTU edge, syncs, and an
   // start true: 0, then 1, so one is real. The motor stops between them (after the 0, which e2e-fd passes on), so the 1
   // starts it
   expect(opcWrite("e2e-fd.start", 0)).toContain("Good");
-  await expect(value("e2e-fd.start")).toHaveText("0");
+  await expect(operator).toContainText("now 0");
   motorOff();
   // Studio must see the stop too: it reads the provider twice a second, and a stop and a start between two reads are no move
   await expect(value("e2e-fd.motor")).toHaveText("0", { timeout: 20_000 });
   expect(opcWrite("e2e-fd.start", 1)).toContain("Good");
-  await expect(value("e2e-fd.start")).toHaveText("1");
+  await expect(operator).toContainText("now 1");
   expect(motorIs(true)).toBe("motor=true");
   const rows = page.getByRole("region", { name: "Write feed" }).getByRole("listitem");
   const gwRow = rows.filter({ hasText: "e2e-fd.start" }).filter({ hasText: "opcua" });
@@ -478,7 +541,7 @@ test("the OPC UA gateway shows its tags, live values and RTU edge, syncs, and an
   // the gateway wrote the start coil of e2e-fd over Modbus: that ledger entry is the one whose effect is watched. The motor
   // was switched just before, and it is listed all the same (ferrofire-impw). It also comes back: the provider's datagram
   // reaches e2e-fd, the gateway polls it, and its own e2e-fd.motor row turns 1
-  const fdRow = rows.filter({ hasText: "var_start" }).filter({ hasText: "modbus" }).filter({ hasText: "Moved after the write" });
+  const fdRow = startRows(page).filter({ hasText: "modbus" }).filter({ hasText: "Moved after the write" });
   await expect(fdRow.first()).toContainText("applied", { timeout: 20_000 });
   await expect(fdRow.first()).toContainText("motor");
   await expect(value("e2e-fd.motor")).toHaveText("1", { timeout: 20_000 });
@@ -488,7 +551,7 @@ test("the OPC UA gateway shows its tags, live values and RTU edge, syncs, and an
   await expect(fdRow.first()).toContainText("from the HMI");
   await page.waitForTimeout(Math.max(0, connected + 5_000 - Date.now()));
   expect(coilWrite(false)).toBe("000100000006010500000000");
-  const direct = rows.filter({ hasText: "var_start" }).filter({ hasText: "modbus" }).first();
+  const direct = startRows(page).filter({ hasText: "modbus" }).first();
   await expect(direct).toContainText("false", { timeout: 20_000 });
   await expect(direct).toContainText("no source", { timeout: 20_000 });
   await expect(fdRow.filter({ hasText: "= true" }).first()).toContainText("from the HMI");

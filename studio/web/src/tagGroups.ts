@@ -2,7 +2,7 @@ import type { BlockType, TagInfo } from "./api";
 
 export interface TagGroup { label: string; tags: string[] }
 
-/** Group tags by block type, then by registry family (only a family with two or more types). */
+/** All on/off tags (breakers, switches, running), then groups by block type, then by registry family (only a family with two or more types). */
 export function tagGroups(
   tags: TagInfo[],
   blocks: { id: string; type: string }[],
@@ -33,5 +33,6 @@ export function tagGroups(
     .filter(([, f]) => f.n >= 2)
     .map(([fam, f]) => ({ label: `all ${fam}`, tags: tags.map((x) => x.tag).filter((x) => f.tags.has(x)) }))
     .sort(cmp);
-  return [...types, ...families];
+  const binary = tags.filter((t) => t.kind === "binary").map((t) => t.tag);
+  return [...(binary.length ? [{ label: "on/off", tags: binary }] : []), ...types, ...families];
 }

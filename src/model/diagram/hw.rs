@@ -646,6 +646,7 @@ mod tests {
             version: 2,
             dt: 0.02,
             substeps: None,
+            time_scale: None,
             params: vec![],
             blocks: vec![dev("one", a), dev("two", b)],
             wires: vec![],

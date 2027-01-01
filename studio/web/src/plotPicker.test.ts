@@ -3,11 +3,12 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import type { TagInfo } from "./api";
 import type { TagGroup } from "./tagGroups";
-import { matches, MAX_SELECT_SHOWN, PlotTagPicker } from "./PlotChart";
+import { Lanes, matches, MAX_LANES, MAX_SELECT_SHOWN, narrower, Plot, PlotTagPicker } from "./PlotChart";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const tg = (tag: string): TagInfo => ({ tag, kind: "analog", writable: false, min: null, max: null, refused: null });
+const sw = (tag: string): TagInfo => ({ ...tg(tag), kind: "binary" });
 
 describe("matches", () => {
   it("is case-insensitive, word-wise, plain text", () => {
@@ -18,6 +19,18 @@ describe("matches", () => {
     expect(matches("gen(1.p", "gen(1")).toBe(true);
     expect(matches("genx1", ".")).toBe(false);
     expect(matches("a.b", ".")).toBe(true);
+  });
+  it("takes * for any text and ? for one character, over the whole tag", () => {
+    expect(matches("branch-1_7-8.active", "*.active")).toBe(true);
+    expect(matches("branch-1_7-8.active_mw", "*.active")).toBe(false);
+    expect(matches("Bus-7.Active", "bus-?.ACTIVE")).toBe(true);
+    expect(matches("bus-17.active", "bus-?.active")).toBe(false);
+    expect(matches("xbus-7.active", "bus-*")).toBe(false);
+    // a dot is a dot, and a plain word beside a pattern still has to occur
+    expect(matches("bus-7xactive", "*.active")).toBe(false);
+    expect(matches("bus-7.active", "*.active bus")).toBe(true);
+    expect(matches("load-7.active", "*.active bus")).toBe(false);
+    expect(matches("a(1.p", "a(*")).toBe(true);
   });
   it("filters 5000 tags well inside a frame budget", () => {
     const all = Array.from({ length: 5000 }, (_, i) => `bus${i}.v_pu`);
@@ -57,19 +70,51 @@ function mount(tags: TagInfo[], start: string[] = [], groups?: TagGroup[]) {
 
 describe("PlotTagPicker", () => {
   const many = Array.from({ length: 40 }, (_, i) => tg(`bus${i}.v`)).concat([tg("gen1.p"), tg("gen2.p")]);
-  it("counts, caps Select shown, clears, keeps picks across filters", () => {
+  it("counts, picks what is shown, clears, keeps picks across filters", () => {
     const m = mount(many);
     expect(m.count()).toBe("42 of 42");
-    m.type("bus");
-    expect(m.count()).toBe("40 of 42");
-    act(() => m.btn("Select shown").click());
-    expect(m.picked().length).toBe(MAX_SELECT_SHOWN);
-    expect(m.host.textContent).toContain("capped at 24");
     m.type("gen");
+    expect(m.count()).toBe("2 of 42");
     act(() => m.btn("Select shown").click());
-    expect(m.picked().length).toBe(MAX_SELECT_SHOWN); // already at the cap: gen tags not added
+    m.type("bus1");
+    expect(m.count()).toBe("11 of 42");
+    act(() => m.btn("Select shown").click());
+    expect(m.picked().length).toBe(13);
     act(() => m.btn("Clear").click());
     expect(m.picked()).toEqual([]);
+  });
+  it("says before the click that the shown tags do not fit, and never picks a part of them", () => {
+    const m = mount(many, ["gen1.p"]);
+    m.type("bus");
+    expect(m.host.textContent).toContain("40 number tags shown and 1 picked, a plot holds 24. Narrow the list with the filter.");
+    expect(m.btn("Select shown").disabled).toBe(true);
+    act(() => m.btn("Select shown").click());
+    expect(m.picked()).toEqual(["gen1.p"]);
+    m.type("bus1");
+    expect(m.host.querySelector(".over")).toBeNull();
+    expect(m.btn("Select shown").disabled).toBe(false);
+  });
+  it("offers a filter that does fit, on/off tags before numbers, and a click sets it", () => {
+    const grid = Array.from({ length: 60 }, (_, i) => [tg(`bus-${i}.voltage`), sw(`bus-${i}.active`)]).flat();
+    const m = mount([...grid, tg("gen.p")], [], [{ label: "bus", tags: grid.map((t) => t.tag) }]);
+    m.group("bus");
+    expect(m.host.textContent).toContain("60 number tags shown, a plot holds 24. Narrow the list, for example *.active");
+    act(() => m.btn("*.active").click());
+    expect(m.count()).toBe("60 of 121");
+    act(() => m.btn("Select shown").click());
+    expect(m.picked()).toHaveLength(60);
+    expect(m.picked().every((t) => t.endsWith(".active"))).toBe(true);
+  });
+  it("holds more on/off tags than numbers, and says so past that", () => {
+    const m = mount(Array.from({ length: MAX_LANES + 1 }, (_, i) => sw(`k${i}.on`)));
+    expect(m.host.textContent).toContain(`${MAX_LANES + 1} on/off tags shown, a plot holds ${MAX_LANES}`);
+    m.type("*0.on");
+    act(() => m.btn("Select shown").click());
+    expect(m.picked()).toHaveLength(21);
+  });
+  it("narrower finds nothing when no ending helps", () => {
+    expect(narrower(many.slice(0, 40))).toBeUndefined();
+    expect(narrower([])).toBeUndefined();
   });
   it("Picked only lists checked tags; picks survive a filter change", () => {
     const m = mount(many, ["gen1.p"]);
@@ -90,17 +135,9 @@ describe("PlotTagPicker", () => {
     expect(m.rows()).toBe(200);
     expect(m.count()).toBe("5000 of 5000");
   });
-  it("shows the row-cap notice, and clears the cap note when the filter or Picked only changes", () => {
+  it("shows the row-cap notice", () => {
     const m = mount(Array.from({ length: 5000 }, (_, i) => tg(`t${i}`)));
     expect(m.host.textContent).toContain("Showing the first 200");
-    act(() => m.btn("Select shown").click());
-    expect(m.host.textContent).toContain("capped at 24");
-    m.type("t1");
-    expect(m.host.textContent).not.toContain("capped at 24");
-    act(() => m.btn("Select shown").click());
-    expect(m.host.textContent).toContain("capped at 24");
-    act(() => m.host.querySelector<HTMLInputElement>('.wr input[type="checkbox"]')!.click());
-    expect(m.host.textContent).not.toContain("capped at 24");
   });
   it("Escape on an empty filter closes the picker and focuses the summary", () => {
     const m = mount(many);
@@ -126,15 +163,13 @@ describe("PlotTagPicker", () => {
     m.type("b");
     expect(m.count()).toBe("1 of 3");
   });
-  it("a group bigger than the cap picks 24 and says how many were left out", () => {
-    const t = Array.from({ length: 30 }, (_, i) => tg(`t${i}.x`));
-    const m = mount(t, [], [{ label: "big", tags: t.map((x) => x.tag) }]);
-    m.group("big");
+  it("fills a plot up to exactly its cap", () => {
+    const t = Array.from({ length: MAX_SELECT_SHOWN + 1 }, (_, i) => tg(`t${i}.x`));
+    const m = mount(t, [], [{ label: "fits", tags: t.slice(1).map((x) => x.tag) }]);
+    expect(m.btn("Select shown").disabled).toBe(true);
+    m.group("fits");
     act(() => m.btn("Select shown").click());
-    expect(m.picked().length).toBe(MAX_SELECT_SHOWN);
-    expect(m.host.textContent).toContain("Plotting is capped at 24 tags; 6 shown tags were not added.");
-    m.group("All tags");
-    expect(m.host.textContent).not.toContain("capped at 24");
+    expect(m.picked()).toHaveLength(MAX_SELECT_SHOWN);
   });
   it("a chosen group that leaves groups[] falls back to all tags", () => {
     const m = mount(abc, [], ab);
@@ -147,5 +182,42 @@ describe("PlotTagPicker", () => {
   it("draws no group select without groups", () => {
     expect(mount(abc).host.querySelector('[aria-label="Tag group"]')).toBeNull();
     expect(mount(abc, [], []).host.querySelector('[aria-label="Tag group"]')).toBeNull();
+  });
+});
+
+describe("plots", () => {
+  const draw = (el: ReturnType<typeof createElement>) => {
+    const host = document.createElement("div");
+    act(() => createRoot(host).render(el));
+    return host;
+  };
+  it("on/off tags get a lane each: the ones that flipped first, with their state in words", () => {
+    const lines = [{ name: "bus-1.active", y: [1, 1, 1] }, { name: "cb_100.close", y: [1, 1, 0] }, { name: "cb_200.close", y: [0, 0, 0] }];
+    const host = draw(createElement(Lanes, { title: "On/off tags", t: [0, 1, 2], lines }));
+    const lane = [...host.querySelectorAll<SVGElement>(".lane")];
+    expect(lane.map((l) => l.dataset.tag)).toEqual(["cb_100.close", "bus-1.active", "cb_200.close"]);
+    expect(lane.map((l) => l.lastElementChild!.textContent)).toEqual(["open", "on", "open"]);
+    expect(lane.map((l) => l.querySelectorAll("rect").length)).toEqual([1, 1, 0]);
+    expect(host.textContent).toContain("1 flipped in this plot");
+    expect(host.textContent).toContain("2 did not change");
+  });
+  it("a plot says why a line has a gap", () => {
+    const line = { name: "flow", y: [1, NaN, NaN, 2] };
+    const t = [0, 1, 2, 3];
+    const label = draw(createElement(Plot, { title: "p", t, lines: [{ ...line, gap: "no reading" }] })).querySelector(".gap text")!;
+    expect(label.textContent).toBe("flow: no reading");
+    expect(label.childNodes).toHaveLength(1); // the outline of a second piece would cover the end of the first
+    expect(draw(createElement(Plot, { title: "p", t, lines: [line] })).querySelector(".gap")).toBeNull();
+  });
+  it("a plot draws a limit with its name, also when no line comes near it", () => {
+    const lines = [{ name: "level", y: [1, 2] }];
+    const y = (at: number) => {
+      const host = draw(createElement(Plot, { title: "p", t: [0, 1], lines, limit: { at, name: `limit ${at}` } }));
+      expect(host.querySelector(".limitline text")!.textContent).toBe(`limit ${at}`);
+      return Number(host.querySelector(".limitline line")!.getAttribute("y1"));
+    };
+    expect(y(3.5)).toBeGreaterThan(0); // inside the chart, above the line
+    expect(y(3.5)).toBeLessThan(y(0));
+    expect(draw(createElement(Plot, { title: "p", t: [0, 1], lines })).querySelector(".limitline")).toBeNull();
   });
 });

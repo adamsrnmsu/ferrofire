@@ -1,11 +1,13 @@
-//! The safety rules of the range (spec 13): the one write Studio can send is the same-value round trip, and it needs an arm
-//! record. Fake requesters, and a real bennu provider in process for the round trip.
+//! The safety rules of the range (spec 13): Studio sends a value that a person typed, or the value that the tag has already, and
+//! both need an arm record. Fake requesters, and a real bennu provider in process for the round trip.
 use crate::range_fake as fake;
 use fake::*;
 use ferrofire::bennu::{handle, Meta, Shared};
 use ferrofire::model::{Model, Value as Mv};
 use ferrofire::studio::range::load;
-use ferrofire::studio::range_arm::{ArmGate, MAX_MINUTES};
+use ferrofire::studio::range_arm::{send, ArmGate, Outcome, MAX_MINUTES};
+use ferrofire::studio::range_live::RangeEvent;
+use ferrofire::studio::range_source::Source;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -785,6 +787,227 @@ fn an_unnamed_range_cannot_be_armed() {
     r.name = String::new();
     let gate = ArmGate::new(d.join("a.jsonl"));
     assert!(gate.arm(0, &r, 5, "", &["rtu-1".to_string()]).is_err());
+}
+
+// ---- a value that a person typed --------------------------------------------------------------------------------
+
+const VALUE: &str = "/api/range/rtu-1/write";
+
+fn value_body(tag: &str, value: f64) -> String {
+    json!({ "tag": tag, "value": value }).to_string()
+}
+
+/// `PROV` as a provider that runs: it applies its queue before it reads.
+fn running(f: &Fake, p: &Prov) {
+    let (meta, sh, writes) = (soap_meta(), p.sh.clone(), p.writes.clone());
+    f.on(PROV, move |req| {
+        if req.starts_with("WRITE=") {
+            writes.lock().unwrap().push(req.into());
+        } else {
+            let mut sh = sh.lock().unwrap();
+            for (tag, v) in std::mem::take(&mut sh.queue) {
+                sh.snap.iter_mut().find(|(t, _)| *t == tag).unwrap().1 = v;
+            }
+        }
+        let reply = String::from_utf8(handle(req.as_bytes(), &meta, &sh)).unwrap();
+        Ok(reply.trim_end_matches('\0').into())
+    });
+}
+
+/// The writes in the feed: tag, value, state, reason, source.
+fn feed(
+    hub: &ferrofire::studio::range_live::RangeHub,
+) -> Vec<(String, Value, String, String, Source)> {
+    let all = hub.events_since(0).0.into_iter();
+    all.filter_map(|e| match e.ev {
+        RangeEvent::Write {
+            tag,
+            value,
+            state,
+            reason,
+            source,
+            ..
+        } => Some((tag, value, state, reason, source)),
+        _ => None,
+    })
+    .collect()
+}
+
+#[tokio::test]
+async fn a_value_that_a_person_typed_is_sent_read_back_audited_and_in_the_feed() {
+    let (app, st, d, f, p) = armed_app("value").await;
+    running(&f, &p);
+    let was =
+        p.sh.lock()
+            .unwrap()
+            .snap
+            .iter()
+            .find(|(t, _)| *t == p.tag)
+            .unwrap()
+            .1;
+    let (now, was) = match was {
+        Mv::Binary(b) => (!b, b),
+        v => panic!("{} is {v:?}: this test needs a yes/no tag", p.tag),
+    };
+    let x = f64::from(u8::from(now));
+    let (s, v) = gob(&app, "POST", VALUE, &value_body(&p.tag, x)).await;
+    assert_eq!((s, &v["ok"]), (200, &true.into()), "{v}");
+    let words = format!("was {}, reads {x} now", 1.0 - x);
+    assert_eq!(v["said"], words, "{v}");
+    // the provider got the form that it writes itself
+    let sent = p.writes.lock().unwrap().clone();
+    assert_eq!(sent, [format!("WRITE={}:{now},", p.tag)]);
+    assert_eq!(
+        feed(&st.range.hub),
+        [(
+            p.tag.clone(),
+            json!(x),
+            "acked".into(),
+            words.clone(),
+            Source::Studio
+        )]
+    );
+    let text = std::fs::read_to_string(d.join("range-audit.jsonl")).unwrap();
+    for want in [format!("write attempt: was {was}"), format!("ok: {words}")] {
+        let line = text.lines().find(|l| l.contains(&want));
+        let line = line.unwrap_or_else(|| panic!("no {want}: {text}"));
+        assert!(
+            line.contains(PROV) && line.contains(&format!("{}={now}", p.tag)),
+            "{line}"
+        );
+    }
+    // the next value may go at once, but a same-value test has to wait: it could put the old value back
+    let (s, v) = gob(&app, "POST", "/api/range/rtu-1/test/write", &wbody(&p.tag)).await;
+    assert_eq!(s, 409, "{v}");
+    let (s, v) = gob(&app, "POST", VALUE, &value_body(&p.tag, 1.0 - x)).await;
+    assert_eq!(s, 200, "{v}");
+    go(&app, "POST", "/api/range/disconnect").await;
+}
+
+#[tokio::test]
+async fn a_same_value_test_is_in_the_feed_and_may_be_repeated() {
+    let (app, st, _d, f, p) = armed_app("samefeed").await;
+    running(&f, &p);
+    for _ in 0..2 {
+        let (s, v) = gob(&app, "POST", "/api/range/rtu-1/test/write", &wbody(&p.tag)).await;
+        assert_eq!(s, 200, "{v}");
+    }
+    let got = feed(&st.range.hub);
+    assert_eq!(got.len(), 2, "each send is a row: {got:?}");
+    assert!(got.iter().all(|w| w.4 == Source::Studio && w.2 == "acked"));
+    go(&app, "POST", "/api/range/disconnect").await;
+}
+
+/// Each refusal of a chosen value: no arm, another host, a value outside the limits, a tag that is no output. No WRITE goes out, no row
+/// is in the feed, and the limits are checked before a socket opens.
+#[tokio::test]
+async fn a_value_that_may_not_go_never_leaves_the_box() {
+    let (app, st, d, f, p) = armed_app("valuerefused").await;
+    running(&f, &p);
+    let opened = f.opens();
+    for (uri, tag, x, code, why) in [
+        (VALUE, p.tag.as_str(), 2.0, 422, "not true/false/0/1"),
+        (VALUE, "no.such.tag", 1.0, 422, "takes a write"),
+        (
+            "/api/range/rtu-2/write",
+            p.tag.as_str(),
+            1.0,
+            403,
+            "outside the arm scope",
+        ),
+    ] {
+        let (s, v) = gob(&app, "POST", uri, &value_body(tag, x)).await;
+        assert_eq!(s, code, "{uri} {tag} {v}");
+        assert!(v["error"].as_str().unwrap().contains(why), "{v}");
+        let text = std::fs::read_to_string(d.join("range-audit.jsonl")).unwrap();
+        assert!(text.contains(why), "no audit line for {why}: {text}");
+    }
+    for bad in [
+        json!({ "tag": p.tag }),
+        json!({ "tag": p.tag, "value": "1" }),
+    ] {
+        assert_ne!(
+            gob(&app, "POST", VALUE, &bad.to_string()).await.0,
+            200,
+            "{bad}"
+        );
+    }
+    go(&app, "DELETE", "/api/range/arm").await;
+    assert_eq!(
+        gob(&app, "POST", VALUE, &value_body(&p.tag, 1.0)).await.0,
+        403
+    );
+    assert!(p.writes.lock().unwrap().is_empty());
+    assert_eq!(f.opens(), opened, "refused before a socket opens");
+    assert_eq!(feed(&st.range.hub), []);
+    go(&app, "POST", "/api/range/disconnect").await;
+}
+
+/// A range whose device `a` writes `x`, an arm gate with a file, and a provider that answers the reads in turn from `reads` (the
+/// last one again and again).
+fn reads(name: &str, logic: bool, reads: &'static [&'static str]) -> Outcome {
+    let (h, f) = hub();
+    let mut a = ctl("a", &["x"]);
+    let c = a.config.as_mut().unwrap();
+    (c.outputs, c.control_logic) = (c.tags.clone(), logic);
+    let r = range(vec![a]);
+    let n = std::sync::atomic::AtomicUsize::new(0);
+    f.on(REP, move |req| match req {
+        "QUERY=" => Ok("ACK=x,".into()),
+        "WRITE=x:5," => Ok("ACK=".into()),
+        _ => {
+            let i = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(format!("ACK={}", reads[i.min(reads.len() - 1)]))
+        }
+    });
+    h.connect(|| None);
+    let d = std::env::temp_dir().join(format!("ff-send-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    send(
+        &h,
+        &ArmGate::new(d.join("a.jsonl")),
+        &r,
+        ("a", "x"),
+        Some(5.0),
+    )
+}
+
+#[test]
+fn the_words_after_a_send_say_what_the_tag_did() {
+    let said = |o: Outcome| match o {
+        Outcome::Done(t) => (t.ok(), t.said()),
+        o => panic!("{o:?}"),
+    };
+    // the value shows at the second look
+    let late = reads("late", false, &["0", "0", "5.000000"]);
+    assert_eq!(said(late), (true, "was 0, reads 5 now".into()));
+    // the scan cycle of an RTU with logic puts the old value back after a second or so
+    let back = reads("back", true, &["0", "5", "5", "0"]);
+    let words = "it read 5, then went back to 0: the logic of a sets this tag";
+    assert_eq!(said(back), (false, words.into()));
+    let kept = reads("kept", true, &["0", "5"]);
+    assert_eq!(said(kept), (true, "was 0, reads 5 now".into()));
+    let never = reads("never", false, &["0"]);
+    let words = "the provider took it, but the tag still reads 0";
+    assert_eq!(said(never), (false, words.into()));
+}
+
+/// `e2e-dead` serves no point for `start`, but `e2e-fd` of the same provider has a coil for it: the tag takes 0 and 1 from both.
+#[test]
+fn a_limit_of_a_tag_holds_for_every_device_of_its_provider() {
+    let (h, f) = hub();
+    h.connect(|| None);
+    let r = load(Path::new("tests/fixtures/range/e2e"));
+    let d = std::env::temp_dir().join(format!("ff-send-{}-limit", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let gate = ArmGate::new(d.join("a.jsonl"));
+    for x in [5.0, -3.5] {
+        match send(&h, &gate, &r, ("e2e-dead", "start"), Some(x)) {
+            Outcome::Refused(why) => assert!(why.contains("0/1"), "{why}"),
+            o => panic!("{x}: {o:?}"),
+        }
+    }
+    assert_eq!(f.opens(), 0, "refused before a socket opens");
 }
 
 // ---- the config push (spec 2026-12-24) -------------------------------------------------------------------------

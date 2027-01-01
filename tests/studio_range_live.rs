@@ -1,7 +1,7 @@
 //! The range live link with fake requesters: no sockets, no clock.
 use crate::range_fake as fake;
 use fake::*;
-use ferrofire::studio::range::{Endpoints, Health, RNode, Range};
+use ferrofire::studio::range::{Endpoints, Health, Iface, REdge, RNode, Range};
 use ferrofire::studio::range_live::{
     frame, read_values, Connector, RangeEvent, RangeHub, Stamped, ValuesOut, LOG_CAP, TIMEOUT_MS,
 };
@@ -1089,7 +1089,7 @@ async fn unknown_host_is_404_and_no_socket() {
 
 // ---- write and moved events ------------------------------------------------------------------------------------
 
-use ferrofire::studio::range_live::moved;
+use ferrofire::studio::range_live::{moved, Sent};
 use serde_json::{json, Value};
 
 fn entry(seq: u64, tag: &str, value: Value, state: &str) -> Value {
@@ -1280,6 +1280,7 @@ fn write_event_for_each_ledger_entry_once() {
         value,
         state,
         reason,
+        point: None,
         first: None,
         count: None,
         source: Source::Control,
@@ -1810,6 +1811,7 @@ fn write_event_json_shape() {
             by: "ryan".into(),
             via: "tui".into(),
             tag: "x".into(),
+            point: None,
             value: json!(true),
             state: "acked".into(),
             reason: String::new(),
@@ -1893,6 +1895,194 @@ fn a_local_ack_starts_no_watch() {
     assert_eq!(writes(&w.tick(500)).len(), 1);
     w.set("x", 50.0);
     assert!(moves(&w.tick(1_000)).is_empty());
+}
+
+/// The device names its tags its own way. The write has both names, and a same-value test, which knows the name of the provider,
+/// waits for it.
+#[test]
+fn a_write_has_the_name_that_the_provider_has_for_the_tag() {
+    let mut w = world(&["x"]);
+    let c = w.r.nodes[1].config.as_mut().unwrap();
+    c.names = [("var_x".into(), "x".into()), ("y".into(), "y".into())].into();
+    w.tick(0);
+    w.log(entry(1, "var_x", json!(1.0), "acked"));
+    w.log(entry(2, "y", json!(1.0), "acked"));
+    let ev = w.tick(500);
+    let points: Vec<_> = (writes(&ev).into_iter())
+        .map(|e| serde_json::to_value(e).unwrap()["point"].clone())
+        .collect();
+    assert_eq!(
+        points,
+        [json!("x"), Value::Null],
+        "the same name is not said twice"
+    );
+    assert!(w.h.written_recently("x", 500));
+}
+
+/// Studio reads the values of one provider. A device of another one, such as a decoy with a process of its own, moves none of them.
+#[test]
+fn a_write_to_the_device_of_another_provider_moves_no_tag_of_this_one() {
+    let mut w = world(&["x"]);
+    w.r.nodes[1].endpoints.rep = Some("tcp://10.0.0.9:5555".into());
+    w.tick(0);
+    w.log(entry(1, "x", json!(1.0), "acked"));
+    let ev = w.tick(500);
+    assert_eq!(writes(&ev).len(), 1);
+    w.set("x", 7.0);
+    assert_eq!(moves(&w.tick(1_000)), []);
+}
+
+/// A same-value test of Studio changes nothing, so a tag that moves right after it moved for another reason.
+#[test]
+fn only_a_value_that_studio_chose_can_move_a_tag() {
+    for (chosen, moved) in [(true, 1), (false, 0)] {
+        let mut w = world(&["x"]);
+        w.tick(0);
+        let sent = Sent {
+            host: "a",
+            tag: "x",
+            value: 7.0,
+            state: "acked",
+            reason: String::new(),
+            at_ms: 0,
+        };
+        w.h.wrote(&w.r, sent, chosen);
+        w.set("x", 7.0);
+        assert_eq!(moves(&w.tick(500)).len(), moved, "chosen: {chosen}");
+    }
+}
+
+// ---- who contacts a decoy ---------------------------------------------------------------------------------------
+
+/// `(from, via, count)` of each contact event since the last look.
+fn contacts(rx: &mut tokio::sync::broadcast::Receiver<Stamped>) -> Vec<(String, String, u64)> {
+    let mut v = vec![];
+    while let Ok(s) = rx.try_recv() {
+        if let RangeEvent::Contact {
+            host,
+            from,
+            via,
+            count,
+            first_ms,
+            t_ms,
+        } = s.ev
+        {
+            assert_eq!((host.as_str(), first_ms, t_ms), ("a", 5, 9));
+            v.push((from, via, count));
+        }
+    }
+    v
+}
+
+/// The device `a` with a gateway at 10.0.0.50 that polls it, and what its STATUS says about contacts.
+fn trap(decoy: bool, said: &Arc<Mutex<Value>>) -> (Arc<RangeHub>, Range) {
+    let (h, f) = hub();
+    let s = said.clone();
+    f.on("tcp://a:1340", move |req| match req {
+        "STATUS" | "STATUS=" => Ok(format!(
+            "ACK={}",
+            json!({ "provider_ok": true, "cycle": 3, "contacts": *s.lock().unwrap() })
+        )),
+        _ => Ok("ACK=[]".into()),
+    });
+    let mut a = ctl("a", &[]);
+    a.decoy = decoy;
+    a.endpoints.protocols = vec![("modbus".into(), "tcp://127.0.0.1:502".into())];
+    let mut g = node("g", "opc-gateway", Endpoints::default(), &[]);
+    g.ifaces = vec![Iface {
+        name: "x".into(),
+        vlan: "ot".into(),
+        address: "10.0.0.50".into(),
+    }];
+    let mut r = range(vec![a, g]);
+    r.edges = vec![REdge {
+        from: "g".into(),
+        to: "a".into(),
+        kind: "connected",
+    }];
+    h.connect(|| None);
+    (h, r)
+}
+
+fn contact(from: &str, via: &str, count: u64) -> Value {
+    json!({ "from": from, "via": via, "first_ms": 5, "t_ms": 9, "count": count })
+}
+
+#[test]
+fn a_host_that_contacts_a_decoy_is_an_event_and_its_own_peers_are_not() {
+    let gateway = contact("10.0.0.50", "modbus", 900);
+    // Studio itself reaches this device from 127.0.0.1
+    let studio = contact("127.0.0.1", "modbus", 3);
+    let bad = json!({ "from": "<b>", "via": "modbus", "count": 1 });
+    let said = Arc::new(Mutex::new(json!([
+        gateway,
+        studio,
+        bad,
+        contact("10.0.0.66", "modbus", 1)
+    ])));
+    let (h, r) = trap(true, &said);
+    let (_c, mut rx) = (h.client(), h.subscribe());
+    let one = |via: &str, n| ("10.0.0.66".to_string(), via.to_string(), n);
+    h.tick(&r, 0);
+    assert_eq!(contacts(&mut rx), [one("modbus", 1)]);
+    h.tick(&r, 500);
+    assert_eq!(contacts(&mut rx), [], "nothing new");
+    *said.lock().unwrap() = json!([
+        contact("10.0.0.66", "modbus", 4),
+        contact("10.0.0.66", "dnp3", 1)
+    ]);
+    h.tick(&r, 1_000);
+    assert_eq!(contacts(&mut rx), [one("modbus", 4), one("dnp3", 1)]);
+    // the log keeps the last count of each, so a port scan cannot push the writes out of it
+    let kept = (h.events_since(0).0.iter())
+        .filter(|e| matches!(e.ev, RangeEvent::Contact { .. }))
+        .count();
+    assert_eq!(kept, 2);
+    h.disconnect();
+}
+
+/// A scenario may name no protocol port: then the config of the device says where Studio connects to it.
+#[test]
+fn studio_is_no_stranger_to_a_decoy_whose_ports_are_in_its_config_only() {
+    let studio = contact("127.0.0.1", "modbus", 3);
+    let said = Arc::new(Mutex::new(json!([studio])));
+    let (h, mut r) = trap(true, &said);
+    let ports = std::mem::take(&mut r.nodes[0].endpoints.protocols);
+    r.nodes[0].config = ctl("a", &["x"]).config;
+    r.nodes[0].config.as_mut().unwrap().comms = ports;
+    let (_c, mut rx) = (h.client(), h.subscribe());
+    h.tick(&r, 0);
+    assert_eq!(contacts(&mut rx), []);
+    h.disconnect();
+}
+
+#[test]
+fn only_a_decoy_reports_its_contacts() {
+    let said = Arc::new(Mutex::new(json!([contact("10.0.0.66", "modbus", 1)])));
+    let (h, r) = trap(false, &said);
+    let (_c, mut rx) = (h.client(), h.subscribe());
+    h.tick(&r, 0);
+    assert_eq!(contacts(&mut rx), []);
+    h.disconnect();
+}
+
+#[test]
+fn a_decoy_that_cannot_say_who_contacts_it_says_so() {
+    let said = Arc::new(Mutex::new(Value::Null));
+    for (decoy, words) in [(true, "too old"), (false, "ok")] {
+        let (h, r) = trap(decoy, &said);
+        let _c = h.client();
+        h.tick(&r, 0);
+        let found = h.events_since(0).0.into_iter().find_map(|e| match e.ev {
+            RangeEvent::Status { host, detail, .. } if host == "a" => Some(detail),
+            _ => None,
+        });
+        assert!(
+            found.as_ref().is_some_and(|d| d.contains(words)),
+            "{found:?}"
+        );
+        h.disconnect();
+    }
 }
 
 // ---- the OPC UA gateway ----------------------------------------------------------------------------------------

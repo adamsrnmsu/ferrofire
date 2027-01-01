@@ -83,6 +83,13 @@ export function toFlow(d: Diagram, ports: Ports, issues: Issue[], selected?: str
   return { nodes, edges };
 }
 
+/** `ids`, and the buses that they are wired to. */
+export function withBars(ids: string[], nodes: BlockNode[], edges: Edge[]): string[] {
+  const [mine, bars] = [new Set(ids), new Set(nodes.filter((n) => n.data.bar).map((n) => n.id))];
+  const ends = edges.flatMap((e) => (mine.has(e.source) ? [e.target] : mine.has(e.target) ? [e.source] : []));
+  return [...new Set([...ids, ...ends.filter((id) => bars.has(id))])];
+}
+
 /** `block.port` -> [block, port]; the port is everything after the first dot. */
 const split = (end: string): [string, string] => {
   const i = end.indexOf(".");

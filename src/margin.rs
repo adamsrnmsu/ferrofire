@@ -5,10 +5,11 @@ use crate::bennu::{
     check_write_text, exit_on_err, full_every, full_period, load_model, publish_period, slice_at,
     Meta,
 };
-use crate::blame::{read, replay, tick_of, Timed};
+use crate::blame::{read, replay, series, tick_of, Timed};
 use crate::fd::config::{aliases, ladder_file, Aliases};
 use crate::gt::positive;
 use crate::model::{Model, Value};
+use crate::prove::{self, numbers_in, POINTS};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 use std::slice::from_ref;
@@ -58,7 +59,23 @@ pub fn main(cli: Cli) {
 }
 
 fn run(a: &Cli) -> Result<(), String> {
-    let r = report(a)?;
+    let file = |f: &String| Ok::<_, String>((f.clone(), read(f)?));
+    let rtus: Vec<_> = (a.rtus.iter().map(file)).collect::<Result<_, _>>()?;
+    let r = report(&Ask {
+        model: &a.model,
+        inputs: false,
+        event: &a.event,
+        limit: &a.limit,
+        action: &a.action,
+        rtus: &rtus,
+        opc: a.opc.as_deref(),
+        hmi_poll: a.hmi_poll,
+        horizon: a.horizon,
+        cost: prove::Limit {
+            threads: 1,
+            until: None,
+        },
+    })?;
     match a.json {
         true => println!("{}", r.json()),
         false => print!("{}", r.text()),
@@ -86,27 +103,110 @@ fn event_of(meta: &Meta, text: &str) -> Result<Timed, String> {
     Ok((t, tag, v))
 }
 
-fn report(a: &Cli) -> Result<Report, String> {
-    let m = load_model(Some(&a.model))?;
-    let meta = Meta::of(&m);
-    let plant = Plant {
-        model: &a.model,
-        limit: &a.limit,
-        dt: m.dt,
-        event: event_of(&meta, &a.event)?,
-        action: write_of(&meta, &a.action)?,
+/// After `event`, how long is there to do `action` before `limit` breaks? The texts are those of the command line.
+#[derive(Clone, Copy)]
+pub struct Ask<'a> {
+    /// The path of the model file.
+    pub model: &'a str,
+    /// The model publishes its inputs too (`Model::publish_inputs`).
+    pub inputs: bool,
+    pub event: &'a str,
+    pub limit: &'a str,
+    pub action: &'a str,
+    /// The path and the text of the config.xml of each RTU.
+    pub rtus: &'a [(String, String)],
+    /// The path of the gateway file.
+    pub opc: Option<&'a str>,
+    pub hmi_poll: Option<f64>,
+    pub horizon: f64,
+    pub cost: prove::Limit,
+}
+
+impl<'a> Ask<'a> {
+    fn load(&self) -> Result<Model, String> {
+        let mut m = load_model(Some(self.model))?;
+        if self.inputs {
+            m.publish_inputs();
+        }
+        Ok(m)
+    }
+
+    fn plant(&self, m: &Model) -> Result<Plant<'a>, String> {
+        let meta = Meta::of(m);
+        Ok(Plant {
+            model: self.model,
+            limit: self.limit,
+            dt: m.dt,
+            event: event_of(&meta, self.event)?,
+            action: write_of(&meta, self.action)?,
+            cost: self.cost,
+        })
+    }
+}
+
+/// The answer as `margin --json` prints it, and in `curve` the number that the limit is about: with nobody acting, and with the
+/// action at the last moment that works, or at once when none does.
+pub fn answer(a: &Ask) -> Result<Json, String> {
+    let r = report(a)?;
+    let mut j = r.json();
+    j["curve"] = curve(a, &r.found)?;
+    Ok(j)
+}
+
+/// `{tag, t, lines: [{act, v}]}` with the times in seconds after the event; null when the limit names no number tag.
+fn curve(a: &Ask, found: &Found) -> Result<Json, String> {
+    // `series` runs the file as it is, so its tags are those that the file publishes
+    let m = load_model(Some(a.model))?;
+    let Some(tag) = numbers_in(&m, a.limit).into_iter().next() else {
+        return Ok(Json::Null);
     };
+    let plant = a.plant(&a.load()?)?;
+    let (act, end) = found.window(a.horizon);
+    let start = tick_of(plant.event.0, m.dt);
+    let ticks = start..start + (end / m.dt).ceil() as usize + 1;
+    let each = ticks.len().div_ceil(POINTS);
+    let line = |act: Option<f64>| {
+        let write = act.map(|t| plant.act(start + tick_of(t, m.dt)));
+        let writes = [vec![plant.event.clone()], write.into_iter().collect()].concat();
+        let v = series(a.model, &writes, ticks.clone(), &[&tag])?.remove(0);
+        let v: Vec<f64> = v.into_iter().step_by(each).collect();
+        Ok::<_, String>(json!({"act": act.map(round), "v": v}))
+    };
+    let mut lines = vec![line(None)?];
+    if act.is_some() {
+        lines.push(line(act)?);
+    }
+    let t = (0..ticks.len()).step_by(each);
+    let t: Vec<f64> = t.map(|k| round(k as f64 * m.dt)).collect();
+    Ok(json!({"tag": tag, "t": t, "lines": lines}))
+}
+
+impl Found {
+    /// What a picture shows: when to act, and up to where. Both in seconds after the event.
+    fn window(&self, horizon: f64) -> (Option<f64>, f64) {
+        match *self {
+            Found::Holds => (None, horizon),
+            Found::Never { breaks } => (Some(0.0), breaks * 1.4),
+            Found::Later { breaks, works } => (Some(works), breaks.max(works) * 1.4),
+            Found::Last { breaks, last, .. } => (Some(last), breaks * 1.4),
+        }
+    }
+}
+
+fn report(a: &Ask) -> Result<Report, String> {
+    let m = a.load()?;
+    let plant = a.plant(&m)?;
     let chain = Chain {
         publish: publish_of(&m, &[])?,
         step: m.dt,
-        rtu: rtu_of(&a.rtus, &plant.action.0, &m)?,
-        gateway: a.opc.as_deref().map(gateway_of).transpose()?,
+        rtu: rtu_of(a.rtus, &plant.action.0, &m)?,
+        gateway: a.opc.map(gateway_of).transpose()?,
         hmi: a.hmi_poll,
     };
     Ok(Report {
-        event: a.event.clone(),
-        limit: a.limit.clone(),
-        action: a.action.clone(),
+        event: a.event.into(),
+        limit: a.limit.into(),
+        action: a.action.into(),
         horizon: a.horizon,
         found: plant.find((a.horizon / m.dt).ceil() as usize)?,
         layers: chain.layers(),
@@ -122,6 +222,7 @@ struct Plant<'a> {
     dt: f64,
     event: Timed,
     action: (String, Value),
+    cost: prove::Limit,
 }
 
 /// What the runs say. All times are seconds after the event.
@@ -144,18 +245,24 @@ enum Found {
 }
 
 impl Plant<'_> {
+    /// The action on tick `k`.
+    fn act(&self, k: usize) -> Timed {
+        (k as f64 * self.dt, self.action.0.clone(), self.action.1)
+    }
+
     /// Run `steps` ticks with the event, and with the action when it has a tick: the first tick on which the limit is false.
     fn breaks(&self, action: Option<usize>, steps: usize) -> Result<Option<usize>, String> {
         let mut m = load_model(Some(self.model))?;
         let limit = m.condition(self.limit)?;
         let mut writes = vec![self.event.clone()];
-        writes.extend(action.map(|k| (k as f64 * self.dt, self.action.0.clone(), self.action.1)));
-        let mut at = None;
+        writes.extend(action.map(|k| self.act(k)));
+        let (mut at, mut late) = (None, Ok(()));
         replay(&mut m, &writes, steps, |k, m| {
             at = (!m.holds(&limit)).then_some(k);
-            at.is_none()
+            late = self.cost.check();
+            at.is_none() && late.is_ok()
         });
-        Ok(at)
+        late.map(|()| at)
     }
 
     /// The event alone for `horizon` ticks, then the action at different moments. Each of those runs goes on for `horizon` ticks
@@ -251,13 +358,12 @@ struct Rtu {
 const REFRESH: f64 = 1.0;
 
 impl Rtu {
-    /// The RTU of the config file `path`; `None` when it cannot write `tag`.
-    fn read(path: &str, tag: &str, m: &Model) -> Result<Option<Rtu>, String> {
-        let xml = read(path)?;
-        let a = aliases(&xml).map_err(|e| format!("{path}: {e}"))?;
+    /// The RTU of the config file `path` with the text `xml`; `None` when it cannot write `tag`.
+    fn read(path: &str, xml: &str, tag: &str, m: &Model) -> Result<Option<Rtu>, String> {
+        let a = aliases(xml).map_err(|e| format!("{path}: {e}"))?;
         let publish = publish_of(m, &a.inputs)?;
         let writes = a.outputs.iter().any(|t| t == tag);
-        Ok(writes.then(|| Rtu::of(&xml, &a, publish)))
+        Ok(writes.then(|| Rtu::of(xml, &a, publish)))
     }
 
     fn of(xml: &str, a: &Aliases, publish: f64) -> Rtu {
@@ -304,8 +410,8 @@ fn publish_of(m: &Model, inputs: &[String]) -> Result<f64, String> {
 }
 
 /// The slowest of the RTUs that can write `tag`; `None` without files.
-fn rtu_of(files: &[String], tag: &str, m: &Model) -> Result<Option<Rtu>, String> {
-    let all = files.iter().map(|f| Rtu::read(f, tag, m));
+fn rtu_of(files: &[(String, String)], tag: &str, m: &Model) -> Result<Option<Rtu>, String> {
+    let all = files.iter().map(|(f, xml)| Rtu::read(f, xml, tag, m));
     let all = all.collect::<Result<Vec<_>, _>>()?;
     let out = all.into_iter().flatten().reduce(Rtu::slower);
     match out.is_none() && !files.is_empty() {
@@ -456,12 +562,38 @@ impl Report {
         self.layers.iter().map(|l| (l, judge(l))).collect()
     }
 
+    /// The answer in one sentence. A person counts most; without the options for one it is the last moment itself.
+    fn said(&self) -> String {
+        let action = &self.action;
+        let Found::Last { last, .. } = &self.found else {
+            return match self.found {
+                Found::Holds => "Nobody has to act.\n".into(),
+                Found::Never { .. } => format!("Nobody can save it with {action}.\n"),
+                _ => format!("There is no last moment for {action}: early is too early.\n"),
+            };
+        };
+        let last = round(*last);
+        match self.verdicts().first().map(|v| &v.1) {
+            Some(Verdict::Left { left, .. }) if *left < 0.0 => {
+                format!(
+                    "A person is {} s too late to save it with {action}.\n",
+                    -left
+                )
+            }
+            Some(Verdict::Left { left, .. }) => {
+                format!("A person has {left} s to notice, decide and do {action}.\n")
+            }
+            _ => format!("There are {last} s to do {action}, before the delays of the range.\n"),
+        }
+    }
+
+    /// The answer, then what it stands on.
     fn text(&self) -> String {
         let (event, limit, action) = (&self.event, &self.limit, &self.action);
         let broke = |s: &f64| format!("{event}: `{limit}` breaks {} s after it.\n", round(*s));
-        match &self.found {
+        let details = match &self.found {
             Found::Holds => format!(
-                "{event}: `{limit}` holds for the whole {} s after it. Nobody has to act.\n",
+                "{event}: `{limit}` holds for the whole {} s after it.\n",
                 self.horizon
             ),
             Found::Never { breaks } => {
@@ -499,7 +631,8 @@ impl Report {
                 }
                 out + &self.table(*last)
             }
-        }
+        };
+        self.said() + "\n" + &details
     }
 
     /// One verdict for each layer, with its sum.

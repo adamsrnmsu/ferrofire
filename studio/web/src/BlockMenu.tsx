@@ -2,8 +2,8 @@ import { createContext, useEffect, useLayoutEffect, useRef, useState } from "rea
 import type { Block, Diagram, Op, Program, Wire } from "./api";
 import { Modal } from "./Modal";
 
-/** Opens the ladder editor of a plc by id; App provides it, the plc node's button calls it. */
-export const LadderContext = createContext<(id: string) => void>(() => {});
+/** Opens what is inside a block by id: the ladder of a plc, the picture of a feeder. App provides it, the button on the block calls it. */
+export const OpenContext = createContext<(id: string) => void>(() => {});
 
 const EDGE = 8;
 
@@ -112,6 +112,7 @@ interface Props {
   onClose(restore: boolean): void;
   onEdit(): void;
   onLadder(): void;
+  onInside(): void;
   onDuplicate(): void;
   onDelete(): void;
   onRename(): void;
@@ -123,7 +124,7 @@ interface Props {
 }
 
 /** The right-click menu of a block (or of several picked together: then only what acts on all of them), or with no `ids` of the empty canvas. */
-export function BlockMenu({ x, y, ids, types, onClose, onEdit, onLadder, onDuplicate, onDelete, onRename, onCopy, onPaste, off, onDisable }: Props) {
+export function BlockMenu({ x, y, ids, types, onClose, onEdit, onLadder, onInside, onDuplicate, onDelete, onRename, onCopy, onPaste, off, onDisable }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const one = ids.length === 1;
   type Item = [label: string, run: () => void, key?: string];
@@ -132,6 +133,7 @@ export function BlockMenu({ x, y, ids, types, onClose, onEdit, onLadder, onDupli
     ids.length === 0
       ? [["Paste", onPaste, `${MOD}V`]]
       : [
+          ...only(one && types[0] === "feeder", ["Look inside", onInside]),
           ...only(one, ["Edit parameters", onEdit]),
           ...only(one && types[0] === "plc", ["Edit ladder", onLadder]),
           ["Duplicate", onDuplicate],

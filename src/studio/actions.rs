@@ -9,8 +9,9 @@ use crate::model::diagram::{
 };
 use crate::model::{Kind, Model, Value, WriteSpec};
 use crate::power::case::{parse_m, parse_py};
+use crate::power::feeder::Picture;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -207,6 +208,16 @@ pub enum Source {
     Model { name: String, text: String },
 }
 
+impl Source {
+    /// Device name -> the block that makes it, so that a result can be shown on the canvas. Empty without blocks.
+    pub fn blocks(&self) -> HashMap<String, String> {
+        match self {
+            Source::Diagram(d) => crate::model::diagram::device_blocks(d),
+            Source::Model { .. } => HashMap::new(),
+        }
+    }
+}
+
 impl From<&Diagram> for Source {
     fn from(d: &Diagram) -> Source {
         Source::Diagram(d.clone())
@@ -249,11 +260,25 @@ fn load_source_as(s: &Source, dir: &Path, run: bool) -> Result<Model, Issue> {
             block: None,
             port: None,
             severity: None,
-            message: match crate::templates::hint_for(text, dir, name) {
-                Some(h) => format!("{m}\n{h}"),
-                None => m,
-            },
+            message: hinted(m, text, dir, name),
         }),
+    }
+}
+
+/// `m` and, when the data file of a template is missing, the command that gets it.
+fn hinted(m: String, text: &str, dir: &Path, name: &str) -> String {
+    match crate::templates::hint_for(text, dir, name) {
+        Some(h) => format!("{m}\n{h}"),
+        None => m,
+    }
+}
+
+/// What is inside the feeder of `s`, `None` when it has no feeder.
+pub(crate) fn feeder_picture(s: &Source, dir: &Path) -> Result<Option<Picture>, String> {
+    let got = crate::model::feeder_picture(&s.yaml(), Some(dir));
+    match s {
+        Source::Diagram(_) => got,
+        Source::Model { name, text } => got.map_err(|m| hinted(m, text, dir, name)),
     }
 }
 

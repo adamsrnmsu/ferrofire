@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { pendingPrograms, say, useStore } from "./store";
-import { blockLabel, controls, faultBadge, sig, useTags, writeTags, type Control } from "./live";
+import { blockLabel, controls, faultBadge, PAST, readings, sig, switchWord, useTags, writeTags, type Control } from "./live";
 import { forcedTags } from "./ladder";
 import { Ladder } from "./LadderDialog";
 import { normalize, NORMALIZE_UNIT, ratingTag, type Normalize } from "./normalize";
-import { defaultTags, NormalizeSelect, Plot, PlotTagPicker } from "./PlotChart";
+import { spans } from "./plot";
+import { defaultTags, Lanes, MAX_LANES, NormalizeSelect, Plot, PlotTagPicker } from "./PlotChart";
 import { PlotWindow } from "./PlotWindow";
 import { tagGroups } from "./tagGroups";
 
@@ -13,12 +14,13 @@ export function LiveStatus() {
   const { state } = useStore();
   const r = state.run;
   if (!r || !state.open) return null;
+  const { speed, paused } = (state.live ?? r).clock ?? { speed: 1, paused: false };
   return (
     <span className="status">
-      <span className="pill live">● LIVE</span>
+      <span className="pill live">{state.live ? "◀◀ THE PAST" : paused ? "❚❚ PAUSED" : "● LIVE"}</span>
       <span className="mono">
         {" "}
-        t={r.t.toFixed(1)} · step {sig(r.step_ms, 2)} ms of {sig(state.open.diagram.dt * 1000)} ms · overruns {r.overruns}
+        t={r.t.toFixed(1)} · step {sig(r.step_ms, 2)} ms of {sig((state.open.diagram.dt * 1000) / speed)} ms · overruns {r.overruns}
       </span>
     </span>
   );
@@ -47,9 +49,6 @@ function Num({ c, value, write }: { c: Extract<Control, { kind: "number" }>; val
     />
   );
 }
-
-/** The state of a switch in words: a `.closed` tag is a breaker, which is closed or open. */
-export const switchWord = (tag: string, on: boolean): string => (tag.endsWith(".closed") ? (on ? "closed" : "open") : on ? "on" : "off");
 
 /** How many forces are on and the button that clears them; nothing with none. Without a `log`, a refusal is a toast. */
 export function Forces({ log }: { log?(line: string): void }) {
@@ -98,6 +97,8 @@ export function LivePanel() {
       dispatch({ type: "toast", text: say(e) });
     }
   };
+  // nothing is written to an earlier moment
+  const past = state.live !== undefined;
   // the run's own tags: the diagram may have changed since it started
   // switches first, as breakers come before setpoints; a long list can be filtered by name
   const mine = controls(tags.filter((t) => t.tag in run.values && t.tag.includes(find.trim())))
@@ -106,47 +107,49 @@ export function LivePanel() {
     <aside className="insp">
       {run.rev < o.rev && <div className="banner">Diagram changed since start: restart to apply{pendingPrograms(state) && ", or use Apply to run in the ladder"}</div>}
       <h2>Live controls</h2>
-      <div className="sub">Writes go through the same path an RTU uses</div>
-      {!ladder && <Forces log={add} />}
+      <div className="sub">{past ? "You are looking at the past. Go on from here, or go back to now, to change something." : "Writes go through the same path an RTU uses"}</div>
+      <fieldset disabled={past}>{!ladder && <Forces log={add} />}</fieldset>
       <input className="search" aria-label="Filter controls" placeholder="Filter tags…" value={find} onChange={(e) => setFind(e.target.value)} />
-      {mine.length === 0 && <p className="sub">No writable tags.</p>}
-      {mine.map((c) => (
-        <div className="row" key={c.tag}>
-          <span className="tag">{c.tag}</span>
-          {c.kind === "switch" ? (
-            <span className="swt">
-              <span aria-hidden="true">{switchWord(c.tag, run.values[c.tag] === 1)}</span>
-              <button
-                role="switch"
+      <fieldset disabled={past}>
+        {mine.length === 0 && <p className="sub">No writable tags.</p>}
+        {mine.map((c) => (
+          <div className="row" key={c.tag}>
+            <span className="tag">{c.tag}</span>
+            {c.kind === "switch" ? (
+              <span className="swt">
+                <span aria-hidden="true">{switchWord(c.tag, run.values[c.tag] === 1)}</span>
+                <button
+                  role="switch"
+                  aria-label={c.tag}
+                  aria-checked={run.values[c.tag] === 1}
+                  className={`sw${run.values[c.tag] === 1 ? "" : " off"}`}
+                  onClick={() => void write(c.tag, run.values[c.tag] !== 1)}
+                />
+              </span>
+            ) : c.kind === "mode" ? (
+              <select
+                className="pick"
                 aria-label={c.tag}
-                aria-checked={run.values[c.tag] === 1}
-                className={`sw${run.values[c.tag] === 1 ? "" : " off"}`}
-                onClick={() => void write(c.tag, run.values[c.tag] !== 1)}
-              />
-            </span>
-          ) : c.kind === "mode" ? (
-            <select
-              className="pick"
-              aria-label={c.tag}
-              value={Math.floor((run.values[c.tag] ?? 0) + 0.5)}
-              onChange={(e) => void write(c.tag, Number(e.target.value))}
-            >
-              {c.modes.map((m, i) => (
-                <option key={m} value={i}>
-                  {m}
-                </option>
-              ))}
-              {!(run.values[c.tag]! >= 0 && Math.floor(run.values[c.tag]! + 0.5) < c.modes.length) && (
-                <option value={Math.floor((run.values[c.tag] ?? 0) + 0.5)} hidden>
-                  {`? (${sig(run.values[c.tag] ?? NaN)})`}
-                </option>
-              )}
-            </select>
-          ) : (
-            <Num c={c} value={run.values[c.tag]} write={(v) => void write(c.tag, v)} />
-          )}
-        </div>
-      ))}
+                value={Math.floor((run.values[c.tag] ?? 0) + 0.5)}
+                onChange={(e) => void write(c.tag, Number(e.target.value))}
+              >
+                {c.modes.map((m, i) => (
+                  <option key={m} value={i}>
+                    {m}
+                  </option>
+                ))}
+                {!(run.values[c.tag]! >= 0 && Math.floor(run.values[c.tag]! + 0.5) < c.modes.length) && (
+                  <option value={Math.floor((run.values[c.tag] ?? 0) + 0.5)} hidden>
+                    {`? (${sig(run.values[c.tag] ?? NaN)})`}
+                  </option>
+                )}
+              </select>
+            ) : (
+              <Num c={c} value={run.values[c.tag]} write={(v) => void write(c.tag, v)} />
+            )}
+          </div>
+        ))}
+      </fieldset>
       {o.diagram.blocks.flatMap((b) => {
         const program = b.params?.program;
         return b.type === "plc" && typeof program === "string"
@@ -166,6 +169,24 @@ export function LivePanel() {
   );
 }
 
+/** The picked tags of a diagram outlive a reload of the page, as the run does. */
+const picksKey = (name: string) => `ferrofire-plot:${name}`;
+export function savedPicks(name: string): string[] | undefined {
+  try {
+    const p: unknown = JSON.parse(sessionStorage.getItem(picksKey(name)) ?? "null");
+    return Array.isArray(p) ? p.filter((x) => typeof x === "string") : undefined;
+  } catch {
+    return undefined; // no storage, or not ours
+  }
+}
+function savePicks(name: string, tags: string[]) {
+  try {
+    sessionStorage.setItem(picksKey(name), JSON.stringify(tags));
+  } catch {
+    // no storage: the picks last as long as the page
+  }
+}
+
 /** The bottom drawer: rolling plots of the picked tags while a run goes, and the last run's until they are closed. */
 export function LivePlots() {
   const { state, dispatch } = useStore();
@@ -177,30 +198,53 @@ export function LivePlots() {
   // after Stop the last sample stands in for the run
   const end = hist[hist.length - 1];
   const values = run?.values ?? end?.v ?? {};
-  const now = run?.t ?? end?.t ?? 0;
+  const now = (state.live ?? run)?.t ?? end?.t ?? 0;
+  // the moment that is looked at, when it is not now
+  const at = state.live && run?.t;
   const live = useMemo(() => tags.filter((x) => x.tag in values), [tags, values]); // eslint-disable-line react-hooks/exhaustive-deps
   const groups = useMemo(() => tagGroups(live, o.diagram.blocks, state.registry), [live, o.diagram.blocks, state.registry]);
-  const chosen = picked ?? defaultTags(live);
-  const range: [number, number] = [Math.max(0, now - 120), Math.max(0, now - 120) + 120];
-  const t = hist.map((s) => s.t);
+  // a fast run fills more of its past into the same width, and the last run all of it; a moment in the past is kept in the middle
+  const long = Math.min(Math.max(run ? 120 * ((state.live ?? run).clock?.speed ?? 1) : now - (hist[0]?.t ?? 0), 120), PAST);
+  const to = Math.max(long, at === undefined ? now : Math.min(now, at + long / 2));
+  const range: [number, number] = [to - long, to];
+  const shown = hist.filter((s) => s.t >= range[0] && s.t <= range[1]);
+  const t = shown.map((s) => s.t);
+  const series = (n: string) => shown.map((s) => s.v[n] ?? NaN);
+  // the breakers and switches that did something, for the tag list; once a second is enough
+  const flipped = useMemo(() => tags.filter((x) => x.kind === "binary" && spans(t, series(x.tag)).flips > 0).map((x) => x.tag), [tags, Math.floor(now), Math.floor(to)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const saved = useMemo(() => savedPicks(o.name), [o.name]);
+  useEffect(() => {
+    if (picked) savePicks(o.name, picked);
+  }, [o.name, picked]);
+  const chosen = picked ?? saved?.filter((n) => n in values) ?? defaultTags(live);
+  // one that flipped is what a person looks for, so it is not left out in silence
+  const missed = flipped.filter((n) => !chosen.includes(n));
   const [norm, setNorm] = useState<Normalize>("none");
-  const lines = (kind: "analog" | "binary") =>
-    chosen.filter((n) => (tags.find((x) => x.tag === n)?.kind ?? "analog") === kind).map((n) => ({ name: n, y: hist.map((s) => s.v[n] ?? NaN) }));
+  const kinds = useMemo(() => new Map(tags.map((x) => [x.tag, x.kind])), [tags]);
+  const of = (kind: "analog" | "binary") => chosen.filter((n) => (kinds.get(n) ?? "analog") === kind);
   const rating = (n: string) => {
     const r = ratingTag(n, (x) => x in values);
-    return r ? hist.map((s) => s.v[r] ?? NaN) : undefined;
+    return r ? series(r) : undefined;
   };
-  const analog = normalize(lines("analog"), norm, rating);
-  const plots = [
-    { kind: "analog", lines: analog.lines },
-    { kind: "binary", lines: lines("binary") },
-  ].filter((p) => p.lines.length);
+  const analog = normalize(of("analog").map((n) => readings(o.diagram, tags, n, series(n), series)), norm, rating);
+  const binary = of("binary").map((n) => ({ name: n, y: series(n) }));
+  const fill = view !== "drawer";
   const content = (
     <div className={view === "drawer" ? "plots" : "plots fill"}>
       <div className="bar">
-        <b>{run ? "Live" : "Last run"}</b>
-        <PlotTagPicker tags={live} picked={chosen} groups={groups} onChange={(tags) => dispatch({ type: "plotTags", tags })} />
+        <b>{state.live ? "The past" : run ? "Live" : "Last run"}</b>
+        <PlotTagPicker
+          tags={live}
+          picked={chosen}
+          groups={flipped.length ? [{ label: "flipped in this plot", tags: flipped }, ...groups] : groups}
+          onChange={(tags) => dispatch({ type: "plotTags", tags })}
+        />
         <NormalizeSelect value={norm} onChange={setNorm} />
+        {missed.length > 0 && (
+          <button className="btn" title={missed.slice(0, 20).join("\n")} onClick={() => dispatch({ type: "plotTags", tags: [...chosen, ...missed.slice(0, MAX_LANES)] })}>
+            {missed.length} on/off {missed.length === 1 ? "tag" : "tags"} flipped: show {missed.length === 1 ? "it" : "them"}
+          </button>
+        )}
         {view !== "window" && (
           <>
             <button className="btn" onClick={() => setView(view === "full" ? "drawer" : "full")}>
@@ -218,18 +262,9 @@ export function LivePlots() {
         )}
       </div>
       <div className="plotrow">
-        {plots.length === 0 && <p className="sub">Pick a tag to plot.</p>}
-        {plots.map((p) => (
-          <Plot
-            key={p.kind}
-            title={p.kind === "analog" ? "Analog tags" : "Binary tags"}
-            unit={p.kind === "analog" ? NORMALIZE_UNIT[norm] : ""}
-            t={t}
-            lines={p.lines}
-            range={range}
-            fill={view !== "drawer"}
-          />
-        ))}
+        {analog.lines.length + binary.length === 0 && <p className="sub">Pick a tag to plot.</p>}
+        {analog.lines.length > 0 && <Plot title="Analog tags" unit={NORMALIZE_UNIT[norm]} t={t} lines={analog.lines} range={range} fill={fill} at={at} />}
+        {binary.length > 0 && <Lanes title="On/off tags" t={t} lines={binary} range={range} fill={fill} at={at} />}
       </div>
       {analog.skipped.length > 0 && <p className="sub">No rating, so not shown: {analog.skipped.join(", ")}</p>}
     </div>

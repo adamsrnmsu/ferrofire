@@ -1,6 +1,7 @@
 // The pure parts of the live run view, and the three calls the view makes.
 import { useEffect, useState } from "react";
-import { api, ApiError, type HwCheck, type Issue, type RunEvent, type TagInfo } from "./api";
+import { api, ApiError, type Diagram, type HwCheck, type Issue, type RunEvent, type RunHistory, type TagInfo } from "./api";
+import type { Line } from "./PlotChart";
 
 export type Control =
   | { tag: string; kind: "switch" }
@@ -47,12 +48,47 @@ export interface Sample { t: number; v: Record<string, number> }
 /** The samples of the last `seconds` up to `t`. */
 export const window = (h: Sample[], t: number, seconds = 120): Sample[] => h.filter((s) => s.t >= t - seconds);
 
-/** `e` added to the history. A run that starts over (time went back) starts the history over. */
+/** As far back as a run can go. */
+export const PAST = 600;
+const FINE = 1200;
+
+/** `e` added to the history: the newest samples, and one a second of those before. What came after `e` is gone, for the run went back. */
 export function push(h: Sample[], e: RunEvent): Sample[] {
   const last = h[h.length - 1];
   if (last && e.t === last.t) return h;
-  const base = last && e.t < last.t ? [] : h;
-  return window([...base, { t: e.t, v: e.values }], e.t);
+  const base = last && e.t < last.t ? h.filter((s) => s.t < e.t) : h;
+  const fine = base.length - FINE;
+  const thin = base.filter((s, i) => i >= fine || Math.floor(s.t) !== Math.floor(base[i - 1]?.t ?? -1));
+  return window([...thin, { t: e.t, v: e.values }], e.t, PAST);
+}
+
+/** The server's record of the run, then what this page has seen after it: a page that opens on a run in progress goes on with its plot. */
+export function resume(h: RunHistory, seen: Sample[]): Sample[] {
+  const end = h.t[h.t.length - 1];
+  if (end === undefined) return seen;
+  const old = h.t.map((t, i) => ({ t, v: Object.fromEntries(h.tags.map((tag, k) => [tag, h.rows[i]![k] ?? NaN])) }));
+  return [...old, ...seen.filter((s) => s.t > end)];
+}
+
+/** The state of a switch in words: a `.closed` or `.close` tag is a breaker, which is closed or open. */
+export const switchWord = (tag: string, on: boolean): string => (/\.closed?$/.test(tag) ? (on ? "closed" : "open") : on ? "on" : "off");
+
+/** The mode of a sensor that is off or taken out: what its input reads then is no reading. */
+const NO_READING = "no_reading";
+/** The fault tag of the sensor whose reading an output block publishes as `tag`. */
+export function sensorFault(d: Pick<Diagram, "blocks" | "wires">, tag: string): string | undefined {
+  const o = d.blocks.find((b) => b.type === "output" && b.params?.tag === tag);
+  const from = o && d.wires.find((w) => w.to === `${o.id}.in`)?.from;
+  const id = from?.endsWith(".out") ? from.slice(0, -4) : undefined;
+  return d.blocks.some((b) => b.id === id && b.type === "sensor") ? `${id}.fault` : undefined;
+}
+/** The plot line of `tag`, with a gap while its sensor gives no reading. `series` gives the samples of another tag, if there are any. */
+export function readings(d: Pick<Diagram, "blocks" | "wires">, tags: TagInfo[], tag: string, y: number[], series: (tag: string) => number[] | undefined): Line {
+  const f = sensorFault(d, tag);
+  const info = tags.find((t) => t.tag === f);
+  const mode = f && series(f);
+  if (!info || !mode) return { name: tag, y };
+  return { name: tag, y: y.map((v, i) => (modeName(info, mode[i]!) === NO_READING ? NaN : v)), gap: "no reading" };
 }
 
 const inflight = new Map<string, Promise<{ tags: TagInfo[] }>>();
@@ -96,6 +132,12 @@ export async function startRun(name: string, hardware = false): Promise<RunEvent
   await api("POST", `${base(name)}/run`, hardware ? { hardware } : {});
   return api<RunEvent>("GET", `${base(name)}/run`).catch(() => undefined);
 }
+/** The speed, pause or one step of a run; it tells everybody with its next event. */
+export const setClock = (name: string, c: { speed?: number; paused?: boolean; step?: boolean }) => api("POST", `${base(name)}/run/clock`, c);
+/** The run as it was at `t`; the run stands still from then on. */
+export const lookAt = (name: string, t: number) => api<RunEvent>("POST", `${base(name)}/run/look`, { t });
+/** Go on from `t`: the plant is put back to it. */
+export const goBack = (name: string, t: number) => api("POST", `${base(name)}/run/back`, { t });
 export const stopRun = (name: string) => api("DELETE", `${base(name)}/run`);
 export const writeTags = (name: string, writes: { tag: string; value: number | boolean }[]) =>
   api<{ refused: { tag: string; reason: string }[] }>("POST", `${base(name)}/run/writes`, { writes });

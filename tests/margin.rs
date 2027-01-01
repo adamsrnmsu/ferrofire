@@ -1,8 +1,9 @@
 //! `ferrofire margin`: a tank whose times are known in closed form, judged by the real binary.
 
 use ferrofire::blame::series;
+use ferrofire::margin::{answer, Ask};
 use ferrofire::model::Value;
-use ferrofire::prove::{Chain, Rtu, Write};
+use ferrofire::prove::{Chain, Limit, Rtu, Write};
 use serde_json::Value as Json;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -284,6 +285,7 @@ fn a_command_to_an_output_that_logic_sets_takes_one_scan() {
         if m.get("drain.open") == Some(Value::Analog(0.5)) {
             seen.push(k);
         }
+        true
     });
     // the scans are at tick 0, 10 and 20; the one at 20 sees the value and logic takes it back
     assert_eq!(seen, (11..21).collect::<Vec<_>>());
@@ -306,6 +308,11 @@ fn an_event_that_is_faster_than_the_chain_is_too_late() {
         t.contains("- 4.7 = -2.") && t.contains(" s: too late\n"),
         "{t}"
     );
+    assert!(t.starts_with("A person is 2."), "{t}");
+    assert!(
+        t.contains(" s too late to save it with drain.open=1.\n\n"),
+        "{t}"
+    );
     let sum = "4.7 = publish 0.1 + HMI poll 2 + gateway poll 1 + gateway scans 0.5 + RTU command 1 + model step 0.1";
     assert!(t.contains(sum), "{t}");
 }
@@ -319,9 +326,17 @@ fn the_text_says_what_a_person_has() {
         "drain.open=1",
         &["--rtu", &xml, "--hmi-poll", "2"],
     );
+    assert!(t.starts_with("A person has 118."), "{t}");
     assert!(
-        t.contains("drain.open=0: `tank.level < 4.0` breaks 12"),
+        t.contains(" s to notice, decide and do drain.open=1.\n\ndrain.open=0: `tank.level < 4.0` breaks 12"),
         "{t}"
+    );
+    // with no HMI poll there is no person to judge
+    let t2 = d.text("tank.level < 4.0", "drain.open=1", &[]);
+    assert!(t2.starts_with("There are 12"), "{t2}");
+    assert!(
+        t2.contains(" s to do drain.open=1, before the delays of the range.\n\n"),
+        "{t2}"
     );
     assert!(
         t.contains("HMI person: 121.") || t.contains("HMI person: 122"),
@@ -348,15 +363,19 @@ fn an_action_that_does_nothing_and_a_limit_that_holds_are_said() {
     assert_eq!(j["result"], "action never helps");
     close(&j["breaks"], 122.0);
     assert!(j["last"].is_null() && layers(&j).is_empty());
-    assert!(d
-        .text("tank.level < 4.0", "level.sp=9", &[])
-        .contains("level.sp=9 does not help"));
+    let t = d.text("tank.level < 4.0", "level.sp=9", &[]);
+    assert!(
+        t.starts_with("Nobody can save it with level.sp=9.\n\n"),
+        "{t}"
+    );
+    assert!(t.contains("level.sp=9 does not help"), "{t}");
 
     // 12.2 m after 942 s
     let j = d.json("tank.level < 12.2", "drain.open=1", &[]);
     assert_eq!(j["result"], "limit holds");
     assert!(j["breaks"].is_null() && layers(&j).is_empty());
     let t = d.text("tank.level < 12.2", "drain.open=1", &[]);
+    assert!(t.starts_with("Nobody has to act.\n\n"), "{t}");
     assert!(t.contains("holds for the whole 900 s after it"), "{t}");
     let j = d.json("tank.level < 12.2", "drain.open=1", &["--horizon", "943"]);
     close(&j["breaks"], 942.0);
@@ -385,7 +404,87 @@ fn success_that_is_not_monotonic_is_said() {
     assert_eq!(j["result"], "action helps only later");
     assert!(j["last"].is_null() && layers(&j).is_empty());
     let t = d.text(odd, "pump.run=false", &[]);
+    assert!(
+        t.starts_with("There is no last moment for pump.run=false"),
+        "{t}"
+    );
     assert!(t.contains("no last moment and no verdict"), "{t}");
+}
+
+/// What Studio asks: the same answer, and the level with nobody acting and with the action at the last moment.
+#[test]
+fn the_curve_is_the_level_without_and_with_the_action() {
+    let d = Dir::new("curve");
+    let model = d.path("model.yaml");
+    let ask = Ask {
+        model: &model,
+        inputs: false,
+        event: "drain.open=0@30",
+        limit: "tank.level < 4.0",
+        action: "pump.run=false",
+        rtus: &[],
+        opc: None,
+        hmi_poll: Some(2.0),
+        horizon: 900.0,
+        cost: Limit {
+            threads: 1,
+            until: None,
+        },
+    };
+    let mut j = answer(&ask).unwrap();
+    let c = j["curve"].take();
+    j.as_object_mut().unwrap().remove("curve");
+    let more = ["--event", ask.event, "--hmi-poll", "2"];
+    assert_eq!(
+        j,
+        d.json(ask.limit, ask.action, &more),
+        "the JSON of the command"
+    );
+    assert_eq!(c["tag"], "tank.level");
+    let t = c["t"].as_array().unwrap();
+    let top = |i: usize| {
+        let v = c["lines"][i]["v"].as_array().unwrap();
+        assert_eq!(v.len(), t.len());
+        v.iter().map(|x| x.as_f64().unwrap()).fold(0.0, f64::max)
+    };
+    // 1.4 times the 122 s to the break
+    assert_eq!(t[0], 0.0);
+    assert!(
+        (t.last().unwrap().as_f64().unwrap() - 170.8).abs() < 1.0,
+        "{t:?}"
+    );
+    assert!(
+        (top(0) - 4.488).abs() < 0.02,
+        "it goes on to rise: {}",
+        top(0)
+    );
+    assert!(top(1) < 4.0 && top(1) > 3.98, "it stays under: {}", top(1));
+    assert_eq!(c["lines"][0]["act"], Json::Null);
+    assert_eq!(c["lines"][1]["act"], j["last"]);
+
+    let act = |action, limit| {
+        let a = Ask {
+            action,
+            limit,
+            ..ask
+        };
+        answer(&a).unwrap()["curve"].clone()
+    };
+    let never = act("level.sp=9", ask.limit);
+    assert_eq!(never["lines"][1]["act"], 0.0, "at once, and it is no help");
+    let holds = act("drain.open=1", "tank.level < 12.2");
+    assert_eq!(holds["lines"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        act("drain.open=1", "pump.run"),
+        Json::Null,
+        "a switch has no curve"
+    );
+    let cost = Limit {
+        threads: 1,
+        until: Some(std::time::Instant::now()),
+    };
+    let e = answer(&Ask { cost, ..ask }).unwrap_err();
+    assert!(e.contains("took too long"), "{e}");
 }
 
 #[test]

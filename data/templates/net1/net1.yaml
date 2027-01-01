@@ -2,12 +2,13 @@
 # Data from Net1.inp of OpenWaterAnalytics/EPANET (MIT, see NOTICE). Converted to SI: 1 ft = 0.3048 m,
 # 1 in = 0.0254 m, 1 gpm = 6.30901964e-5 m3/s. Roughness 100 (Hazen-Williams) in every pipe.
 # Block ids carry the EPANET ids: j10..j32, p10..p122, `pump` (link 9), `source` (reservoir 9), `tank` (tank 2).
-# Time: a clock runs one EPANET day in 4 minutes (1 h per 10 s). Demands and pipe flows are the real ones.
-# The tank area is the real area divided by 360, so the level moves 360 times faster and follows the same curve
-# against the clock. Outputs: demand.hour, demand.factor, pump.on, pump.flow (m3/s), tank.level (m),
+# Time: the model is built to run one EPANET day in 4 minutes (1 h per 10 s), 360 times faster than the real network
+# (time_scale). Demands and pipe flows are the real ones. The tank area is the real area divided by 360, so the level moves
+# 360 times faster, and the `clock` integrator counts the hours at the same pace, for the demand pattern only. Outputs: demand.hour, demand.factor, pump.on, pump.flow (m3/s), tank.level (m),
 # j32.pressure (m of water).
 version: 2
 dt: 0.1
+time_scale: 360
 blocks:
   # ---- pump controls: open below 110 ft of tank level, closed above 140 ft ----
   - {id: on_level, type: constant, params: {value: 33.528}, at: [0, -440]}

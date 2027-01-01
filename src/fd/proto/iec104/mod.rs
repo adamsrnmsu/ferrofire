@@ -153,6 +153,7 @@ impl Module for Server {
             group: Mutex::default(),
         });
         let on_conn = |s: TcpStream| {
+            ctx.store.met_tcp("iec104", &s);
             if let Some(session) = Session::open(&ctx) {
                 net::keepalive(&s);
                 tokio::spawn(serve(s, session, stop.clone()));

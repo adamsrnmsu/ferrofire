@@ -83,6 +83,7 @@ pub fn node(host: &str, role: &str, e: Endpoints, tags: &[&str]) -> RNode {
             tags: tags.iter().map(|t| t.to_string()).collect(),
             ..Default::default()
         }),
+        decoy: false,
         points: vec![],
     }
 }

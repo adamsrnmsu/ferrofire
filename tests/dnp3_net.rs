@@ -94,6 +94,8 @@ async fn a_master_polls_and_operates_over_tcp() {
     let r = m.request(5, &ao).await.unwrap();
     assert_eq!(*r.last().unwrap(), 0);
     assert!(d.store.is_queued("ao"));
+    let by: Vec<_> = d.store.log_since(0).into_iter().map(|e| e.by).collect();
+    assert_eq!(by, ["127.0.0.1", "127.0.0.1"]);
     d.stop.cancel();
     // the event log is written by a thread of its own every 20 ms: wait up to 5 s on a slow host
     let mut log = String::new();
@@ -147,6 +149,11 @@ async fn a_second_master_is_closed_and_the_first_is_served_on() {
     assert!(
         second.closed().await,
         "CloseNew: the new connection is the one closed"
+    );
+    assert_eq!(
+        common::met(&d.store),
+        [("dnp3", "127.0.0.1".into(), 2)],
+        "the one that was closed counts too"
     );
     assert!(first.request(1, &[60, 1, 6]).await.is_some());
     drop(first);

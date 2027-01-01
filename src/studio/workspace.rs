@@ -829,6 +829,7 @@ impl Workspace {
             version: 2,
             dt: 0.05,
             substeps: None,
+            time_scale: None,
             params: vec![],
             blocks: vec![],
             wires: vec![],

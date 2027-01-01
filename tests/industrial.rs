@@ -206,12 +206,30 @@ fn sensor_fault_drift_moves_and_snaps_back() {
     near(y(&m), 6.0, 1e-9);
 }
 
+/// A repair: the sensor drifts, is taken out, and a good one goes in. While it is out the reading is the low end of the
+/// range, a finite number, and the drift does not come back with the good sensor.
+#[test]
+fn sensor_fault_no_reading_reads_the_low_end_and_ends_the_drift() {
+    let mut m = faulted(4.0, "");
+    steps(&mut m, 5);
+    near(y(&m), 6.0, 1e-9);
+    put(&mut m, "s.fault", 5.0);
+    steps(&mut m, 1);
+    assert_eq!(y(&m), 1.0);
+    put(&mut m, "u", 7.0);
+    steps(&mut m, 20);
+    assert_eq!(y(&m), 1.0);
+    put(&mut m, "s.fault", 0.0);
+    steps(&mut m, 1);
+    assert_eq!(y(&m), 7.0);
+}
+
 #[test]
 fn sensor_ok_output() {
     let mut m = sensor(RANGE);
     steps(&mut m, 1);
     assert_eq!(get(&m, "ok"), 1.0);
-    for f in [1.0, 2.0, 3.0, 4.0] {
+    for f in [1.0, 2.0, 3.0, 4.0, 5.0] {
         put(&mut m, "s.fault", f);
         steps(&mut m, 1);
         assert_eq!(get(&m, "ok"), 0.0, "{f}");
@@ -222,17 +240,24 @@ fn sensor_ok_output() {
 }
 
 #[test]
-fn sensor_fault_write_5_refused_fractional_acts_nearest() {
+fn sensor_fault_write_6_refused_fractional_acts_nearest() {
     let mut m = sensor("min: 0, max: 10");
     let s = m.write_spec("s.fault").unwrap();
-    assert_eq!((s.min, s.max), (0.0, 4.0));
-    for bad in [5.0, -1.0, f64::NAN, 4.4] {
+    assert_eq!((s.min, s.max), (0.0, 5.0));
+    for bad in [6.0, -1.0, f64::NAN, 5.4] {
         assert!(s.check("s.fault", Value::Analog(bad)).is_err(), "{bad}");
     }
     assert!(s.check("s.fault", Value::Analog(2.4)).is_ok());
     assert_eq!(
         m.input_modes("s.fault").unwrap(),
-        ["ok", "stuck", "fail_high", "fail_low", "drift"]
+        [
+            "ok",
+            "stuck",
+            "fail_high",
+            "fail_low",
+            "drift",
+            "no_reading"
+        ]
     );
     put(&mut m, "u", 5.0);
     put(&mut m, "s.fault", 2.4); // nearest mode is 2, fail_high

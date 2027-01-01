@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { api, type Trace } from "./api";
-import { issuesOf, useTags } from "./live";
+import { issuesOf, readings, sensorFault, useTags } from "./live";
 import { normalize, NORMALIZE_UNIT, ratingTag, type Normalize } from "./normalize";
-import { defaultTags, NormalizeSelect, Plot, PlotTagPicker } from "./PlotChart";
+import { defaultTags, Lanes, NormalizeSelect, Plot, PlotTagPicker } from "./PlotChart";
 import { say, useStore } from "./store";
 import { tagGroups } from "./tagGroups";
 
@@ -44,10 +44,10 @@ export function RunPanel({ onClose }: { onClose(): void }) {
     }
     setBusy(true);
     try {
-      // the ratings ride along, so Percent of rating works without a new run
+      // the ratings ride along, so Percent of rating works without a new run, and the fault tag of a sensor, so its gaps show
       const known = (x: string) => tags.some((t) => t.tag === x);
-      const ratings = chosen.flatMap((n) => ratingTag(n, known) ?? []).filter((r, i, a) => !chosen.includes(r) && a.indexOf(r) === i);
-      const r = await api<Trace>("POST", `/api/diagrams/${encodeURIComponent(o.name)}/simulate`, { seconds: secs, writes: sent, tags: [...chosen, ...ratings] });
+      const more = chosen.flatMap((n) => [ratingTag(n, known), sensorFault(o.diagram, n)].filter((x) => x !== undefined)).filter((r, i, a) => !chosen.includes(r) && a.indexOf(r) === i);
+      const r = await api<Trace>("POST", `/api/diagrams/${encodeURIComponent(o.name)}/simulate`, { seconds: secs, writes: sent, tags: [...chosen, ...more] });
       setTrace({ ...r, tags: chosen });
     } catch (e) {
       const issues = issuesOf(e);
@@ -61,12 +61,13 @@ export function RunPanel({ onClose }: { onClose(): void }) {
 
   const kind = (n: string) => tags.find((x) => x.tag === n)?.kind ?? "analog";
   const names = trace ? trace.tags.filter((n) => n in trace.series) : [];
-  const series = (ns: string[]) => ns.map((n) => ({ name: n, y: trace!.series[n]! }));
   const rating = (n: string) => {
     const r = ratingTag(n, (x) => !!trace && x in trace.series);
     return r ? trace!.series[r] : undefined;
   };
-  const analog = trace ? normalize(series(names.filter((n) => kind(n) === "analog")), norm, rating) : { lines: [], skipped: [] };
+  const numbers = names.filter((n) => kind(n) === "analog").map((n) => readings(o.diagram, tags, n, trace!.series[n]!, (x) => trace!.series[x]));
+  const analog = normalize(numbers, norm, rating);
+  const binary = names.filter((n) => kind(n) === "binary").map((n) => ({ name: n, y: trace!.series[n]! }));
   return (
     <div className="drawer sim">
       <div className="simin">
@@ -124,7 +125,7 @@ export function RunPanel({ onClose }: { onClose(): void }) {
         {trace && (
           <div className="plotrow">
             {analog.lines.length > 0 && <Plot title="Analog tags" unit={NORMALIZE_UNIT[norm]} t={trace.t} lines={analog.lines} />}
-            {names.some((n) => kind(n) === "binary") && <Plot title="Binary tags" t={trace.t} lines={series(names.filter((n) => kind(n) === "binary"))} />}
+            {binary.length > 0 && <Lanes title="On/off tags" t={trace.t} lines={binary} />}
           </div>
         )}
         {analog.skipped.length > 0 && <p className="sub">No rating, so not shown: {analog.skipped.join(", ")}</p>}

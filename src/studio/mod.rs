@@ -3,9 +3,11 @@
 pub mod actions;
 pub mod assets;
 pub mod devices;
+pub mod history;
 pub mod http;
 pub mod lessons;
 pub mod mcp;
+pub mod pace;
 pub mod range;
 pub mod range_arm;
 pub mod range_http;
@@ -17,7 +19,9 @@ pub mod range_source;
 pub mod range_test;
 mod range_tunnel;
 pub mod range_values;
+pub mod ripple;
 pub mod run;
+pub mod safety;
 pub mod suggest;
 #[cfg(feature = "elastic")]
 pub mod tutor;

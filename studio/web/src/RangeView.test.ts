@@ -192,6 +192,14 @@ describe("HostNode", () => {
     expect(host.querySelector('.hnode[data-role="opc-gateway"]')).not.toBeNull();
     expect(roleName("fd-server")).toBe("fd-server");
   });
+  it("marks a decoy, and says on it who contacted it", async () => {
+    const at = { host: "rtu-3", role: "fd-server", ip: "10.0.0.3", health: "ok", label: "ok", drift: 0, decoy: true };
+    await draw(createElement(HostNode, { data: at } as never));
+    expect([...host.querySelectorAll(".rolepill")].map((p) => p.textContent)).toEqual(["fd-server", "decoy"]);
+    expect(host.querySelector(".halert")).toBeNull();
+    await draw(createElement(HostNode, { data: { ...at, alert: "contacted by 10.0.0.9" } } as never));
+    expect(host.querySelector(".hnode.alarm .halert")!.textContent).toBe("⚠ contacted by 10.0.0.9");
+  });
   it("shows no drift text for zero", async () => {
     await draw(createElement(HostNode as never, { id: "rtu-1", data: { ...data, drift: 0 }, selected: true }));
     expect(host.textContent).not.toContain("drift");
@@ -219,7 +227,8 @@ describe("RangePanel", () => {
     expect(host.querySelectorAll("table th").length).toBeGreaterThan(0);
   });
   it("a host with no config says it has no points", async () => {
-    await draw(createElement(RangePanel, { state: loaded, host: "power-provider" }));
+    const bare = { ...loaded, range: { ...loaded.range!, nodes: loaded.range!.nodes.map((n) => (n.host === "rtu-1" ? { ...n, config: null } : n)) } };
+    await draw(createElement(RangePanel, { state: bare, host: "rtu-1" }));
     expect(host.textContent).toContain("no config.xml");
   });
 });

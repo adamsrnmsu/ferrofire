@@ -204,6 +204,26 @@ fn net1_loads_and_runs_5_seconds() {
     assert!(analog(&m, "tank.level") > 36.576);
 }
 
+/// What Studio says about the time of these models is what their clock block counts.
+#[test]
+fn a_time_scale_is_the_pace_of_the_clock_block() {
+    for (name, hour) in [
+        ("net1", "demand.hour"),
+        ("water-network", "demand.hour"),
+        ("wind-collector", "env.hour"),
+    ] {
+        let (mut m, dir) = load(name);
+        let d = std::fs::read_to_string(dir.join(format!("{name}.yaml"))).unwrap();
+        let scale = diagram::parse(&d).unwrap().time_scale.unwrap();
+        run(&mut m, 10.0);
+        let hours = analog(&m, hour);
+        assert!(
+            (hours * 3600.0 - 10.0 * scale).abs() < 1e-6,
+            "{name}: {hours} h"
+        );
+    }
+}
+
 #[test]
 fn net1_blocks_do_not_overlap_on_the_canvas() {
     let t = find("net1").unwrap();

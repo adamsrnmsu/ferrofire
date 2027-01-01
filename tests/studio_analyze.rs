@@ -309,6 +309,17 @@ async fn analyze_power_on_a_live_ieee9_returns_the_report() {
     assert_eq!(v["converged"], true);
     assert_eq!(v["kind"], "balanced");
     assert!(v.get("n1").is_none());
+    // the block of every row, for the canvas
+    for (rows, key) in [("buses", "bus"), ("branches", "device")] {
+        for r in v[rows].as_array().unwrap() {
+            let name = match r[key].as_i64() {
+                Some(n) => format!("bus-{n}"),
+                None => r[key].as_str().unwrap().to_string(),
+            };
+            assert!(v["blocks"][&name].is_string(), "{name}: {}", v["blocks"]);
+        }
+    }
+    assert_eq!(v["blocks"]["bus-5"], "bus_5");
     call(&app, "DELETE", "/api/diagrams/g/run", json!(null)).await;
 }
 
@@ -471,7 +482,7 @@ async fn a_second_n1_is_409_while_one_runs_and_the_base_report_is_not() {
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
     assert_eq!(
         v["error"],
-        "An N-1, a fix search, a PV or QV curve or an OPF is already running. Try again when it ends."
+        "Another analysis is already running. Try again when it ends."
     );
     let (s, v) = call(&app, "POST", ANALYZE, json!({})).await;
     assert_eq!(s, StatusCode::OK, "{v}");
@@ -1271,7 +1282,7 @@ async fn a_second_search_waits_for_the_first() {
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
     assert_eq!(
         v["error"],
-        "An N-1, a fix search, a PV or QV curve or an OPF is already running. Try again when it ends."
+        "Another analysis is already running. Try again when it ends."
     );
     drop(held);
     let (s, v) = call(&app, "POST", FIXES, json!({})).await;
@@ -1507,7 +1518,7 @@ async fn pv_route_takes_the_n1_slot() {
     let (app, runs) = app_runs("pv-slot", &[("g", ieee9_text())]);
     live_ieee9(&app, None).await;
     let held = runs.n1_slot().unwrap();
-    let busy = json!("An N-1, a fix search, a PV or QV curve or an OPF is already running. Try again when it ends.");
+    let busy = json!("Another analysis is already running. Try again when it ends.");
     for (u, b) in [(PV, json!({})), (QV, json!({"bus": "bus-5"}))] {
         let (s, v) = call(&app, "POST", u, b).await;
         assert_eq!((s, &v["error"]), (StatusCode::CONFLICT, &busy));
@@ -1572,6 +1583,27 @@ async fn opf_route_on_ieee9() {
         lmp.iter().all(|l| (l / lmp[0] - 1.0).abs() < 1e-6),
         "{lmp:?}"
     );
+    // what runs now is dearer. The costs are those of case9: 0.11 P^2 + 5 P + 150, 0.085 P^2 + 1.2 P + 600, 0.1225 P^2 + P + 335
+    let now = v["now"]["gens"].as_array().unwrap();
+    let names: Vec<_> = now.iter().map(|g| &g["name"]).collect();
+    let same: Vec<_> = (v["gens"].as_array().unwrap().iter())
+        .map(|g| &g["name"])
+        .collect();
+    assert_eq!(names, same);
+    let p: Vec<f64> = now.iter().map(|g| g["pg_mw"].as_f64().unwrap()).collect();
+    let of = [
+        [0.11, 5.0, 150.0],
+        [0.085, 1.2, 600.0],
+        [0.1225, 1.0, 335.0],
+    ];
+    let sum: f64 = (p.iter().zip(of))
+        .map(|(p, [a, b, c])| a * p * p + b * p + c)
+        .sum();
+    let cost = v["now"]["cost"].as_f64().unwrap();
+    assert!((cost - sum).abs() < 1e-6, "{cost} {sum}");
+    // the slack takes what 163 and 85 MW leave of 315 MW, and the losses
+    assert_eq!(p[1..], [163.0, 85.0]);
+    assert!((67.0..75.0).contains(&p[0]) && cost > f, "{v}");
     stop(&app).await;
 }
 
@@ -1672,11 +1704,245 @@ async fn opf_route_takes_the_n1_slot() {
         (s, &v["error"]),
         (
             StatusCode::CONFLICT,
-            &json!("An N-1, a fix search, a PV or QV curve or an OPF is already running. Try again when it ends.")
+            &json!("Another analysis is already running. Try again when it ends.")
         )
     );
     drop(held);
     let (s, v) = call(&app, "POST", OPF, json!({})).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     stop(&app).await;
+}
+
+// ---- safety ------------------------------------------------------------------------------------------------------
+
+const SAFETY: &str = "/api/diagrams/g/safety";
+const PROVE: &str = "/api/diagrams/g/safety/prove";
+const MARGIN: &str = "/api/diagrams/g/safety/margin";
+const LOWER: &str = "lock.height > 5.5 && lowergate.open";
+const UPPER: &str = "lock.height < 14.5 && uppergate.open";
+
+fn waterway() -> String {
+    std::fs::read_to_string(models().join("waterway.yaml")).unwrap()
+}
+
+/// The config of `rtu-1` or `rtu-2` of the waterway, put beside the model of the test `tag`.
+fn beside(tag: &str, rtu: &str, edit: impl Fn(String) -> String) {
+    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/range/waterway");
+    let xml = std::fs::read_to_string(from.join(rtu).join("config.xml")).unwrap();
+    std::fs::write(dir_of(tag).join(format!("{rtu}.xml")), edit(xml)).unwrap();
+}
+
+async fn ok(app: &Router, method: &str, uri: &str, body: Value) -> Value {
+    let (s, v) = call(app, method, uri, body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    v
+}
+
+#[tokio::test]
+async fn safety_refuses_too_many_rules_and_a_rule_that_is_too_deep() {
+    let app = app_of("safe-large", waterway());
+    let ask = |rules: Vec<String>| json!({"rules": rules, "seconds": 1.0});
+    let (s, v) = call(&app, "POST", PROVE, ask(vec![LOWER.into(); 21])).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v.to_string().contains("At most 20 rules"), "{v}");
+    let deep = "(".repeat(100_000) + "1" + &")".repeat(100_000);
+    let v = ok(&app, "POST", PROVE, ask(vec![deep.clone()])).await;
+    let error = v["results"][0]["error"].as_str().unwrap();
+    assert!(error.ends_with("too many levels of brackets, signs and choices"));
+    let limit = json!({"event": "pump.run=0", "limit": deep, "action": "pump.run=1"});
+    let (s, _) = call(&app, "POST", MARGIN, limit).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn safety_compares_the_rules_through_the_rtus_beside_the_model() {
+    let app = app_of("safe-files", waterway());
+    beside("safe-files", "rtu-1", |t| t);
+    beside("safe-files", "rtu-2", |t| t);
+    std::fs::write(dir_of("safe-files").join("notes.xml"), "<notes/>").unwrap();
+    let v = ok(&app, "GET", SAFETY, json!(null)).await;
+    assert_eq!(
+        v["rtus"],
+        json!({"from": "files", "names": ["rtu-1", "rtu-2"], "left": []})
+    );
+    let tags = v["tags"].as_array().unwrap();
+    assert!(tags.iter().any(|t| t["tag"] == "lock.height"), "{tags:?}");
+
+    let rules = json!([LOWER, UPPER, "lock.nosuch > 1"]);
+    let v = ok(&app, "POST", PROVE, json!({"rules": rules, "seconds": 60})).await;
+    let r = v["results"].as_array().unwrap();
+    let hits = |r: &Value| {
+        let f = &r["findings"][0];
+        (
+            f["provider_tag"].clone(),
+            f["hits"].clone(),
+            r["searched"]["moments"].clone(),
+        )
+    };
+    // the numbers of the command line
+    assert_eq!(hits(&r[0]), (json!("lowergate.open"), json!(38), json!(60)));
+    assert_eq!(hits(&r[1]).0, "uppergate.open");
+    assert_eq!(r[2]["never"], "lock.nosuch > 1");
+    assert!(
+        r[2]["error"].as_str().unwrap().contains("lock.nosuch"),
+        "{}",
+        r[2]
+    );
+    let lines = v["quiet"]["lines"].as_array().unwrap();
+    assert_eq!((lines.len(), &lines[0]["tag"]), (1, &json!("lock.height")));
+    // a longer time keeps to 60 cells
+    let v = ok(
+        &app,
+        "POST",
+        PROVE,
+        json!({"rules": [LOWER], "seconds": 300}),
+    )
+    .await;
+    let s = &v["results"][0]["searched"];
+    assert_eq!((&s["moments"], &s["every"]), (&json!(60), &json!(5.0)));
+}
+
+#[tokio::test]
+async fn safety_leaves_out_an_rtu_that_does_not_fit_and_says_so() {
+    let app = app_of("safe-left", waterway());
+    beside("safe-left", "rtu-1", |t| t);
+    beside("safe-left", "rtu-2", |t| {
+        t.replace("uppervalve.open", "another.valve")
+    });
+    let v = ok(&app, "GET", SAFETY, json!(null)).await;
+    assert_eq!(v["rtus"]["names"], json!(["rtu-1"]));
+    assert_eq!(
+        v["rtus"]["left"],
+        json!(["rtu-2.xml: the model takes no write to `another.valve`"])
+    );
+    let link = "<comms><modbus-client><endpoint>tcp://127.0.0.1:503</endpoint></modbus-client>";
+    beside("safe-left", "rtu-1", |t| t.replacen("<comms>", link, 1));
+    let v = ok(&app, "GET", SAFETY, json!(null)).await;
+    assert_eq!(
+        (&v["rtus"]["from"], &v["rtus"]["names"]),
+        (&json!("made"), &json!(["rtu"]))
+    );
+    let left = v["rtus"]["left"].as_array().unwrap();
+    assert!(
+        left.iter()
+            .any(|l| l.as_str().unwrap().contains("links the device")),
+        "{left:?}"
+    );
+}
+
+/// The commands of the shipped lock are inputs that it does not publish, and an RTU that is made up can still write them.
+#[tokio::test]
+async fn safety_uses_the_devices_of_a_diagram_and_makes_one_up_without() {
+    let lock = || std::fs::read_to_string(models().join("lock-and-dam.yaml")).unwrap();
+    let made = app_of("safe-made", lock());
+    let v = ok(&made, "GET", SAFETY, json!(null)).await;
+    assert_eq!(
+        v["rtus"],
+        json!({"from": "made", "names": ["rtu"], "left": []})
+    );
+    // the page marks the block of a write
+    let blocks = (&v["blocks"]["bus-3"], &v["blocks"]["branch-1_1-2"]);
+    assert_eq!(blocks, (&json!("b3"), &json!("l12")), "{v}");
+    let rule = json!({"rules": ["lower_gate.position > 0.02"], "seconds": 5});
+    let r = ok(&made, "POST", PROVE, rule.clone()).await["results"][0].clone();
+    let tags: Vec<_> = (r["searched"]["points"].as_array().unwrap().iter())
+        .map(|p| p["provider_tag"].as_str().unwrap())
+        .collect();
+    assert!(
+        tags.contains(&"upper_gate.cmd") && tags.contains(&"branch-1_1-2.active"),
+        "{tags:?}"
+    );
+    assert!(!tags.iter().any(|t| t.ends_with(".voltage")), "{tags:?}");
+    assert_eq!(r["findings"][0]["provider_tag"], "lower_gate.cmd", "{r}");
+
+    let devices = "\ndevices:\n  - {name: valve-rtu, kind: rtu, protocol: modbus, points: [{tag: br23.closed}]}\n  \
+        - {name: front, kind: fep, protocol: dnp3, polls: [valve-rtu]}\n";
+    let out = "  - {id: o_br, type: output, params: {tag: br23.closed, kind: binary}, at: [0, 0]}\nwires:\n  - {from: br23_in.out, to: o_br.in}\n";
+    let own = app_of("safe-own", lock().replacen("wires:\n", out, 1) + devices);
+    let v = ok(&own, "GET", SAFETY, json!(null)).await;
+    let from = (&v["rtus"]["from"], &v["rtus"]["names"]);
+    assert_eq!(from, (&json!("devices"), &json!(["valve-rtu"])), "{v}");
+    assert_eq!(
+        v["rtus"]["left"].as_array().unwrap().len(),
+        1,
+        "the FEP: {v}"
+    );
+    let r = ok(&own, "POST", PROVE, rule).await["results"][0].clone();
+    let points = r["searched"]["points"].as_array().unwrap();
+    assert_eq!(
+        points.len(),
+        1,
+        "only what the RTU of the diagram can write: {r}"
+    );
+}
+
+#[tokio::test]
+async fn safety_says_how_long_there_is_to_act() {
+    let tank = "version: 1\ndt: 0.1\ninputs:\n  pump.run: {type: binary, default: true}\n  drain.open: {type: analog, default: 1, min: 0, max: 1}\n\
+        states:\n  tank.level: {ode: '(pump.run ? 0.1 : 0) * (1 - drain.open)', init: 2}\n\
+        outputs:\n  pump.run: {type: binary}\n  drain.open: {type: analog}\n  tank.level: {type: analog}\n";
+    let app = app_of("safe-margin", tank.into());
+    let ask = json!({"event": "drain.open=0", "limit": "tank.level < 4", "action": "pump.run=false", "hmi_poll": 5});
+    let v = ok(&app, "POST", MARGIN, ask.clone()).await;
+    // 2 m at 0.1 m/s
+    assert_eq!(v["result"], "last moment", "{v}");
+    assert!((v["breaks"].as_f64().unwrap() - 20.0).abs() < 0.2, "{v}");
+    let person = &v["layers"][0];
+    assert_eq!(
+        (&person["layer"], &person["verdict"]),
+        (&json!("HMI person"), &json!("in time"))
+    );
+    assert_eq!(v["curve"]["tag"], "tank.level");
+    assert_eq!(v["rtus"]["from"], "made");
+    let with = |key: &str, x: Value| {
+        let mut a = ask.clone();
+        a[key] = x;
+        a
+    };
+    let (s, v) = call(
+        &app,
+        "POST",
+        MARGIN,
+        with("action", json!("pump.rum=false")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("did you mean `pump.run`"),
+        "{v}"
+    );
+    for (key, x) in [("hmi_poll", 0.0), ("horizon", 1e9)] {
+        let (s, v) = call(&app, "POST", MARGIN, with(key, json!(x))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{key} {v}");
+    }
+}
+
+#[tokio::test]
+async fn safety_takes_the_slot_and_needs_something_to_write() {
+    let (app, runs) = app_runs("safe-slot", &[("g", CONST.to_string())]);
+    let ask = json!({"rules": ["o > 5"], "seconds": 5});
+    let (s, v) = call(&app, "POST", PROVE, ask.clone()).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("Nobody can write a tag"),
+        "{v}"
+    );
+    let held = runs.n1_slot().unwrap();
+    for (uri, body) in [
+        (PROVE, ask),
+        (
+            MARGIN,
+            json!({"event": "a=1", "limit": "o > 5", "action": "a=0"}),
+        ),
+    ] {
+        let (s, v) = call(&app, "POST", uri, body).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    }
+    drop(held);
 }

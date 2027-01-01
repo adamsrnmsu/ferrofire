@@ -199,3 +199,17 @@ describe("a list of entries", () => {
     expect(el.readOnly).toBe(true);
   });
 });
+
+describe("plain help", () => {
+  it("says what the block is, what it connects to and what each parameter does, and hides the help with its row", async () => {
+    await opened();
+    store.state.registry[0] = { ...store.state.registry[0]!, about: "It is a tap.", connects: "A tank.", params: names(9).map((name) => ({ name, required: false, kind: "Num", help: `Help of ${name}.` })) };
+    await draw("b1", 0);
+    expect(host.textContent).toContain("It is a tap.");
+    expect(host.textContent).toContain("A tank.");
+    const p1 = host.querySelector('[aria-label="p1"]')!;
+    expect(document.getElementById(p1.getAttribute("aria-describedby")!)!.textContent).toBe("Help of p1.");
+    await act(async () => setIn(filter()!, "p1"));
+    expect([...host.querySelectorAll("tr.help:not([hidden])")].map((r) => r.textContent)).toEqual(["Help of p1."]);
+  });
+});

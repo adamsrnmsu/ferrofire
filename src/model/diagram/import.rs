@@ -253,6 +253,7 @@ pub fn import_case(case: &Case) -> Diagram {
         version: 2,
         dt: 0.1,
         substeps: None,
+        time_scale: None,
         params: vec![],
         blocks: out.blocks,
         wires: out.wires,

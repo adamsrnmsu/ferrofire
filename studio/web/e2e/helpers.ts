@@ -141,3 +141,10 @@ export const smallFaults = (page: Page) =>
     }
     return out;
   });
+
+/** Open the tables that are folded under a result; waits for the first one. */
+export async function unfold(page: Page) {
+  const shut = page.locator("details.fold:not([open]) > summary:visible");
+  await expect(page.locator("details.fold > summary:visible").first()).toBeVisible();
+  while (await shut.count()) await shut.first().click();
+}

@@ -8,13 +8,13 @@ import type { Block, Diagram } from "./api";
 
 let host: HTMLElement;
 let root: ReturnType<typeof createRoot>;
-const f = { close: vi.fn(), edit: vi.fn(), ladder: vi.fn(), dup: vi.fn(), del: vi.fn(), rename: vi.fn(), copy: vi.fn(), paste: vi.fn(), toggle: vi.fn() };
+const f = { close: vi.fn(), edit: vi.fn(), ladder: vi.fn(), inside: vi.fn(), dup: vi.fn(), del: vi.fn(), rename: vi.fn(), copy: vi.fn(), paste: vi.fn(), toggle: vi.fn() };
 const mount = (ids: string[], types: string[], x = 10, y = 10, off = false) =>
   act(async () => {
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
-    root.render(createElement(BlockMenu, { x, y, ids, types, onClose: f.close, onEdit: f.edit, onLadder: f.ladder, onDuplicate: f.dup, onDelete: f.del, onRename: f.rename, onCopy: f.copy, onPaste: f.paste, onDisable: f.toggle, off }));
+    root.render(createElement(BlockMenu, { x, y, ids, types, onClose: f.close, onEdit: f.edit, onLadder: f.ladder, onInside: f.inside, onDuplicate: f.dup, onDelete: f.del, onRename: f.rename, onCopy: f.copy, onPaste: f.paste, onDisable: f.toggle, off }));
   });
 const items = () => [...host.querySelectorAll<HTMLElement>("[role=menuitem]")];
 const labels = () => items().map((b) => b.firstChild!.textContent);
@@ -35,6 +35,12 @@ describe("BlockMenu items", () => {
   it("a plc adds Edit ladder", async () => {
     await mount(["p"], ["plc"]);
     expect(labels()).toEqual(["Edit parameters", "Edit ladder", "Duplicate", "Rename", "Copy", "Copy id", "Disable", "Delete"]);
+  });
+  it("a feeder opens: Look inside comes first and calls its handler", async () => {
+    await mount(["f"], ["feeder"]);
+    expect(labels()).toEqual(["Look inside", "Edit parameters", "Duplicate", "Rename", "Copy", "Copy id", "Disable", "Delete"]);
+    await act(async () => item("Look inside").click());
+    expect(f.inside).toHaveBeenCalledOnce();
   });
   it("several blocks show only the items that act on all of them", async () => {
     await mount(["p", "q"], ["plc", "gain"]);

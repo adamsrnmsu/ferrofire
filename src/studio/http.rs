@@ -9,8 +9,8 @@ use super::workspace::{
 };
 use crate::bundle::Arch;
 use crate::model::diagram::ladder::Program;
+use crate::model::diagram::{help, Diagram};
 use crate::model::diagram::{layout, tc6};
-use crate::model::diagram::{registry, Diagram};
 use crate::model::{Model, Value as MValue};
 use crate::power::analyze;
 use crate::power::feeder;
@@ -75,10 +75,11 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
     let api = api
         .route("/", get(root))
         .route("/assets/{file}", get(asset))
-        .route("/api/blocks", get(|| async { Json(registry()) }))
+        .route("/api/blocks", get(|| async { Json(help::catalog()) }))
         .route("/api/diagrams", get(list).post(create))
         .route("/api/diagrams/{name}", get(read).put(put).delete(remove))
         .route("/api/diagrams/{name}/tags", get(tags))
+        .route("/api/diagrams/{name}/feeder", get(feeder_inside))
         .route("/api/diagrams/{name}/programs/{program}", get(program_json))
         .route(
             "/api/diagrams/{name}/programs/{program}/tc6",
@@ -96,6 +97,16 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
             get(run_status).post(run_start).delete(run_stop),
         )
         .route("/api/diagrams/{name}/run/writes", post(run_writes))
+        .route("/api/diagrams/{name}/run/history", get(run_history))
+        .route("/api/diagrams/{name}/run/clock", post(run_clock))
+        .route(
+            "/api/diagrams/{name}/run/look",
+            post(|s, n, b| run_moment(s, n, b, Runs::look)),
+        )
+        .route(
+            "/api/diagrams/{name}/run/back",
+            post(|s, n, b| run_moment(s, n, b, Runs::back)),
+        )
         .route("/api/diagrams/{name}/run/apply", post(run_apply))
         .route("/api/diagrams/{name}/run/disarm", post(run_disarm))
         .route("/api/diagrams/{name}/analyze/power", post(analyze_power))
@@ -137,6 +148,7 @@ pub fn router_with(state: AppState, extra: Router) -> Router {
         .route("/api/lessons/{name}/steps/{n}/reset", post(lesson_reset))
         .route("/api/bundles/{file}", get(download))
         .merge(super::range_http::routes())
+        .merge(super::safety::routes())
         .route("/api/events", get(events))
         .fallback(spa)
         .with_state(state.clone());
@@ -566,6 +578,16 @@ async fn tc6_export(
         .into_response())
 }
 
+/// What is inside the feeder of a diagram or a run-only model. It comes from the feeder file, so it needs no run.
+async fn feeder_inside(State(st): State<AppState>, Path(name): Path<String>) -> Res {
+    let (src, _) = st.ws.lock().unwrap().source(&name)?;
+    let got = blocking(move || actions::feeder_picture(&src, &st.cfg.dir)).await?;
+    match got.map_err(|m| refuse(StatusCode::UNPROCESSABLE_ENTITY, &m))? {
+        Some(p) => ok(json!(p)),
+        None => Err(refuse(StatusCode::NOT_FOUND, "this model has no feeder")),
+    }
+}
+
 async fn tags(State(st): State<AppState>, Path(name): Path<String>) -> Res {
     let (src, _) = st.ws.lock().unwrap().source(&name)?;
     let dir = st.cfg.dir.clone();
@@ -673,11 +695,11 @@ struct AnalyzePower {
 }
 
 /// The N-1 slot when `n1` is true (409 when taken), else none.
-fn n1_slot(runs: &Runs, n1: bool) -> Result<Option<N1Slot>, ApiErr> {
+pub(super) fn n1_slot(runs: &Runs, n1: bool) -> Result<Option<N1Slot>, ApiErr> {
     let busy = || {
         refuse(
             StatusCode::CONFLICT,
-            "An N-1, a fix search, a PV or QV curve or an OPF is already running. Try again when it ends.",
+            "Another analysis is already running. Try again when it ends.",
         )
     };
     n1.then(|| runs.n1_slot().ok_or_else(busy)).transpose()
@@ -713,7 +735,9 @@ async fn analyze_power(State(st): State<AppState>, Path(name): Path<String>, b: 
         let s = runs
             .power_snapshot(&name)?
             .map_err(|m| refuse(StatusCode::UNPROCESSABLE_ENTITY, m))?;
-        let v = power_reply(s, r.n1, budget)?;
+        let mut v = power_reply(s, r.n1, budget)?;
+        let src = st.ws.lock().unwrap().source(&name);
+        v["blocks"] = json!(src.map(|(s, _)| s.blocks()).unwrap_or_default());
         Ok::<_, ApiErr>(v)
     })
     .await??;
@@ -788,7 +812,9 @@ async fn analyze_opf(State(st): State<AppState>, Path(name): Path<String>, b: By
     };
     let slot = n1_slot(&st.runs, true)?;
     dc_reply(st, name, slot, opf::FEEDER_OPF, move |s| {
-        solve(&s.case, &s.gen_dev, &s.branch_dev)
+        let mut v = json!(solve(&s.case, &s.gen_dev, &s.branch_dev)?);
+        v["now"] = json!(opf::present(s));
+        Ok(v)
     })
     .await
 }
@@ -1132,6 +1158,30 @@ async fn run_stop(State(st): State<AppState>, Path(name): Path<String>) -> Res {
     ok(json!({}))
 }
 
+/// Speed, pause or one step (see `Runs::set_clock`).
+async fn run_clock(State(st): State<AppState>, Path(name): Path<String>, b: Bytes) -> Res {
+    let c: run::SetClock = body(&b)?;
+    let runs = st.runs.clone();
+    ok(json!(blocking(move || runs.set_clock(&name, c)).await??))
+}
+
+/// A moment of the run, in simulated seconds.
+#[derive(Deserialize)]
+struct Moment {
+    t: f64,
+}
+
+/// Look at a moment of the run, or go on from it (`Runs::look`, `Runs::back`).
+async fn run_moment(
+    State(st): State<AppState>,
+    Path(name): Path<String>,
+    b: Bytes,
+    turn: fn(&Runs, &str, f64) -> Result<RunEvent, RunError>,
+) -> Res {
+    let (runs, at) = (st.runs.clone(), body::<Moment>(&b)?);
+    ok(json!(blocking(move || turn(&runs, &name, at.t)).await??))
+}
+
 async fn run_disarm(State(st): State<AppState>, Path(name): Path<String>) -> Res {
     let runs = st.runs.clone();
     blocking(move || runs.disarm(&name)).await??;
@@ -1149,6 +1199,10 @@ async fn hardware_check(State(st): State<AppState>, Path(name): Path<String>) ->
 async fn run_status(State(st): State<AppState>, Path(name): Path<String>) -> Res {
     let e: RunEvent = st.runs.status(&name).ok_or(RunError::NotRunning)?;
     ok(json!(e))
+}
+
+async fn run_history(State(st): State<AppState>, Path(name): Path<String>) -> Res {
+    ok(json!(st.runs.history(&name)?))
 }
 
 async fn run_list(State(st): State<AppState>) -> Res {

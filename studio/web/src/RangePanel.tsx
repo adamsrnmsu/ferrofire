@@ -3,43 +3,32 @@ import { healthLabel, roleName } from "./HostNode";
 import { ApiError, errText } from "./api";
 import { RangeArmDialog } from "./RangeArmDialog";
 import { RangeFrame } from "./RangeFrame";
+import { RangePoints } from "./RangePoints";
 import { SyncTab } from "./RangeSync";
 import { TestTab, type Run } from "./RangeTest";
 import { rangeApi, type AuditLine, type RNode } from "./rangeApi";
-import type { ArmCtl, RangeState, SyncState } from "./rangeStore";
+import { decoyAlerts, type ArmCtl, type RangeState, type SyncState } from "./rangeStore";
 import { say } from "./store";
+import { DecoyAlerts } from "./WriteFeed";
 
-const fmt = (v: number | undefined) => (v === undefined ? "–" : String(+v.toFixed(4)));
+interface NodeProps { n: RNode; state: RangeState; arm: ArmCtl | undefined; onConnect?(on: boolean): void; onSelect?(host: string): void }
 
-function Points({ n, values }: { n: RNode; values: Record<string, number> }) {
-  const c = n.config;
-  if (!c) return <p className="sub">This host has no {n.role === "opc-gateway" ? "opc_gateway.json" : "config.xml"}, so it has no points.</p>;
-  const rows = [...c.tags.map((t) => [t, "input"] as const), ...c.outputs.map((t) => [t, "output"] as const)];
-  // the hub keys gateway values `<host>:<tag>`, so a gateway tag never meets a provider tag of the same name
-  const key = (t: string) => (n.role === "opc-gateway" ? `${n.host}:${t}` : t);
+/** What happened on a decoy, and what Studio cannot see there. */
+function Decoy({ n, state }: { n: RNode; state: RangeState }) {
+  const mine = decoyAlerts(state).filter((a) => a.host === n.host);
   return (
-    <table aria-label="Points">
-      <thead>
-        <tr>
-          <th scope="col">Tag</th>
-          <th scope="col">Kind</th>
-          <th scope="col">Value</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map(([t, k]) => (
-          <tr key={k + t}>
-            <td>{t}</td>
-            <td>{k}</td>
-            <td>{fmt(values[key(t)])}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <section aria-label="Decoy">
+      <h3>Decoy</h3>
+      {mine.length > 0 ? <DecoyAlerts alerts={mine} /> : <p>{n.endpoints.control ? "Nobody contacted this decoy yet." : "Studio cannot say who contacts this decoy: it has no control port. Start its field device with --control."}</p>}
+      <p className="sub">
+        No host has a reason to talk to a decoy, so each contact is an alert. Studio reads them on its control port: each Modbus, DNP3 and IEC 104 connection, and each write. It does not see a
+        ping, an ARP scan, or a try on a closed port. The hosts that the range links to it, and Studio itself, do not count.
+      </p>
+    </section>
   );
 }
 
-function NodeTab({ n, state }: { n: RNode; state: RangeState }) {
+function NodeTab({ n, state, arm, onConnect, onSelect }: NodeProps) {
   const e = n.endpoints;
   const ends: [string, string | null][] = [["Provider", e.rep], ["Datagram", e.publish], ...e.protocols.map(([p, a]) => [p, a] as [string, string | null]), ["Control", e.control]];
   const issues = state.range!.issues.filter((i) => i.host === n.host);
@@ -58,6 +47,8 @@ function NodeTab({ n, state }: { n: RNode; state: RangeState }) {
           {i.severity}: {i.msg}
         </p>
       ))}
+      {n.decoy && <Decoy n={n} state={state} />}
+      <RangePoints key={n.host} n={n} state={state} arm={arm} onConnect={onConnect} onSelect={onSelect} />
       <h3>Interfaces</h3>
       <table aria-label="Interfaces">
         <thead>
@@ -94,14 +85,12 @@ function NodeTab({ n, state }: { n: RNode; state: RangeState }) {
           ))}
         </tbody>
       </table>
-      <h3>Points</h3>
-      <Points n={n} values={state.values} />
     </>
   );
 }
 
-/** Arm the same-value test, run it on one output of this host, and read the audit file. */
-function ArmTab({ n, state, arm }: { n: RNode; state: RangeState; arm: ArmCtl | undefined }) {
+/** Arm the writes of Studio, test the path on one output of this host, and read the audit file. */
+function ArmTab({ n, state, arm, onNode }: { n: RNode; state: RangeState; arm: ArmCtl | undefined; onNode(): void }) {
   const [asking, setAsking] = useState(false);
   const [lines, setLines] = useState<AuditLine[]>([]);
   const [tag, setTag] = useState("");
@@ -112,15 +101,13 @@ function ArmTab({ n, state, arm }: { n: RNode; state: RangeState; arm: ArmCtl | 
     rangeApi.audit().then((r) => live && setLines(r.lines), () => {});
     return () => void (live = false);
   }, [round, arm?.armed]);
-  // a gateway has no provider to test against: it takes writes on its OPC UA port
-  const gateway = n.role === "opc-gateway";
-  const outputs = gateway ? [] : (n.config?.outputs ?? []);
+  const outputs = Object.keys(state.range!.writable[n.host] ?? {});
   const pick = tag || outputs[0] || "";
   const inScope = !!arm?.armed?.hosts.includes(n.host);
   const test = () => {
     setOut(undefined);
     rangeApi.testWrite(n.host, pick).then(
-      (r) => setOut(r.ok ? `Provider acked (queued), not proven applied. Value read back: ${r.after}` : `Mismatch: read ${r.before}, then ${r.after}`),
+      (r) => setOut(r.ok ? `The path works: the provider took the write. The tag still reads ${r.after}, so this does not prove that the process applied it.` : `Mismatch: read ${r.before}, then ${r.after}`),
       (e: unknown) => {
         // the server ran out of time before the bar did
         if (e instanceof ApiError && e.status === 403) arm?.lost();
@@ -132,8 +119,8 @@ function ArmTab({ n, state, arm }: { n: RNode; state: RangeState; arm: ArmCtl | 
     <>
       <h2>Arm</h2>
       <p className="sub">
-        Armed, Studio can send a tag the value it has now. On a host with a push path it can also push the config file and undo that push (Sync
-        tab). Nothing else.
+        Armed, Studio can send a value to a tag (Node tab) and test the path (below). On a host with a push path it can also push the config
+        file and undo that push (Sync tab). Nothing else.
       </p>
       {arm?.armed ? (
         <button className="btn red" onClick={arm.disarm}>
@@ -145,18 +132,38 @@ function ArmTab({ n, state, arm }: { n: RNode; state: RangeState; arm: ArmCtl | 
         </button>
       )}
       {!state.connected && <p className="sub">Connect first.</p>}
-      <h3>Same-value test</h3>
-      <select className="sel" aria-label="Tag to test" value={pick} onChange={(e) => setTag(e.target.value)}>
-        {outputs.map((o) => (
-          <option key={o}>{o}</option>
-        ))}
-      </select>{" "}
-      <button className="btn" disabled={!inScope || !pick} onClick={test}>
-        Same-value test
-      </button>
-      {gateway && <p className="sub">An OPC UA gateway takes writes on its OPC UA port (ferrofire opc write), so it has no same-value test.</p>}
-      {!inScope && <p className="sub">Arm this host first.</p>}
-      {out && <p className="sub">{out}</p>}
+      <h3>Test the path without changing anything</h3>
+      {outputs.length > 0 ? (
+        <>
+          <p className="sub">
+            Studio reads a tag and sends the same value back, so the process does not change. It shows that a write from Studio reaches the
+            provider.
+          </p>
+          <select className="sel" aria-label="Tag to test" value={pick} onChange={(e) => setTag(e.target.value)}>
+            {outputs.map((o) => (
+              <option key={o}>{o}</option>
+            ))}
+          </select>{" "}
+          <button className="btn" disabled={!inScope} onClick={test}>
+            Test the path
+          </button>
+          {!inScope && <p className="sub">Arm this host first.</p>}
+          <p className="sub">
+            To change a value, use the Node tab.{" "}
+            <button className="btn" onClick={onNode}>
+              Send a value
+            </button>
+          </p>
+        </>
+      ) : (
+        <p className="sub">
+          Studio sends no value to this host, so there is no path to test.
+          {n.role === "opc-gateway" && " An OPC UA gateway takes writes on its OPC UA port (ferrofire opc write)."}
+        </p>
+      )}
+      <p className="sub" role="status">
+        {out}
+      </p>
       <h3>Audit</h3>
       <ul aria-label="Audit lines" className="mono">
         {lines.map((l, i) => (
@@ -195,11 +202,29 @@ function moveTab(e: React.KeyboardEvent<HTMLElement>, tab: Tab, set: (t: Tab) =>
   (e.currentTarget.children[to] as HTMLElement).focus();
 }
 
-export function RangePanel({ state, host, sync = {}, arm }: { state: RangeState; host: string | undefined; sync?: SyncState; arm?: ArmCtl }) {
+interface Props {
+  state: RangeState;
+  host: string | undefined;
+  sync?: SyncState;
+  arm?: ArmCtl;
+  onConnect?(on: boolean): void;
+  onSelect?(host: string): void;
+  /** a new number shows the tags of the host, with the focus on the first control there */
+  send?: number;
+}
+
+export function RangePanel({ state, host, sync = {}, arm, onConnect, onSelect, send = 0 }: Props) {
   const [tab, setTab] = useState<Tab>("Node");
   const [runs, setRuns] = useState<Record<string, Run>>({});
   // the host whose IEC 104 box is ticked: the choice never carries over to another host
   const [iecHost, setIecHost] = useState<string>();
+  useEffect(() => {
+    if (!send) return;
+    setTab("Node");
+    // after the tab, the host and a collapsed panel are drawn
+    const t = requestAnimationFrame(() => document.querySelector<HTMLElement>("#rpanel .sends :is(button, select, input):not(:disabled)")?.focus());
+    return () => cancelAnimationFrame(t);
+  }, [send]);
   const n = state.range?.nodes.find((x) => x.host === host);
   if (!n) {
     return (
@@ -217,7 +242,7 @@ export function RangePanel({ state, host, sync = {}, arm }: { state: RangeState;
     );
   };
   return (
-    <RangeFrame>
+    <RangeFrame show={send}>
       <div role="tablist" aria-label="Range panel tabs" className="tabs" onKeyDown={(e) => moveTab(e, tab, setTab)}>
         {TABS.map((t) => (
           <button key={t} id={`rtab-${t}`} role="tab" className="btn" aria-selected={tab === t} aria-controls="rpanel" tabIndex={tab === t ? 0 : -1} onClick={() => setTab(t)}>
@@ -226,7 +251,7 @@ export function RangePanel({ state, host, sync = {}, arm }: { state: RangeState;
         ))}
       </div>
       <div role="tabpanel" id="rpanel" aria-labelledby={`rtab-${tab}`} aria-label={tab}>
-        {tab === "Node" ? <NodeTab n={n} state={state} /> : tab === "Sync" ? <SyncTab key={n.host} host={n.host} sync={sync} file={n.config?.path} connected={state.connected} arm={arm} blind={!n.endpoints.control} /> : tab === "Arm" ? <ArmTab key={n.host} n={n} state={state} arm={arm} /> : <TestTab host={n.host} connected={state.connected} runs={runs} run={run} onSync={() => setTab("Sync")} iec={n.endpoints.protocols.some(([p]) => p === "iec104" || p === "iec60870-5-104") ? { on: iecHost === n.host, set: (on) => setIecHost(on ? n.host : undefined) } : undefined} />}
+        {tab === "Node" ? <NodeTab n={n} state={state} arm={arm} onConnect={onConnect} onSelect={onSelect} /> : tab === "Sync" ? <SyncTab key={n.host} host={n.host} sync={sync} file={n.config?.path} connected={state.connected} arm={arm} blind={!n.endpoints.control} /> : tab === "Arm" ? <ArmTab key={n.host} n={n} state={state} arm={arm} onNode={() => setTab("Node")} /> : <TestTab host={n.host} connected={state.connected} runs={runs} run={run} onSync={() => setTab("Sync")} iec={n.endpoints.protocols.some(([p]) => p === "iec104" || p === "iec60870-5-104") ? { on: iecHost === n.host, set: (on) => setIecHost(on ? n.host : undefined) } : undefined} />}
       </div>
     </RangeFrame>
   );

@@ -32,15 +32,93 @@ says which. `ieee9` and `lock-and-dam` are diagrams; `waterway` is run-only.
 
 Press **▶ Run live**. The model starts stepping in real time on the server. The right-hand panel turns into live controls, a switch or a
 number box for every writable tag, and plots fill in below. Closing the browser does not stop the run; **■ Stop** does. The plots of the
-last run stay below until you close them.
+last run stay below until you close them. A page that you reload opens the same diagram again. The run from before
+is in the plots, up to 10 minutes back, also when you open the page later.
 
-On a model with many tags, open **Tags** under a plot and type in the filter: `bus 7 v` finds `bus7.v_pu`. **Select shown** plots the matches (at most 24 per chart), **Clear** unchecks everything and **Picked only** lists just what you ticked.
+When something is switched, on this page or from outside, its block gets a red ring and the word "switched" for 8 seconds. Every
+block downstream that changed because of it gets a yellow ring and the word "changed", also on the small map of a large diagram. The bar over the canvas names
+what was switched. If that block is outside the view, the view moves to it, unless you moved the view yourself. **Show** in the bar goes to it at any time.
+Try it on a grid: open a breaker, and see what goes dark.
 
-**Normalize**, next to **Tags**, puts the analog lines on one scale. **Percent of rating** shows each tag as a percent of the rating of its block (`mva_max`, or `mw_max` for a generator). A tag with no rating is not shown, and a note under the plot names it. **Change from start of plot** starts every line at 0. **Scale 0 to 1** stretches each line between its own lowest and highest value. **Absolute value** removes the sign, so a line flow that grows in either direction goes up. The binary plot does not change.
+On a model with many tags, open **Tags** under a plot and type in the filter: `bus 7 v` finds `bus7.v_pu`, and `*.active` finds every tag that ends in `.active` (`*` is any text, `?` is one character). **Select shown** plots the matches, **Clear** unchecks everything and **Picked only** lists just what you ticked. A plot holds 24 number tags and 200 on/off tags. With more than that shown, a note says so and offers a filter that fits.
 
-Double-click a block to go straight to its parameters: the inspector opens on that block with the first field ready to type in. A block with a long list (a sensor has 11) has a **Filter parameters** box above the table. While a model is running, parameters cannot be edited: stop the run first. Right-click a block for a menu of Edit parameters, Duplicate, Copy id and Delete (and Edit ladder on a `plc`).
+On/off tags, such as breakers, are drawn in lanes, one under the other. The ones that flipped are at the top. When some that are not in the plot flip, a button over the plots says how many, for example **6 on/off tags flipped: show them**, and adds them. You can also pick **flipped in this plot** or **on/off** in the group list next to the filter.
+
+**Normalize**, next to **Tags**, puts the analog lines on one scale. **Percent of rating** shows each tag as a percent of the rating of its block (`mva_max`, or `mw_max` for a generator). A tag with no rating is not shown, and a note under the plot names it. **Change from start of plot** starts every line at 0. **Scale 0 to 1** stretches each line between its own lowest and highest value. **Absolute value** removes the sign, so a line flow that grows in either direction goes up. The on/off lanes do not change.
+
+Click a block to read what it is, what it connects to, and what each of its parameters changes, in plain words. Double-click a block to go straight to its parameters: the inspector opens on that block with the first field ready to type in. A block with a long list (a sensor has 11) has a **Find a setting** box, and its less used groups start folded: click a group to open it. The settings stand in groups, each with a plain name, its unit and what an empty field means. A red "needed" mark shows a setting you must fill in. While a model is running, parameters cannot be edited: stop the run first. Right-click a block for a menu of Edit parameters, Duplicate, Copy id and Delete (and Edit ladder on a `plc`). A `feeder` block is different: a double-click goes inside it.
+
+### Look inside a feeder
+
+A `feeder` block is one block for a whole town of buses, lines and loads. To see them, double-click the block, press **Open** on it, or
+right-click it and choose **Look inside**. A model that is only a feeder and has no canvas has a **Look inside the feeder** button.
+
+![Inside the 13 bus feeder during a run, with its switch open and two buses dark](img/studio/feeder-inside.png)
+
+You see one line per cable, from the supply on the left to the last house on the right. The key at the top says what each sign is. Under a
+bus are its loads (kW) and capacitors (kvar).
+
+1. Press **▶ Run live**. Each bus gets a colour and its voltage, for the phase that is furthest from normal. The words `low`, `high` and `dark` say
+   what is wrong.
+2. In **Live controls**, turn off a switch, for example `branch_671692.active`. The switch says `open`, and the buses behind it say `dark`.
+3. Click a bus or a line to see each phase, and which tag opens or closes it.
+4. Type a name in **Find a bus** to go to it.
+5. Press **← Back**, or the name of the diagram, to go out.
+
+From far away the words are too small to read, so the shape says it: a triangle up is high, a triangle down is low, a hollow box is dark.
+Zoom in for the words. The inside is for looking only: the parts come from the feeder file. The places in the picture are worked out from
+the lines, they are not places on a map.
+
+A feeder with more than 300 buses is shown in parts, the 300 nearest to the bus you look for. A box such as **812 more** goes on
+from there.
+
+### Faster, slower and back in time
+
+The bar under the canvas is the time of the run:
+
+- The turtle, the slider and the rabbit set the speed, from 0.1x to 50x. The words next to them say whether that is real time, slower or
+  faster, and how much the computer reaches when it cannot keep up. The steps are the same at any speed, so the results are too.
+- **Pause** stops the time. **One step** takes one step. **Go on** starts the time again.
+- Drag the long slider to the left to look at an earlier moment. The canvas, the plots and the picture show that moment, and the run waits.
+  **Back to now** at the right end returns to the present.
+- **Go on from here** takes the plant back to the moment you look at. The run goes on from there and forgets what came after, so you can make another
+  choice and see what happens.
+
+Some models are built to run faster than the real plant. `net1` runs one hour in 10 s, and the bar says so: "Model clock: 1 hour in 10 s". This is a
+property of the model (its tank and its clock block are scaled for it). The speed slider comes on top.
+
+A run that drives hardware stays at real time, because the devices do. Its bar says why.
+
+`lock-and-dam` and `waterway` also show the lock from the side: the water, the gates, the valves and the boat. Drag the time slider and the boat moves back.
+Click the title of the picture to fold it away.
 
 ![The lock and dam model running, with live controls](img/studio/lock-and-dam-live.png)
+
+### Ask questions with Analyze
+
+Press **Analyze** next to an open model. Each answer starts with one sentence, then has a picture, and the tables are folded under it. A grid also gets the answer
+in colour on its blocks, with a key at the top left. Press a row of a picture to select its block.
+
+**Power** and **Scenarios** need a grid that runs live:
+
+1. Open `ieee9`, press **Run live**, then **Analyze**. The buses have the colour of their voltage.
+2. Press **Branches** to see how full each line is, and **N-1** then **Run N-1** to see which part must not fail.
+3. Press **OPF**, choose **AC** and press **Run OPF**. You see what the cheapest dispatch costs against now, what each generator should do, and the price at
+   each bus.
+
+![The cheapest dispatch of ieee9: prices and line loading on the diagram](img/studio/analyze-opf.png)
+
+**Safety** needs no run. It has two questions about the saved model:
+
+- **Can one write break it?** Give what must never happen, or take the examples, and press **Find the weak moments**. Each rule has a strip, and a red cell is a
+  moment at which one false write is enough. More red is easier to attack.
+- **How long is there to act?** Give what goes wrong, what must stay true and what a person can do, and press **Find the time left**.
+
+Put the config files of your RTUs (`rtu-1.xml`) beside the model file, and the writes go through them.
+
+![Which gate of the lock is easier to attack](img/studio/analyze-safety.png)
+
+The [Studio reference](studio.md#analyze-power) has every view and the routes behind them.
 
 ## Build and run a ladder program
 
@@ -114,12 +192,16 @@ machines, set **Listen**, **Address a FEP uses** and the two provider addresses.
 ## Field devices and faults
 
 The **industrial** palette group has a `sensor`, an `actuator` and a `belt`. Each publishes a writable fault tag
-`<id>.fault` whose value is the index of a named mode (`ok` is 0): a sensor can be `stuck`, `fail_high`, `fail_low` or
-`drift`, an actuator `stuck`, `fail_min` or `fail_max`, a belt `jam`, `slip` or `overload`. Write the tag from the live
+`<id>.fault` whose value is the index of a named mode (`ok` is 0): a sensor can be `stuck`, `fail_high`, `fail_low`,
+`drift` or `no_reading`, an actuator `stuck`, `fail_min` or `fail_max`, a belt `jam`, `slip` or `overload`. Write the tag from the live
 panel, a PLC or a probe to see how a controller copes. `docs/examples/industrial-line.yaml` is a setpoint, PID,
 actuator, belt and sensor loop with a photo-eye and item counters; try `--write belt1.fault=jam@40` to jam the belt. The
 belt carries items one at a time, and an item can leave up to one step late. `exit` and `blocked` last one step, so a
 `plc` that counts items must scan every step (`scan` 1), or count with `count_out`, which never misses one.
+
+To repair a sensor as in a plant, set `sens.fault` to `drift`, then `no_reading` (it is switched off or taken out), then `ok`.
+The plot shows the reading move away, a gap, and a good reading again. In the gap the controller sees the lowest value and
+pushes the belt to full speed: in a plant, you put the loop in manual first.
 
 ## Range
 
@@ -142,9 +224,20 @@ docker compose -f infra/deploy/range-demo/docker-compose.yml up -d
 
    Select a tag, press `w`, type a value and press `y`. Studio shows the write in the feed in about one second. It then lists the tags that moved.
 
-To try the same-value test, open the Arm tab and press `Arm range writes`. Pick the hosts. Studio checks them by itself. When it says `check passed`, press the red `Arm` button.
-A red bar counts down the arming time. The test reads one tag and writes the same value back. The test never sets a new value.
-Arming ends at once with `Disarm`, or after 15 minutes at most. Stop the demo with `docker compose -f infra/deploy/range-demo/docker-compose.yml down`.
+To write a tag from Studio itself:
+
+1. Press `Send a value` in the empty feed, or click a field device. The Node tab lists "Tags you can write", with what each tag can take and its value now.
+2. Choose a new value and press `Send`. Studio asks you to arm first. It checks the host by itself. When it says `check passed`, press the red button (`Arm ... and send`).
+3. Studio sends the value and says what the tag read before and what it reads now. The feed shows the write as `sent by Studio`, and the tags that moved after it.
+
+A red bar counts down the arming time. While it is there, `Send` writes at once. Arming ends with `Disarm`, or after 15 minutes at most.
+If the value goes back, the logic of the field device sets that tag, and the answer says so.
+
+To see if a write from Studio reaches the provider without a change to the process, open the Arm tab and press `Test the path`. It reads one tag and writes the same value back.
+
+A range can have a decoy: a field device that nobody has a reason to talk to. When a host contacts it, its node and the feed show an alert with the address of that host. See [Decoys](studio.md#decoys).
+
+Stop the demo with `docker compose -f infra/deploy/range-demo/docker-compose.yml down`.
 
 To push a changed config to a field device, the range directory must name the file that `ferrofire watch` watches
 (`push:` in `range.yaml`, see [Push a config](studio.md#push-a-config); the demo names none):

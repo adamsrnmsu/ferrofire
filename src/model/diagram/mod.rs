@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 pub mod devices;
 mod fluid;
 mod freq;
+pub mod help;
 mod hw;
 mod ibr;
 pub mod import;
@@ -33,6 +34,10 @@ pub struct Diagram {
     pub dt: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub substeps: Option<usize>,
+    /// Seconds on the model's own clock per second of the run, for a model that is built to run faster than the real plant. The
+    /// solver does not read it: Studio shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_scale: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", with = "ordered")]
     pub params: Vec<(String, f64)>,
     #[serde(default)]
@@ -1354,7 +1359,7 @@ fn num_text(b: &Block, k: &str) -> String {
         _ => unreachable!("validated: `{k}` is a required number or expression"),
     }
 }
-fn text<'a>(b: &'a Block, k: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(b: &'a Block, k: &str) -> Option<&'a str> {
     match b.params.get(k) {
         Some(Param::Text(s)) => Some(s),
         _ => None,
@@ -1420,7 +1425,7 @@ fn is_signal(ty: &str) -> bool {
 
 /// `d` as it compiles: without its disabled blocks, the wires that touch them and the `publish` entries that only a
 /// disabled output block had.
-fn enabled(d: &Diagram) -> Cow<'_, Diagram> {
+pub(crate) fn enabled(d: &Diagram) -> Cow<'_, Diagram> {
     let (off, on): (Vec<&Block>, Vec<&Block>) = d.blocks.iter().partition(|b| b.disabled);
     if off.is_empty() {
         return Cow::Borrowed(d);
@@ -1443,10 +1448,19 @@ fn enabled(d: &Diagram) -> Cow<'_, Diagram> {
     })
 }
 
+/// The block behind each bennu device name of the diagram's power case (`bus-2`, `branch-1_7-8`, `generator-1_bus-1`,
+/// `load-1_bus-5`): what a write to one of its tags belongs to. Empty without a case.
+pub fn device_blocks(d: &Diagram) -> HashMap<String, String> {
+    power::device_blocks(d).unwrap_or_default()
+}
+
 /// `enabled(d)`, its blocks checked. The ids come first: a disabled block that shares an id must not take the other one's
 /// wires.
 fn checked(d: &Diagram) -> Result<Cow<'_, Diagram>, String> {
     check_ids(d)?;
+    if d.time_scale.is_some_and(|x| x <= 0.0) {
+        return Err("diagram: time_scale must be a number above 0".into());
+    }
     let on = enabled(d);
     check_blocks(&on)?;
     Ok(on)

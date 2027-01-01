@@ -8,8 +8,16 @@ use super::{num, num_text, signal, text, Block, Doc, Drivers};
 use crate::hint::did_you_mean;
 use crate::model::{Default_, InputDef, Kind, LineDef, Src};
 
-/// Fault modes of a sensor, in wire order (the index is the tag's value).
-const SENSOR_MODES: [&str; 5] = ["ok", "stuck", "fail_high", "fail_low", "drift"];
+/// Fault modes of a sensor, in wire order (the index is the tag's value). `no_reading` is a sensor that is off or taken
+/// out for repair: the input it feeds reads the low end of the range, and the tag says that this is not a reading.
+const SENSOR_MODES: [&str; 6] = [
+    "ok",
+    "stuck",
+    "fail_high",
+    "fail_low",
+    "drift",
+    "no_reading",
+];
 /// Fault modes of an actuator, in wire order.
 const ACTUATOR_MODES: [&str; 4] = ["ok", "stuck", "fail_min", "fail_max"];
 /// Fault modes of a belt, in wire order.
@@ -251,7 +259,7 @@ fn sensor(b: &Block, drv: &Drivers, doc: &mut Doc) {
     );
     declare_fault_tag(doc, id, &SENSOR_MODES);
     let faults = format!(
-        "({f} == 1 ? {hold} : ({f} == 2 ? {max} : ({f} == 3 ? {min} : clamp({r} + {dr}, {min}, {max}))))"
+        "({f} == 1 ? {hold} : ({f} == 2 ? {max} : ({f} == 3 || {f} == 5 ? {min} : clamp({r} + {dr}, {min}, {max}))))"
     );
     out(doc, b, "out", faults);
     out_as(doc, b, "ok", Kind::Binary, format!("({f} == 0)"));

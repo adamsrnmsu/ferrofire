@@ -1234,6 +1234,46 @@ async fn tags_route_answers_and_422s_a_broken_diagram() {
 const SENSOR: &str = "version: 2\ndt: 0.05\nblocks:\n  - {id: i, type: input, params: {tag: i, min: 0, max: 10}}\n  - {id: s, type: sensor, params: {min: 0, max: 10}}\n  - {id: o, type: output, params: {tag: o}}\nwires:\n  - {from: i.out, to: s.in}\n  - {from: s.out, to: o.in}\n";
 
 #[tokio::test]
+async fn the_feeder_route_shows_what_is_inside_without_a_run() {
+    let (app, _, d) = app("feeder-inside");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/feeder/ieee13.feeder.json");
+    std::fs::copy(fixture, d.join("ieee13.feeder.json")).unwrap();
+    let block = |file: &str| {
+        format!("version: 2\ndt: 0.05\nblocks: [{{id: f, type: feeder, params: {{file: {file}, vmax: 1.02}}}}]\nwires: []\n")
+    };
+    make(&app, "fd", &block("ieee13.feeder.json")).await;
+    let (s, v) = call(&app, "GET", "/api/diagrams/fd/feeder", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["buses"].as_array().unwrap().len(), 16);
+    assert_eq!(
+        (v["vmin"].as_f64(), v["vmax"].as_f64()),
+        (Some(0.95), Some(1.02))
+    );
+    // a file that is not there is named, and a diagram without a feeder says so
+    make(&app, "gone", &block("gone.json")).await;
+    let (s, v) = call(&app, "GET", "/api/diagrams/gone/feeder", None).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(v["error"].as_str().unwrap().contains("gone.json"), "{v}");
+    make(&app, "none", "version: 2\ndt: 0.1\nblocks: []\nwires: []\n").await;
+    let (s, v) = call(&app, "GET", "/api/diagrams/none/feeder", None).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some("this model has no feeder"))
+    );
+    // a run-only model from the template, without its data: the command that gets it is in the answer
+    let new = json!({"name": "ieee123"});
+    let (s, _) = call(&app, "POST", "/api/templates/ieee123/new", Some(new)).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, v) = call(&app, "GET", "/api/diagrams/ieee123/feeder", None).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        v["error"].as_str().unwrap().contains("make ieee123-export"),
+        "{v}"
+    );
+}
+
+#[tokio::test]
 async fn blocks_api_lists_sensor_in_industrial() {
     let (app, _, _) = app("sensor-blocks");
     let (_, v) = call(&app, "GET", "/api/blocks", None).await;
@@ -1254,23 +1294,30 @@ async fn tags_api_lists_fault_writable_with_modes() {
     let f = t.iter().find(|t| t["tag"] == "s.fault").expect("fault tag");
     assert_eq!(
         (f["writable"].clone(), f["min"].clone(), f["max"].clone()),
-        (json!(true), json!(0.0), json!(4.0))
+        (json!(true), json!(0.0), json!(5.0))
     );
     assert_eq!(
         f["modes"],
-        json!(["ok", "stuck", "fail_high", "fail_low", "drift"])
+        json!([
+            "ok",
+            "stuck",
+            "fail_high",
+            "fail_low",
+            "drift",
+            "no_reading"
+        ])
     );
     let o = t.iter().find(|t| t["tag"] == "o").unwrap();
     assert_eq!(o["writable"], false);
     // a run accepts a write of a mode index and refuses an out-of-range one
     let (s, v) = call(&app, "POST", "/api/diagrams/a/run", Some(json!({}))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    let w = json!({"writes": [{"tag": "s.fault", "value": 2}, {"tag": "s.fault", "value": 5}]});
+    let w = json!({"writes": [{"tag": "s.fault", "value": 2}, {"tag": "s.fault", "value": 6}]});
     let (s, v) = call(&app, "POST", "/api/diagrams/a/run/writes", Some(w)).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let r = v["refused"].as_array().unwrap();
     assert_eq!(r.len(), 1, "{v}");
-    assert!(r[0]["reason"].as_str().unwrap().contains("above its max 4"));
+    assert!(r[0]["reason"].as_str().unwrap().contains("above its max 5"));
     call(&app, "DELETE", "/api/diagrams/a/run", None).await;
 }
 
@@ -1292,6 +1339,7 @@ async fn run_routes_round_trip() {
     let mut stream = resp.into_body().into_data_stream();
     for (m, u) in [
         ("GET", "/api/diagrams/a/run"),
+        ("GET", "/api/diagrams/a/run/history"),
         ("DELETE", "/api/diagrams/a/run"),
     ] {
         let (s, v) = call(&app, m, u, None).await;
@@ -1300,6 +1348,13 @@ async fn run_routes_round_trip() {
     let w = json!({"writes": []});
     let (s, _) = call(&app, "POST", "/api/diagrams/a/run/writes", Some(w)).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+    for (path, b) in [("clock", json!({})), ("look", json!({"t": 0}))] {
+        let u = format!("/api/diagrams/a/run/{path}");
+        assert_eq!(
+            call(&app, "POST", &u, Some(b)).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
     assert_eq!(call(&app, "GET", "/api/runs", None).await.1, json!([]));
     let (s, v) = call(
         &app,
@@ -1311,6 +1366,13 @@ async fn run_routes_round_trip() {
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["tags"][1]["tag"], "i");
     assert_eq!(v["tags"][1]["max"], 10.0);
+    // it steps once before the write below, so its first moment is from before the write, also on a busy machine
+    loop {
+        let f = next_frame(&mut stream).await;
+        if f.contains("event: run\n") && !f.contains("\"t\":0.0,") {
+            break;
+        }
+    }
     assert_eq!(call(&app, "GET", "/api/runs", None).await.1, json!(["a"]));
     let (s, v) = call(&app, "POST", "/api/diagrams/a/run", Some(json!({}))).await;
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
@@ -1356,6 +1418,34 @@ async fn run_routes_round_trip() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["values"]["o"], 6.0);
     assert_eq!(v["ports"]["i.out"], 6.0);
+    // what the write switched, and the run so far
+    assert_eq!(v["ripple"]["tags"], json!(["i"]));
+    assert_eq!(v["ripple"]["cause"], json!(["i"]));
+    let (s, h) = call(&app, "GET", "/api/diagrams/a/run/history", None).await;
+    assert_eq!(s, StatusCode::OK, "{h}");
+    let o = (h["tags"].as_array().unwrap().iter()).position(|t| t == "o");
+    let (t, rows) = (h["t"].as_array().unwrap(), h["rows"].as_array().unwrap());
+    assert_eq!(t.len(), rows.len());
+    assert_eq!(rows.last().unwrap()[o.unwrap()], 6.0);
+    // its clock: faster, then the first moment again, and on from there
+    assert_eq!(v["clock"]["speed"], 1.0);
+    let b = json!({"speed": 5});
+    let (s, v) = call(&app, "POST", "/api/diagrams/a/run/clock", Some(b)).await;
+    assert_eq!((s, &v["clock"]["speed"]), (StatusCode::OK, &json!(5.0)));
+    for b in [json!({"speed": 0}), json!({"sped": 2})] {
+        let (s, v) = call(&app, "POST", "/api/diagrams/a/run/clock", Some(b)).await;
+        assert!(s.is_client_error(), "{v}");
+    }
+    let b = Some(json!({"t": 0}));
+    let (s, v) = call(&app, "POST", "/api/diagrams/a/run/look", b.clone()).await;
+    assert_eq!(
+        (s, &v["t"], &v["values"]["o"]),
+        (StatusCode::OK, &json!(0.0), &json!(0.0))
+    );
+    assert_eq!(v["clock"]["paused"], true);
+    let (s, v) = call(&app, "POST", "/api/diagrams/a/run/back", b).await;
+    assert_eq!((s, &v["values"]["o"]), (StatusCode::OK, &json!(0.0)));
+    assert_eq!(v["clock"]["paused"], false);
     let (s, v) = call(&app, "DELETE", "/api/diagrams/a/run", None).await;
     assert_eq!((s, v), (StatusCode::OK, json!({})));
     let mut last = None;

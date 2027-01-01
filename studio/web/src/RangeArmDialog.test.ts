@@ -41,7 +41,7 @@ describe("RangeArmDialog", () => {
   it("has a dialog with a warning", async () => {
     await open();
     expect(host.querySelector("[role=dialog][aria-label='Arm range writes']")).not.toBeNull();
-    expect(host.textContent).toContain("same value");
+    expect(host.textContent).toContain("a value that you type for a tag");
   });
   it("checks by itself when it opens, says so, and turns Arm on when the check passed", async () => {
     let pass!: () => void;
@@ -269,22 +269,22 @@ describe("Arm tab", () => {
     expect(host.textContent).toContain("armed for 5 min");
     expect(host.textContent).toContain("disarmed: explicit");
   });
-  it("the same-value test is off when not armed, and when the host is outside the scope", async () => {
+  it("the path test is off when not armed, and when the host is outside the scope", async () => {
     h.api.mockResolvedValue(lines);
     await show(ctl());
     await open();
-    expect(btn("Same-value test").disabled).toBe(true);
+    expect(btn("Test the path").disabled).toBe(true);
     await show(ctl({ armed: { hosts: ["rtu-2"], endsAt: Date.now() + 60_000 } }));
-    expect(btn("Same-value test").disabled).toBe(true);
+    expect(btn("Test the path").disabled).toBe(true);
   });
-  it("runs the same-value test on one tag when armed, and shows the result", async () => {
-    h.api.mockImplementation(async (_m: string, p: string) => (p.endsWith("/audit") ? lines : { host: "rtu-1", tag: "bus-242.active", ok: true, before: "1", after: "1", proves: "ack" }));
+  it("tests the path with one tag when armed, and shows the result", async () => {
+    h.api.mockImplementation(async (_m: string, p: string) => (p.endsWith("/audit") ? lines : { host: "rtu-1", tag: "bus-242.active", ok: true, before: "1", after: "1", said: "was 1, reads 1 now", proves: "ack" }));
     await show(ctl({ armed: { hosts: ["rtu-1"], endsAt: Date.now() + 60_000 } }));
     await open();
-    expect(btn("Same-value test").disabled).toBe(false);
-    await click(btn("Same-value test"));
+    expect(btn("Test the path").disabled).toBe(false);
+    await click(btn("Test the path"));
     expect(h.api).toHaveBeenCalledWith("POST", "/api/range/rtu-1/test/write", { tag: "bus-242.active" });
-    expect(host.textContent).toContain("Provider acked (queued), not proven applied. Value read back: 1");
+    expect(host.textContent).toContain("The path works: the provider took the write. The tag still reads 1, so this does not prove that the process applied it.");
   });
   it("a 403 not_armed means the server ended the arm, so the bar clears", async () => {
     const c = ctl({ armed: { hosts: ["rtu-1"], endsAt: Date.now() + 60_000 } });
@@ -294,7 +294,7 @@ describe("Arm tab", () => {
     });
     await show(c);
     await open();
-    await click(btn("Same-value test"));
+    await click(btn("Test the path"));
     expect(c.lost).toHaveBeenCalled();
     expect(host.textContent).toContain("not_armed");
   });
@@ -306,7 +306,7 @@ describe("Arm tab", () => {
     await draw(createElement(RangePanel, { state, host: "opc", arm: ctl({ armed: { hosts: ["opc"], endsAt: Date.now() + 60_000 } }) }));
     await open();
     expect(host.querySelectorAll("[aria-label='Tag to test'] option")).toHaveLength(0);
-    expect(btn("Same-value test").disabled).toBe(true);
+    expect(btn("Test the path")).toBeUndefined();
     expect(host.textContent).toContain("takes writes on its OPC UA port");
   });
   it("Arm opens the dialog and Disarm ends the arm", async () => {

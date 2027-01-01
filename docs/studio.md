@@ -52,7 +52,7 @@ DELETE need `Content-Type: application/json`.
 
 | Method and path | Body | Returns |
 |---|---|---|
-| `GET /api/blocks` | | the block registry: type, `group` (`signal`, `control`, `power`, `frequency`, `ibr`, `water`, `industrial`, `hardware`), one-sentence `doc`, ports, params, and for `bus` a drawing hint `shape: "bar"` (absent on every other block) |
+| `GET /api/blocks` | | the block registry: type, `group` (`signal`, `control`, `power`, `frequency`, `ibr`, `water`, `industrial`, `hardware`), one-sentence `doc`, `about` (what it is, in plain words), `connects` (what it may be wired to), ports, params (each with a `label`, a `section`, a plain `help`, and where they apply a `unit`, what an `empty` field means and the `choices` it takes; the words are in `src/model/diagram/help.yaml`), and for `bus` a drawing hint `shape: "bar"` (absent on every other block) |
 | `GET /api/diagrams` | | `[{name, rev, blocks, kind}]`; `kind` is `diagram` or `model` (a run-only model, `blocks` 0) |
 | `POST /api/diagrams` | `{name, diagram?}` | `{rev}` |
 | `GET /api/diagrams/{name}` | | `{kind: "diagram", diagram, rev, ports}`, or `{kind: "model", text, rev, dt}` for a run-only model (`dt` is null when the text has none); `ports` maps each block id to its ports (variadic inputs expanded) as `{name, dir, kind, optional}` (`kind` is `Signal`, `Electrical` or `Fluid`) |
@@ -63,6 +63,7 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/simulate` | `{seconds, writes?, tags?}` | `{t, series, refused}`; 422 `{issues}` if it does not load, 400 for a bad request |
 | `GET /api/diagrams/{name}/tags` | | `{tags: [{tag, kind, writable, min, max, refused}]}` in publish order, then the model's `input` tags (`kind` is `analog` or `binary`, infinite limits are `null`, `refused` says why a tag is not writable); 422 `{issues}` if the diagram does not load |
 | `GET /api/diagrams/{name}/explain?tag=` | | `{text}` |
+| `GET /api/diagrams/{name}/feeder` | | what is inside the feeder: `{name, vmin, vmax, source, buses, links, hung}`, see [Look inside a feeder](#look-inside-a-feeder); 404 if the model has no feeder |
 | `POST /api/diagrams/{name}/bundle` | `{arch}` (`x86_64` or `aarch64`) | `{path, url}` |
 | `GET /api/diagrams/{name}/devices/tags` | | `{tags}` as `.../tags`, only the tags an RTU can serve, see [Devices](#devices) |
 | `POST /api/diagrams/{name}/devices/configs` | | `{configs: {device: config.xml}}`; 400 `{error}` naming the device and tag |
@@ -72,6 +73,10 @@ DELETE need `Content-Type: application/json`.
 | `GET /api/bundles/{file}` | | the executable |
 | `POST /api/diagrams/{name}/run` | `{publish_ms?, hardware?}` | `{tags}`: starts a live run (see below; `hardware: true` drives the diagram's hardware blocks, see "Hardware mode"); 409 if it already runs or four are going, 422 `{error, issues}` if it does not load |
 | `POST /api/diagrams/{name}/run/writes` | `{writes: [{tag, value}]}` | `{refused: [{tag, reason}]}`; 404 if not running; a run's tag list also holds `<plc>.force.<var>` and `<plc>.forceval.<var>` for every variable of a plc block, declared only when compiled for a run (not by `tags`, `check`, `bundle` or `simulate`), see [Ladder logic](ladder.md) |
+| `GET /api/diagrams/{name}/run/history` | | `{tags, t, rows}`: the last 600 simulated seconds of the run, one row per time in `t` and one value per tag in each row (`null` where a tag had none), so a page that opens on a run draws its plot from before; a run with many tags keeps fewer samples over the same time (at most 500,000 values); 404 if not running |
+| `POST /api/diagrams/{name}/run/clock` | `{speed?, paused?, step?}` | the `RunEvent` after it: sets the speed (0.1 to 50, 1 is real time), stops or starts the time, or with `step: true` stops it and takes one step; see [Speed and the past](#speed-and-the-past); 422 for a speed out of range or a run with hardware, 404 if not running |
+| `POST /api/diagrams/{name}/run/look` | `{t}` | the `RunEvent` of the newest kept moment that is not after `t`; the run is paused; 422 with a reason if that moment is not kept, or for a run with hardware |
+| `POST /api/diagrams/{name}/run/back` | `{t}` | the `RunEvent` after it: puts the run back to that moment and goes on from there; 422 with a reason as for `look`, or when the model cannot go back |
 | `POST /api/diagrams/{name}/run/apply` | | `{rev}`: puts the saved ladder programs into the live run and keeps its state, see [Online edit](ladder.md#online-edit); 404 if not running; 422 while hardware is armed, when more than programs and block positions changed, or when the diagram does not load (with `issues`) |
 | `POST /api/diagrams/{name}/run/disarm` | | `{}`: writes every hardware output its `safe` value and stops writing, the run goes on; 404 if not running |
 | `POST /api/diagrams/{name}/analyze/power` | `{n1?, budget_s?}` | the power report of the live run, plus `n1` when asked, see [Analyze: Power](#analyze-power) |
@@ -85,6 +90,9 @@ DELETE need `Content-Type: application/json`.
 | `POST /api/diagrams/{name}/analyze/scenarios` | `{edits, tags?, seconds?}` | base, scenario and change of the live power case, or two offline traces, see [Analyze: Scenarios](#analyze-scenarios) |
 | `GET /api/diagrams/{name}/analyze/scenarios` | | `{scenarios: [{edits}]}`, the saved list, empty when there is no file, see [Analyze: Scenarios](#analyze-scenarios); 422 if the file does not parse or has a bad edit |
 | `PUT /api/diagrams/{name}/analyze/scenarios` | `{scenarios: [{edits}]}` | the list as saved; 400 if a scenario has no edit or an edit is not valid, an empty list removes the file |
+| `GET /api/diagrams/{name}/safety` | | `{tags, blocks, rtus}`: the names that a rule can use, and the RTUs that a test writes through, see [Analyze: Safety](#analyze-safety) |
+| `POST /api/diagrams/{name}/safety/prove` | `{rules, seconds}` | for each rule, the moments at which one write breaks it, see [Analyze: Safety](#analyze-safety) |
+| `POST /api/diagrams/{name}/safety/margin` | `{event, limit, action, hmi_poll?, horizon?}` | how long there is to act before a limit breaks, see [Analyze: Safety](#analyze-safety) |
 | `POST /api/diagrams/{name}/hardware/check` | | `{devices: [{block, endpoint, ok, note?, error?, outputs: [{port, safe}], watchdog, inputs: [{port, value}]}]}`: connects to each hardware block's device and polls it once; writes nothing. A `sel_ams` only has its port opened, and `note` says so |
 | `GET /api/diagrams/{name}/run` | | the latest run event; 404 if not running |
 | `DELETE /api/diagrams/{name}/run` | | `{}`; 404 if not running |
@@ -166,23 +174,55 @@ The `text` and `dt` fields are set only for a run-only model. The same stream ca
 
 ### Live run
 
-A live run compiles the diagram as it is when started and steps it on its own thread at its `dt` of wall clock (1.0x,
-no pause), until it is stopped, its diagram is deleted, or the server exits. Closing the browser does not stop it.
+A live run compiles the diagram as it is when started and steps it on its own thread at its `dt` of wall clock, or faster or
+slower (see [Speed and the past](#speed-and-the-past)), until it is stopped, its diagram is deleted, or the server exits. Closing the browser does not stop it.
 There is one run per diagram and at most four at a time. Editing the diagram during a run does not change the run, until you apply ladder program changes with
 [Apply to run](ladder.md#online-edit).
 
-While a run goes, `/api/events` also sends `run` events, every `publish_ms` (default 100, clamped to 50..=1000, and
-rounded to a whole number of steps). The data is a `RunEvent`: `name`, `rev` (the revision the run steps: its start, or the last apply), `t`
+While a run goes, `/api/events` also sends `run` events, every `publish_ms` of wall time (default 100, clamped to 50..=1000, and
+rounded to a whole number of steps), and at once after a change of its clock or a write to a paused run. The data is a `RunEvent`: `name`, `rev` (the revision the run steps: its start, or the last apply), `t`
 (simulated seconds), `step_ms` (the longest step since the last event), `overruns` (steps so far that finished after
 their deadline plus `dt`), `values` (every listed tag, binary as 0 or 1), `ports` (every block output port keyed
 `block.port`; an `input` block's port holds its tag's value), `hardware` (`off`, `armed` or `disarmed`, see "Hardware mode"), `ladder` (what each `plc` block shows live, see
-[Ladder logic](ladder.md#editor-and-live-view); the key is absent when no block is a `plc`), and `stopped`. The final event of a run has `stopped` set
+[Ladder logic](ladder.md#editor-and-live-view); the key is absent when no block is a `plc`), `ripple` (see below), `clock` (see [Speed and the past](#speed-and-the-past)) and `stopped`. The final event of a run has `stopped` set
 to `stopped`, `deleted` or `error: ...` (a panic, or a value that is not finite). `resync` is sent to a reader that
 fell behind, as for diagram events.
 
+For 8 seconds of wall time after a write that changed a value, the event also holds `ripple`: `{tags, cause, effect}`.
+`tags` are the tags the write changed. `cause` are their blocks: the block a tag names, the block behind a power device
+(`branch-1_7-8.active`), or an `input` block and the device it drives. `effect` are the blocks downstream whose own
+outputs moved since the write. Downstream means along signal wires, both ways along electrical wires and pipes, between a
+block and the block a parameter names (a breaker and its line), and between the system frequency and each generator. Moved
+means by more than 1% for a voltage or a frequency and more than 5% for anything else; angles, synchronism checks and
+ages do not count, because they move all the time. A load also counts when its bus goes dark or comes back. A block that
+moved stays in `effect` until the 8 seconds are over, and a new write starts over. It compares values from before and
+after the write, so on a plant that moves by itself a block can be listed that would have moved anyway.
+
 Writes are checked one by one, by the tag's kind, writability and limits (`tags` lists them, and `start` returns the
-same list). An accepted write is applied before the next step. A refused one comes back in `refused` with its reason;
+same list). An accepted write is applied before the next step, or at once when the run is paused. A refused one comes back in `refused` with its reason;
 the others still apply and the run goes on.
+
+#### Speed and the past
+
+Each step is `dt` long at any speed, so a run gives the same numbers at 0.1x and at 50x. Only the wall time between two steps
+changes. A change of speed starts from the current step: steps that were late before it are not made up for. `overruns` counts the
+steps that ended after the next one was due at the speed asked for.
+
+The `clock` of a `RunEvent` holds `speed` (as asked for), `reached` (measured over about the last second; less than `speed` when
+the computer cannot keep up), `paused`, `from` (the oldest moment that is kept, `null` when none is), `no_back` (why the model cannot go back,
+else `null`) and `locked` (why the run has to stay at real time, else `null`).
+
+A run keeps one checkpoint per simulated second for the last 600 seconds, in at most about 64 MB. A model too big for that keeps
+fewer seconds. `look` reads a checkpoint and changes nothing but the pause. `back` puts the model back to it: values, integrators,
+timers, the power solver and transport lines are as they were, waiting writes are dropped, and what came after is forgotten. The
+same writes from there give the same numbers again. A model with a distribution feeder, a HELICS section or hardware blocks can be looked
+at but not put back. Applying a ladder program starts the past anew.
+
+A run that was started with hardware stays at real time, armed or disarmed: `clock`, `look` and `back` answer 422 and it keeps no past.
+
+`time_scale` in the head of a diagram says how many seconds the model's own clock moves per second of the run, for a model that is
+built to run faster than the real plant (`net1`: 360, one hour in 10 s). It is above 0, and the solver does not read it. Studio shows it next
+to the speed.
 
 Disk is polled once a second. A file changed by hand, or by another studio process, is reloaded and broadcast. A file
 that no longer parses keeps the last good diagram in memory and sends an `error` event; it is never overwritten.
@@ -211,13 +251,14 @@ It has one screen, in two states:
 - **Editor.** A palette of every block type (grouped, searchable, drag or click to add), the canvas (zoom and fit buttons, and a
   map from 20 blocks up; a diagram too big to read whole opens on its middle, and the fit button shows all of it), and an inspector for
   the selected block (parameters, ports, and Explain for its tags). Double-click a block (or focus it and press Enter) to select it and
-  land on its parameters: the inspector scrolls the Parameters table into view and focuses the first field, closing Tutor or Lessons if
-  they covered the inspector. A block with 9 or more parameters (a sensor has 11) gets a **Filter parameters** box (words must all
-  appear, any case, plain text; it also searches the read-only fault tag line); an empty filter shows every row. A field that takes
+  land on its parameters: the inspector scrolls the Settings into view and focuses the first field, closing Tutor or Lessons if
+  they covered the inspector. A block with 9 or more parameters (a sensor has 11) gets a **Find a setting** box (words must all
+  appear, any case, plain text; it searches the name, the label, the group and the help of each, and the read-only fault tag line); an empty filter shows every row. Parameters stand in groups that fold. In a long list a group with nothing set and nothing needed starts folded. A field that takes
   only a number refuses other text: nothing is saved, the field goes back to the stored value and a message says why. A field that
   also takes an expression saves the text, and validation checks it. The canvas does not
   zoom on a double-click. During a live run the inspector is the live panel, so a double-click only selects and says "Stop the run to
-  edit parameters." Right-click a block (or focus it and press the ContextMenu key or Shift+F10) for a menu: Edit parameters (the same as a
+  edit parameters." A `feeder` block opens its inside on a double-click or Enter instead, also in a run (see [Look inside a feeder](#look-inside-a-feeder)).
+  Right-click a block (or focus it and press the ContextMenu key or Shift+F10) for a menu: Look inside (a `feeder` only), Edit parameters (the same as a
   double-click), Edit ladder (a `plc` only),
   Duplicate (same type and parameters, a fresh id that raises a trailing number, 160 px down and right, no wires; a
   duplicated `plc` gets its own copy of the ladder program), Rename (a box for the new id: Enter applies, Escape
@@ -239,7 +280,7 @@ It has one screen, in two states:
   diagram changed since it was arranged" if anything was edited meanwhile. A `bus` is drawn as a bar, and Show
   subsystems draws one labelled box per block group from the current positions (a view; nothing is stored). Validate shows the issues
   as a pill and a red outline on the block. Simulate opens a drawer: seconds, timed writes and tags in, plots out, with
-  any refused writes listed. The Tags picker (here and in the live panel) has a filter box: type words (all must appear, any case, plain text) to narrow the list, **Select shown** plots the matches (at most 24 tags plotted in total, counting those already picked), **Clear** unchecks all, **Picked only** lists the checked ones (the list draws the first 200 matches), and Escape clears the filter then closes the picker. The Normalize select (also in both drawers) shows the analog plot as None, Percent of rating (the absolute value over the `mva_max` tag of the same block, else its `mw_max`, and a tag with neither is left out and named under the plot), Change from start of plot, Scale 0 to 1 (each line on its own range) or Absolute value. The axis title names the unit. Bundle builds the executable for an architecture and downloads it; Import reads a Python or
+  any refused writes listed. The Tags picker (here and in the live panel) has a filter box: type words (all must appear, any case) to narrow the list, and use `*` for any text and `?` for one character to match a whole tag (`*.active`, `bus-?.voltage`). **Select shown** plots the matches. One plot holds 24 number tags and 200 on/off tags, counting those already picked; with more than that shown the button is off, and a note says how many there are and offers a filter that fits. The group select starts with the on/off tags that flipped in the plot and all on/off tags. **Clear** unchecks all, **Picked only** lists the checked ones (the list draws the first 200 matches), and Escape clears the filter then closes the picker. The picked tags of the live plot are kept for the browser tab, over a reload. On/off tags are drawn as lanes, one under the other: a band while on, a thin line while off, the state now in words, and the ones that flipped first. The Normalize select (also in both drawers) shows the analog plot as None, Percent of rating (the absolute value over the `mva_max` tag of the same block, else its `mw_max`, and a tag with neither is left out and named under the plot), Change from start of plot, Scale 0 to 1 (each line on its own range) or Absolute value. The axis title names the unit. Bundle builds the executable for an architecture and downloads it; Import reads a Python or
   MATLAB case. A selected `plc` block has an Edit ladder button: a wide dialog that draws the block's program as a
   textbook ladder in SVG. Both power rails, rungs numbered `Rung 001...`, contacts as `-| |-` (a slash for normally
   closed), coils as `-( )-` with `S` or `R` inside, right-aligned to the right rail, parallel branches stacked and joined
@@ -264,7 +305,7 @@ It has one screen, in two states:
 - **Live run.** Run live starts a run (see "Live run"). The inspector becomes a list of switches and number inputs, one
   per writable tag, plus an event log of writes and refusals. A switch is blue when on and gray when off, with its state in
   words (`closed` or `open` for a `.closed` tag); red is for faults and errors. Blocks show their output values, and rolling plots fill
-  the drawer. After Stop the plots stay as **Last run** until you close them, open Simulate, start a run or open another diagram. Reloading the page, or opening it from another browser, finds the run still going, with Stop.
+  the drawer. After Stop the plots stay as **Last run** until you close them, open Simulate, start a run or open another diagram. Reloading the page, or opening it from another browser, finds the run still going, with Stop. A reload opens the diagram that the tab had open (`ferrofire-open` in `sessionStorage`), unless the link names one.
 
   **Copy** (or Cmd or Ctrl+C) keeps the picked blocks, where they sit, the wires between them, their `disabled` flag and
   the ladder program of a `plc`. **Paste** (Cmd or Ctrl+V, or right-click the empty canvas) adds them with fresh ids at
@@ -384,6 +425,32 @@ The `feeder` block (power group) runs an unbalanced distribution feeder from a f
 - A diagram has one `feeder` block. It cannot share a diagram with a `bus`, `line`, `transformer`, `breaker`, `generator`, `load` or `inverter` block. Other blocks can be there.
 - A bundle carries the feeder file with the diagram.
 - A run in Studio is refused above 50,000 tags, as for a run-only model. The file is read each time the diagram is checked.
+
+### Look inside a feeder
+
+**Open** on the block, a double-click, Enter, **Look inside** in its menu or in the inspector, and **Look inside the feeder** on a
+run-only model show the parts of the file in place of the canvas. [The guide](studio-guide.md#look-inside-a-feeder) has the steps.
+
+`GET /api/diagrams/{name}/feeder` gives the parts. It reads only the feeder file, so it needs no run and no model build:
+
+| Field | Meaning |
+|---|---|
+| `name`, `vmin`, `vmax` | the name in the file, and the voltage limits of the diagram |
+| `source` | the index of the bus that the supply feeds, or `null` |
+| `buses` | `[{name, kv, phases}]`. `kv` is line to neutral. The voltage tags are `bus_<name>.voltage_mag_p1` and on, one per entry of `phases` |
+| `links` | `[{kind, device, from, to, phases, on, winding}]`, one per pair of buses that an element joins. `kind` is `line`, `switch`, `transformer`, `regulator`, `reactor` or `capacitor`. `device` is the first part of its tags, `from` and `to` are indices of buses, `on` is the state in the file, and `winding` is the one with the tap of a regulator |
+| `hung` | `[{kind, device, bus, kw, kvar, on}]`: a `load`, `capacitor` or `reactor` on one bus, with the power in the file |
+
+It answers 404 for a model with no feeder, and 422 with the reason when the file cannot be read. For a template whose data is
+not here yet, the reason names the command that gets it.
+
+- The page draws a tree from the supply. A switch that the file has open does not decide where a bus goes, and is drawn as a tie. The file has no
+  coordinates, so the picture is not a map.
+- The colour of a bus is its phase that is furthest from the middle of `vmin` and `vmax`. A phase at 0 counts only when all of them are at 0:
+  then the bus is `dark`.
+- Above 300 buses the page draws the 300 nearest to the bus that you look for. It opens the IEEE 8500 feeder (4,876 buses) this way. That
+  feeder has too many tags for a run in Studio, so it has no live values.
+- Nothing inside can be edited. A switch, load or tap changes with a write to its tag, from Live controls or from outside.
 
 ## IBR blocks
 
@@ -1052,13 +1119,20 @@ uniform numbers minus 6) of a standard normal number, **bounded at 6 sigma** and
 platforms; the stream is chosen by `seed`. The sample index `k` counts the file's `dt` ticks (as `zoh` does), so a run
 at a different `--dt` still samples at the file's ticks. `amplitude` with `noise: none` is refused, not ignored.
 
-**Faults.** A sensor's tag `sensor1.fault` is an analog input with modes `ok stuck fail_high fail_low drift`; its value
-on the wire is the **index** of the mode (`ok` 0 to `drift` 4) and the tag's range `0..4` is enforced by the usual write
-check, so a write of 5 is refused. A fractional write acts as the nearest mode (2.4 is `fail_high`) and reads back as
+**Faults.** A sensor's tag `sensor1.fault` is an analog input with modes `ok stuck fail_high fail_low drift no_reading`; its value
+on the wire is the **index** of the mode (`ok` 0 to `no_reading` 5) and the tag's range `0..5` is enforced by the usual write
+check, so a write of 6 is refused. A fractional write acts as the nearest mode (2.4 is `fail_high`) and reads back as
 written. `stuck` holds the last reading (a sensor set to `stuck` before its first step has none yet, so it holds `init`, or `min` without one), `fail_high` gives `max`, `fail_low` gives `min`, `drift` moves the reading away
 at `drift_rate` up to the span and snaps back to 0 when the mode returns to `ok`. `GET /api/diagrams/{name}/tags` lists
 the tag writable, with `min`, `max` and `modes`; the tag exists in every compile mode (`tags`, `check`, `bundle`,
 `simulate` and a run). An `input` block with the same tag is refused with both names.
+
+`no_reading` is a sensor that is switched off or taken out for repair. A published value has to be a number, so the
+reading is `min` (as a dead 4-20 mA loop reads), `ok` is 0, and the fault tag tells it apart from a real `min`: read
+`sensor1.fault` with the reading. Studio's plots leave a gap with the words "no reading" in it. A drift ends with it, so
+`drift`, `no_reading`, `ok` is a repair as in a plant: a reading that moves away, no reading, a good reading. A control loop
+does not know: it sees `min` and acts on it. In `docs/examples/industrial-line.yaml` the belt then runs at full speed.
+Plants put the loop in manual before the sensor comes out; to model that, switch the controller's input or output on `ok`.
 
 In Studio the tag has a mode name, not a number. The inspector of a device block lists its fault tag and the modes in
 order ("Fault tag sensor1.fault: 0 ok, 1 stuck, ..."); the live controls show it as a select of mode names that writes
@@ -1276,8 +1350,9 @@ a topology. Choose one and Studio shows it and connects. With two or more ranges
 button, so you can go from one range to another. That ends an arm, and the feed starts empty. Before you choose, the other
 range routes answer 404.
 
-A link can name what to show: `/?range` opens the Range view, and `/?diagram=NAME` opens a diagram. A link never opens or
-connects a range: a person does that with the list or the Connect button.
+A link can name what to show: `/?range` opens the Range view, and `/?diagram=NAME` opens a diagram. With `/#range` and
+`/#diagram=NAME`, a page that is open already changes to it and does not load again, so its plots and answers stay. A link
+never opens or connects a range: a person does that with the list or the Connect button.
 
 `--range-connect` connects at start, as the Connect button does. Studio still polls only while a browser page listens to
 `/api/events`. A host that does not answer does not delay the start. With `--mcp-stdio` there is no page, so Studio polls
@@ -1358,7 +1433,8 @@ enough. Studio itself runs no minimega command.
   read one part of it.
 - A host node has its role, its address and its health: `ok`, `slow`, `down`, `unreachable` or `not_polled`. A field device with no control endpoint is `not_polled`: Studio never asks it. The provider is never `not_polled`. A plain host such as an HMI is not drawn at all (see the hidden count). The health is in words, not
   only in colour. Before Connect the node says `not connected`.
-- The Node tab lists the interfaces, the endpoints and the points of the host.
+- The Node tab lists the tags of the host, its interfaces and its endpoints. The tags that take a value come first, each with
+  what it can take, the value now, a new value and `Send` (see "Send a value"). The other tags are under "Read only tags".
 - An `fd-server` host has points before any `config.xml` exists. Studio derives them from the scenario: the `infrastructure`, and
   the device list under each protocol key. It uses the same device type table and the same address counters as the SCEPTRE
   app. `modbus` and `modbus-serial` share the Modbus counters. The result is in `points` of the node (`name`, `output`, `protocol`, `regtype`, `addr`). A device that Studio cannot
@@ -1370,10 +1446,13 @@ enough. Studio itself runs no minimega command.
 - The Test tab runs a ladder of read-only steps on one host: connect, query, read every tag, ask the device for its status.
   Then it polls each DNP3 and BACnet port as a master, and IEC 104 ports when you tick the box (see "The master poll").
   It writes nothing.
-- The Arm tab arms the same-value test (below) and the config push (see "Push a config"), and shows the audit lines.
-- The write feed lists each write that a field device received, newest first, with the person (`BY=`), the way it came in
-  (`tui`, `control`, `modbus`, `dnp3`, `opcua`), the tag, the value and the state. A column says where the write came from (see "Where a
+- The Arm tab arms Studio, tests the path to the provider without changing anything, and shows the audit lines. Armed, Studio
+  can send a value (Node tab), test the path and push a config (Sync tab, see "Push a config").
+- The write feed lists each write that a field device received and each write that Studio sent, newest first, with the person (`BY=`), the way it came in
+  (`tui`, `control`, `modbus`, `dnp3`, `opcua`, or `provider` for a write from Studio), the tag as the provider calls it, the value and the state. A Modbus or DNP3
+  write has the address of its sender. A column says where the write came from (see "Where a
   write came from"). It also lists the tags that moved after the write.
+  With no write yet, the feed says what makes one, and has a button for the next step: `Connect` or `Send a value`.
   `repeat 3` marks a command that came three times for a value the tag already held. Such a run is one row, with the time of the last one.
 - The impact plot shows the last 120 s of the written tag and the 3 tags that moved most, with a dashed marker at each
   write of those tags. A switch in the plot picks the source. "Since page open" draws the changes the page has seen and
@@ -1382,6 +1461,58 @@ enough. Studio itself runs no minimega command.
   The default is "Since page open". The plot uses the clock of the server, so a browser with a wrong clock still lines up
   the markers. It moves on by itself while nothing changes. The 3 tags are the ones with the biggest change against their
   span. Studio clears the server history when it connects again.
+
+### Send a value
+
+Select a host, then use "Tags you can write" in the Node tab:
+
+1. Choose or type the new value and press `Send`. The line of the tag says what it can take.
+2. If Studio is not armed for this host, the arm dialog opens there. It names the value. Press the red `Arm ... and send`
+   button: Studio arms and sends the value at once.
+3. Read the result under the tags, for example `Sent start = 1: was 0, reads 1 now.`
+
+The value goes straight to the provider, to the endpoint that the field device writes to. It does not go through the field
+device, its protocol or the HMI. So it tests the process and not the way of an operator. To test that way, write on the HMI or
+with `ferrofire opc write`.
+
+- A field device lists the tags of its `<output>`. The provider lists the tags that all its devices write. A gateway sends
+  nothing: it lists each tag that an operator can write, and the RTU that the write ends in, with a button that opens it.
+- The limits come from the model that `model:` names in the scenario (see "Reading a write"). With no model they come from the
+  `min-value` and `max-value` of the register or the point in `config.xml`. When more than one field device writes the tag, a
+  value has to be inside the limits of all of them. When the files give no limit, the line says so and
+  Studio takes any number. The server checks the limits too, and refuses a value outside them.
+- Studio reads the tag after the write, for about two seconds, until it shows the new value. On a device with control logic it
+  looks longer: the logic can put its own value back. Then the answer says so, for example
+  `it read 1, then went back to 0: the logic of rtu-1 sets this tag`. A write from the HMI goes back the same way.
+- Each send is in the audit file twice: the attempt with the old and the new value, and the result.
+
+### Decoys
+
+A decoy is a field device that nobody has a reason to talk to. Mark it in the topology file, or with `decoy: true` in the
+scenario metadata of the host:
+
+```yaml
+nodes:
+  - labels: {decoy: "true"}
+    general: {hostname: rtu-3}
+```
+
+The node then has the word `decoy`. When a host contacts it, the node gets an alert with the address of that host, and the
+same alert stands above the write feed: when, from where, by which protocol, how often, and what it wrote. The Node tab of the decoy has
+the full list. The alert stays until the decoy starts again.
+
+Studio reads this on the control port of the decoy (`contacts` in `STATUS`), so start the decoy with `--control`. An older
+ferrofire on the decoy does not report contacts, and the health text of the host says that.
+
+These are no alert: a host that the range links to the decoy (its provider, and a gateway that polls it), Studio itself, and a
+write that Studio sent. If a port forward or a NAT stands between Studio and the decoy, the test of Studio shows as an unknown address.
+
+Studio does not see everything:
+
+- It sees Modbus, DNP3 and IEC 104 connections. It does not see a ping, an ARP scan, or a try on a port that the decoy does not
+  serve. A packet capture on the decoy finds those.
+- On an OPC UA, IEC 61850, ICCP, SCPI or BACnet server it sees a write, but not a connection that only reads.
+- The device keeps the last 64 addresses.
 
 ### Running config
 
@@ -1521,6 +1652,7 @@ without a control port has no rows in the feed. If the gateway has no control po
 
 | Feed | `source` | Meaning |
 |---|---|---|
+| sent by Studio | `studio` | A person sent it with the Node tab, or tested the path. It went straight to the provider, so no ledger has it. |
 | from the HMI | `hmi` | The gateway has the matching OPC UA write. |
 | no source (red) | `no_source` | Studio has the ledger of the gateway, and there is no such write in it. |
 | changed on the way (orange) | `changed` | The gateway wrote this point at this place in the order, but the RTU got another value. |
@@ -1564,23 +1696,25 @@ Know these limits:
 - A direct write of the value that the HMI writes at the same moment cannot be told from it. One of the two rows is red, but it can be the wrong one.
   The same goes for a value that waits in the gateway, and for the time in which Studio could not read the gateway.
 - The logic of an RTU writes no ledger row, so it is not in the feed.
+- A write that another tool sends straight to the provider, for example `ferrofire probe write`, is in no ledger and not in the feed.
 - The control port has no password and the name in `BY=` is not checked. So "control port" tells the way in, not who it was.
 
 ### Safety rules
 
 1. Studio opens no socket before you press Connect (or start with `--range-connect`). It polls only while a browser page listens to `/api/events`. A test that you or an agent asks for also opens sockets.
 2. Studio opens sockets only to addresses of the range and only to ports that the host serves. At most 16 requests run at once, for the poll and for every route together. Each request times out after 1 second. A master poll is longer: it waits 1 second for each reply and stops after about 5 seconds (a DNP3 poll that the device closed runs once more). It holds one of the 16 places for that time.
-3. No range route writes to a device or a provider, except the same-value test, the config push and its undo. Each of
-   these needs an arm record. Arming lasts at most 15 minutes. It ends at Disarm, at expiry, and when Studio stops. A
+3. No range route writes to a device or a provider, except the send of a value, the same-value test, the config push and its
+   undo. Each of these needs an arm record. Arming lasts at most 15 minutes. It ends at Disarm, at expiry, and when Studio stops. A
    write outside the arm scope gets 403.
-4. The same-value test reads a tag and writes the same value back. The process should not change. It still goes to the real
-   provider, so arm only on a range where that is safe. Studio has no route that sets a new process value. A config push is different: it changes what the device does (see
+4. A send changes the process: arm only on a range where that is safe. Studio sends only to a tag that a field device of the
+   range writes, and only a value inside the limits that the files give (see "Send a value"). A config push changes what the device does (see
    "Push a config").
-   The test proves an ACK: the provider took the write into its queue. It does not prove that the provider applied it,
+   The same-value test ("Test the path") reads a tag and writes the same value back, so the process should not change. It still
+   goes to the real provider. The test proves an ACK: the provider took the write into its queue. It does not prove that the provider applied it,
    because the provider applies its queue at the next tick, after the second read. The answer says `"proves": "ack"`.
-   Studio refuses the test (409) when a device ledger showed a write to the tag in the last 10 seconds, and when another
-   test of the same tag runs. The provider `QUERY` gives names only, so Studio cannot check limits or writability before
-   it sends. The provider refuses a bad write, and Studio shows that refusal.
+   Studio refuses the test (409) when it saw a write to the tag in the last 10 seconds, because the test could put the old value
+   back. It refuses a send and a test (409) while another write of the same tag runs. The provider can still refuse a write,
+   and Studio shows that refusal.
 5. No MCP tool arms or writes. The MCP range tools are read-only.
 6. Arming needs the host list and a read-only check that passes. The dialog runs the check by itself, and the red button names the range and the time. The arm route also needs the range name (`ack`). For a host with a push path, a
    failed `reach` or `control` step shows as a warning and does not stop the arm: a bad config takes a device down, and
@@ -1596,7 +1730,7 @@ All routes use the same guard as the other routes (token, Origin check, JSON con
 
 | Route | Purpose |
 |---|---|
-| `GET /api/range` | the graph of the providers and field devices, the issues and the last health. `hidden` counts the other hosts of the topology, which are not listed. 404 without a range |
+| `GET /api/range` | the graph of the providers and field devices, the issues and the last health. `hidden` counts the other hosts of the topology, which are not listed. `writable` has the tags of each host that take a value, with `yes_no`, `min`, `max` and `from` (`model`, `device` or empty). `routes` has the write tags of each gateway and where they end. 404 without a range |
 | `POST /api/range` | load `{scenario, topology, configs?: {host: xml}, reach?}` as text. 422 with the issues when there are no hosts |
 | `GET /api/range/found` | `{ranges: [{dir, name, hosts, open}], in}`: the ranges Studio can open. `in` is the folder it looked in |
 | `POST /api/range/open` | show the range in `{dir}`, one that `found` lists (404 for any other path). It ends the polling and the arm, and drops the old feed |
@@ -1606,16 +1740,18 @@ All routes use the same guard as the other routes (token, Origin check, JSON con
 | `POST /api/range/{host}/test` | the read-only ladder for one host: `{host, ok, steps}`. With `?poll=true` it adds a `poll` step for each DNP3 and BACnet port, and with `&iec104=true` also for each IEC 104 port (see "The master poll"). `reach` does not connect to IEC 104 or BACnet ports. Every step that has its inputs runs. A step has `status` (`pass`, `fail` or `not_run`), `title`, `endpoint`, `ms`, `summary`, `kind` (why it failed), `items` (`{tag, error}` of the failing tags) and `endpoints` (`{endpoint, status, ms, error}`, for `reach`). `ok` and `detail` stay as before. 409 before Connect |
 | `GET /api/range/arm` | `{armed, hosts, expires_ms, now_ms}`: the arm record and the Studio clock (`expires_ms` and `now_ms` are on the same clock, `expires_ms` is `null` when not armed) |
 | `POST /api/range/arm`, `DELETE /api/range/arm` | arm `{minutes: 1..15, ack: "<range name>", hosts: [..], range_id}`, and disarm. `range_id` is the `id` in the answer of `GET /api/range`: it is new each time Studio loads a range, and an old one gives 409 |
-| `POST /api/range/{host}/test/write` | armed only: the same-value test for `{tag}` |
+| `POST /api/range/{host}/write` | armed only: send `{tag, value}` to the provider of the host. Answers `{host, tag, ok, before, sent, after, said, proves}`. `ok` is false when the tag does not read the new value, and `said` says why. 403 not armed for the host, 409 not connected or another write of the tag runs, 422 a tag or a value that is not allowed, 502 the provider refused it or did not answer |
+| `POST /api/range/{host}/test/write` | armed only: the same-value test for `{tag}`. The same answer |
 | `POST /api/range/{host}/push` | armed only: write the config file of the host to its push path. Body `{sha256}` of the file you saw. Answers `{host, sha256}` (see "Push a config") |
 | `POST /api/range/{host}/push/undo` | armed only: put back the file that the last push replaced. Body `{}`. Answers `{host, sha256}` |
 | `GET /api/range/events?since=N` | the logged events after `N`, the last values and the last event number. Use it after a page reload |
 | `GET /api/range/audit` | the audit lines |
 
-The `range` event of `GET /api/events` has a running number `n`. Its `kind` is `status`, `values`, `write`, `moved` or `missed`. A `missed` event
+The `range` event of `GET /api/events` has a running number `n`. Its `kind` is `status`, `values`, `write`, `moved`, `missed` or `contact`. A `contact` event is a host that
+contacted a decoy: `host`, `from`, `via`, `first_ms`, `t_ms` and `count`. It comes again when the count changes. A `missed` event
 has the `count` of writes that left the ledger of `host` before Studio read them. A
-`write` event has a `source` (see "Where a write came from"). It comes again with the same `seq` when its state or its source changes. Studio
-logs the `status`, `write`, `moved` and `missed` events (the last 500). A `status` event comes when the state of a host changes, or when its detail goes to or from `ok`. A new error text alone (`timed out` after `No route to host`) sends nothing. So the reason on screen is the first error text, and it can be out of date until the host answers `ok` again. It does not log `values`, because they come four times a second.
+`write` event has a `source` (see "Where a write came from"), and `point`, the name of the tag at the provider, when the device has another name for it. It comes again with the same `seq` when its state or its source changes. Studio
+logs the `status`, `write`, `moved`, `missed` and `contact` events (the last 500, and one `contact` for each address and protocol). A `status` event comes when the state of a host changes, or when its detail goes to or from `ok`. A new error text alone (`timed out` after `No route to host`) sends nothing. So the reason on screen is the first error text, and it can be out of date until the host answers `ok` again. It does not log `values`, because they come four times a second.
 
 MCP has four range tools, `range_get`, `range_events`, `range_sync` and `range_test`. All read only.
 `range_events {since?}` returns the same answer as `GET /api/range/events`. For the next call, pass `last` as `since`.
@@ -1685,16 +1821,22 @@ Q-limit violation is new when the generator sits on the other limit than in the 
 island without the reference bus runs on a local reference, and this ignores the generator PMAX. The `totals` hold
 `shunt_mw` and `shunt_mvar`, the bus shunts at their solved voltage, so generation minus load, loss and shunt is zero.
 
-In the page, press Analyze while a run is going. The panel closes when the run stops. It has the sub-tabs Buses,
-Branches, Violations, N-1, Stability and OPF (a feeder: Nodes, Elements, Violations). Each violation has a plot button that
-opens its tags. In Violations, press Suggest fixes to list actions for the live case. In N-1, press Run N-1 to start the
+The report also has `blocks`: for each device, the block that makes it, so a page can show a result on the diagram.
+
+In the page, press Analyze. Power and Scenarios work on a live run, and the panel closes when that run stops. With no run
+the panel opens on [Safety](#analyze-safety). Power has the sub-tabs Buses, Branches, Violations, N-1, Stability and OPF (a
+feeder: Nodes, Elements, Violations). Each view has the same order: one sentence with the answer, then a picture, then the
+tables, folded under "All the numbers". The diagram shows the result too: the blocks have the colour of their value, a key at
+the top left tells the scale, and a red ring with a word marks a part that is at or over a limit. Press a row of a picture
+to select its block on the diagram. The line above a view has the time of the report. When the run is more than 10 s
+further, it asks you to press Analyze again. Each violation has a plot button that opens its tags. In Violations, press Suggest fixes to list actions for the live case. In N-1, press Run N-1 to start the
 outages, Fast DC screen for an estimate of them, or Short circuit. A row with violations has a Suggest fixes button, and its
-list is titled "Fixes with <element> out". In Branches, press Sensitivity on a row. Press Analyze again to take a new copy
+list is titled "Fixes with <element> out". In Branches, press "What moves it?" on a row. Press Analyze again to take a new copy
 of the case.
 
 The run thread gives the server a copy of the case between two steps. The analysis then runs on other threads, and one
 core stays free for the run. For one request, N-1 does not make the run miss its steps. The server runs one N-1 at a
-time. A second request with `n1` true gets 409 until the first ends. A fix search, a PV or QV curve and an OPF use the same slot. Closing the page does not stop an N-1, so it holds
+time. A second request with `n1` true gets 409 until the first ends. A fix search, a PV or QV curve, an OPF and a safety test use the same slot. Closing the page does not stop an N-1, so it holds
 the slot until it ends or its budget runs out. The base report is never refused. Up to 4 runs can go at once. On a host
 with one core, N-1 uses one thread. In these cases a run can miss steps. A panic in the analysis is a 500. It does not
 stop the server or the run.
@@ -1715,7 +1857,7 @@ Errors:
 
 - 404: the diagram has no live run.
 - 422: the diagram has no power model, or it is a feeder and `n1` is true.
-- 409: `n1` is true and an N-1, a fix search, a PV or QV curve or an OPF is running. The text says to try again when it ends.
+- 409: `n1` is true and an N-1, a fix search, a PV or QV curve, an OPF or a safety test is running. The text says to try again when it ends.
 - 400: the body is not valid JSON.
 
 ## Analyze: Scenarios
@@ -1775,8 +1917,9 @@ Errors:
   load.
 
 The Analyze panel has a Scenarios tab for this route. The form builds a list of edits: Outage, Generator out, Load
-growth or Tag write. For a tag with modes, Tag write offers the mode names. "Run scenario" sends the list. On the power path, the tab shows the load and loss of the base and
-the scenario, then the bus and branch changes with the largest change first, then the new and cleared violations. On the
+growth or Tag write. For a tag with modes, Tag write offers the mode names. "Run scenario" sends the list. On the power path, the tab says first what the
+scenario breaks or clears. Then two pictures show each bus and branch before and after, with the largest change first. The
+tables have the load and loss of the base and the scenario, the changes, and the new and cleared violations. On the
 cyber path, it shows one plot for each traced tag with a base line and a scenario line. The list is saved with the `PUT`
 route above, so it stays after a page reload. Each row of the N-1 table has a "run as scenario" button for its outage.
 
@@ -1838,7 +1981,7 @@ Errors:
 - 400: an edit is a `load_scale`, or the body is not valid JSON.
 - 422: the diagram has no power model, or it is a feeder, or an edit names a tag outside the power model, or a
   read-only power tag.
-- 409: an N-1, a fix search, a PV or QV curve or an OPF is running.
+- 409: an N-1, a fix search, a PV or QV curve, an OPF or a safety test is running.
 
 ## Analyze: DC screen and branch sensitivity
 
@@ -1966,7 +2109,7 @@ Errors:
 
 - 404: the diagram has no live run.
 - 400: the body of `qv` has no `bus`.
-- 409: an N-1, a fix search, another curve or an OPF is running.
+- 409: an N-1, a fix search, another curve, an OPF or a safety test is running.
 - 422: the diagram has no power model, or it is a feeder, or the base case does not converge, or no reference bus has
   a generator in service. For `pv`, also when nothing grows, the island has no load, or the
   curve cannot locate the nose. For `qv`, also when the bus is
@@ -2010,6 +2153,13 @@ The reply has these fields:
   above 0.0001, as in MATPOWER `printpf`. `mu` is in $/MWh, or $/h per degree for an angle limit. For AC, a Q limit is in
   $/MVArh, a flow limit in $/MVAh and a voltage limit in $/h per p.u.
 - `unreached`: buses outside the island.
+- `now`: what the generators of the run do now, `{cost, gens: [{name, pg_mw}]}`, with the same cost curves. The view compares
+  the two. It is `null` when the power flow of now does not solve.
+
+The view starts with the cost, what it saves against now, which limits are in the way, and why the price is not the same at
+each bus. DC leaves out the losses, so only the AC result gives a saving. Then it has the cost of now, DC and AC side by side,
+a bar for each generator between its limits with a tick at what it does now, the price at each bus and the loading of each
+line. The diagram has the price on each bus, the loading on each line and the output on each generator.
 
 An AC reply has these fields too:
 
@@ -2025,13 +2175,70 @@ also where MATPOWER finds the curve not binding. It has no flow limits on curren
 Errors:
 
 - 404: the diagram has no live run.
-- 409: an N-1, a fix search, a curve or another OPF is running.
+- 409: an N-1, a fix search, a curve, a safety test or another OPF is running.
 - 400: the body is not JSON, or `mode` is not `dc` or `ac`.
 - 422: the diagram has no power model, or it is a feeder (OPF covers balanced cases), or a generator in service has no
   cost, no `pmax` or an infinite `pmin` or `pmax`, or a cost has a degree above 2, or the generators cannot meet the load
   inside their limits, or the case is too large for the dense solver (512 MB), or the solver does not converge. For DC
   also when every generator in service has `pmin` equal to `pmax` (MATPOWER solves that case). For AC also for a PQ
   capability curve, or a dispatchable load that is not at its power factor.
+
+## Analyze: Safety
+
+Safety is the third tab of the Analyze panel. It needs no run: it tests the saved model by itself, off line, so a live run and
+a range do not feel it. It has the two questions of the commands [`prove`](tools.md#prove) and [`margin`](tools.md#margin), and
+it runs the same code.
+
+**Can one write break it?** A rule says what must never happen, for example `lock.height > 5.5 && lowergate.open`. The panel
+starts with rules that fit the model, when it knows some, and you can add your own. A rule uses the names of the model, or
+the name of a block and its port, such as `bus_9.voltage`. Press "Find the weak moments". The test sends one false write at
+each moment of the first 60 s (or the time you give) and looks if the rule breaks.
+
+- The first sentence says which rule is the easiest to attack, and at how many moments one write is enough.
+- Each rule has a strip with a cell for each moment. A tall red cell is a moment at which one write is enough. The strips are
+  under each other on one time axis, so you compare them at a glance.
+- Under the strips, a plot shows what the plant does with no write. It tells why a moment is weak.
+- Press a strip to see its writes, when each one works and the RTU point it goes through. The blocks that they write to get
+  a red ring on the diagram.
+
+**How long is there to act?** You give what goes wrong (`drain.open=0`), what must stay true (`tank.level < 3.5`) and what a
+person can do (`pump.run=false`). Press "Find the time left". The first sentence says how many seconds a person has to
+notice, decide and act, or that nobody can save it. A bar shows the time from the event to the last moment and to the broken
+limit, for a person and for the RTU by itself. A plot shows the value with no action and with the action at the last moment,
+with a line at the limit.
+
+The writes go through the RTUs of the model, and the panel says which ones:
+
+1. The `devices` of the diagram that are an RTU.
+2. Without them, the field device config files (`*.xml`) beside the model file. A file that does not fit the model is left out, and the panel
+   says why.
+3. Without both, one RTU that is made up, with a point for every input of the model.
+
+`GET /api/diagrams/{name}/safety` gives `tags`, `blocks` (device name to block) and `rtus` as `{from, names, left}`. `from` is
+`devices`, `files` or `made`.
+
+`POST .../safety/prove` takes `{"rules": ["..."], "seconds": 60}`. The reply has one item in `results` for each rule, in that
+order: the object of `ferrofire prove --json`, or `{never, error}` when the rule does not parse. `quiet` has the tags of the
+rules in the run with no write. A search has at most 60 moments, so a longer time has wider steps. All
+the rules together get 30 s of computing. A rule that did not end in that time has an `error`.
+
+`POST .../safety/margin` takes `{"event", "limit", "action", "hmi_poll", "horizon"}`; the last two are optional. The reply is
+the object of `ferrofire margin --json`, plus `curve`: the first tag of the limit over time, with no action and with the action at
+the last moment.
+
+Limits:
+
+- An OPC script is not judged. Use `ferrofire margin --opc` for that.
+- A name with a hyphen, such as `bus-9.voltage`, cannot be in a rule, because `-` is a minus there. The page replaces the name by the
+  block. A model file with no blocks has no other name for it.
+- What the two commands do not say holds here too: see [Prove](tools.md#prove) and [Margin](tools.md#margin).
+
+Errors:
+
+- 404: no diagram with that name.
+- 400: `seconds`, `hmi_poll` or `horizon` is not more than 0 or is above 86400, or the body is not valid JSON.
+- 409: an N-1, a fix search, a curve, an OPF or another safety test is running.
+- 422: the model does not load, nobody can write a tag of it, or an event, limit or action does not fit it. The text has the reason.
 
 ## Security
 
