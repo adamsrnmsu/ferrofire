@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { pendingPrograms, say, useStore } from "./store";
-import { blockLabel, controls, faultBadge, PAST, readings, sig, switchWord, useTags, writeTags, type Control } from "./live";
+import { insideOf } from "./boxes";
+import { blockLabel, boxBadge, controls, faultBadge, PAST, readings, sig, switchWord, useTags, writeTags, type Control } from "./live";
 import { forcedTags } from "./ladder";
 import { Ladder } from "./LadderDialog";
 import { normalize, NORMALIZE_UNIT, ratingTag, type Normalize } from "./normalize";
@@ -302,6 +303,15 @@ export function useFaultBadge(id: string): string | undefined {
   const has = !!state.run && `${id}.fault` in state.run.values;
   const tags = useTags(has ? state.open?.name ?? "" : "", state.open?.rev ?? 0);
   return has && state.run ? faultBadge(tags, state.run.values, id) : undefined;
+}
+
+/** The worst state inside a subsystem during a run. */
+export function useBoxBadge(id: string): string | undefined {
+  const { state } = useStore();
+  const { run, open } = state;
+  const has = !!run && !!open && insideOf(open.diagram, id).some((b) => `${b}.fault` in run.values);
+  const tags = useTags(has ? open.name : "", open?.rev ?? 0);
+  return run && open ? boxBadge(open.diagram, tags, run, id) : undefined;
 }
 
 /** The values under a block, from the latest run event. */

@@ -8,7 +8,7 @@ const ITEMS: [string, ArrangeReq][] = [
   ["Layered (left to right)", { layout: "layered", direction: "lr" }],
   ["Layered (top to bottom)", { layout: "layered", direction: "tb" }],
   ["Process flow", { layout: "flow" }],
-  ["By subsystem", { layout: "subsystem" }],
+  ["By kind", { layout: "subsystem" }],
   ["Force-directed", { layout: "force" }],
 ];
 
@@ -19,22 +19,22 @@ export const keepInView = (drop: HTMLDivElement | null) => {
   drop.style.left = `${Math.min(0, document.documentElement.clientWidth - drop.getBoundingClientRect().right)}px`;
 };
 
-/** With two or more blocks picked, only those are arranged. */
-const only = (picked: string[], req: ArrangeReq): ArrangeReq => (picked.length > 1 ? { ...req, ids: picked } : req);
+/** With two or more blocks picked, only those are arranged; `scope` is the subsystem on show. */
+const only = (picked: string[], scope: string | undefined, req: ArrangeReq): ArrangeReq => ({ ...req, ...(picked.length > 1 ? { ids: picked } : {}), ...(scope === undefined ? {} : { in: scope }) });
 
 /** The dialog behind `Geographic...`. The app holds it open: the header remounts the menu when it folds or unfolds. */
-export function GeographicDialog({ picked, onClose }: { picked: string[]; onClose(): void }) {
+export function GeographicDialog({ picked, scope, onClose }: { picked: string[]; scope?: string; onClose(): void }) {
   const { arrange } = useStore();
-  return <CoordsDialog onClose={onClose} onArrange={(coords) => void arrange(only(picked, { layout: "geographic", coords }))} />;
+  return <CoordsDialog onClose={onClose} onArrange={(coords) => void arrange(only(picked, scope, { layout: "geographic", coords }))} />;
 }
 
-/** The Arrange menu and the Show subsystems toggle. */
-export function ArrangeMenu({ picked, subsystems, onSubsystems, onGeographic }: { picked: string[]; subsystems: boolean; onSubsystems(on: boolean): void; onGeographic(): void }) {
+/** The Arrange menu and the Show kinds toggle. */
+export function ArrangeMenu({ picked, scope, kinds, onKinds, onGeographic }: { picked: string[]; scope?: string; kinds: boolean; onKinds(on: boolean): void; onGeographic(): void }) {
   const { arrange } = useStore();
   const [menu, setMenu] = useState(false);
   const go = (req: ArrangeReq) => {
     setMenu(false);
-    void arrange(only(picked, req));
+    void arrange(only(picked, scope, req));
   };
   return (
     <>
@@ -74,8 +74,8 @@ export function ArrangeMenu({ picked, subsystems, onSubsystems, onGeographic }: 
           </div>
         )}
       </span>
-      <button className="btn" aria-pressed={subsystems} onClick={() => onSubsystems(!subsystems)}>
-        Show subsystems
+      <button className="btn" aria-pressed={kinds} title="Draw a frame round the blocks of each kind: power, water, controls" onClick={() => onKinds(!kinds)}>
+        Show kinds
       </button>
     </>
   );

@@ -1,6 +1,7 @@
 import { useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { api, ApiError, type Block, type Param, type ParamSpec, type TagInfo } from "./api";
 import { OpenContext } from "./BlockMenu";
+import { boxOf, homeOf, insideOf, nameOf, viewOf } from "./boxes";
 import { groupColor, paramOp } from "./graph";
 import { Ladder } from "./LadderDialog";
 import { matches } from "./PlotChart";
@@ -275,6 +276,36 @@ function BlockInfo({ o, block, request, seen }: { o: Open; block: Block; request
   );
 }
 
+/** A selected subsystem: what it holds, and what each port on its edge is wired to. */
+function BoxInfo({ o, id }: { o: Open; id: string }) {
+  const openInside = useContext(OpenContext);
+  const n = insideOf(o.diagram, id).length;
+  const v = viewOf(o.diagram, o.ports, homeOf(o.diagram, id));
+  const b = v.boxes.find((x) => x.id === id)!;
+  const wired = (end: string) => v.wires.flatMap(({ wire: w }) => (w.from === end ? [`→ ${w.to}`] : w.to === end ? [`← ${w.from}`] : []));
+  const ports = [...b.left, ...b.right, ...b.both];
+  return (
+    <>
+      <h2>{nameOf(b)}</h2>
+      <div className="sub">subsystem · {n} {n === 1 ? "block" : "blocks"}</div>
+      <p className="sub">A box that groups blocks on the canvas. The tags and values of the blocks do not change.</p>
+      <button className="btn" onClick={() => openInside(id)}>Look inside</button>
+      <h3>Ports</h3>
+      {ports.length === 0 && <div className="sub">No wire goes over the edge of this box.</div>}
+      <table>
+        <tbody>
+          {ports.map((p) => (
+            <tr key={p.name}>
+              <td>{p.name} · {p.dir.toLowerCase()}</td>
+              <td className="sub">{wired(p.name).join(", ")}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
 function ModelInfo({ o }: { o: Open }) {
   const d = o.diagram;
   return (
@@ -303,5 +334,5 @@ export function Inspector({ selected, editRequest, editSeen }: { selected?: stri
   const o = state.open;
   if (!o) return <aside className="insp" />;
   const block = o.diagram.blocks.find((b) => b.id === selected);
-  return <aside className="insp">{block ? <BlockInfo key={`${o.name}.${block.id}`} o={o} block={block} request={editRequest} seen={editSeen} /> : <ModelInfo o={o} />}</aside>;
+  return <aside className="insp">{block ? <BlockInfo key={`${o.name}.${block.id}`} o={o} block={block} request={editRequest} seen={editSeen} /> : boxOf(o.diagram, selected) ? <BoxInfo o={o} id={selected!} /> : <ModelInfo o={o} />}</aside>;
 }

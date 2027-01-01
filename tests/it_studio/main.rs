@@ -9,6 +9,7 @@ mod range_fake;
 mod analyze_ptdf;
 mod studio_devices;
 mod studio_suggest;
+mod subsystems;
 mod verification_doc;
 
 #[path = "../doctor.rs"]

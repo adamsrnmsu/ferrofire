@@ -5,9 +5,9 @@
 use super::actions::{self, PortInfo, Source};
 use crate::model::diagram::layout::{self, ArrangeRequest};
 use crate::model::diagram::{
-    block_ports, devices, is_id,
+    block_ports, boxes, devices, is_id,
     ladder::{self, Program},
-    parse, tc6, terminal_clash, to_yaml, Block, Device, Diagram, Dir, Param, Port, Wire,
+    parse, tc6, terminal_clash, to_yaml, Block, Device, Diagram, Dir, Param, Port, Subsystem, Wire,
 };
 use crate::templates::{self, Form, Template};
 use serde::{Deserialize, Serialize};
@@ -30,9 +30,32 @@ pub enum Op {
         #[serde(default)]
         params: BTreeMap<String, Param>,
         at: Option<[f64; 2]>,
+        /// The box to put it in.
+        #[serde(rename = "in", default)]
+        within: Option<String>,
     },
+    /// Remove a block, or a box with all that is in it.
     RemoveBlock {
         id: String,
+    },
+    /// Put blocks and boxes of one canvas in a new box; with no `ids`, make an empty box in `in`.
+    MakeSubsystem {
+        id: String,
+        title: Option<String>,
+        #[serde(default)]
+        ids: Vec<String>,
+        #[serde(rename = "in", default)]
+        within: Option<String>,
+        at: Option<[f64; 2]>,
+    },
+    /// Take a box away; what was in it stays.
+    DissolveSubsystem {
+        id: String,
+    },
+    /// Change the name people read. The id, and so every tag, stays.
+    RenameSubsystem {
+        id: String,
+        title: String,
     },
     /// Leave the block and its wires out of the compiled model; the file keeps them.
     SetDisabled {
@@ -332,7 +355,11 @@ fn free_id(d: &Diagram, id: &str) -> Result<(), WsError> {
     if !is_id(id) {
         return Err(bad(format!("block `{id}`: id must match [a-z][a-z0-9_]*")));
     }
-    if d.blocks.iter().any(|x| x.id == id) {
+    let taken = d.blocks.iter().map(|b| &b.id);
+    if taken
+        .chain(d.subsystems.iter().map(|s| &s.id))
+        .any(|x| x == id)
+    {
         return Err(bad(format!("block {id}: duplicate id")));
     }
     Ok(())
@@ -344,11 +371,15 @@ fn add_block(d: &mut Diagram, b: Block) -> Result<(), WsError> {
         return Err(bad(format!("block {}: position must be finite", b.id)));
     }
     block_ports(d, &b).map_err(bad)?; // known type
+    boxes::check_in(d, b.within.as_deref()).map_err(|e| bad(format!("block {}: {e}", b.id)))?;
     d.blocks.push(b);
     Ok(())
 }
 
 fn remove_block(d: &mut Diagram, id: &str) -> Result<(), WsError> {
+    if let Some(inside) = boxes::cut(d, id) {
+        return inside.iter().try_for_each(|b| remove_block(d, b));
+    }
     block(d, id)?;
     d.blocks.retain(|b| b.id != id);
     let p = format!("{id}.");
@@ -449,7 +480,9 @@ fn move_block(d: &mut Diagram, id: &str, at: [f64; 2]) -> Result<(), WsError> {
     if !finite(&at) {
         return Err(bad("position must be finite"));
     }
-    block(d, id)?.at = Some(at);
+    if !boxes::shift(d, id, at) {
+        block(d, id)?.at = Some(at);
+    }
     Ok(())
 }
 
@@ -489,15 +522,53 @@ fn set_model(
 }
 
 fn arrange(d: &mut Diagram, req: &ArrangeRequest) -> Result<Vec<Moved>, WsError> {
-    let to = layout::arrange_at(d, req).map_err(WsError::Layout)?;
+    let v = boxes::view(d, req.within.as_deref()).map_err(WsError::Layout)?;
+    let to = layout::arrange_at(&v.d, req).map_err(WsError::Layout)?;
+    // by index, which stays unambiguous when a hand-edited file repeats an id
+    let mut place = |i: usize, to| match v.blocks.get(i) {
+        Some(&b) => d.blocks[b].at.replace(to),
+        None => d.subsystems[v.boxes[i - v.blocks.len()]].at.replace(to),
+    };
     Ok(to
         .into_iter()
         .map(|(i, to)| Moved {
-            from: d.blocks[i].at.replace(to),
-            id: d.blocks[i].id.clone(),
+            from: place(i, to),
+            id: v.d.blocks[i].id.clone(),
             to,
         })
         .collect())
+}
+
+fn make_subsystem(d: &mut Diagram, s: Subsystem, ids: &[String]) -> Result<(), WsError> {
+    free_id(d, &s.id)?;
+    if s.at.is_some_and(|a| !finite(&a)) {
+        return Err(bad("position must be finite"));
+    }
+    boxes::make(d, s, ids).map_err(bad)
+}
+
+/// The ops on a box.
+fn box_op(d: &mut Diagram, op: &Op) -> Result<(), WsError> {
+    match op {
+        Op::MakeSubsystem {
+            id,
+            title,
+            ids,
+            within,
+            at,
+        } => {
+            let s = Subsystem {
+                id: id.clone(),
+                title: title.clone(),
+                within: within.clone(),
+                at: *at,
+            };
+            make_subsystem(d, s, ids)
+        }
+        Op::DissolveSubsystem { id } => boxes::dissolve(d, id).map_err(bad),
+        Op::RenameSubsystem { id, title } => boxes::rename(d, id, title).map_err(bad),
+        _ => unreachable!("box_op: {op:?}"),
+    }
 }
 
 fn apply(d: &mut Diagram, op: &Op) -> Result<Option<Vec<Moved>>, WsError> {
@@ -506,6 +577,9 @@ fn apply(d: &mut Diagram, op: &Op) -> Result<Option<Vec<Moved>>, WsError> {
         Op::SetProgram { .. } | Op::ImportTc6 { .. } => program_op(d, op).map(|()| None),
         Op::SetDisabled { .. } | Op::RenameBlock { .. } => id_op(d, op).map(|()| None),
         Op::SetDevices { devices } => set_devices(d, devices.clone()).map(|()| None),
+        Op::MakeSubsystem { .. } | Op::DissolveSubsystem { .. } | Op::RenameSubsystem { .. } => {
+            box_op(d, op).map(|()| None)
+        }
         _ => block_op(d, op).map(|()| None),
     }
 }
@@ -532,11 +606,18 @@ fn program_op(d: &mut Diagram, op: &Op) -> Result<(), WsError> {
 
 fn block_op(d: &mut Diagram, op: &Op) -> Result<(), WsError> {
     match op {
-        Op::AddBlock { id, ty, params, at } => add_block(
+        Op::AddBlock {
+            id,
+            ty,
+            params,
+            at,
+            within,
+        } => add_block(
             d,
             Block {
                 id: id.clone(),
                 ty: ty.clone(),
+                within: within.clone(),
                 params: params.clone(),
                 at: *at,
                 disabled: false,
@@ -642,6 +723,7 @@ fn check(d: &Diagram) -> Result<(), WsError> {
     if d.version != 2 {
         return Err(bad(format!("unsupported version {}", d.version)));
     }
+    boxes::check(d).map_err(bad)?;
     let mut t = Diagram {
         blocks: vec![],
         wires: vec![],
@@ -826,6 +908,7 @@ impl Workspace {
     pub fn create(&mut self, name: &str, d: Option<Diagram>) -> Result<u64, WsError> {
         self.free(name)?;
         let d = d.unwrap_or(Diagram {
+            subsystems: vec![],
             version: 2,
             dt: 0.05,
             substeps: None,

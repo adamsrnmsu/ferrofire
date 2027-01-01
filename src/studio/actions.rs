@@ -5,7 +5,7 @@ use super::workspace::{Op, Shared, WsError};
 use crate::bundle::{self, Arch};
 use crate::lessons::{self, Lesson, LessonSource, Step, StepKind};
 use crate::model::diagram::{
-    block_ports, import as case_import, to_yaml, Diagram, Dir, Param, PortKind,
+    block_ports, boxes, import as case_import, to_yaml, Diagram, Dir, Param, PortKind,
 };
 use crate::model::{Kind, Model, Value, WriteSpec};
 use crate::power::case::{parse_m, parse_py};
@@ -19,6 +19,9 @@ pub struct Issue {
     pub block: Option<String>,
     pub port: Option<String>,
     pub message: String,
+    /// Where `block` is when it is in a subsystem: `Pump house › pump`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     /// `None` is an error; `Some("warning")` does not stop the model loading.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub severity: Option<&'static str>,
@@ -102,6 +105,7 @@ pub fn validate(d: &Diagram, dir: &Path) -> Vec<Issue> {
             block: None,
             port: None,
             message: format!("program `{n}` is not used by any plc block"),
+            path: None,
             severity: Some("warning"),
         });
     let (failed, devices) = match load(d, dir) {
@@ -112,6 +116,7 @@ pub fn validate(d: &Diagram, dir: &Path) -> Vec<Issue> {
         block: None,
         port: None,
         message,
+        path: None,
         severity: Some("warning"),
     });
     failed.into_iter().chain(unused).chain(devices).collect()
@@ -259,6 +264,7 @@ fn load_source_as(s: &Source, dir: &Path, run: bool) -> Result<Model, Issue> {
         Source::Model { name, text } => Model::load_in(text, Some(dir)).map_err(|m| Issue {
             block: None,
             port: None,
+            path: None,
             severity: None,
             message: hinted(m, text, dir, name),
         }),
@@ -295,6 +301,7 @@ fn load_as(d: &Diagram, dir: &Path, run: bool) -> Result<Model, Issue> {
     load(&to_yaml(d), Some(dir)).map_err(|message| {
         let (block, port) = attribute(d, &message);
         Issue {
+            path: block.as_ref().and_then(|b| boxes::path(d, b)),
             block,
             port,
             message,
@@ -547,7 +554,22 @@ pub(crate) fn tags_of(m: &Model) -> Vec<TagInfo> {
 }
 
 pub fn explain(src: impl Into<Source>, dir: &Path, tag: &str) -> Result<String, String> {
-    crate::model::explain(&src.into().yaml(), Some(dir), tag)
+    let src = src.into();
+    let text = crate::model::explain(&src.yaml(), Some(dir), tag)?;
+    Ok(match tag_path(&src, tag) {
+        Some(at) => format!("in {at}\n{text}"),
+        None => text,
+    })
+}
+
+/// Where the block behind `tag` is, when it is in a subsystem.
+fn tag_path(src: &Source, tag: &str) -> Option<String> {
+    let Source::Diagram(d) = src else { return None };
+    let own = Param::Text(tag.into());
+    let b = (d.blocks.iter()).find(|b| {
+        b.params.get("tag") == Some(&own) || tag.split_once('.').is_some_and(|t| t.0 == b.id)
+    })?;
+    boxes::path(d, &b.id)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]

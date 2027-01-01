@@ -216,7 +216,7 @@ const LOOK: Duration = Duration::from_millis(200);
 const STAYS: Duration = Duration::from_millis(1500);
 
 /// Write `tag` of `host` to its provider: READ, WRITE, READ again. With no `value` it writes the value that it read, so the
-/// process does not change. It refuses before any WRITE unless a device of the range writes that tag, the value is in its limits,
+/// process does not change. It refuses before any WRITE unless the arm record names the host and is still there, a device of the range writes that tag, the value is in its limits,
 /// the provider serves it, and it is a number.
 pub fn send(
     hub: &RangeHub,
@@ -225,7 +225,17 @@ pub fn send(
     (host, tag): (&str, &str),
     value: Option<f64>,
 ) -> Outcome {
+    let armed = gate.status(hub.now_ms());
+    if !armed
+        .as_ref()
+        .is_some_and(|a| a.hosts.iter().any(|h| h == host))
+    {
+        return Outcome::Refused(format!("nothing sent, Studio is not armed for {host}"));
+    }
+    // the reads before the WRITE can take seconds: a disarm in that time stops it
+    let still = || gate.status(hub.now_ms()) == armed;
     match prepare(hub, r, host, tag, value) {
+        Ok(_) if !still() => Outcome::Refused("nothing sent, the arm record ended".into()),
         Ok(p) => put(gate, r, tag, value, p).unwrap_or_else(|e| e),
         Err(e) => Outcome::Refused(e),
     }

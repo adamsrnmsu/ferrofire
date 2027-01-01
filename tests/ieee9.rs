@@ -413,6 +413,7 @@ fn branch_flow_ports_match_the_solver_with_taps_shifts_and_charging() {
                 params: [("tag".to_string(), Param::Text(format!("{port}.{id}")))].into(),
                 at: None,
                 disabled: false,
+                within: None,
             });
             d.wires.push(Wire {
                 from: format!("{id}.{port}"),
@@ -488,6 +489,7 @@ fn soap_model_matches_pypower_case300() {
                 params: [("tag".to_string(), Param::Text(format!("{port}.{id}")))].into(),
                 at: None,
                 disabled: false,
+                within: None,
             });
             d.wires.push(Wire {
                 from: format!("{id}.{port}"),

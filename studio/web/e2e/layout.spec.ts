@@ -79,25 +79,25 @@ test("an MCP arrange moves the canvas live", async ({ page, request }) => {
   await expect.poll(async () => JSON.stringify(await transforms(page))).not.toBe(JSON.stringify(before));
 });
 
-test("show subsystems draws one box per group", async ({ page, request }) => {
+test("show kinds draws one box per group", async ({ page, request }) => {
   const d = await copyIeee9(request);
   const registry: { name: string; group: string }[] = await (await request.get("/api/blocks", { headers: auth })).json();
   const groups = new Set(d.blocks.map((b) => registry.find((t) => t.name === b.type)!.group));
   await openEditor(page);
   await pick(page, NAME);
-  await expect(page.locator(".subsystem")).toHaveCount(0);
-  await page.getByRole("button", { name: "Show subsystems" }).click();
-  await expect(page.locator(".subsystem")).toHaveCount(groups.size);
+  await expect(page.locator(".kind")).toHaveCount(0);
+  await page.getByRole("button", { name: "Show kinds" }).click();
+  await expect(page.locator(".kind")).toHaveCount(groups.size);
   // each box encloses its group's blocks
   const boxes = await page.evaluate(() => {
     const rect = (e: Element) => e.getBoundingClientRect();
-    const subs = [...document.querySelectorAll(".subsystem")].map(rect);
+    const subs = [...document.querySelectorAll(".kind")].map(rect);
     const nodes = [...document.querySelectorAll(".react-flow__node")].map(rect);
     return subs.map((s) => nodes.filter((n) => n.left >= s.left - 1 && n.right <= s.right + 1 && n.top >= s.top - 1 && n.bottom <= s.bottom + 1).length);
   });
   expect(boxes.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(d.blocks.length);
-  await page.getByRole("button", { name: "Show subsystems" }).click();
-  await expect(page.locator(".subsystem")).toHaveCount(0);
+  await page.getByRole("button", { name: "Show kinds" }).click();
+  await expect(page.locator(".kind")).toHaveCount(0);
 });
 
 test("a bus drawn as a bar keeps its voltage handle and the wire on it", async ({ page, request }) => {

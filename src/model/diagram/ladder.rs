@@ -469,6 +469,7 @@ pub fn ext_ports(p: &Program) -> Vec<(String, Port)> {
 /// not published. Errors are the load checks' text.
 pub fn solo_model(p: &Program, dt: f64) -> Result<crate::model::Model, String> {
     let mut d = Diagram {
+        subsystems: vec![],
         version: 2,
         dt,
         substeps: None,
@@ -528,6 +529,7 @@ fn blk(id: &str, ty: &str, ps: &[(&str, Param)]) -> Block {
         params: ps.iter().map(|(k, v)| ((*k).into(), v.clone())).collect(),
         at: None,
         disabled: false,
+        within: None,
     }
 }
 

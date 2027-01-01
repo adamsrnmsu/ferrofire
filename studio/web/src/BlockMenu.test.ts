@@ -8,13 +8,13 @@ import type { Block, Diagram } from "./api";
 
 let host: HTMLElement;
 let root: ReturnType<typeof createRoot>;
-const f = { close: vi.fn(), edit: vi.fn(), ladder: vi.fn(), inside: vi.fn(), dup: vi.fn(), del: vi.fn(), rename: vi.fn(), copy: vi.fn(), paste: vi.fn(), toggle: vi.fn() };
+const f = { close: vi.fn(), edit: vi.fn(), ladder: vi.fn(), inside: vi.fn(), dup: vi.fn(), del: vi.fn(), group: vi.fn(), ungroup: vi.fn(), rename: vi.fn(), copy: vi.fn(), paste: vi.fn(), toggle: vi.fn() };
 const mount = (ids: string[], types: string[], x = 10, y = 10, off = false) =>
   act(async () => {
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
-    root.render(createElement(BlockMenu, { x, y, ids, types, onClose: f.close, onEdit: f.edit, onLadder: f.ladder, onInside: f.inside, onDuplicate: f.dup, onDelete: f.del, onRename: f.rename, onCopy: f.copy, onPaste: f.paste, onDisable: f.toggle, off }));
+    root.render(createElement(BlockMenu, { x, y, ids, types, onClose: f.close, onEdit: f.edit, onLadder: f.ladder, onInside: f.inside, onDuplicate: f.dup, onDelete: f.del, onGroup: f.group, onUngroup: f.ungroup, onRename: f.rename, onCopy: f.copy, onPaste: f.paste, onDisable: f.toggle, off }));
   });
 const items = () => [...host.querySelectorAll<HTMLElement>("[role=menuitem]")];
 const labels = () => items().map((b) => b.firstChild!.textContent);
@@ -30,25 +30,33 @@ afterEach(async () => {
 describe("BlockMenu items", () => {
   it("a plain block has no ladder item", async () => {
     await mount(["g"], ["gain"]);
-    expect(labels()).toEqual(["Edit parameters", "Duplicate", "Rename", "Copy", "Copy id", "Disable", "Delete"]);
+    expect(labels()).toEqual(["Edit parameters", "Duplicate", "Rename", "Copy", "Copy id", "Make a subsystem", "Disable", "Delete"]);
   });
   it("a plc adds Edit ladder", async () => {
     await mount(["p"], ["plc"]);
-    expect(labels()).toEqual(["Edit parameters", "Edit ladder", "Duplicate", "Rename", "Copy", "Copy id", "Disable", "Delete"]);
+    expect(labels()).toEqual(["Edit parameters", "Edit ladder", "Duplicate", "Rename", "Copy", "Copy id", "Make a subsystem", "Disable", "Delete"]);
   });
   it("a feeder opens: Look inside comes first and calls its handler", async () => {
     await mount(["f"], ["feeder"]);
-    expect(labels()).toEqual(["Look inside", "Edit parameters", "Duplicate", "Rename", "Copy", "Copy id", "Disable", "Delete"]);
+    expect(labels()).toEqual(["Look inside", "Edit parameters", "Duplicate", "Rename", "Copy", "Copy id", "Make a subsystem", "Disable", "Delete"]);
     await act(async () => item("Look inside").click());
     expect(f.inside).toHaveBeenCalledOnce();
   });
   it("several blocks show only the items that act on all of them", async () => {
     await mount(["p", "q"], ["plc", "gain"]);
-    expect(labels()).toEqual(["Duplicate", "Copy", "Disable", "Delete"]);
+    expect(labels()).toEqual(["Duplicate", "Copy", "Make a subsystem", "Disable", "Delete"]);
   });
   it("picked blocks that are all disabled offer Enable", async () => {
     await mount(["p", "q"], ["plc", "gain"], 10, 10, true);
-    expect(labels()).toEqual(["Duplicate", "Copy", "Enable", "Delete"]);
+    expect(labels()).toEqual(["Duplicate", "Copy", "Make a subsystem", "Enable", "Delete"]);
+  });
+  it("a subsystem opens and can be taken away; it has no parameters", async () => {
+    await mount(["house"], ["subsystem"]);
+    expect(labels()).toEqual(["Look inside", "Duplicate", "Rename", "Copy", "Copy id", "Make a subsystem", "Take the box away", "Disable", "Delete"]);
+    await act(async () => item("Take the box away").click());
+    await act(async () => item("Make a subsystem").click());
+    expect(f.ungroup).toHaveBeenCalledOnce();
+    expect(f.group).toHaveBeenCalledOnce();
   });
   it("on empty canvas the menu only pastes", async () => {
     await mount([], []);
@@ -68,11 +76,11 @@ describe("BlockMenu items", () => {
     await key("ArrowDown");
     expect(document.activeElement).toBe(items()[1]);
     await key("End");
-    expect(document.activeElement).toBe(items()[7]);
+    expect(document.activeElement).toBe(items()[8]);
     await key("ArrowDown");
     expect(document.activeElement).toBe(items()[0]);
     await key("ArrowUp");
-    expect(document.activeElement).toBe(items()[7]);
+    expect(document.activeElement).toBe(items()[8]);
     await key("Home");
     expect(document.activeElement).toBe(items()[0]);
   });

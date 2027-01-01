@@ -26,7 +26,7 @@ const Open = () => {
   return createElement(
     "div",
     null,
-    createElement(ArrangeMenu, { picked, subsystems: false, onSubsystems() {}, onGeographic: () => setCoords(true) }),
+    createElement(ArrangeMenu, { picked, kinds: false, onKinds() {}, onGeographic: () => setCoords(true) }),
     coords && createElement(GeographicDialog, { picked, onClose: () => setCoords(false) }),
   );
 };
@@ -72,7 +72,7 @@ describe("ArrangeMenu", () => {
     expect(byText("Arrange").textContent).toBe("Arrange ▾");
     await click(byText("Arrange"));
     expect([...host.querySelectorAll("[role=menuitem]")].map((b) => b.textContent)).toEqual([
-      "One-line", "Layered (left to right)", "Layered (top to bottom)", "Process flow", "Geographic...", "By subsystem", "Force-directed",
+      "One-line", "Layered (left to right)", "Layered (top to bottom)", "Process flow", "Geographic...", "By kind", "Force-directed",
     ]);
     await click(byText("Layered (top"));
     expect(posted()).toEqual([{ op: "arrange", layout: "layered", direction: "tb" }]);

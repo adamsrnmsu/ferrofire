@@ -4,9 +4,9 @@ use crate::range_fake as fake;
 use fake::*;
 use ferrofire::bennu::{handle, Meta, Shared};
 use ferrofire::model::{Model, Value as Mv};
-use ferrofire::studio::range::load;
+use ferrofire::studio::range::{load, Range};
 use ferrofire::studio::range_arm::{send, ArmGate, Outcome, MAX_MINUTES};
-use ferrofire::studio::range_live::RangeEvent;
+use ferrofire::studio::range_live::{RangeEvent, RangeHub};
 use ferrofire::studio::range_source::Source;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -304,6 +304,30 @@ fn arm_expires_fake_clock() {
     let bad = ArmGate::new(d.join("nodir").join("a.jsonl"));
     assert!(bad.arm(0, &r, 5, "soap", &hosts).is_err());
     assert_eq!(bad.status(1), None);
+}
+
+/// A disarm while Studio still reads the tag, before the WRITE, stops the WRITE.
+#[tokio::test]
+async fn a_disarm_during_the_reads_stops_the_write() {
+    let (app, st, _d, f, p) = armed_app("disarm-late").await;
+    let (gate, writes) = (st.range.arm.clone(), p.writes.clone());
+    let (meta, sh) = (soap_meta(), p.sh.clone());
+    f.on(PROV, move |req| {
+        if req.starts_with("READ=") {
+            gate.disarm("explicit");
+        }
+        if req.starts_with("WRITE=") {
+            writes.lock().unwrap().push(req.into());
+        }
+        let reply = handle(req.as_bytes(), &meta, &sh);
+        let text = String::from_utf8(reply).unwrap();
+        Ok(text.trim_end_matches('\0').into())
+    });
+    let (s, v) = gob(&app, "POST", "/api/range/rtu-1/test/write", &wbody(&p.tag)).await;
+    assert_eq!(s, 422, "{v}");
+    assert!(v.to_string().contains("the arm record ended"), "{v}");
+    assert!(p.writes.lock().unwrap().is_empty(), "no WRITE left Studio");
+    go(&app, "POST", "/api/range/disconnect").await;
 }
 
 #[tokio::test]
@@ -943,6 +967,16 @@ async fn a_value_that_may_not_go_never_leaves_the_box() {
     go(&app, "POST", "/api/range/disconnect").await;
 }
 
+/// An arm gate with a file, armed for `host` of `r`.
+fn armed_gate(name: &str, h: &RangeHub, r: &Range, host: &str) -> ArmGate {
+    let d = std::env::temp_dir().join(format!("ff-send-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let gate = ArmGate::new(d.join("a.jsonl"));
+    gate.arm(h.now_ms(), r, 5, &r.name, &[host.to_string()])
+        .unwrap();
+    gate
+}
+
 /// A range whose device `a` writes `x`, an arm gate with a file, and a provider that answers the reads in turn from `reads` (the
 /// last one again and again).
 fn reads(name: &str, logic: bool, reads: &'static [&'static str]) -> Outcome {
@@ -950,7 +984,8 @@ fn reads(name: &str, logic: bool, reads: &'static [&'static str]) -> Outcome {
     let mut a = ctl("a", &["x"]);
     let c = a.config.as_mut().unwrap();
     (c.outputs, c.control_logic) = (c.tags.clone(), logic);
-    let r = range(vec![a]);
+    let mut r = range(vec![a]);
+    r.name = "bench".into();
     let n = std::sync::atomic::AtomicUsize::new(0);
     f.on(REP, move |req| match req {
         "QUERY=" => Ok("ACK=x,".into()),
@@ -961,11 +996,9 @@ fn reads(name: &str, logic: bool, reads: &'static [&'static str]) -> Outcome {
         }
     });
     h.connect(|| None);
-    let d = std::env::temp_dir().join(format!("ff-send-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
     send(
         &h,
-        &ArmGate::new(d.join("a.jsonl")),
+        &armed_gate(name, &h, &r, "a"),
         &r,
         ("a", "x"),
         Some(5.0),
@@ -998,9 +1031,7 @@ fn a_limit_of_a_tag_holds_for_every_device_of_its_provider() {
     let (h, f) = hub();
     h.connect(|| None);
     let r = load(Path::new("tests/fixtures/range/e2e"));
-    let d = std::env::temp_dir().join(format!("ff-send-{}-limit", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    let gate = ArmGate::new(d.join("a.jsonl"));
+    let gate = armed_gate("limit", &h, &r, "e2e-dead");
     for x in [5.0, -3.5] {
         match send(&h, &gate, &r, ("e2e-dead", "start"), Some(x)) {
             Outcome::Refused(why) => assert!(why.contains("0/1"), "{why}"),

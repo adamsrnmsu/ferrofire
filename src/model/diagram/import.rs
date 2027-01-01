@@ -22,6 +22,7 @@ fn block(id: &str, ty: &str, at: [f64; 2], params: &[(&str, Param)]) -> Block {
             .collect::<BTreeMap<_, _>>(),
         at: Some(at),
         disabled: false,
+        within: None,
     }
 }
 
@@ -250,6 +251,7 @@ pub fn import_case(case: &Case) -> Diagram {
     generators(case, &pos, &mut out);
     branches(case, &pos, &mut out);
     Diagram {
+        subsystems: vec![],
         version: 2,
         dt: 0.1,
         substeps: None,
