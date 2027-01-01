@@ -7,11 +7,12 @@ mod collect;
 use crate::bennu::{check_write_json, exit_on_err, fmt_value, load_model, Meta};
 use crate::fd::config::{aliases, Aliases};
 use crate::hint::show;
-use crate::model::{Model, Value};
+use crate::model::{Kind, Model, Value};
 use crate::top::number;
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::time::Instant;
 
 /// How far apart in time, in seconds, a recorded value and the replayed one may be. An RTU sends a write at the end of its scan
 /// cycle (1 s by default), so its log does not say to the tick when the provider took the write.
@@ -518,4 +519,38 @@ fn wire(v: Value) -> Json {
         Value::Binary(b) => json!(b),
         Value::Analog(x) => json!(x),
     }
+}
+
+/// Why a search with a time limit ended without an answer.
+pub(crate) const SLOW: &str =
+    "This search took too long and was stopped. Ask about a shorter time.";
+
+/// What a question may cost.
+#[derive(Clone, Copy)]
+pub struct Limit {
+    pub threads: usize,
+    pub until: Option<Instant>,
+}
+
+impl Limit {
+    /// `Err` when the time is up.
+    pub fn check(&self) -> Result<(), String> {
+        match self.until.is_some_and(|t| Instant::now() >= t) {
+            true => Err(SLOW.into()),
+            false => Ok(()),
+        }
+    }
+}
+
+/// The most points of a line for a picture.
+pub const POINTS: usize = 400;
+
+/// The published number tags that an expression names, in its order. A tag that is only ever 0 or 1 is a switch, not a number.
+pub fn numbers_in(m: &Model, rule: &str) -> Vec<String> {
+    let words = rule.split(|c: char| !(c.is_ascii_alphanumeric() || "_.-".contains(c)));
+    let number = |t: &&str| {
+        let switch = (m.write_spec(t)).is_some_and(|s| s.kind == Kind::Binary);
+        matches!(m.get(t), Some(Value::Analog(_))) && !switch
+    };
+    words.filter(number).map(String::from).collect()
 }

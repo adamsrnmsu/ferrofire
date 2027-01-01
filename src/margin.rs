@@ -5,11 +5,10 @@ use crate::bennu::{
     check_write_text, exit_on_err, full_every, full_period, load_model, publish_period, slice_at,
     Meta,
 };
-use crate::blame::{read, replay, series, tick_of, Timed};
+use crate::blame::{numbers_in, read, replay, series, tick_of, Limit, Timed, POINTS};
 use crate::fd::config::{aliases, ladder_file, Aliases};
 use crate::gt::positive;
 use crate::model::{Model, Value};
-use crate::prove::{self, numbers_in, POINTS};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 use std::slice::from_ref;
@@ -71,7 +70,7 @@ fn run(a: &Cli) -> Result<(), String> {
         opc: a.opc.as_deref(),
         hmi_poll: a.hmi_poll,
         horizon: a.horizon,
-        cost: prove::Limit {
+        cost: Limit {
             threads: 1,
             until: None,
         },
@@ -119,7 +118,7 @@ pub struct Ask<'a> {
     pub opc: Option<&'a str>,
     pub hmi_poll: Option<f64>,
     pub horizon: f64,
-    pub cost: prove::Limit,
+    pub cost: Limit,
 }
 
 impl<'a> Ask<'a> {
@@ -222,7 +221,7 @@ struct Plant<'a> {
     dt: f64,
     event: Timed,
     action: (String, Value),
-    cost: prove::Limit,
+    cost: Limit,
 }
 
 /// What the runs say. All times are seconds after the event.
