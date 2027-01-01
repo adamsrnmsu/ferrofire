@@ -1,3 +1,17 @@
+# [2027.1.1](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.28...v2027.1.1) - 2027-01-01
+
+### 🚀 Features
+
+- _(studio)_ group blocks into a subsystem and go in and out of it (#257) [_(bb7a6fe)_](https://github.com/adamsrnmsu/ferrofire/commit/bb7a6fe20e7a53a059083b978d5b7100675084d2) ([PR 257](https://github.com/adamsrnmsu/ferrofire/pull/257))
+
+- _(studio)_ explain each block, and act on the tester feedback (#256) [_(3eb5a41)_](https://github.com/adamsrnmsu/ferrofire/commit/3eb5a410b443377218004305a364e3927ffb921b) ([PR 256](https://github.com/adamsrnmsu/ferrofire/pull/256))
+
+- _(studio)_ pick a range in Studio and arm it without typing its name (#254) [_(b2a8ed4)_](https://github.com/adamsrnmsu/ferrofire/commit/b2a8ed4000d3c321ba3b269169e4b2c7af091783) ([PR 254](https://github.com/adamsrnmsu/ferrofire/pull/254))
+
+### 🐛 Bug Fixes
+
+- build ferrofire again without the studio feature (#258) [_(762a467)_](https://github.com/adamsrnmsu/ferrofire/commit/762a46746b2e00309ccac315b340523afbada5cd) ([PR 258](https://github.com/adamsrnmsu/ferrofire/pull/258))
+
 # [2026.12.28](https://github.com/adamsrnmsu/ferrofire/compare/v2026.12.22...v2026.12.28) - 2026-12-28
 
 ### 🚀 Features
