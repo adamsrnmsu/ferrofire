@@ -5,6 +5,7 @@ use crate::bennu::{
     check_write_text, chunk, exit_on_err, full_every, full_period, load_model, publish_period,
     resolve_slice, slice_at,
 };
+pub use crate::blame::{numbers_in, Limit, POINTS};
 use crate::blame::{read, tick_of};
 use crate::fd::config::text;
 use crate::fd::offline::{Device, Provider};
@@ -26,9 +27,6 @@ use std::time::{Duration, Instant};
 
 /// More runs than this are refused.
 const MAX_RUNS: usize = 20_000;
-
-/// Why a search with a time limit ended without an answer.
-const SLOW: &str = "This search took too long and was stopped. Ask about a shorter time.";
 
 const NOTE: &str =
     "Each run has one write, through an RTU. Two writes together are not tried, and no write straight to the provider (its port has no password).
@@ -116,13 +114,6 @@ pub struct Ask<'a> {
     pub limit: Limit,
 }
 
-/// What a question may cost.
-#[derive(Clone, Copy)]
-pub struct Limit {
-    pub threads: usize,
-    pub until: Option<Instant>,
-}
-
 impl Ask<'_> {
     fn chain(&self) -> Result<Chain, String> {
         let mut m = load_model(Some(self.model))?;
@@ -130,16 +121,6 @@ impl Ask<'_> {
             m.publish_inputs();
         }
         Chain::of(m, Path::new(self.model).parent(), self.rtus)
-    }
-}
-
-impl Limit {
-    /// `Err` when the time is up.
-    pub fn check(&self) -> Result<(), String> {
-        match self.until.is_some_and(|t| Instant::now() >= t) {
-            true => Err(SLOW.into()),
-            false => Ok(()),
-        }
     }
 }
 
@@ -178,19 +159,6 @@ pub fn quiet_run(ask: Ask, rules: &[String]) -> Result<Json, String> {
     let lines = tags.iter().zip(lines);
     let lines: Vec<Json> = lines.map(|(tag, v)| json!({"tag": tag, "v": v})).collect();
     Ok(json!({"t": t, "lines": lines}))
-}
-
-/// The most points of a line for a picture.
-pub const POINTS: usize = 400;
-
-/// The published number tags that an expression names, in its order. A tag that is only ever 0 or 1 is a switch, not a number.
-pub fn numbers_in(m: &Model, rule: &str) -> Vec<String> {
-    let words = rule.split(|c: char| !(c.is_ascii_alphanumeric() || "_.-".contains(c)));
-    let number = |t: &&str| {
-        let switch = (m.write_spec(t)).is_some_and(|s| s.kind == Kind::Binary);
-        matches!(m.get(t), Some(Value::Analog(_))) && !switch
-    };
-    words.filter(number).map(String::from).collect()
 }
 
 // ---- the range in one process ------------------------------------------------------------------------------------
@@ -1051,7 +1019,7 @@ mod tests {
                 until: Some(Instant::now()),
             },
         };
-        assert_eq!(answer(ask).unwrap_err(), SLOW);
+        assert_eq!(answer(ask).unwrap_err(), crate::blame::SLOW);
     }
 
     const THOUSAND: Range = Range {
